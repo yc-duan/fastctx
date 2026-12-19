@@ -151,7 +151,7 @@ async fn compact_idle_now(
     if crate::control_long::long(node, resident, &control) {
         return Ok(crate::control_long::start(node, resident, row));
     }
-    let result = execute(node, resident, control).await;
+    let result = crate::control_queue::execute(node, resident, &row).await;
     crate::control_queue::end(node, resident, row, result).await
 }
 
@@ -205,7 +205,7 @@ async fn control_here_now(node: &Arc<Node>, resident: &ResidentId, control: Cont
     if crate::control_long::long(node, resident, &control) {
         return Ok(crate::control_long::start(node, resident, row));
     }
-    let result = execute(node, resident, control).await;
+    let result = crate::control_queue::execute(node, resident, &row).await;
     crate::control_queue::end(node, resident, row, result).await
 }
 
@@ -256,7 +256,8 @@ pub(crate) async fn execute(node: &Arc<Node>, resident: &ResidentId, control: Co
     // Answers also pass a queued lifecycle writer so a dialog cannot deadlock it.
     let forking = matches!(control, Control::Fork { .. })
         || matches!(&control, Control::Command { name, path: None, .. } if name == "fork");
-    let _reading = if matches!(host, "Codex" | "Antigravity") && !matches!(control, Control::Answer { .. }) && !forking {
+    let _reading = if matches!(host, "Codex" | "Antigravity") && !matches!(control, Control::Answer { .. }) && !forking
+    {
         Some(crate::gate_waits::shared(node, resident, &gate).await?)
     } else {
         None

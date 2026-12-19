@@ -9,7 +9,6 @@ use crate::{
 };
 use rusqlite::{Connection, TransactionBehavior};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -181,7 +180,7 @@ pub(super) fn run(
     queue: Arc<Queue>,
     metrics: Arc<Metrics>,
     damage: Arc<Damage>,
-    path: PathBuf,
+    mut idle: crate::checkpointer::Idle,
     unsettled: Arc<AtomicBool>,
     guard: Option<guard::Shared>,
 ) {
@@ -192,7 +191,7 @@ pub(super) fn run(
     // The writer waits on the disk: one pass the disk keeps longer than a
     // caller waits for its answer is stuck work of this process, told with
     // the rest (`fastctx_platform::doing`).
-    let disk = format!("the disk, writing {}", path.file_name().unwrap_or_default().to_string_lossy());
+    let disk = format!("the disk, writing {}", idle.path.file_name().unwrap_or_default().to_string_lossy());
     let mut dirty = true;
     // As the connection was opened; changed only between transactions.
     let mut full = true;
@@ -201,24 +200,27 @@ pub(super) fn run(
         // What the writer does between batches is its own work too, and a
         // fault in it ends nothing: it took no operation, and waits again.
         let waited = catch_unwind(AssertUnwindSafe(|| {
-            if let Some(first) = carried.take().or_else(|| queue.pop(Duration::from_secs(1))) {
+            let interval = if dirty { Duration::from_secs(1) } else { Duration::from_secs(10) };
+            if let Some(first) = carried.take().or_else(|| queue.pop(interval)) {
                 return Some(Some(first));
             }
-            if dirty {
+            if dirty && idle.truncate(queue.finished()) {
                 let _disk = fastctx_platform::doing::waiting_outside(disk.clone(), super::ANSWER);
                 // A busy reader may retain a WAL snapshot. Do not wait for it:
                 // another idle pass retries the truncation.
                 let _ = connection.busy_timeout(Duration::ZERO);
+                let started = Instant::now();
                 let checkpoint = {
                     let _maintenance = crate::authorization::maintenance();
                     connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0))
                 };
+                metrics.readings.checkpoint_idle.record(started.elapsed());
                 dirty = !matches!(checkpoint, Ok(0));
                 let _ = connection.busy_timeout(super::ADMISSION);
             }
             metrics.sizes(
-                std::fs::metadata(&path).map_or(0, |m| m.len()),
-                std::fs::metadata(format!("{}-wal", path.display())).map_or(0, |m| m.len()),
+                std::fs::metadata(&idle.path).map_or(0, |m| m.len()),
+                std::fs::metadata(format!("{}-wal", idle.path.display())).map_or(0, |m| m.len()),
             );
             if queue.finished() { None } else { Some(None) }
         }));
@@ -235,13 +237,19 @@ pub(super) fn run(
         let durable = first.durable();
         let mut batch = vec![first];
         dirty = true;
+        if !durable {
+            // A reader can see a committed row before the writer gets
+            // the result of COMMIT. Mark the barrier before either can
+            // happen. Even an unknown outcome may have been published.
+            unsettled.store(true, Ordering::Release);
+        }
         // What the commit came to once it returned, whether the guard was
         // told of it, and whether the batch stands in the order to answer.
         let mut outcome: Option<Result<()>> = None;
         let (mut told, mut turned) = (false, false);
         let written = catch_unwind(AssertUnwindSafe(|| {
             let waiting = fastctx_platform::doing::waiting_outside(disk.clone(), super::ANSWER);
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = idle.path.file_name().unwrap_or_default().to_string_lossy();
             let result = synchronous(&connection, &mut full, durable).and_then(|()| {
                 commit(
                     &mut connection,
@@ -268,12 +276,6 @@ pub(super) fn run(
                 guard::lock(guard).committed(result.is_ok());
             }
             drop(waiting);
-            // A relaxed batch may stand though its commit was not confirmed
-            // (an unknown outcome): one not known to have failed whole leaves
-            // what a settle must make durable.
-            if !full {
-                unsettled.store(true, Ordering::Release);
-            }
             if let Err(error) = &result {
                 damage.notice(error);
             }
@@ -284,6 +286,7 @@ pub(super) fn run(
                 job.finish(result.as_ref().err().cloned());
             }
         }));
+        idle.wrote(durable);
         if written.is_err() {
             // The writer's own work faulted, as any code may. That fails the
             // batch in hand and nothing more: a commit that had not returned
@@ -407,7 +410,7 @@ fn commit(
         return Err(Error::with_kind(ErrorKind::Full, fault.to_string()));
     }
     let result = transaction.commit();
-    metrics.commit(flush.elapsed());
+    metrics.commit(flush.elapsed(), full);
     if result.is_ok()
         && let Err(fault) = fastctx_platform::lab::fail_at("commit-unknown", name)
     {

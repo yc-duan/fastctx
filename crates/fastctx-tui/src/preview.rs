@@ -55,6 +55,7 @@ fn resident(
     here_for: i64,
 ) -> ResidentNow {
     ResidentNow {
+        entered_at: None,
         opened_by: None,
         source: None,
         about: About {
@@ -115,6 +116,8 @@ fn state(now: Timestamp, activity: Activity, since: i64) -> Now {
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,
@@ -339,6 +342,9 @@ fn nodes(now: Timestamp) -> NodesReply {
         mcp_import: false,
         mcp_bridge: false,
         attachment_places: false,
+        managed_files: true,
+        device_history: true,
+        read_media: true,
         attachment_runs: false,
         memory_folders: false,
         collaboration_tree: false,
@@ -358,6 +364,7 @@ fn nodes(now: Timestamp) -> NodesReply {
         stats: false,
         checks: false,
         job_fact_deltas: false,
+        collect_output: false,
         plan_copies: false,
         replicated_records: false,
         described: false,

@@ -74,22 +74,8 @@ impl Following {
         self.job = Some(job.clone());
     }
 
-    pub(crate) fn taken(&self, job: &JobId) -> io::Result<()> {
-        match self.receipt_path(job) {
-            Some(path) => items::write(&path, b""),
-            None => Ok(()),
-        }
-    }
-
-    pub(crate) fn receipt_path(&self, job: &JobId) -> Option<PathBuf> {
-        Some(receipt(
-            &self.node,
-            &self.source.0.machine,
-            &self.source.0.resident,
-            &self.source.1,
-            job,
-            self.request.as_ref(),
-        ))
+    pub(crate) fn receipt_path(&self, job: &JobId) -> PathBuf {
+        receipt(&self.node, &self.source.0.machine, &self.source.0.resident, &self.source.1, job, self.request.as_ref())
     }
 }
 

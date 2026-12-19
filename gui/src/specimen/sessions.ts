@@ -923,7 +923,7 @@ function colleague(): Specimen {
 
 /** A Claude conversation given a goal: set with `/goal`, the engine's word
  *  that it is on (said where it was set), a turn the user stopped and the
- *  goal paused with it, and the goal's sentinel's suggestion after a later
+ *  goal paused with it, and the goal reviewer's suggestion after a later
  *  stop (`#/talk/claude-g0al%40laptop`). */
 function goaling(): Specimen {
   const s = new Script("2026-11-02T09:00:00Z");
@@ -960,7 +960,7 @@ function goaling(): Specimen {
   s.heard(
     null,
     { kind: "world" },
-    "The goal's sentinel, a smaller model that checks this goal while the user is away, looked\nafter your turn ended with the goal still on and nothing to wake you.\nIt looked at: the CI run of ci/ingest\nIt saw: the run is still going, and nothing of yours waits on it\nIt thinks: leave a sentinel on the run, so its end wakes you\nThis is a suggestion; you decide.",
+    "The user's Codex reviewer checked the stop with the goal still on and nothing to wake you.\nIt looked at: the CI run of ci/ingest\nIt saw: the run is still going, and nothing of yours waits on it\nIt thinks: wait for the run using a background command and check the result when it ends\nThis is a suggestion; you decide.",
     3,
   );
   return { title: "ingest 迁移目标", agent: "claude", resident: "claude-g0al", machine: "laptop", model: "claude-opus-5-5", town: "ingest", here: "desktop", events: s.recent() };

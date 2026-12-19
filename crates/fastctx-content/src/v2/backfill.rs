@@ -53,7 +53,10 @@ pub struct Backfill {
 type Kept = (i64, i64, Vec<u8>, i64, Vec<u8>);
 
 fn stream_of(db: &Connection, scope: i64, name: &str) -> fastctx_storage::Result<Option<i64>> {
-    Ok(db.prepare_cached("SELECT id FROM streams WHERE scope = ?1 AND name = ?2")?.query_row(params![scope, name], |row| row.get(0)).optional()?)
+    Ok(db
+        .prepare_cached("SELECT id FROM streams WHERE scope = ?1 AND name = ?2")?
+        .query_row(params![scope, name], |row| row.get(0))
+        .optional()?)
 }
 
 impl Library {
@@ -156,18 +159,13 @@ impl Library {
                 return Err(invalid("the frame does not chain to what was taken below the window"));
             }
             for record in &records {
-                if let State::Is { objects, .. } = &record.record.state {
+                if let State::Is { objects, body } = &record.record.state {
                     for object in objects {
                         match present(db, &object.hash)? {
                             Some((_, size)) if size == object.size => {}
                             Some(_) => return Err(invalid("an object of that hash is here with another length")),
                             None => {
-                                db.prepare_cached(
-                                    "INSERT OR IGNORE INTO wanted (hash, size, role, priority, hint) VALUES (?1, ?2, 'record', 2, ?3)",
-                                )?
-                                .execute(params![&object.hash[..], object.size as i64, key])?;
-                                db.prepare_cached("INSERT OR IGNORE INTO wanted_in (scope, hash) VALUES (?1, ?2)")?
-                                    .execute(params![scope_id, &object.hash[..]])?;
+                                super::demand::consider(db, scope_id, &key, record.kind, body, object, 2)?;
                             }
                         }
                     }

@@ -10,10 +10,14 @@ use fastctx_content::v2::Library;
 use fastctx_net::authorization::Action;
 use fastctx_net::directory_index::Indexed;
 use fastctx_storage::rusqlite::{OptionalExtension, params};
-use fastctx_types::assets::{Bytes, Descriptor, Fact, Holders, Readers, StreamClass};
+use fastctx_types::assets::{Bytes, Descriptor, Fact, Readers, StreamClass};
 use fastctx_types::{AccountName, MachineName};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+mod batch;
+mod streams;
+pub(super) use batch::Page;
+pub(crate) use streams::Streams;
 
 /// The scopes, in the hub's control database.
 pub(crate) const SCHEMA: &str = "
@@ -93,7 +97,8 @@ fn identity(directory: &Indexed<'_>, key: &str) -> Option<String> {
         // A project is its town, whoever owns it now: a project handed over
         // stays itself.
         ("project", town) => {
-            directory.all.projects.iter().any(|project| project.town.to_string() == town).then(|| town.to_string())
+            let id = fastctx_types::access::TownId::try_from(town.to_owned()).ok()?;
+            directory.project(&id).map(|_| town.to_owned())
         }
         _ => None,
     }
@@ -154,7 +159,7 @@ pub(crate) fn reads(
     account: &AccountName,
     readers: &Readers,
     born: &BTreeMap<String, String>,
-    bodies: Option<&super::bodies::Bodies>,
+    bodies: Option<&dyn super::bodies::Membership>,
 ) -> bool {
     reads_known(directory, account, readers, born, bodies).unwrap_or(false)
 }
@@ -166,7 +171,7 @@ pub(crate) fn reads_known(
     account: &AccountName,
     readers: &Readers,
     born: &BTreeMap<String, String>,
-    bodies: Option<&super::bodies::Bodies>,
+    bodies: Option<&dyn super::bodies::Membership>,
 ) -> std::io::Result<bool> {
     Ok(match readers {
         // The body's members as they are, or as they were frozen, and its
@@ -177,9 +182,9 @@ pub(crate) fn reads_known(
                 return Ok(true);
             }
             match bodies {
-                Some(bodies) => bodies
-                    .members(directory.all, body)?
-                    .contains(&format!("{account}@{}", found.opened.as_millisecond())),
+                Some(bodies) => {
+                    bodies.members(directory, body)?.contains(&format!("{account}@{}", found.opened.as_millisecond()))
+                }
                 None => false,
             }
         }
@@ -199,7 +204,7 @@ pub(crate) fn reads_known(
                 && directory.account(account).is_some_and(|found| !found.locked)
         }
         // The hub's super administrators, as they are now.
-        Readers::Hub => directory.all.is_super(account),
+        Readers::Hub => directory.is_super(account),
         // The account while it can still work on the machine: the gate
         // closes the moment it cannot.
         Readers::Working { account: only, machine } => {
@@ -232,7 +237,7 @@ pub(crate) fn anyone_reads(directory: &Indexed<'_>, scope: &Scope) -> std::io::R
             }
             let bodies =
                 scope.bodies.as_ref().ok_or_else(|| std::io::Error::other("a body's scope without its bodies"))?;
-            !bodies.members(directory.all, body)?.is_empty()
+            !bodies.members(directory, body)?.is_empty()
         }
         Readers::Hub => directory.all.accounts.iter().any(|account| account.is_super()),
         // Its account and machine still themselves: one that cannot work
@@ -261,7 +266,7 @@ pub(crate) fn machines_own(key: &str) -> bool {
 fn own_log(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope) -> bool {
     matches!(&scope.descriptor.readers, Readers::Body { body, .. }
         if machines_own(&scope.descriptor.scope)
-            && super::bodies::body_of(directory.all, machine).as_deref() == Some(body.as_str()))
+            && directory.body_of(machine).as_deref() == Some(body.as_str()))
 }
 
 /// How a machine holds a scope, if at all (design §6.3, §6.6, §28.47): as a
@@ -293,6 +298,15 @@ pub(crate) fn hold(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope
 /// every reading of a body's members it makes, not the first only, is never
 /// taken for no one (AF02).
 pub(crate) fn hold_known(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope) -> std::io::Result<Hold> {
+    hold_from(directory, machine, scope, scope.bodies.as_deref().map(|service| service as _))
+}
+
+fn hold_from(
+    directory: &Indexed<'_>,
+    machine: &MachineName,
+    scope: &Scope,
+    bodies: Option<&dyn super::bodies::Membership>,
+) -> std::io::Result<Hold> {
     if own_log(directory, machine, scope) {
         return Ok(Hold::Own);
     }
@@ -301,7 +315,7 @@ pub(crate) fn hold_known(directory: &Indexed<'_>, machine: &MachineName, scope: 
     if matches!(&scope.descriptor.readers, Readers::Project { .. }) {
         return Ok(Hold::No);
     }
-    if logins_read_known(directory, machine, scope)? && holders_read_known(directory, machine, scope)? {
+    if logins_read_known(directory, machine, scope, bodies)? && holders_read_known(directory, machine, scope, bodies)? {
         return Ok(Hold::Copy);
     }
     if made_here(directory, machine, scope) {
@@ -316,12 +330,17 @@ pub(crate) fn hold_known(directory: &Indexed<'_>, machine: &MachineName, scope: 
 /// Whether an account logged in on `machine` reads the scope: a copy comes
 /// with a login there, never with an account the machine only works for
 /// (`placement-one-rule` 2026-10-21, 2026-11-10).
-fn logins_read_known(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope) -> std::io::Result<bool> {
+fn logins_read_known(
+    directory: &Indexed<'_>,
+    machine: &MachineName,
+    scope: &Scope,
+    bodies: Option<&dyn super::bodies::Membership>,
+) -> std::io::Result<bool> {
     let descriptor = &scope.descriptor;
     let Some(member) = directory.member(machine) else { return Ok(false) };
     for account in &member.logins {
         if directory.may_act_for(account, &member.name)
-            && reads_known(directory, account, &descriptor.readers, &descriptor.born, scope.bodies.as_deref())?
+            && reads_known(directory, account, &descriptor.readers, &descriptor.born, bodies)?
         {
             return Ok(true);
         }
@@ -337,15 +356,19 @@ fn logins_read_known(directory: &Indexed<'_>, machine: &MachineName, scope: &Sco
 /// `sync-replica-holders`). Judged as the directory will be once the shares
 /// waiting are in force: what a holder reads through holding the machine
 /// counts already.
-fn holders_read_known(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope) -> std::io::Result<bool> {
+fn holders_read_known(
+    directory: &Indexed<'_>,
+    machine: &MachineName,
+    scope: &Scope,
+    bodies: Option<&dyn super::bodies::Membership>,
+) -> std::io::Result<bool> {
     let descriptor = &scope.descriptor;
-    let bodies = scope.bodies.as_deref();
-    let machine = directory.canonical(machine).clone();
-    let shares: Vec<usize> = directory.shares_by_machine(&machine).to_vec();
+    let machine = directory.canonical(machine);
+    let shares = directory.shares_by_machine(machine);
     if shares.is_empty() {
         return Ok(true);
     }
-    let owner = directory.member(&machine).and_then(|member| member.home.clone());
+    let owner = directory.member(machine).and_then(|member| member.home.clone());
     let all_read = |directory: &Indexed<'_>| -> std::io::Result<bool> {
         let sharers = shares.iter().map(|&at| &directory.all.shares[at].account);
         for account in owner.iter().chain(sharers) {
@@ -355,11 +378,13 @@ fn holders_read_known(directory: &Indexed<'_>, machine: &MachineName, scope: &Sc
         }
         Ok(true)
     };
-    if shares.iter().all(|&at| directory.all.shares[at].active()) {
+    if matches!(descriptor.readers, Readers::Account { .. } | Readers::Hub)
+        || shares.iter().all(|&at| directory.all.shares[at].active())
+    {
         return all_read(directory);
     }
     let mut would = directory.all.clone();
-    for share in would.shares.iter_mut().filter(|share| share.machine == machine) {
+    for share in would.shares.iter_mut().filter(|share| &share.machine == machine) {
         std::sync::Arc::make_mut(share).pending = None;
     }
     let index = fastctx_net::directory_index::Index::new(&would);
@@ -420,62 +445,13 @@ pub(crate) fn may_hold_known(directory: &Indexed<'_>, machine: &MachineName, sco
     Ok(hold_known(directory, machine, scope)? != Hold::No)
 }
 
-/// Whether `machine` may hold `stream` of the scope (design §2.3): the
-/// stream's class names who holds it, and a machine shared whole holds as a
-/// copy only what each of its holders reads.
+/// Evaluate one stream. Multi-stream reads share one `Streams` check.
 pub(crate) fn holds(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope, stream: &str) -> bool {
-    let descriptor = &scope.descriptor;
-    let Some(class) = descriptor.class(stream) else { return false };
-    // A project's ledger in an account's records: of a project it reads
-    // now, under the machines it may work on now (§29, 2.4).
-    if let Readers::Account { account } = &descriptor.readers
-        && let Some(name) = stream.strip_prefix("ledger/")
-        && !super::ledger_views::holds(directory.all, account, name)
-    {
-        return false;
-    }
-    holds_as(directory, machine, scope, class, Some(stream))
+    Streams::new(directory, machine, scope).holds(stream)
 }
 
-/// Whether the hub gives `stream` of the scope to `machine` to read: one it
-/// may hold that is not retired from every device (`super::retired`).
 pub(crate) fn serves(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope, stream: &str) -> bool {
-    !super::retired::stream(scope, stream) && holds(directory, machine, scope, stream)
-}
-
-/// Whether `machine` may hold some stream of the class `class` of the scope:
-/// what a listing of what it holds names (§6.6).
-pub(crate) fn holds_class(directory: &Indexed<'_>, machine: &MachineName, scope: &Scope, class: &StreamClass) -> bool {
-    holds_as(directory, machine, scope, class, None)
-}
-
-fn holds_as(
-    directory: &Indexed<'_>,
-    machine: &MachineName,
-    scope: &Scope,
-    class: &StreamClass,
-    stream: Option<&str>,
-) -> bool {
-    if !keeps_ledger(directory, machine, scope) {
-        return false;
-    }
-    match (hold(directory, machine, scope), class.holders) {
-        (Hold::Own | Hold::Copy, _) => true,
-        (Hold::Made, Holders::Readers) => true,
-        (Hold::Named, Holders::Readers) => stream.is_none_or(|stream| named_for(directory, machine, stream)),
-        _ => false,
-    }
-}
-
-/// Whether `machine` may hold a project's ledger, its entries whole as
-/// their authors signed them: only a machine that keeps the project's
-/// bodies does, as the ledger was copied before (L11, NN06). Any other
-/// scope is not judged here.
-fn keeps_ledger(_directory: &Indexed<'_>, _machine: &MachineName, scope: &Scope) -> bool {
-    // A project's ledger names where its machines are, which not every
-    // reader of the project may know: one described before is held by none
-    // until its entries are kept apart by machine (M09, N17, O10).
-    !matches!(&scope.descriptor.readers, Readers::Project { .. })
+    Streams::new(directory, machine, scope).serves(stream)
 }
 
 /// The scope `key`, if the hub described it.
@@ -500,7 +476,11 @@ pub(crate) fn stored(assets: &Assets, key: &str) -> Result<Option<Scope>, String
                 .optional()?)
         })
         .map_err(|error| error.to_string())?;
-    let Some((owner, descriptor, mut word, source)) = found else { return Ok(None) };
+    found.map(|row| decode(assets, row)).transpose()
+}
+
+fn decode(assets: &Assets, row: Row) -> Result<Scope, String> {
+    let (owner, descriptor, mut word, source) = row;
     let owner = Owner::from_key(&owner).ok_or_else(|| format!("a scope of an unknown owner {owner}"))?;
     let read: Descriptor = serde_json::from_slice(&descriptor).map_err(|error| error.to_string())?;
     // A stop came between its chain head and its word; or the word is under
@@ -520,13 +500,7 @@ pub(crate) fn stored(assets: &Assets, key: &str) -> Result<Option<Scope>, String
         assets.listing_moved();
     }
     let bodies = matches!(read.readers, Readers::Body { .. }).then(|| assets.bodies.clone());
-    Ok(Some(Scope {
-        descriptor: read,
-        fact: Fact { fact: Bytes(descriptor), word: Bytes(word) },
-        owner,
-        bodies,
-        source,
-    }))
+    Ok(Scope { descriptor: read, fact: Fact { fact: Bytes(descriptor), word: Bytes(word) }, owner, bodies, source })
 }
 
 /// The owner library of `scope`, with the scope installed in it: a scope
@@ -555,9 +529,9 @@ pub(crate) fn library(assets: &Assets, scope: &Scope) -> Result<Library, String>
 /// The machine shared whole a project was opened on, if it was: the project
 /// is that machine's body's, read by the project's own readers.
 fn project_body(directory: &Indexed<'_>, town: &fastctx_types::access::TownId) -> Option<(String, MachineName)> {
-    let project = directory.all.projects.iter().find(|project| &project.town == town)?;
+    let project = directory.project(town)?;
     let machine = directory.canonical(project.shared_on.as_ref()?).clone();
-    Some((super::bodies::body_of(directory.all, &machine)?, machine))
+    Some((directory.body_of(&machine)?, machine))
 }
 
 /// Who owns a scope of `readers` (design §6.2): a conversation its first
@@ -683,8 +657,12 @@ pub(crate) fn describe(
         assets.bodies.known(directory.all, body, directory.canonical(machine)).map_err(|error| error.to_string())?;
     }
     let own_log = matches!(&readers, Readers::Body { body, .. }
-        if machines_own(key) && super::bodies::body_of(directory.all, machine).as_deref() == Some(body.as_str()));
-    if !own_log && !principal.iter().any(|account| reads(directory, account, &readers, &born, bodies.as_deref())) {
+        if machines_own(key) && directory.body_of(machine).as_deref() == Some(body.as_str()));
+    if !own_log
+        && !principal
+            .iter()
+            .any(|account| reads(directory, account, &readers, &born, bodies.as_deref().map(|service| service as _)))
+    {
         return Err("none of this machine's accounts reads that scope".into());
     }
     let owner = owner_of(directory, &readers)?;
@@ -764,7 +742,7 @@ pub(crate) fn describe(
     if let Some((body, opener, opened, resident)) = &into_body {
         assets.bodies.kept_conversation(body, opener, *opened, resident);
     }
-    assets.witness_advanced(seq, &head).map_err(|error| error.to_string())?;
+    assets.witness.advanced(seq, &head).map_err(|error| error.to_string())?;
     // Signed now, bound to the head the descriptor went into: a device that
     // saw it carries a head a hub put back to before it does not hold.
     let word = assets.signer().sign(&bytes);

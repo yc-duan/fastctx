@@ -15,7 +15,7 @@ export function handOnAtEdge(box: HTMLElement): void {
   box.addEventListener(
     "wheel",
     (event) => {
-      if (event.defaultPrevented || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      if (event.defaultPrevented || event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? box.clientHeight : 1);
       if (!delta || canMove(box, delta)) return;
       const outer = movingWay(box.parentElement, delta);

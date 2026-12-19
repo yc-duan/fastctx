@@ -258,7 +258,7 @@ impl Request {
                 validate_path(change.path())?;
             }
         }
-        if serde_json::to_vec(self).map_err(|error| error.to_string())?.len() > ENCODED_LIMIT {
+        if crate::json_size(self).map_err(|error| error.to_string())? > ENCODED_LIMIT {
             return Err("the encoded skill upload exceeds 8 MiB".into());
         }
         if let Self::ReadFile { path, .. } = self {

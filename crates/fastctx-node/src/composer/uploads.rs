@@ -249,9 +249,10 @@ fn attach(
             document.attachments.push(attachment.clone());
             Ok(())
         }
-        _ => Err(failure(
-            "this attachment was removed or its draft was sent while it uploaded; the verified file is retained",
-        )),
+        _ => {
+            state.discarded.insert(attachment.id.clone());
+            Err(failure("this attachment was removed or its draft was sent while it uploaded"))
+        }
     };
     state.uploads.get_mut(&scope.operation).expect("known upload").outcome = match &applied {
         Ok(()) => Outcome::Attached,

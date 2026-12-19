@@ -1,5 +1,4 @@
-//! What a session did, read as a conversation is: a sentinel's wakes, an
-//! agent its host ran beside it. Read only: nothing is said to it here.
+//! A read-only transcript of an agent the host ran alongside a conversation.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_types::MachineName;
@@ -32,6 +31,12 @@ impl Events {
             self.transcript.toggle_details();
         }
         self.transcript.history(events);
+    }
+
+    /// Enter a new window at the edge adjoining the previous one.
+    pub fn start_at(&mut self, at_end: bool) {
+        self.at_end = at_end;
+        self.scroll.reset();
     }
 
     pub fn is_empty(&self) -> bool {

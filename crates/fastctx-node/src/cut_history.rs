@@ -71,12 +71,14 @@ pub(crate) struct Kept {
 
 /// Where a cut's segments are: held, or on disk.
 enum Segments {
+    #[cfg(test)]
     Held(Vec<Segment>),
     Disk(SegmentFile),
 }
 
 impl Kept {
-    /// A cut held in memory, as one read from the history's sources is.
+    /// In-memory reference for checking a cut kept on disk.
+    #[cfg(test)]
     pub fn held(cut: fastctx_net::history::Cut, epoch: u64) -> Self {
         let mut outline = Outline::of(&cut);
         outline.seal();
@@ -91,6 +93,7 @@ impl Kept {
     /// The segment at `at` of the cut. Call on a thread that may block.
     fn segment(&self, at: usize) -> std::io::Result<Segment> {
         match &self.segments {
+            #[cfg(test)]
             Segments::Held(segments) => {
                 segments.get(at).cloned().ok_or_else(|| std::io::Error::other("no such segment"))
             }

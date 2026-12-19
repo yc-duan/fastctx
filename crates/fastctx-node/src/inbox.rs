@@ -44,7 +44,7 @@ use storage::{Receipt, change, read_rows};
 /// Keep an input once, before the host can observe it.
 pub fn keep(directory: &ConversationDir, pending: &Pending) -> io::Result<bool> {
     crate::attachments::delivered::prepare(directory)?;
-    let (pending, bytes) = (pending.clone(), serde_json::to_vec(pending)?.len());
+    let (pending, bytes) = (pending.clone(), fastctx_types::json_size(pending)?);
     // The user's words are kept on the disk before they are answered for:
     // an answer the sender takes as landed is never lost to a power cut
     // after it (M03).
@@ -80,7 +80,7 @@ pub(crate) fn knows(directory: &ConversationDir, id: &NoticeId) -> io::Result<bo
     })
 }
 pub fn retain_uncertain(directory: &ConversationDir, pending: &Pending) -> io::Result<()> {
-    let (pending, bytes) = (pending.clone(), serde_json::to_vec(pending)?.len());
+    let (pending, bytes) = (pending.clone(), fastctx_types::json_size(pending)?);
     change(directory, bytes, move |rows| {
         let key = pending.delivery.id.as_str();
         if rows.get::<Pending>("uncertain-inputs", key)?.is_none() {
@@ -187,6 +187,21 @@ fn update(
     };
     if durable { storage::change_durable(directory, 512, write) } else { change(directory, 512, write) }
 }
+/// Claim only an input still eligible for this handover. A withdrawal
+/// or another delivery between selection and publication wins the race.
+pub(crate) fn sending_in(rows: &crate::records::Rows<'_>, id: &NoticeId) -> fastctx_storage::Result<()> {
+    let Some(mut row) =
+        rows.get::<Pending>("pending-inputs", id.as_str())?.filter(|p| p.state == PendingState::Waiting)
+    else {
+        return Err(fastctx_storage::Error::with_kind(
+            fastctx_storage::ErrorKind::Changed,
+            "the input no longer waits for delivery",
+        ));
+    };
+    row.state = PendingState::Sending;
+    rows.put_ordered("pending-inputs", id.as_str(), &row, row.delivery.at)
+}
+
 /// Where an input stands. Each state it is set to comes before a step
 /// toward its host (handing it over, waking the session, sending it), so it
 /// reaches the disk, with every relaxed change of the inbox before it.
@@ -360,7 +375,7 @@ pub(crate) fn consume(directory: &ConversationDir, id: &NoticeId) -> io::Result<
 }
 
 pub fn owe(directory: &ConversationDir, owing: &Owing) -> io::Result<()> {
-    let (owing, bytes) = (owing.clone(), serde_json::to_vec(owing)?.len());
+    let (owing, bytes) = (owing.clone(), fastctx_types::json_size(owing)?);
     change(directory, bytes, move |rows| owe_in(rows, &owing))
 }
 /// Commit an outgoing answer with another record that creates its obligation.
@@ -512,15 +527,17 @@ fn prepare_job_end(node: &Arc<Node>, record_path: &Path, record: &JobRecord) -> 
     let owner = record.owner.resident().expect("resident completion");
     let end = record.end.as_ref().expect("ended record");
     let owed = record_path.with_extension("owed");
+    if !crate::job_metadata::exists(&owed)? {
+        return Ok(None);
+    }
     if crate::job_metadata::exists(&record_path.with_extension("wait-taken"))? {
-        match crate::job_metadata::delete(&owed) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => return Ok(None),
-        }
+        crate::waiting::remote_receipt(node, record_path, record)?;
+        crate::completion_debt::paid(record_path)?;
+        return Ok(None);
     }
     // An `on` job's follower takes its end; a letter goes only when nobody
     // follows it then (`on`).
-    if !crate::job_metadata::exists(&owed)? || !crate::on::unfollowed(node, record_path) {
+    if !crate::on::unfollowed(node, record_path) {
         return Ok(None);
     }
     let cancelled = record
@@ -685,21 +702,12 @@ fn owing(node: &Node) -> io::Result<OwedJobs> {
         };
         for resident in residents {
             let jobs = resident.join("jobs");
-            let records = match entries(&jobs) {
-                Ok(entries) => entries,
-                Err(error) => {
-                    problems.push((jobs, error));
-                    continue;
+            match crate::job_metadata::owed::discover(&jobs) {
+                Ok(found) => {
+                    owed.extend(found.paths);
+                    problems.extend(found.errors);
                 }
-            };
-            for path in records {
-                if path.extension().is_some_and(|extension| extension == "json") {
-                    match crate::job_metadata::exists(&path.with_extension("owed")) {
-                        Ok(true) => owed.push(path),
-                        Ok(false) => {}
-                        Err(error) => problems.push((path, error)),
-                    }
-                }
+                Err(error) => problems.push((jobs, error)),
             }
         }
     }

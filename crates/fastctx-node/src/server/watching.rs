@@ -201,6 +201,13 @@ async fn run(
 ) -> Result<(), Failure> {
     let acting = crate::around::acting_of(node, &watcher(node, peer, &request)?);
     let held = request.held.take();
+    // Building a cold history on disk can take longer than opening the
+    // connection. It is cancellable by dropping this subscription.
+    let within = if held.as_ref().is_some_and(|held| held.text_only) {
+        std::time::Duration::from_secs(600)
+    } else {
+        watch_ipc::TIMEOUT
+    };
     crate::admission::local::admit(node, peer, &request.call())?;
     let opening = async {
         if request.documents.is_some() {
@@ -222,9 +229,9 @@ async fn run(
             .await
         }
     };
-    let mut watching = tokio::time::timeout(watch_ipc::TIMEOUT, opening)
+    let mut watching = tokio::time::timeout(within, opening)
         .await
-        .map_err(|_| Failure::new("opening the local watch did not finish within 30 s"))??;
+        .map_err(|_| Failure::new(format!("opening the local watch did not finish within {} s", within.as_secs())))??;
     drop(memory);
     let mut flow = Flow::default();
     loop {

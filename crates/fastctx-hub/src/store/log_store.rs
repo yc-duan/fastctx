@@ -151,6 +151,28 @@ pub(crate) fn readable_after(
         .map_err(shelf::other)
 }
 
+/// Check old installations without relying on a recent notification window.
+/// The reader key includes the incarnation, so reusing a name starts clean.
+pub(crate) fn used_classic(database: &Database, name: &AccountName, opened: Timestamp) -> Result<bool, String> {
+    let identity = account(name, opened);
+    let name = name.clone();
+    database.read_now(move |c| {
+        let mut stmt = c.prepare_cached(
+            "SELECT l.record FROM machine_log_readers r JOIN machine_log l ON l.id=r.id WHERE r.reader=?1 AND l.needs=?2 ORDER BY r.id DESC"
+        )?;
+        let mut rows = stmt.query(params![identity,need(Needs::HistorySwitch)])?;
+        while let Some(row) = rows.next()? {
+            let record = shelf::decode::<VisibleRecord>(&row.get::<_,Vec<u8>>(0)?)?.record;
+            if record.actor.account.as_ref() == Some(&name)
+                && record.outcome == fastctx_types::machine_log::Outcome::Done
+                && matches!(record.action, Action::History { on: true }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }).map_err(|e|e.to_string())
+}
+
 /// The records numbered `ids` that any of `readers` reads, each by its
 /// number, as its JSON; a number none of them reads, or no record has now,
 /// is not among them.

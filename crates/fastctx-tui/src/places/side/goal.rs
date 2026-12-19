@@ -1,5 +1,5 @@
 //! A conversation's goal: the words it is kept working toward, how it
-//! stands, what stopped it and what its sentinel made of the stop, what it
+//! stands, what stopped it and what its reviewer found, what it
 //! said on being done, and the goals it had before. The user sets one,
 //! rewrites it, pauses it, lets it go on and clears it from here.
 //!
@@ -11,19 +11,20 @@
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent};
-use fastctx_client::World;
 use fastctx_types::ResidentId;
-use fastctx_types::access::{HubAccount, Written};
+use fastctx_types::access::Written;
 use fastctx_types::goals::runtime::Verdict;
 use fastctx_types::goals::{
-    self, Author, Goal, PastGoal, PastOutcome, PendingAction, Request, Status, StopKind, Updated, UserChange,
+    self, Author, Goal, PastGoal, PastOutcome, PendingAction, Request, Status, StopKind, Updated,
 };
-use fastctx_types::sentinel_settings::{Settings, SettingsReply, SettingsView, WriteSettings};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
+mod change;
+
+use self::change::{Change, Failed, changed};
 use super::Of;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
@@ -40,38 +41,12 @@ use crate::{markdown, text, who};
 /// wake it: told apart from the other pauses by these words.
 const UNWOKEN: &str = "The standing goal stopped twice in a row with nothing left to wake it.";
 
-/// How often a change is made again over a goal changed elsewhere.
-const TRIES: usize = 3;
-
-/// What the user does to the goal.
-#[derive(Clone)]
-enum Change {
-    /// These words are the goal: a new one where none goes on, else the
-    /// one that goes on rewritten.
-    Write {
-        objective: String,
-        standing: bool,
-    },
-    Pause,
-    Resume,
-    Clear,
-}
-
-/// Why a change was not made.
-enum Failed {
-    /// The goal is another one now, or kept changing.
-    Elsewhere,
-    Why(String),
-}
-
 /// What came back for the page.
 enum Came {
     /// The goal as it stands, read or told as it changes.
     Stands(Result<Box<goals::View>, String>),
     Changed(Change, Result<Box<goals::View>, Failed>),
     Past(Result<Vec<PastGoal>, String>),
-    /// The account's settings that say whether it keeps goals at all.
-    Features(Result<SettingsReply, String>),
 }
 
 enum Over {
@@ -85,66 +60,13 @@ pub struct GoalPage {
     failed: Option<String>,
     /// The goals it had before, the latest first.
     past: Vec<PastGoal>,
-    /// The account's settings, where they were read: goals are kept for an
-    /// account only once it turned them on.
-    features: Option<SettingsView>,
     over: Option<Over>,
+    clearing: Option<String>,
     /// A change is on its way.
     working: bool,
     /// Said at the foot: what was done, or what went wrong.
     said: Option<(String, bool)>,
     scroll: Scroll,
-}
-
-/// The goal with `change` made, over the version last seen.
-async fn changed(
-    world: World,
-    resident: ResidentId,
-    machine: Written,
-    account: Option<HubAccount>,
-    mut seen: Option<Box<goals::View>>,
-    change: Change,
-) -> Result<Box<goals::View>, Failed> {
-    let why = |error: fastctx_client::Error| Failed::Why(error.to_string());
-    // The goal the user was looking at, where the change is to that one.
-    let meant = seen.as_ref().and_then(|view| view.goal.as_ref()).map(|goal| goal.id.clone());
-    for _ in 0..TRIES {
-        let view = match seen.take() {
-            Some(view) => view,
-            None => match world
-                .goal(resident.clone(), Some(machine.clone()), account.clone(), Request::Read)
-                .await
-                .map_err(why)?
-            {
-                Updated::Goal { view } => view,
-                _ => return Err(Failed::Elsewhere),
-            },
-        };
-        let stands = view.goal.as_ref();
-        let change = match &change {
-            Change::Write { objective, standing } => match stands {
-                Some(goal) if goal.status != Status::Complete => UserChange::Edit { objective: objective.clone() },
-                _ => UserChange::Open { objective: objective.clone(), standing: *standing },
-            },
-            // Pausing, going on and clearing are meant for the goal that
-            // was shown, not for one set since.
-            _ if stands.map(|goal| &goal.id) != meant.as_ref() => return Err(Failed::Elsewhere),
-            // Already as the user wants it, by another's doing meanwhile.
-            Change::Pause if stands.is_some_and(|goal| goal.status == Status::Paused) => return Ok(view),
-            Change::Resume if stands.is_some_and(|goal| goal.status == Status::Active) => return Ok(view),
-            Change::Pause => UserChange::Pause,
-            Change::Resume => UserChange::Resume,
-            Change::Clear => UserChange::Clear,
-        };
-        let operation = fastctx_client::composer::watch_id().map_err(|error| Failed::Why(error.to_string()))?;
-        let request = Request::Change { operation, expected: view.version, change };
-        // Changed elsewhere meanwhile, it is read again and tried once more.
-        let made = world.goal(resident.clone(), Some(machine.clone()), account.clone(), request).await.map_err(why)?;
-        if let Updated::Goal { view } = made {
-            return Ok(view);
-        }
-    }
-    Err(Failed::Elsewhere)
 }
 
 /// How the goal stands as the user is told: a stop seen here and not yet in
@@ -155,15 +77,15 @@ pub fn status(view: &goals::View) -> Option<Status> {
     Some(if pausing { Status::Paused } else { goal.status })
 }
 
-/// Why the goal is paused, in the interface's words: the agent pauses only
-/// at the user's word; a review, or assistance that ended, is the World's,
-/// left for the user to decide.
 pub fn paused(ctx: &Ctx, view: &goals::View) -> String {
     let words = &ctx.words;
     let stop = match (&view.pending, &view.goal) {
         (None, Some(goal)) => goal.stop.as_ref(),
         _ => None,
     };
+    if view.pending.is_some() {
+        return words.pick("正在同步暂停状态", "Syncing pause").into();
+    }
     let Some(stop) = stop else { return words.goal_paused_asked().to_string() };
     match stop.kind {
         StopKind::Review if stop.reason == UNWOKEN => words.goal_paused_unwoken().to_string(),
@@ -181,8 +103,8 @@ impl GoalPage {
             view: None,
             failed: None,
             past: Vec::new(),
-            features: None,
             over: None,
+            clearing: None,
             working: false,
             said: None,
             scroll: Scroll::default(),
@@ -213,19 +135,6 @@ impl GoalPage {
         })
     }
 
-    /// Reads the account's settings, or writes them as `change` has them.
-    fn features(&self, ctx: &Ctx, change: Option<WriteSettings>) -> Ask {
-        let (hub, account) = self.of.account(ctx);
-        Ask::new(move |world| async move {
-            Came::Features(world.sentinel_settings(hub, account, change).await.map_err(|error| error.to_string()))
-        })
-    }
-
-    /// Whether the account is known to keep no goals.
-    fn off(&self) -> bool {
-        self.features.as_ref().is_some_and(|view| !view.settings.goals)
-    }
-
     fn read_past(&self, ctx: &Ctx) -> Ask {
         let (resident, machine) = self.target();
         let account = self.of.working_for(ctx);
@@ -242,38 +151,56 @@ impl GoalPage {
         if self.working {
             return Act::Stay;
         }
+        let Some(seen) = self.view.clone() else { return Act::Stay };
+        if matches!(change, Change::Clear) && self.clearing.as_ref() != seen.goal.as_ref().map(|goal| &goal.id) {
+            self.review(ctx);
+            return Act::Stay;
+        }
         self.working = true;
         self.said = Some((ctx.words.kit_working().to_string(), false));
         let (resident, machine) = self.target();
-        let account = self.view.as_ref().map(|view| view.account.clone()).or_else(|| self.of.working_for(ctx));
-        let seen = self.view.clone();
+        let account = Some(seen.account.clone());
         Act::Ask(Ask::new(move |world| async move {
             let result = changed(world, resident, machine, account, seen, change.clone()).await;
             Came::Changed(change, result)
         }))
     }
 
-    /// The form the goal is written in: a new one may be a standing one.
-    fn write(&mut self, ctx: &Ctx) {
+    fn review(&mut self, ctx: &Ctx) {
+        let why = ctx.words.goal_changed_elsewhere();
+        if let Some(Over::Write(form)) = &mut self.over {
+            let draft = (form.raw("objective"), form.on("standing"));
+            self.write(ctx, Some(draft));
+        } else {
+            self.over = None;
+            self.said = Some((why.to_owned(), true));
+        }
+    }
+
+    fn write(&mut self, ctx: &Ctx, draft: Option<(String, bool)>) {
         let words = &ctx.words;
         let going = self.goal().filter(|goal| goal.status != Status::Complete);
+        let initial = draft.as_ref().map(|(text, _)| text.as_str()).or_else(|| going.map(|g| g.objective.as_str()));
         let mut fields = vec![
-            Field::lines(
-                "objective",
-                words.goal_title(),
-                going.map(|goal| goal.objective.as_str()).unwrap_or_default(),
-            )
-            .hint(words.goal_ask())
-            .needed(),
+            Field::lines("objective", words.goal_title(), initial.unwrap_or_default()).hint(words.goal_ask()).needed(),
         ];
         let (title, finish) = match going {
             Some(_) => (words.goal_rewrite(), words.kit_save()),
             None => {
-                fields.push(Field::toggle("standing", words.goal_standing(), false).hint(words.goal_standing_tip()));
+                let standing = draft.as_ref().is_some_and(|(_, value)| *value);
+                fields.push(Field::toggle("standing", words.goal_standing(), standing).hint(words.goal_standing_tip()));
                 (words.goal_set(), words.goal_set())
             }
         };
-        self.over = Some(Over::Write(Form::new(title, finish, fields)));
+        if draft.is_some() {
+            let current = self.goal().map_or_else(|| words.goal_none(), |goal| goal.objective.as_str());
+            fields.push(Field::said("current", words.goal_current(), current));
+        }
+        let mut form = Form::new(title, finish, fields);
+        if draft.is_some() {
+            form.failed(words.goal_changed_elsewhere());
+        }
+        self.over = Some(Over::Write(form));
     }
 
     fn key_over(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
@@ -365,7 +292,7 @@ impl GoalPage {
                     paint::open_section(&mut rows, paint::section(title, look));
                     rows.extend(markdown::render(statement, width, look).into_iter().map(Row::new));
                 }
-                // What its sentinel last made of a stop.
+                // What the reviewer made of a stop.
                 if let Some(review) = &goal.runtime.last_review {
                     let looked = match &review.verdict {
                         Verdict::Sound { reason } => vec![(None, reason.as_str())],
@@ -378,7 +305,7 @@ impl GoalPage {
                     };
                     if !looked.is_empty() {
                         let at = Span::styled(words.goal_looked_at(&clock(review.at, ctx.now)), look.text(Role::Faint));
-                        let title = paint::section(words.goal_sentinel(), look).right(Line::from(at));
+                        let title = paint::section(words.goal_review(), look).right(Line::from(at));
                         paint::open_section(&mut rows, title);
                         for (label, text) in looked {
                             if let Some(label) = label {
@@ -388,11 +315,6 @@ impl GoalPage {
                         }
                     }
                 }
-            }
-            _ if self.off() => {
-                rows.push(Row::new(Span::styled(words.goal_off(), look.text(Role::Text))));
-                rows.push(Row::blank());
-                said(&mut rows, words.goal_off_what(), Role::Muted);
             }
             _ if self.view.is_some() => rows.push(Row::new(Span::styled(words.goal_none(), look.text(Role::Faint)))),
             _ => match &self.failed {
@@ -429,7 +351,7 @@ impl GoalPage {
 
 impl View for GoalPage {
     fn start(&mut self, ctx: &Ctx) -> Vec<Ask> {
-        vec![self.read(ctx), self.read_past(ctx), self.features(ctx, None)]
+        vec![self.read(ctx), self.read_past(ctx)]
     }
 
     fn subs(&self, ctx: &Ctx, _top: bool) -> Vec<Sub> {
@@ -468,7 +390,7 @@ impl View for GoalPage {
     }
 
     fn unsaved(&self) -> bool {
-        matches!(&self.over, Some(Over::Write(form)) if form.changed())
+        matches!(&self.over, Some(Over::Write(form)) if form.changed() || form.fields.iter().any(|field| field.id == "current"))
     }
 
     fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
@@ -502,31 +424,18 @@ impl View for GoalPage {
                 self.past = past;
             }
             Came::Past(Err(_)) => {}
-            Came::Features(Ok(SettingsReply::View { view })) => {
-                if self.working && view.settings.goals {
-                    self.said = Some((words.goal_turned_on().to_string(), false));
-                }
-                self.working = false;
-                self.features = Some(view);
-            }
-            // Written elsewhere meanwhile: read as they are now.
-            Came::Features(Ok(SettingsReply::Conflict { .. })) => {
-                self.working = false;
-                self.said = None;
-                return Act::Ask(self.features(ctx, None));
-            }
-            Came::Features(Err(why)) => {
-                if std::mem::take(&mut self.working) {
-                    self.said = Some((crate::problem::said(&ctx.words, &why), true));
-                }
-            }
             Came::Changed(change, result) => {
                 self.working = false;
+                self.said = None;
                 match result {
                     Ok(view) => {
-                        self.view = Some(view);
                         self.over = None;
+                        self.clearing = None;
                         self.scroll.reset();
+                        if self.view.as_ref().is_some_and(|newer| newer.version > view.version) {
+                            return Act::Ask(self.read_past(ctx));
+                        }
+                        self.view = Some(view);
                         self.said = Some((
                             match change {
                                 Change::Write { .. } => words.goal_saved(),
@@ -543,16 +452,12 @@ impl View for GoalPage {
                     }
                     Err(failed) => {
                         let why = match failed {
-                            Failed::Elsewhere => words.goal_changed_elsewhere().to_string(),
-                            // The account keeps no goals: said in the
-                            // interface's words, and the page shows it.
-                            Failed::Why(why) if why.contains(goals::words::DISABLED) => {
-                                if let Some(view) = &mut self.features {
-                                    view.settings.goals = false;
+                            Failed::Elsewhere(view) => {
+                                if self.view.as_ref().is_none_or(|held| view.version >= held.version) {
+                                    self.view = Some(view);
                                 }
-                                self.over = None;
-                                self.said = Some((words.goal_off().to_string(), true));
-                                return Act::Ask(self.features(ctx, None));
+                                self.review(ctx);
+                                return Act::Stay;
                             }
                             Failed::Why(why) => crate::problem::said(&ctx.words, &why),
                         };
@@ -569,6 +474,9 @@ impl View for GoalPage {
     }
 
     fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        if self.working {
+            return Act::Stay;
+        }
         if self.over.is_some() {
             return self.key_over(ctx, &key);
         }
@@ -579,19 +487,14 @@ impl View for GoalPage {
         let status = self.status();
         match key.code {
             KeyCode::Esc | KeyCode::Backspace => return Act::Back,
-            KeyCode::Char('o') if self.off() && !self.working => {
-                let Some(view) = &self.features else { return Act::Stay };
-                let settings = Settings { goals: true, ..view.settings.clone() };
-                self.working = true;
-                self.said = Some((words.kit_working().to_string(), false));
-                return Act::Ask(self.features(ctx, Some(WriteSettings { expected: view.version, settings })));
-            }
-            KeyCode::Char('e') if self.view.is_some() && !self.off() => self.write(ctx),
+            KeyCode::Char('C') => return super::background::open(ctx, &self.of, fastctx_types::background::Role::Goal),
+            KeyCode::Char('e') if self.view.is_some() => self.write(ctx, None),
             KeyCode::Char('p') if status == Some(Status::Active) => return self.change(ctx, Change::Pause),
             KeyCode::Char('r') if status.is_some_and(|status| status != Status::Active) => {
                 return self.change(ctx, Change::Resume);
             }
             KeyCode::Char('x') if status.is_some() => {
+                self.clearing = self.goal().map(|goal| goal.id.clone());
                 self.over = Some(Over::Clear(Confirm::new(
                     words.goal_clear_title(),
                     words.goal_clear_what(),
@@ -624,9 +527,7 @@ impl View for GoalPage {
         paint::header(buffer, parts.header, look, &crumbs, &Line::default());
         self.scroll.draw(ctx, buffer, parts.body, &rows);
         let mut keys: Vec<(&str, &str)> = Vec::new();
-        if self.off() {
-            keys.push(("o", words.goal_turn_on()));
-        } else if self.view.is_some() {
+        if self.view.is_some() {
             let going = self.goal().is_some_and(|goal| goal.status != Status::Complete);
             keys.push(("e", if going { words.goal_rewrite() } else { words.goal_set() }));
         }
@@ -638,6 +539,9 @@ impl View for GoalPage {
         if status.is_some() {
             keys.push(("x", words.goal_clear()));
             keys.push(("y", words.key_copy()));
+        }
+        if super::background::available(ctx, &self.of) {
+            keys.push(("C", words.pick("复核设置", "Reviewer")));
         }
         keys.push(("Esc", words.kit_back()));
         if let Some((said, wrong)) = &self.said {

@@ -1,16 +1,52 @@
-//! A thread's account MCP entries must never merge with login credentials.
+//! Resolve login defaults once when opening a thread. Resumes and forks
+//! inherit the original base instructions from Codex's thread history.
 
 use super::{AppServer, ThreadSpec};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+const CONVERSATION: &str = "You are Codex, a powerful, curious mind in Fastctx, acting in the real world with imagination, judgment, and drive.";
+
+pub(super) fn default_base(config: &Value, text: &'static str) -> Option<&'static str> {
+    let configured = |settings: &Value| {
+        ["instructions", "model_instructions_file", "experimental_instructions_file"]
+            .iter()
+            .any(|key| settings[*key].as_str().is_some_and(|s| !s.trim().is_empty()))
+    };
+    let profile = config["profile"].as_str().map(|name| &config["profiles"][name]);
+    (config.is_object() && !configured(config) && !profile.is_some_and(configured)).then_some(text)
+}
+
+pub(super) async fn opening(
+    server: &AppServer,
+    spec: &ThreadSpec,
+    assisting: bool,
+) -> Result<(ThreadSpec, Option<&'static str>), String> {
+    let current = server.request("config/read", json!({"cwd":spec.cwd,"includeLayers":false})).await;
+    let needs_mcp = !spec.user_mcp.is_empty() || assisting;
+    // A host that cannot report its settings keeps its own instructions.
+    // MCP isolation, when required, still depends on a successful read.
+    let answer = match current {
+        Ok(answer) => answer,
+        Err(_) if !needs_mcp => return Ok((spec.clone(), None)),
+        Err(error) => return Err(error),
+    };
+    let base = default_base(&answer["config"], CONVERSATION);
+    let spec = if needs_mcp { merge(spec, assisting, &answer["config"])? } else { spec.clone() };
+    Ok((spec, base))
+}
 
 pub(super) async fn effective(server: &AppServer, spec: &ThreadSpec, assisting: bool) -> Result<ThreadSpec, String> {
     if spec.user_mcp.is_empty() && !assisting {
         return Ok(spec.clone());
     }
     let answer = server.request("config/read", json!({"cwd":spec.cwd,"includeLayers":false})).await?;
+    merge(spec, assisting, &answer["config"])
+}
+
+fn merge(spec: &ThreadSpec, assisting: bool, login: &Value) -> Result<ThreadSpec, String> {
     let mut occupied: BTreeSet<String> =
-        answer["config"]["mcp_servers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        login["mcp_servers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
 
     let inherited = occupied.clone();
     let mut effective = spec.clone();

@@ -24,6 +24,9 @@ export interface QueueWords {
   unsure: string;
   sendNow: string;
   sendNowTitle: string;
+  sendAgain: string;
+  returned: string;
+  unconfirmed: string;
   edit: string;
   save: string;
   cancel: string;

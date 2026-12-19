@@ -1,5 +1,8 @@
 # Each line: Enum::Variant, then why no command in crates/fastctx/src writes it.
 # Asked through fastctx-client by a command.
+DataCall::Storage fastctx-client::storage issues the signed-in account operations of `fastctx data storage`
+DataCall::Histories fastctx-client::storage::histories serves `fastctx data storage history`, `pin` and `clear`
+DataCall::LocateFile fastctx-client checks the current owner before using a cached attachment, never an independent file grant
 Call::Watch asked through fastctx-client's Conversation::watch by `fastctx talk` and `fastctx conversation export`
 Call::AccountRecords asked through fastctx-client by `fastctx records`, and by `fastctx skill` and `fastctx plan` for their own records
 Call::Attach asked through fastctx-client by `fastctx attach`
@@ -9,6 +12,7 @@ Call::UninstallPrepare asked by the uninstaller itself, `fastctx uninstall run`
 Call::Run the run tool, which every conversation's shell is
 Call::StoreRunFacts what a run did, kept by the run tool as it ends
 Call::RecordRunFailure a run that failed to start, kept by the run tool
+Call::ReadMedia the Codex workbench-only read_media tool, scoped to an active session
 Call::Ask the ask_colleague tool
 Call::Message the message_colleague tool; a conversation's `fastctx talk` says words to another as its own
 Call::Say the message_user tool
@@ -34,12 +38,9 @@ Call::Reopened an interface waiting for a way to a machine to open again
 Call::Since an interface's records since a moment; `fastctx w` shows what happened since a conversation's last turn
 Call::Timeline the conversation page reading a conversation a page at a time; `fastctx conversation export` and `fastctx talk` read it whole
 Call::TimelinePreview the conversation page's first view of a conversation's last page
-Call::ItemDetail the conversation page opening one step
 Call::AgentActivity the conversation page drawing what a background agent is doing; `fastctx conversation agent` reads its messages
 Call::Offers the conversation page's list of what its input box offers
 Call::Composer the input box's shared draft, typed by a person
-Call::PlanRead the plan panel's read of a plan with its version; `fastctx plan` reads plans
-Call::PlanWrite the plan panel's write; a plan is a file any program changes
 Call::Layer the attach page's view of a login's layer; `fastctx apply` and `fastctx unapply` change it
 Call::PreviewAgentChange the attach page's preview; `fastctx apply` says what it changes as it changes it
 Call::ReadFile the file viewer; `fastctx view` reads files
@@ -66,3 +67,8 @@ McpCall::Found the import page's survey of other programs' MCP settings; `fastct
 # What a person alone does.
 Call::RiskArchive a sealed conversation's archive is read by a person, never into a model
 Control::Goal the user's own goal control; a conversation sets itself one or marks its own with `fastctx goal`
+# Names kept for decoding older calls. The node always returns a refusal.
+Call::Sentinel retired before beta.33
+Call::SentinelSettings retired before beta.33
+Call::SentinelKey retired before beta.33
+Call::SentinelTry retired before beta.33

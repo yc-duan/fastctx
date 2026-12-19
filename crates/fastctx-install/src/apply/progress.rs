@@ -27,6 +27,9 @@ pub(super) fn delegated(
     let delegated = delegate();
     if let Ok(Some(report)) = &delegated {
         tell(progress, Step::Files { changed: report.changed.clone() }, StepState::Done);
+        for check in &report.tools {
+            report_check(progress, check);
+        }
     }
     delegated
 }
@@ -34,10 +37,14 @@ pub(super) fn delegated(
 /// A check of the host's own tools, told once it is made.
 pub(super) fn checked(progress: &Option<Progress>, check: impl FnOnce() -> ToolCheck) -> ToolCheck {
     let check = check();
+    report_check(progress, &check);
+    check
+}
+
+fn report_check(progress: &Option<Progress>, check: &ToolCheck) {
     let state = match &check.result {
         Ok(()) => StepState::Done,
         Err(reason) => StepState::Failed { reason: reason.clone() },
     };
     tell(progress, Step::Check { scope: check.scope.clone() }, state);
-    check
 }

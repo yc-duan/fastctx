@@ -43,8 +43,16 @@ pub fn refresh(places: &Places, host: Host) -> Result<Refresh, Error> {
             reason: "the login's directory is not there (is the disk it is on mounted?); nothing is written".into(),
         });
     }
-    if status_at(places, host, home)? != Standing::In {
-        return Ok(Refresh::Out);
+    match status_at(places, host, home)? {
+        Standing::In => {}
+        Standing::Old if host == Host::Codex => {
+            if homes::legacy(places)?.is_none() {
+                return Ok(Refresh::Current);
+            }
+            let report = apply_made(places, host.only(), Approval::Require, Edits::Keep, None, None, Purpose::Migrate)?;
+            return Ok(Refresh::Refreshed { files: report.changed, commands: report.commands, kept: None });
+        }
+        _ => return Ok(Refresh::Out),
     }
     // What keeping everyone else's changes would leave says whether any is
     // taken back.
@@ -104,5 +112,33 @@ pub(super) fn keep(places: &Places, agent: &str, files: &[PathBuf]) -> Result<Pa
             Err(error) => return Err(io("keeping the files taken back")(error)),
         }
     }
+    Ok(folder)
+}
+
+/// Preserve precisely the bytes used in the reviewed plan. Keep them out
+/// of the integration's own created-file list so a later removal cannot
+/// take its recovery copy away.
+pub(super) fn keep_legacy(
+    places: &Places,
+    operation: &str,
+    config: &Snapshot,
+    guide: &Snapshot,
+    receipt: &Snapshot,
+) -> Result<PathBuf, Error> {
+    let kept = places.root.join("kept");
+    crate::disk::ensure_private_dir(&kept).map_err(io("creating the recovery directory"))?;
+    let folder = kept.join(format!("0.x-codex-{operation}"));
+    crate::disk::ensure_private_dir(&folder).map_err(io("creating the recovery directory"))?;
+    let mut copies = Vec::new();
+    for (name, file) in [("config.toml", config), ("AGENTS.md", guide), ("legacy-settings.toml", receipt)] {
+        if let Some(bytes) = file.bytes() {
+            let before = Snapshot::read(folder.join(name))?;
+            if before.bytes().is_some() {
+                return Err(Error::Io("the recovery destination is already in use".into()));
+            }
+            copies.push(FileChange::private(before, bytes.to_vec()));
+        }
+    }
+    Transaction::new(copies).commit().map_err(|failure| Error::Files(failure.to_string()))?;
     Ok(folder)
 }

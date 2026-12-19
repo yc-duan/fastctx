@@ -4,10 +4,9 @@
 //! back, deleted, written out as Markdown, and told how to compact once it
 //! has been idle a while.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crossterm::event::KeyEvent;
-use fastctx_client::Conversation;
 use fastctx_types::access::Written;
 use fastctx_types::logins::idle::{AFTER_MINUTES_LEAST, AFTER_MINUTES_MOST, IdleChoice, MIN_TOKENS_MOST};
 use fastctx_types::management::{Forgetting, Managed, Management, ManagementOutcome};
@@ -23,6 +22,7 @@ use crate::app::{Act, Ctx};
 use crate::kit::copy::{Copied, copy};
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
+use crate::kit::save::{self, whole_path};
 use crate::pages::{Page, quiet, wrong};
 use crate::text;
 use crate::view::{Ask, Offer};
@@ -51,6 +51,7 @@ pub(super) enum Over {
     AskNote(String, usize, Form),
     /// The file to attach is asked for.
     Attach(Form),
+    Stored(Menu<crate::places::stored::Original>),
     /// One of the files attached is taken off.
     Detach(Menu<fastctx_types::NoticeId>),
     /// A path pasted whole: whether its file goes with the words.
@@ -128,6 +129,9 @@ impl TalkPage {
         }
         if self.gone.is_none() && self.shared_on() {
             items.push(Item::new(words.attach_add(), "attach-file").key('u'));
+            if crate::places::stored::account(ctx, &self.address).is_some() {
+                items.push(Item::new(crate::places::stored::label(words), "attach-stored").key('F'));
+            }
             items.push(Item::new(words.clip_picture(), "attach-picture").key('U').about("Ctrl+V  Alt+V"));
             let draft = self.shared.latest.as_ref().map(|composer| &composer.draft);
             if draft.is_some_and(|draft| !draft.attachments.is_empty() || !draft.uploads.is_empty()) {
@@ -236,12 +240,13 @@ impl TalkPage {
             }
             "idle" => self.over = Some(Over::Idle(self.idle_form(ctx))),
             "export" => {
-                let fields = vec![
-                    Field::text("path", words.talk_export_to(), &free_path(&self.address.resident).to_string_lossy())
-                        .needed()
-                        .hint(words.talk_export_what()),
-                ];
-                self.over = Some(Over::Export(Form::new(words.talk_export(), words.talk_export_go(), fields)));
+                self.over = Some(Over::Export(save::form(
+                    ctx,
+                    self.address.resident.as_str(),
+                    "md",
+                    words.talk_export(),
+                    words.talk_export_what(),
+                )));
             }
             "copy-markdown" => {
                 self.note = Some(quiet(ctx, words.talk_exporting()));
@@ -250,6 +255,7 @@ impl TalkPage {
             "copy-id" => self.copied(ctx, &format!("{}@{}", self.address.resident, self.address.machine)),
             "model" | "effort" | "speed" => return self.open_model(ctx, id),
             "attach-file" => self.ask_attach(ctx),
+            "attach-stored" => return self.pick_stored(ctx),
             "attach-picture" => return self.attach_clipboard(ctx),
             "detach-file" => self.ask_detach(ctx),
             "find" => self.find_open(),
@@ -334,14 +340,13 @@ impl TalkPage {
         });
     }
 
-    /// Reads the conversation whole and gives its Markdown to `then`.
+    /// Collects only what the Markdown shows and gives it to `then`.
     fn markdown<T: Send + 'static>(&self, then: impl FnOnce(Result<String, String>) -> T + Send + 'static) -> Ask {
         let (resident, machine) = self.target();
         Ask::new(move |world| async move {
             then(
-                Conversation::watch(&world, resident.clone(), Some(machine))
+                fastctx_client::conversation::export::read(&world, resident, Some(machine))
                     .await
-                    .map(|(_, history)| fastctx_client::conversation::export::markdown(&resident, &history))
                     .map_err(|error| error.to_string()),
             )
         })
@@ -418,6 +423,7 @@ impl TalkPage {
         match &mut self.over {
             Some(Over::Menu(_) | Over::Effort(..) | Over::Speed(_) | Over::Told(_) | Over::Look(..)) | None => {}
             Some(Over::Move(menu)) => menu.paste(text),
+            Some(Over::Stored(menu)) => menu.paste(text),
             Some(Over::Model(menu)) => menu.paste(text),
             Some(Over::Rewind(confirm, ..)) => confirm.paste(text),
             Some(Over::Ask(..) | Over::Detach(_)) => {}
@@ -434,13 +440,13 @@ impl TalkPage {
         if matches!(self.over, Some(Over::Ask(..) | Over::AskForm(..) | Over::AskNote(..))) {
             return self.ask_key(ctx, key);
         }
-        if matches!(self.over, Some(Over::Attach(_) | Over::Detach(_) | Over::Pasted(..))) {
+        if matches!(self.over, Some(Over::Attach(_) | Over::Stored(_) | Over::Detach(_) | Over::Pasted(..))) {
             return self.attach_key(ctx, key);
         }
         let Some(over) = &mut self.over else { return Act::Stay };
         match over {
             Over::Ask(..) | Over::AskForm(..) | Over::AskNote(..) => {}
-            Over::Attach(_) | Over::Detach(_) | Over::Pasted(..) => {}
+            Over::Attach(_) | Over::Stored(_) | Over::Detach(_) | Over::Pasted(..) => {}
             Over::Menu(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
@@ -493,10 +499,18 @@ impl TalkPage {
                 Formed::Send => {
                     let path = whole_path(&form.text("path"));
                     form.working(ctx);
-                    return Act::Ask(self.markdown(move |markdown| {
-                        Came::Exported(match markdown {
-                            Ok(markdown) => write_new(&path, &markdown).map(|()| path),
-                            Err(why) => Err(Unwritten::Failed(why)),
+                    let (resident, machine) = self.target();
+                    return Act::Ask(Ask::new(move |world| async move {
+                        let saved =
+                            fastctx_client::conversation::export::save(&world, resident, Some(machine), &path).await;
+                        Came::Exported(match saved {
+                            Ok(()) => Ok(path),
+                            Err(fastctx_client::Error::Io(error))
+                                if error.kind() == std::io::ErrorKind::AlreadyExists =>
+                            {
+                                Err(Unwritten::Exists)
+                            }
+                            Err(error) => Err(Unwritten::Failed(error.to_string())),
                         })
                     }));
                 }
@@ -675,6 +689,7 @@ impl TalkPage {
                 form.draw_panel(ctx, frame, area, pasting);
             }
             Some(Over::Detach(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Stored(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Pasted(confirm, _)) => confirm.draw(ctx, frame, area),
             Some(Over::Rename(form) | Over::Export(form) | Over::Idle(form)) => {
                 form.draw_panel(ctx, frame, area, pasting);
@@ -688,43 +703,4 @@ impl TalkPage {
 pub(super) fn project_name(ctx: &Ctx, town: &TownName) -> Option<String> {
     let world = ctx.world.as_ref()?;
     world.towns.iter().find(|one| one.town == *town).map(|one| one.record.name.clone())
-}
-
-/// A file for the conversation's Markdown in the directory the interface
-/// was started in, by a name no file there has yet.
-fn free_path(resident: &ResidentId) -> PathBuf {
-    let folder = std::env::current_dir().unwrap_or_default();
-    let mut path = folder.join(format!("{resident}.md"));
-    let mut count = 1;
-    while path.exists() && count < 100 {
-        count += 1;
-        path = folder.join(format!("{resident}-{count}.md"));
-    }
-    path
-}
-
-/// A path as typed, with `~` for the user's own directory, made whole from
-/// the directory the interface was started in.
-fn whole_path(typed: &str) -> PathBuf {
-    let typed = typed.trim();
-    let path = match typed.strip_prefix('~').map(|rest| rest.trim_start_matches(['/', '\\'])) {
-        Some(rest) if typed == "~" || typed.starts_with("~/") || typed.starts_with("~\\") => {
-            std::env::home_dir().map(|home| home.join(rest)).unwrap_or_else(|| PathBuf::from(typed))
-        }
-        _ => PathBuf::from(typed),
-    };
-    if path.is_absolute() { path } else { std::env::current_dir().unwrap_or_default().join(path) }
-}
-
-/// Writes `text` to a file not there yet.
-fn write_new(path: &Path, text: &str) -> Result<(), Unwritten> {
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            Unwritten::Exists
-        } else {
-            Unwritten::Failed(error.to_string())
-        }
-    })?;
-    file.write_all(text.as_bytes()).map_err(|error| Unwritten::Failed(error.to_string()))
 }

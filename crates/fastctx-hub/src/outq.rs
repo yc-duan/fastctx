@@ -26,21 +26,22 @@
 //! the cursor budget. Letters are bounded by the mailbox's window.
 
 mod afoot;
+mod drain;
 mod versions;
 pub(crate) use versions::Snapshot as VersionSnapshot;
 
 use fastctx_platform::sync::Mutex;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use fastctx_net::directory::View;
-use fastctx_net::wire::{Down, Refusal};
+use fastctx_net::wire::{Down, Refusal, Told};
 use fastctx_types::MachineName;
 use fastctx_types::access::TownId;
 use tokio::sync::{Notify, watch};
 
-use crate::Out;
+use crate::{Out, views::Projection};
 
 mod answers;
 
@@ -124,6 +125,8 @@ impl Drop for Charge {
 pub(crate) enum Next {
     /// Write these, in order.
     Frames(Vec<Down>),
+    /// Already encoded when the queue charged its bytes.
+    Answer(answers::Encoded),
     /// Say why, then close.
     End(Refusal),
     /// The member left too much untaken: let it go, saying this.
@@ -141,7 +144,14 @@ pub(crate) struct Sizes {
 
 /// One member session's queue; clones share it.
 #[derive(Clone)]
-pub(crate) struct Outq(Arc<Shared>);
+pub(crate) struct Outq(Arc<Shared>, Option<Question>);
+
+#[derive(Clone, Copy)]
+struct Question {
+    id: u64,
+    kind: &'static str,
+    arrived: Instant,
+}
 
 struct Shared {
     state: Mutex<State>,
@@ -153,6 +163,7 @@ struct Shared {
     /// Whether the member reads an answer too large for one frame in parts
     /// (`fastctx_net::wire::Down::Part`).
     parts: bool,
+    packed_control: bool,
 }
 
 #[derive(Default)]
@@ -186,20 +197,19 @@ struct State {
     prompt_run: usize,
     /// Whether letters go before notices next.
     letters_next: bool,
-    /// What each answer queued in parts is (`crate::egress::told`), until
-    /// its last part is written.
-    part_kinds: HashMap<u64, &'static str>,
     /// The view the member was last given, whole or as changes, and when it
     /// was read (`Hub::view_for`'s `read`): what the next change to it is
     /// made against. Kept here, by the one queue every change to the view
     /// passes through, so that none of those who push one numbers a change
     /// past another or is lost to it (codex-8cc17361).
-    view_given: Option<(Arc<View>, (u64, u64))>,
+    view_given: Option<(Arc<Projection>, (u64, u64))>,
+    /// Keep numbering even when a large change invalidates the delta base.
+    view_revision: u64,
     /// The latest view the member is to be told the change to, with when it
     /// was read: one read later replaces it while it waits, so a member that
     /// reads slowly is told one change to the newest, never a row of stale
     /// ones (the push pool of `interaction-design`).
-    view_target: Option<(View, (u64, u64))>,
+    view_target: Option<(Arc<Projection>, (u64, u64))>,
     /// Whether `Notice::View` waits among the notices.
     view_queued: bool,
 }
@@ -207,9 +217,10 @@ struct State {
 /// A frame of the first lane: its encoded size, and for an answer its asker
 /// stops waiting for, when it is no use any more.
 struct Queued {
-    out: Out,
+    next: Next,
     bytes: usize,
     stale_at: Option<Instant>,
+    queued: Instant,
 }
 
 /// What a notice is of: a newer one of the same replaces it, or merges with
@@ -224,6 +235,7 @@ enum Notice {
     Versions,
     Afoot(MachineName),
     Presence(MachineName),
+    Numbers(MachineName),
     Forget(u64),
     Fetch(u64),
     PackageProgress(u64),
@@ -244,14 +256,29 @@ enum Pending {
 impl Outq {
     /// A queue for a member that reads an answer too large for one frame in
     /// parts, or not.
-    pub(crate) fn new(parts: bool) -> Self {
-        Self(Arc::new(Shared {
-            state: Mutex::default(),
-            ready: Notify::new(),
-            shut: watch::channel(false).0,
-            over: watch::channel(None).0,
-            parts,
-        }))
+    pub(crate) fn new(parts: bool, packed_control: bool) -> Self {
+        Self(
+            Arc::new(Shared {
+                state: Mutex::default(),
+                ready: Notify::new(),
+                shut: watch::channel(false).0,
+                over: watch::channel(None).0,
+                parts,
+                packed_control,
+            }),
+            None,
+        )
+    }
+
+    /// Each dispatched question has its own reply handle, even if its
+    /// session ends before the reply. No global table of in-flight ids.
+    pub(crate) fn for_question(&self, id: u64, question: &fastctx_net::wire::Question, arrived: Instant) -> Self {
+        let kind = fastctx_net::link::question_kind(question);
+        Self(self.0.clone(), Some(Question { id, kind, arrived }))
+    }
+
+    pub(crate) fn packed_control(&self) -> bool {
+        self.0.packed_control
     }
 
     /// Whether the member reads an answer too large for one frame in parts.
@@ -268,63 +295,67 @@ impl Outq {
     /// Queues `out`; an error once the session's writer is done, or when
     /// the member left so much untaken that it is let go.
     pub(crate) fn send(&self, out: Out) -> Result<(), ()> {
-        self.send_counted(out).map(|_| ())
+        match out {
+            Out::Frame(Down::Told { id, answer }) => self.answer(id, answer).map(|_| ()),
+            Out::Frame(frame @ Down::Deliver { .. }) => self.enqueue(|state| {
+                state.letters.push_back(frame);
+                Ok(())
+            }),
+            Out::Frame(frame) => {
+                if let Some(key) = notice(&frame) {
+                    return self.enqueue(|state| state.notify(key, frame));
+                }
+                let bytes = fastctx_net::wire::encode(&frame).len();
+                self.enqueue(|state| state.urge(Next::Frames(vec![frame]), bytes, true, None))
+            }
+            Out::End(reason) => self.enqueue(|state| state.urge(Next::End(reason), 0, false, None)),
+        }
     }
 
-    /// `send`, saying how many bytes what was queued goes in, and whether an
-    /// answer goes as it was made, not as an error that it was too large.
-    pub(crate) fn send_counted(&self, out: Out) -> Result<(usize, bool), ()> {
-        let mut told = None;
-        let mut as_made = true;
-        let frames: Vec<Out> = match out {
-            Out::Frame(Down::Told { id, answer }) => {
-                told = Some((id, crate::egress::told(&answer)));
-                let (frames, made) = answers::frames(id, answer, self.0.parts);
-                as_made = made;
-                frames.into_iter().map(Out::Frame).collect()
-            }
-            out => vec![out],
-        };
-        let whole = frames.len() == 1;
-        if !whole && let Some((id, kind)) = told {
-            self.0.state.lock().part_kinds.insert(id, kind);
+    /// The byte count is the actual wire size including part envelopes.
+    pub(crate) fn answer(&self, id: u64, answer: Result<Told, String>) -> Result<(usize, bool), ()> {
+        if *self.0.shut.borrow() {
+            return Err(());
         }
-        let stale_at = told.filter(|(_, kind)| kind.starts_with("told/assets/")).map(|_| Instant::now() + ANSWER_KEPT);
-        let frames: Vec<_> = frames
-            .into_iter()
-            .map(|out| {
-                let bytes = match &out {
-                    Out::Frame(frame) => fastctx_net::wire::encode(frame).len(),
-                    Out::End(_) => 0,
-                };
-                (out, bytes)
-            })
-            .collect();
-        let total: usize = frames.iter().map(|(_, bytes)| bytes).sum();
+        let began = Instant::now();
+        let kind = crate::egress::told(&answer);
+        let stale_at = kind.starts_with("told/assets/").then(|| began + ANSWER_KEPT);
+        let failed = answer.is_err();
+        let (frames, as_made) = answers::frames(id, answer, self.0.parts, self.0.packed_control);
+        if let Some(question) = self.1.filter(|asked| asked.id == id) {
+            fastctx_platform::readings::timing_of("hub.control.response", question.kind)
+                .record(question.arrived.elapsed());
+            if failed || !as_made {
+                fastctx_platform::readings::counter_of("hub.control.failed", question.kind).add(1);
+            }
+        }
+        let whole = frames.len() == 1;
+        let total = frames.iter().map(|frame| frame.bytes.len()).sum();
+        fastctx_platform::readings::timing_of("hub.answer.encode", kind).record(began.elapsed());
+        self.enqueue(|state| {
+            for frame in frames {
+                let bytes = frame.bytes.len();
+                state.urge(Next::Answer(frame), bytes, whole, stale_at)?;
+            }
+            Ok(())
+        })?;
+        Ok((total, as_made))
+    }
+
+    fn enqueue(&self, put: impl FnOnce(&mut State) -> Result<(), ()>) -> Result<(), ()> {
         let (queued, overflowed) = {
             let mut state = self.0.state.lock();
             if state.shut || state.overflowed.is_some() {
                 return Err(());
             }
-            let queued = frames.into_iter().try_for_each(|(out, bytes)| match out {
-                Out::Frame(Down::Deliver { seq, message }) => {
-                    state.letters.push_back(Down::Deliver { seq, message });
-                    Ok(())
-                }
-                Out::Frame(frame) => match notice(&frame) {
-                    Some(notice) => state.notify(notice, frame),
-                    None => state.urge(Out::Frame(frame), bytes, whole, stale_at),
-                },
-                end @ Out::End(_) => state.urge(end, bytes, false, None),
-            });
+            let queued = put(&mut state);
             (queued, state.overflowed.clone())
         };
-        // Let go: a write under way for it stops too (`overflowed`).
         if let Some(why) = overflowed {
             self.0.over.send_replace(Some(why));
         }
         self.0.ready.notify_one();
-        queued.map(|()| (total, as_made))
+        queued
     }
 
     /// Publishes the latest version snapshot, one frame per turn in the notice lane.
@@ -393,19 +424,35 @@ impl Outq {
     /// after it are made against, numbered next. One given since and read
     /// after it is put in its place instead: a view made earlier is never
     /// numbered past a later one.
-    pub(crate) fn view_given(&self, view: &mut View, read: (u64, u64)) {
-        let mut state = self.0.state.lock();
-        if let Some((later, at)) = &state.view_given
-            && *at > read
-        {
-            *view = View::clone(later);
-            return;
-        }
-        view.revision = state.view_given.as_ref().map_or(1, |(given, _)| given.revision + 1);
-        state.view_given = Some((Arc::new(view.clone()), read));
-        // A change to a view read before this one is said by it.
-        if state.view_target.as_ref().is_some_and(|(_, at)| *at <= read) {
-            state.view_target = None;
+    pub(crate) fn view_given(&self, mut view: Projection, mut read: (u64, u64)) -> View {
+        loop {
+            let mut state = self.0.state.lock();
+            // A newer projection may already be queued or waiting for the
+            // reader to renew its base after an oversized delta.
+            if let Some((target, at)) = &state.view_target
+                && *at > read
+            {
+                let target = target.clone();
+                read = *at;
+                drop(state);
+                view = Projection::clone(&target);
+                continue;
+            }
+            if let Some((later, at)) = &state.view_given
+                && *at > read
+            {
+                let later = later.clone();
+                drop(state);
+                return later.view.clone();
+            }
+            state.view_revision += 1;
+            view.view.revision = state.view_revision;
+            let current = Arc::new(view);
+            let previous = state.view_given.replace((current.clone(), read));
+            let covered = state.view_target.take();
+            drop(state);
+            drop((previous, covered));
+            return current.view.clone();
         }
     }
 
@@ -414,18 +461,23 @@ impl Outq {
     /// given, a view read later replacing this one meanwhile. False when the
     /// member was never given a view whole to change from: it is to be told
     /// to ask for one.
-    pub(crate) fn view_changed(&self, view: View, read: (u64, u64)) -> Result<bool, ()> {
+    pub(crate) fn view_changed(&self, view: Projection, read: (u64, u64)) -> Result<bool, ()> {
         let (changed, overflowed) = {
             let mut state = self.0.state.lock();
             if state.shut || state.overflowed.is_some() {
                 return Err(());
             }
-            let Some((_, given_at)) = &state.view_given else { return Ok(false) };
-            // Given since, read after this: it holds this already.
-            if *given_at >= read || state.view_target.as_ref().is_some_and(|(_, at)| *at >= read) {
-                return Ok(true);
+            if state.view_given.as_ref().is_some_and(|(_, at)| *at >= read)
+                || state.view_target.as_ref().is_some_and(|(_, at)| *at >= read)
+            {
+                return Ok(state.view_given.is_some());
             }
-            state.view_target = Some((view, read));
+            let previous = state.view_target.replace((Arc::new(view), read));
+            if state.view_given.is_none() {
+                drop(state);
+                drop(previous);
+                return Ok(false);
+            }
             let changed = if state.view_queued {
                 Ok(true)
             } else if state.notices.len() >= NOTICES {
@@ -435,7 +487,10 @@ impl Outq {
                 state.view_queued = true;
                 Ok(true)
             };
-            (changed, state.overflowed.clone())
+            let overflowed = state.overflowed.clone();
+            drop(state);
+            drop(previous);
+            (changed, overflowed)
         };
         if let Some(why) = overflowed {
             self.0.over.send_replace(Some(why));
@@ -455,13 +510,16 @@ impl Outq {
         accounts: &std::collections::BTreeSet<fastctx_types::AccountName>,
         machines: &std::collections::BTreeSet<MachineName>,
     ) -> bool {
-        let state = self.0.state.lock();
-        let Some((given, _)) = &state.view_given else { return true };
+        let (given, target) = {
+            let state = self.0.state.lock();
+            let Some((given, _)) = &state.view_given else { return true };
+            (given.clone(), state.view_target.as_ref().map(|(view, _)| view.clone()))
+        };
         let shows = |view: &View| {
             view.directory.accounts.iter().any(|account| accounts.contains(&account.name))
                 || view.directory.members.iter().any(|member| machines.contains(&member.name))
         };
-        shows(given) || state.view_target.as_ref().is_some_and(|(target, _)| shows(target))
+        shows(&given.view) || target.is_some_and(|target| shows(&target.view))
     }
 
     /// Initial producers are finished; the writer acknowledges after draining their frames.
@@ -470,21 +528,37 @@ impl Outq {
         self.0.ready.notify_one();
     }
 
-    /// What to write next; none once the queue is shut.
-    pub(crate) async fn next(&self) -> Option<Next> {
+    /// Pop and prepare on one worker, releasing the queue before encoding.
+    /// Idle connections do not reserve a worker to await the next frame.
+    pub(crate) async fn next<T: Send + 'static>(
+        &self,
+        prepare: impl Fn(&Self, Next) -> Result<T, String> + Clone + Send + 'static,
+    ) -> Result<Option<T>, String> {
         loop {
-            // Asked for before looking, so a frame queued in between wakes it.
             let ready = self.0.ready.notified();
-            let queue = self.clone();
-            let next = fastctx_platform::task::spawn_blocking(move || {
-                let mut state = queue.0.state.lock();
-                if state.shut { Some(None) } else { state.take().map(Some) }
-            })
-            .await;
-            match next {
-                Ok(Some(next)) => return next,
-                Ok(None) => {}
-                Err(error) => return Some(Next::Overflowed(format!("preparing a queued frame: {error}"))),
+            let idle = self.0.state.try_lock().is_some_and(|s| {
+                !s.shut
+                    && s.welcome.is_none()
+                    && s.overflowed.is_none()
+                    && !(s.afoot_started && s.initial_afoots == 0 && !s.afoot_ready)
+                    && s.prompt.is_empty()
+                    && s.urgent.is_empty()
+                    && s.letters.is_empty()
+                    && s.notices.is_empty()
+                    && s.spilled.is_none()
+            });
+            if !idle {
+                let (queue, make) = (self.clone(), prepare.clone());
+                let waiting = Instant::now();
+                let result = fastctx_platform::task::spawn_blocking(move || {
+                    fastctx_platform::readings::timing("hub.control.output_thread").record(waiting.elapsed());
+                    queue.take().map(|next| make(&queue, next)).transpose()
+                })
+                .await
+                .map_err(|error| format!("preparing outgoing frames: {error}"))??;
+                if result.is_some() || *self.0.shut.borrow() {
+                    return Ok(result);
+                }
             }
             ready.await;
         }
@@ -503,17 +577,6 @@ impl Outq {
     /// their askers having stopped waiting for them.
     pub(crate) fn expired(&self) -> (u64, u64) {
         std::mem::take(&mut self.0.state.lock().expired)
-    }
-
-    /// What the answer `id`, queued in parts, is; forgotten with its last
-    /// part.
-    pub(crate) fn part_kind(&self, id: u64, last: bool) -> &'static str {
-        let mut state = self.0.state.lock();
-        let kind = state.part_kinds.get(&id).copied().unwrap_or("part");
-        if last {
-            state.part_kinds.remove(&id);
-        }
-        kind
     }
 
     /// How much waits in it now.
@@ -591,32 +654,25 @@ impl State {
         self.urgent.pop_front()
     }
 
-    /// An answer its asker stopped waiting for goes unsent, and the rest of
-    /// its parts with it: they are no use without it.
-    fn expire(&mut self, gone: Queued) {
-        let kind = match &gone.out {
-            Out::Frame(Down::Part { id, .. }) => self.part_kinds.get(id).copied().unwrap_or("part"),
-            Out::Frame(frame) => crate::egress::kind(frame),
-            Out::End(_) => "end",
-        };
-        self.release(gone.bytes);
-        self.expired.0 += 1;
-        self.expired.1 += gone.bytes as u64;
-        expired(kind, gone.bytes);
-        let Out::Frame(Down::Part { id, .. }) = gone.out else { return };
-        let mut kept = VecDeque::with_capacity(self.urgent.len());
-        for queued in std::mem::take(&mut self.urgent) {
-            if matches!(&queued.out, Out::Frame(Down::Part { id: of, .. }) if *of == id) {
-                self.release(queued.bytes);
-                self.expired.0 += 1;
-                self.expired.1 += queued.bytes as u64;
-                expired(kind, queued.bytes);
-            } else {
-                kept.push_back(queued);
+    /// Parts of one reply are queued atomically, so its remaining parts
+    /// are adjacent. Expiring a batch visits each discarded byte once.
+    fn expire(&mut self, mut gone: Queued) {
+        loop {
+            self.release(gone.bytes);
+            self.expired.0 += 1;
+            self.expired.1 += gone.bytes as u64;
+            let Next::Answer(answer) = gone.next else { return };
+            expired(answer.kind, gone.bytes);
+            if answer.last
+                || !self
+                    .urgent
+                    .front()
+                    .is_some_and(|queued| matches!(&queued.next, Next::Answer(next) if next.id==answer.id))
+            {
+                break;
             }
+            gone = self.urgent.pop_front().expect("checked the next part");
         }
-        self.urgent = kept;
-        self.part_kinds.remove(&id);
     }
 
     /// `bytes` of the first lane left it.
@@ -631,7 +687,7 @@ impl State {
         Err(())
     }
 
-    fn urge(&mut self, out: Out, bytes: usize, whole: bool, stale_at: Option<Instant>) -> Result<(), ()> {
+    fn urge(&mut self, next: Next, bytes: usize, whole: bool, stale_at: Option<Instant>) -> Result<(), ()> {
         let waiting = self.prompt.len() + self.urgent.len();
         if waiting >= URGENT || self.urgent_bytes + bytes > URGENT_BYTES {
             let why = format!(
@@ -649,7 +705,7 @@ impl State {
         }
         self.charged.0 += bytes;
         self.urgent_bytes += bytes;
-        let queued = Queued { out, bytes, stale_at };
+        let queued = Queued { next, bytes, stale_at, queued: Instant::now() };
         if whole {
             self.prompt.push_back(queued)
         } else {
@@ -677,125 +733,14 @@ impl State {
     fn afoot_overflow(&mut self, why: &str) -> Result<(), ()> {
         self.overflow(format!("{why}: {} bytes charged, limit {}; letting it go", self.afoot_bytes, afoot::LIMIT))
     }
-
-    fn take(&mut self) -> Option<Next> {
-        if let Some(welcome) = self.welcome.take() {
-            return Some(Next::Frames(vec![welcome]));
-        }
-        if let Some(why) = &self.overflowed {
-            return Some(Next::Overflowed(why.clone()));
-        }
-        if self.afoot_started && self.initial_afoots == 0 && !self.afoot_ready {
-            self.afoot_ready = true;
-            return Some(Next::Frames(vec![Down::Pong { n: 0, at: None, took: None, afoot_ready: true }]));
-        }
-        let others = !self.letters.is_empty() || !self.notices.is_empty() || self.spilled.is_some();
-        if (self.in_a_row < BURST || !others)
-            && let Some(Queued { out, bytes, .. }) = self.first_lane()
-        {
-            self.release(bytes);
-            self.in_a_row += 1;
-            return Some(match out {
-                Out::Frame(frame) => Next::Frames(vec![frame]),
-                Out::End(reason) => Next::End(reason),
-            });
-        }
-        self.in_a_row = 0;
-        let letter = |state: &mut Self| state.letters.pop_front();
-        let notice = |state: &mut Self| {
-            while state.spilled.is_none() {
-                match state.notices.pop_front()?.1 {
-                    Pending::Frame(frame) => return Some(frame),
-                    // A view that did not change after all goes on to the next.
-                    Pending::View => {
-                        state.view_queued = false;
-                        if let Some(frame) = state.view_frame() {
-                            return Some(frame);
-                        }
-                    }
-                    Pending::Versions(mut pending) => match pending.take() {
-                        Ok((frame, done)) => {
-                            if !done {
-                                state.notices.push_back((Notice::Versions, Pending::Versions(pending)));
-                            }
-                            return Some(frame);
-                        }
-                        Err(reason) => return Some(Down::Refused { reason: Refusal::Broken { reason } }),
-                    },
-                    Pending::Afoot(pending) => state.spilled = Some(pending),
-                }
-            }
-            let pending = state.spilled.as_mut().expect("taken above");
-            let (frame, done) = match pending.take(&mut state.afoot_bytes) {
-                Ok(taken) => taken,
-                Err(why) => {
-                    state.overflowed = Some(why);
-                    return None;
-                }
-            };
-            if done {
-                state.initial_afoots -= usize::from(pending.initial);
-                state.spilled = None;
-            }
-            Some(frame)
-        };
-        self.letters_next = !self.letters_next;
-        let frame = if self.letters_next {
-            letter(self).or_else(|| notice(self))
-        } else {
-            notice(self).or_else(|| letter(self))
-        };
-        if let Some(why) = &self.overflowed {
-            return Some(Next::Overflowed(why.clone()));
-        }
-        frame.map(|frame| Next::Frames(vec![frame]))
-    }
-
-    /// What changed from the view the member was given to the latest one it
-    /// is to be told of, as one frame: none when nothing it reads changed.
-    /// One too large for a frame, or that cannot be made, tells it to ask for
-    /// the view whole instead, and nothing is made against what it held
-    /// until it did (`Outq::view_given`).
-    fn view_frame(&mut self) -> Option<Down> {
-        let (mut next, read) = self.view_target.take()?;
-        let Some((given, given_at)) = self.view_given.clone() else { return Some(Down::DirectoryChanged) };
-        if read <= given_at {
-            return None;
-        }
-        // A change counts no change of who is online (`view_delta`'s
-        // `PRESENCE`): those are told apart, and one told before it may
-        // reach the member after it, so it holds them only as far as the
-        // view it starts from did.
-        next.presence = given.presence;
-        let base = given.revision;
-        next.revision = base + 1;
-        match fastctx_net::view_delta::between(&given, &next, base, base + 1) {
-            Ok(None) => {
-                self.view_given = Some((given, read));
-                None
-            }
-            Ok(Some(delta)) => {
-                let frame = Down::View { delta: Box::new(delta) };
-                if serde_json::to_vec(&frame).map_or(true, |bytes| bytes.len() > crate::VIEW_CHANGE_AT_MOST) {
-                    self.view_given = None;
-                    return Some(Down::DirectoryChanged);
-                }
-                self.view_given = Some((Arc::new(next), read));
-                Some(frame)
-            }
-            Err(_) => {
-                self.view_given = None;
-                Some(Down::DirectoryChanged)
-            }
-        }
-    }
 }
 
 /// Whether `frame` tells of a presence counted before the one `kept` tells of.
 fn older_presence(kept: &Pending, frame: &Down) -> bool {
     matches!(
         (kept, frame),
-        (Pending::Frame(Down::Presence { rev: kept, .. }), Down::Presence { rev, .. }) if rev < kept
+        (Pending::Frame(Down::Presence { rev: kept, .. }), Down::Presence { rev, .. })
+            | (Pending::Frame(Down::Numbers { rev: kept, .. }), Down::Numbers { rev, .. }) if rev < kept
     )
 }
 
@@ -812,6 +757,7 @@ fn notice(frame: &Down) -> Option<Notice> {
         Down::Versions { .. } => Notice::Versions,
         Down::Afoot { machine, .. } => Notice::Afoot(machine.clone()),
         Down::Presence { machine, .. } => Notice::Presence(machine.clone()),
+        Down::Numbers { machine, .. } => Notice::Numbers(machine.clone()),
         Down::Forget { forgetting } => Notice::Forget(forgetting.id),
         Down::Fetch { fetch } => Notice::Fetch(fetch.id),
         Down::FetchCancelled { id } => Notice::Fetch(*id),

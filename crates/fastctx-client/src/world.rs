@@ -24,7 +24,7 @@ use crate::{CallError, Client, ConnectError, Watching};
 /// Why something asked of the World was not done.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("keeping the device identity: {0}")]
+    #[error(transparent)]
     Io(#[from] std::io::Error),
     /// What this device keeps of the conversations it viewed could not be
     /// read or written (`crate::cache`).
@@ -46,6 +46,16 @@ pub enum Error {
 }
 
 impl Error {
+    /// A request may already have taken effect. A failure to connect
+    /// before sending it does not leave an operation to reconcile.
+    pub fn is_unconfirmed(&self) -> bool {
+        match self {
+            Self::Call(CallError::Broken(_)) | Self::Unexpected(_) => true,
+            Self::Call(CallError::Failed(failure)) => failure.is_unanswered() || failure.is_accepted(),
+            _ => false,
+        }
+    }
+
     /// Whether it says the conversation asked about was deleted: asking
     /// again will not find it.
     pub fn is_deleted(&self) -> bool {
@@ -234,12 +244,21 @@ impl World {
         &self.dir
     }
 
+    /// Probe the existing node without activating a stopped service.
+    pub(crate) async fn running_node(&self) -> Result<Client, ConnectError> {
+        Client::connect(&self.dir, self.peer.clone()).await
+    }
+
     pub(crate) async fn connect(&self) -> Result<Client, Error> {
         Ok(Client::connect_or_start_with(&self.dir, self.peer.clone(), self.node_program.as_deref()).await?)
     }
 
     /// Sends one call and returns its answer and the machine that answered.
     pub async fn call(&self, call: Call) -> Result<(Reply, MachineName), Error> {
+        crate::interaction::call(self, call).await
+    }
+
+    pub(crate) async fn exchange(&self, call: Call) -> Result<(Reply, MachineName), Error> {
         if let Some(device) = &self.device {
             return device.call(call).await;
         }
@@ -270,15 +289,28 @@ impl World {
         since: Timestamp,
         town: Option<TownName>,
     ) -> Result<fastctx_types::since::WorldSince, Error> {
-        match self.ask(Call::Since { since, town }).await? {
+        match self.ask(Call::Since { since, town, recent: None }).await? {
             Reply::Since(since) => Ok(since),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    /// Read previews only for listed machines missing recent turn metadata.
+    /// Older local nodes may return the full report. Reduce it here too.
+    pub async fn recent_turns(
+        &self,
+        since: Timestamp,
+        recent: fastctx_types::since::Recent,
+    ) -> Result<fastctx_types::since::WorldSince, Error> {
+        match self.ask(Call::Since { since, town: None, recent: Some(recent.clone()) }).await? {
+            Reply::Since(answer) => Ok(recent.project(answer)),
             other => Err(unexpected(other)),
         }
     }
 
     /// Residents or jobs in detail, by id.
     pub async fn look(&self, ids: Vec<String>) -> Result<Vec<LookedUp>, Error> {
-        match self.ask(Call::Look { ids }).await? {
+        match self.ask(Call::Look { ids, machine: None }).await? {
             Reply::Looked { looked } => Ok(looked),
             other => Err(unexpected(other)),
         }
@@ -605,7 +637,20 @@ impl World {
         dir: std::path::PathBuf,
         lean: bool,
     ) -> Result<fastctx_types::usage::UsageReport, Error> {
-        match self.ask(Call::AgentUsage { machine, agent, dir, lean }).await? {
+        self.agent_usage_since(machine, agent, dir, lean, None).await
+    }
+
+    /// A chart reader can keep the immutable part of the previous answer
+    /// and receive only the tail while the corresponding prefix still agrees.
+    pub async fn agent_usage_since(
+        &self,
+        machine: Written,
+        agent: fastctx_types::AgentName,
+        dir: std::path::PathBuf,
+        lean: bool,
+        history: Option<String>,
+    ) -> Result<fastctx_types::usage::UsageReport, Error> {
+        match self.ask(Call::AgentUsage { machine, agent, dir, lean, history }).await? {
             Reply::AgentUsage(report) => Ok(*report),
             other => Err(unexpected(other)),
         }
@@ -734,22 +779,7 @@ impl World {
         options: fastctx_types::agents::SessionOptions,
         choices: fastctx_types::agents::Choices,
     ) -> Result<Said, Error> {
-        match self
-            .ask(Call::Open {
-                agent,
-                town,
-                node,
-                text,
-                model: options.model,
-                reasoning_effort: options.reasoning_effort,
-                attachments: Vec::new(),
-                choices,
-            })
-            .await?
-        {
-            Reply::Opened { resident, landed } => Ok(Said { to: resident, landed, delivery: None }),
-            other => Err(unexpected(other)),
-        }
+        self.open_with_attachments(agent, town, node, text, options, Vec::new(), choices).await
     }
 
     /// Stops the turn a resident on any machine is running (only `turn`,
@@ -841,7 +871,29 @@ impl World {
         machine: Written,
         agent: String,
     ) -> Result<fastctx_types::session::AgentActivity, Error> {
-        let call = Call::AgentActivity { resident, machine: Some(machine), agent };
+        self.agent_record(resident, machine, agent, None).await
+    }
+
+    /// Read a window of a native agent's own record. Older nodes answer
+    /// with their complete record and have no continuation.
+    pub async fn agent_page(
+        &self,
+        resident: ResidentId,
+        machine: Written,
+        agent: String,
+        window: fastctx_types::session::AgentWindow,
+    ) -> Result<fastctx_types::session::AgentActivity, Error> {
+        self.agent_record(resident, machine, agent, Some(window)).await
+    }
+
+    async fn agent_record(
+        &self,
+        resident: ResidentId,
+        machine: Written,
+        agent: String,
+        window: Option<fastctx_types::session::AgentWindow>,
+    ) -> Result<fastctx_types::session::AgentActivity, Error> {
+        let call = Call::AgentActivity { resident, machine: Some(machine), agent, window };
         match self.ask(call).await? {
             Reply::AgentActivity { activity, .. } => Ok(*activity),
             other => Err(unexpected(other)),
@@ -1008,7 +1060,19 @@ impl World {
         path: Option<String>,
         cursor: Option<String>,
     ) -> Result<fastctx_types::focus::Folders, Error> {
-        match self.ask(Call::Folders { machine, path, cursor }).await? {
+        self.directory_page(machine, path, cursor, false).await
+    }
+
+    /// Request file names only for a browser. An existing folder picker
+    /// never enumerates files over the wire.
+    pub async fn directory_page(
+        &self,
+        machine: Option<Written>,
+        path: Option<String>,
+        cursor: Option<String>,
+        include_files: bool,
+    ) -> Result<fastctx_types::focus::Folders, Error> {
+        match self.ask(Call::Folders { machine, path, cursor, include_files }).await? {
             Reply::Folders(folders) => Ok(folders),
             other => Err(unexpected(other)),
         }

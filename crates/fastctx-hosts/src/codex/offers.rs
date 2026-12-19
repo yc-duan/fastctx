@@ -89,6 +89,33 @@ impl CodexHost {
         self.lock().catalog.clone()
     }
 
+    /// Use the model actually selected for this thread and this server's
+    /// catalog. Unknown capabilities are left to Codex itself.
+    pub async fn input_modalities(self: &Arc<Self>, thread: &str) -> Option<Vec<String>> {
+        let model = {
+            let mut state = self.lock();
+            let entry = state.threads.get(thread)?;
+            // The saved selection belongs to the next turn. The host's
+            // running model also reflects an in-turn reroute.
+            entry
+                .model
+                .clone()
+                .or_else(|| entry.selection.model.clone())
+                .or_else(|| entry.spec.as_ref().and_then(|spec| spec.started("model")))?
+        };
+        let models = match self.catalog() {
+            Some(catalog) => catalog,
+            None => {
+                let server = self.lock().server.as_ref()?.0.clone();
+                self.models(&server).await.ok()?
+            }
+        };
+        models
+            .into_iter()
+            .find(|offer| offer.id == model && !offer.input_modalities.is_empty())
+            .map(|offer| offer.input_modalities)
+    }
+
     async fn skills(&self, server: &AppServer, thread: &str) -> Result<Vec<Value>, String> {
         let cwd = self
             .lock()
@@ -249,6 +276,7 @@ impl CodexHost {
             checkpoints: None,
             history_limits: None,
             automatic_model: None,
+            compaction_model: None,
             controls,
             commands,
             // The account's skills are the World's to add (`fastctx_node::control`).
@@ -339,6 +367,12 @@ async fn listed(server: &AppServer) -> Result<Vec<ModelOffer>, String> {
         .map(|model| {
             Ok(ModelOffer {
                 id: string(model, "model")?,
+                input_modalities: model["inputModalities"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect(),
                 name: model["displayName"].as_str().map(str::to_string),
                 description: model["description"].as_str().map(str::to_string),
                 efforts: model["supportedReasoningEfforts"]
@@ -406,7 +440,7 @@ fn string(value: &Value, field: &str) -> Result<String, String> {
     value[field].as_str().map(str::to_string).ok_or_else(|| format!("Codex catalog entry has no string {field}"))
 }
 
-async fn pages(server: &AppServer, method: &str, mut params: Value) -> Result<Vec<Value>, String> {
+pub(super) async fn pages(server: &AppServer, method: &str, mut params: Value) -> Result<Vec<Value>, String> {
     let mut values = Vec::new();
     loop {
         let answer = server.request(method, params.clone()).await?;

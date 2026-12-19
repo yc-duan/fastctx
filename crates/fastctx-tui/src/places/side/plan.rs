@@ -394,6 +394,9 @@ impl View for PlanPage {
         if self.writing.is_some() {
             return self.key_written(ctx, key);
         }
+        if key.code == KeyCode::Char('C') && !self.typing() {
+            return super::background::open(ctx, &self.of, fastctx_types::background::Role::Plan);
+        }
         if let Some(viewer) = &mut self.viewer
             && let Read::Took = viewer.key(ctx, &key)
         {
@@ -490,6 +493,9 @@ impl View for PlanPage {
             let line = Line::from(Span::styled(said.clone(), look.text(role)));
             paint::ground(buffer, parts.note, look);
             paint::line(buffer, parts.note.x, parts.note.y, parts.note.width, &line, &Line::default(), false, look);
+        }
+        if self.writing.is_none() && super::background::available(ctx, &self.of) {
+            keys.insert(0, ("C", words.pick("计划概览", "Summary")));
         }
         paint::footer(buffer, parts.footer, look, &keys);
         match &mut self.over {

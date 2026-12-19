@@ -49,7 +49,20 @@ pub(super) struct Mark {
 /// Where each of `owners`' libraries stands now.
 pub(super) async fn tops(replica: &Replica, link: &Arc<Link>, owners: &BTreeSet<String>) -> Result<Vec<Mark>, String> {
     let mut marks = Vec::new();
-    for owner in owners {
+    let mut missing = owners.clone();
+    if link.asset_version() >= wire::TOPS {
+        for batch in owners.iter().cloned().collect::<Vec<_>>().chunks(wire::TOPS_A_TIME) {
+            let request = Request::Tops { owners: batch.to_vec(), known: Vec::new() };
+            if let Ok(Reply::Tops { tops, .. }) = ask(replica, link, request).await {
+                for top in tops {
+                    if missing.remove(&top.owner) {
+                        marks.push(Mark { owner: top.owner, generation: top.generation, top: top.top, at: top.top_at });
+                    }
+                }
+            }
+        }
+    }
+    for owner in &missing {
         let request = Request::Changes { owner: owner.clone(), after: 0, before: None, class: None, limit: 1 };
         let Reply::Changes { generation, top, top_at, .. } = ask(replica, link, request).await? else {
             return Err("the hub did not say where its library stands".into());
@@ -186,12 +199,8 @@ async fn catch_up(
             if known.is_none_or(|known| known < changed.epoch) {
                 succession(replica, hub, link, key, &changed.scope, &changed.stream).await?;
             }
-            let scope = changed.scope.clone();
-            let at = blocking(library, move |library| library.streams(&scope))
-                .await?
-                .into_iter()
-                .find(|(name, _)| *name == changed.stream)
-                .map_or(0, |(_, next)| next);
+            let (scope, stream) = (changed.scope.clone(), changed.stream.clone());
+            let at = blocking(library, move |library| library.stream_next(&scope, &stream)).await?.unwrap_or(0);
             let anew = read_anew(replica, &changed.scope, &changed.stream, changed.remade, changed.next).await?;
             let went_on =
                 hold(replica, hub, link, key, &changed.scope, &changed.stream, holding, at, changed.next, anew).await?;
@@ -213,10 +222,15 @@ async fn catch_up(
 /// at least every five minutes: a device writes nothing, so it has nothing
 /// to send, and it counts only what its tier fetches as missing.
 pub(super) async fn report(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> Result<(), String> {
-    let at_most = super::tiers::fetched_at_most(replica.tier());
+    let at_most = replica.object_limit(hub);
+    let paused = replica.paused(hub);
     let theirs = hub.as_str().to_string();
     let (feeds, unpulled, lacking) = blocking(&replica.library, move |library| {
-        Ok((library.feeds_of(&theirs)?, library.unpulled_of(&theirs)?, library.lacking_within(&theirs, at_most)?))
+        Ok((
+            library.feeds_of(&theirs)?,
+            library.unpulled_of(&theirs)?,
+            library.lacking_except(&theirs, at_most, &paused)?,
+        ))
     })
     .await?;
     let report = SyncReport {

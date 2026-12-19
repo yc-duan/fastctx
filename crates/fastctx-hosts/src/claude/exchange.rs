@@ -425,57 +425,102 @@ pub fn written(directory: &Path) -> io::Result<bool> {
 /// cannot be read is moved to `damaged/` and said in the problems; the
 /// first without its marker blocks later reports until its write completes.
 pub fn harvest(directory: &Path) -> io::Result<(Vec<Report>, Vec<String>)> {
-    let mut problems = super::accounting::promote(directory, false)?;
-    let events = directory.join("events");
-    let mut names: Vec<String> = match std::fs::read_dir(&events) {
-        Ok(entries) => entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| name.ends_with(".json"))
-            .collect(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), problems)),
-        Err(error) => return Err(error),
-    };
-    // Names start with the time and a count, padded: their order is the
-    // order the mod wrote them in.
-    names.sort();
-    let mut reported = Vec::new();
-    for name in &names {
-        if applied::has(directory, name)? {
-            acknowledge(directory, name, true)?;
-            continue;
-        }
-        let path = events.join(name);
-        let done = path.with_extension("done");
-        if !done.exists() {
-            break;
-        }
-        match read_report(&path).map(|(bytes, floor)| (serde_json::from_slice::<ModEvent>(&bytes), floor)) {
-            Ok((Ok(event), floor)) => {
-                let at = Timestamp::try_from(path.metadata()?.modified()?).map_err(io::Error::other)?;
-                reported.push(Report { name: name.clone(), events: translate(event, at), floor });
-            }
-            Ok((Err(error), _)) => {
-                let damaged = directory.join("damaged");
-                ensure_private_dir(&damaged)?;
-                fastctx_platform::owned_directory::move_to(&path, &damaged.join(name))?;
-                let parts = path.with_extension("parts");
-                if parts.try_exists()? {
-                    fastctx_platform::owned_directory::move_to(
-                        &parts,
-                        &damaged.join(parts.file_name().expect("event parts")),
-                    )?;
+    let (reported, problems, _) = Harvest::default().read(directory, usize::MAX)?;
+    Ok((reported, problems))
+}
+
+/// File names left by a bounded read. The session reader keeps this
+/// cursor only after applying the entire preceding page. Dropping it
+/// (including on error or cancellation) simply rescans the directory.
+#[derive(Default)]
+pub struct Harvest {
+    names: Vec<String>,
+}
+
+impl Harvest {
+    pub fn pending(&self) -> bool {
+        !self.names.is_empty()
+    }
+
+    pub fn page(&mut self, directory: &Path) -> io::Result<(Vec<Report>, Vec<String>, bool)> {
+        self.read(directory, 32)
+    }
+
+    fn read(&mut self, directory: &Path, limit: usize) -> io::Result<(Vec<Report>, Vec<String>, bool)> {
+        let events = directory.join("events");
+        let resumed = self.pending();
+        let mut problems = Vec::new();
+        if !resumed {
+            problems = super::accounting::promote(directory, false)?;
+            let entries = match std::fs::read_dir(&events) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), problems, false)),
+                Err(error) => return Err(error),
+            };
+            for entry in entries {
+                if let Ok(name) = entry?.file_name().into_string()
+                    && name.ends_with(".json")
+                {
+                    self.names.push(name);
                 }
-                remove(&done)?;
-                problems.push(format!("{} could not be read and was set aside: {error}", path.display()));
             }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-            Err(error) => {
-                problems.push(format!("{} could not be read: {error}", path.display()));
+            // The mod pads both time and counter. Pop the oldest first.
+            self.names.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        let mut reported = Vec::new();
+        let mut earlier = std::collections::HashSet::new();
+        let mut bytes_read = 0_usize;
+        while let Some(name) = self.names.last() {
+            if reported.len() == limit || (limit != usize::MAX && bytes_read >= 2 << 20) {
+                return Ok((reported, problems, true));
+            }
+            if applied::has(directory, name)? {
+                acknowledge(directory, name, true)?;
+                self.names.pop();
+                continue;
+            }
+            let path = events.join(name);
+            let done = path.with_extension("done");
+            if !done.try_exists()? {
                 break;
             }
+            match read_after(&path, &|prior| earlier.contains(prior)).map(|(bytes, floor)| {
+                bytes_read = bytes_read.saturating_add(bytes.len());
+                (serde_json::from_slice::<ModEvent>(&bytes), floor)
+            }) {
+                Ok((Ok(event), floor)) => {
+                    let at = Timestamp::try_from(path.metadata()?.modified()?).map_err(io::Error::other)?;
+                    reported.push(Report { name: name.clone(), events: translate(event, at), floor });
+                    earlier.insert(name.clone());
+                }
+                Ok((Err(error), _)) => {
+                    let damaged = directory.join("damaged");
+                    ensure_private_dir(&damaged)?;
+                    fastctx_platform::owned_directory::move_to(&path, &damaged.join(name))?;
+                    let parts = path.with_extension("parts");
+                    if parts.try_exists()? {
+                        fastctx_platform::owned_directory::move_to(
+                            &parts,
+                            &damaged.join(parts.file_name().expect("event parts")),
+                        )?;
+                    }
+                    remove(&done)?;
+                    problems.push(format!("{} could not be read and was set aside: {error}", path.display()));
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => {
+                    problems.push(format!("{} could not be read: {error}", path.display()));
+                    break;
+                }
+            }
+            self.names.pop();
         }
+        // A blocked prefix needs a new listing: an earlier dependency may
+        // arrive. Drain new arrivals before admitting a channel handover.
+        let rescan = resumed && self.names.is_empty();
+        self.names = Vec::new();
+        Ok((reported, problems, rescan))
     }
-    Ok((reported, problems))
 }
 
 /// A report its mod handed over on the loopback channel (the node's
@@ -532,6 +577,10 @@ pub(super) fn checked_report(path: &Path) -> io::Result<Vec<u8>> {
 /// A report's bytes and the floor it declares, once every report it names as
 /// written before it has been applied.
 fn read_report(path: &Path) -> io::Result<(Vec<u8>, Option<String>)> {
+    read_after(path, &|_| false)
+}
+
+fn read_after(path: &Path, earlier: &dyn Fn(&str) -> bool) -> io::Result<(Vec<u8>, Option<String>)> {
     let mut bytes = std::fs::read(path)?;
     let mut value: Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     if let Some(parts) = value.get("parts").and_then(Value::as_u64) {
@@ -542,7 +591,7 @@ fn read_report(path: &Path) -> io::Result<(Vec<u8>, Option<String>)> {
         value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     }
     let session = path.parent().and_then(Path::parent).expect("an event is inside a session");
-    let floor = dependencies(session, &value, &|_| false)?;
+    let floor = dependencies(session, &value, earlier)?;
     Ok((bytes, floor))
 }
 

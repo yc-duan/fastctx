@@ -5,6 +5,7 @@
 // in the panel. Cleared, it says so with an undo for a few seconds before
 // the World is told.
 
+import { sameGoal } from "./goal-version";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { GoalShown } from "./types";
@@ -13,7 +14,7 @@ import type { GoalWords } from "./words";
 export interface GoalActs {
   pause(): void;
   resume(): void;
-  clear(): void;
+  clear(): Promise<boolean>;
   /** The goal opened in the panel beside the conversation; absent where
    *  the page is itself in a panel. */
   expand?: (() => void) | undefined;
@@ -66,6 +67,10 @@ export class GoalBar {
   }
 
   show(goal: GoalShown | null): void {
+    if (this.clearing && !sameGoal(this.goal, goal)) {
+      clearTimeout(this.clearing);
+      this.clearing = 0;
+    }
     this.goal = goal;
     if (this.clearing) return;
     this.draw();
@@ -98,9 +103,11 @@ export class GoalBar {
     this.element.innerHTML = `<span class="gb-mark" aria-hidden="true">${glyph("goal", 16)}</span><span class="gb-text">${escape(this.words.cleared)}</span><span class="gb-acts"><button class="gb-undo" type="button" data-act="undo">${escape(this.words.undo)}</button></span>`;
     this.clearing = window.setTimeout(() => {
       this.clearing = 0;
-      this.goal = null;
+      const goal = this.goal;
       this.element.hidden = true;
-      this.acts.clear();
+      void this.acts.clear().then((done) => {
+        if (!done && goal === this.goal) this.draw();
+      });
     }, UNDO_MS);
   }
 

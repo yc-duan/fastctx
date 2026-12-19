@@ -66,7 +66,7 @@ pub(crate) fn expire(node: &Node, path: &Path) -> std::io::Result<()> {
     }
     match fastctx_hands::run::record::read(path) {
         Ok(record) => {
-            if !crate::activity_book::consumed(node, &record)? {
+            if !crate::activity_book::release(node, path, &record)? {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::WouldBlock,
                     "the activity book still needs this job",

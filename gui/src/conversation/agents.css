@@ -150,6 +150,23 @@
   color: var(--text-3);
 }
 
+.agent-pages:not([hidden]) {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3) var(--space-2);
+  flex-wrap: wrap;
+}
+
+.agent-pages .text-button {
+  min-height: var(--row-line);
+  color: var(--text-2);
+}
+
+.agent-pages .text-button:hover {
+  color: var(--text);
+}
+
 .agent-foot {
   font-variant-numeric: tabular-nums;
 }

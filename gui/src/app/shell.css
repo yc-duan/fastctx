@@ -243,45 +243,6 @@ html.gripping-y * {
   color: var(--alive);
 }
 
-.new-talk {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  margin: var(--space-2) 0 var(--space-3);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-m);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-lift);
-  color: var(--text);
-  font-size: var(--body-size);
-  transition: box-shadow var(--hover) var(--ease), background-color var(--hover) var(--ease);
-}
-
-.new-talk:hover {
-  box-shadow: var(--shadow-lift-hover);
-}
-
-.new-talk .glyph {
-  color: var(--accent);
-}
-
-.new-talk kbd {
-  margin-left: auto;
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: 11px;
-  color: var(--text-3);
-  --shown: 0;
-  opacity: var(--shown);
-  transition: --shown var(--hover) var(--ease);
-}
-
-.new-talk:hover kbd {
-  --shown: 1;
-}
-
 .sidebar-places {
   flex: 1;
   min-height: 0;
@@ -369,7 +330,7 @@ html.gripping-y * {
   color: var(--caution);
   background: none;
   border: 1px solid currentColor;
-  border-radius: var(--radius-1, 4px);
+  border-radius: var(--radius-s);
   padding: 0 var(--space-2);
   cursor: pointer;
 }
@@ -395,12 +356,9 @@ html.gripping-y * {
   padding: 0 var(--space-3);
   font-family: var(--font-reading);
   font-weight: 400;
-  font-size: var(--size-text);
+  font-size: var(--size-fine);
   letter-spacing: 0.04em;
   color: var(--text-3);
-}
-
-.side-group-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -456,7 +414,7 @@ html.gripping-y * {
   min-width: 0;
 }
 
-/* A project's name leads to its overview; its folder, at the head of the
+/* The folder and its name toggle the same group. The folder at the head of the
    line where any place has its mark, opens and closes on its conversations.
    Shut, the end of its line says whether something in it waits or works
    and how many are in it; under a pointer those give way to its "⋯", as a
@@ -1043,9 +1001,6 @@ html.gripping-y * {
     display: grid;
   }
 
-  .new-talk kbd {
-    display: none;
-  }
 }
 
 :root[data-reduced] .mark.mark-busy,
@@ -1182,11 +1137,14 @@ html[data-frame="macos"] .shell.folded .page-head {
 
 /* The pointer's hint stands in the top layer, over a modal sheet too; the
    popover's own box is undone. */
+.touch-hint[popover],
 .pointer-hint[popover] {
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px);
+  overflow-wrap: anywhere;
   inset: auto;
   margin: 0;
   border: 0;
-  overflow: visible;
+  overflow: hidden;
 }
 
 @keyframes hint-rise {
@@ -1222,17 +1180,16 @@ html[data-frame="macos"] .shell.folded .page-head {
 
 .talks-find {
   flex: none;
-  width: min(100%, 720px);
-  margin: 0 auto;
-  padding: var(--space-2) var(--gutter) var(--space-3);
+  width: var(--page-width);
+  margin: var(--space-4) auto var(--space-3);
 }
 
 .talks-body {
   flex: 1;
   min-height: 0;
-  width: min(100%, 720px);
+  width: var(--page-width);
   margin: 0 auto;
-  padding: 0 var(--gutter) var(--space-10);
+  padding: 0 0 var(--space-10);
 }
 
 /* When one was archived, quiet at the row's end where its machine would be. */
@@ -1243,8 +1200,23 @@ html[data-frame="macos"] .shell.folded .page-head {
   white-space: nowrap;
 }
 
+.directory-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1;
+  padding-left: var(--space-3);
+  border-radius: var(--radius-m);
+  color: var(--text-3);
+  background: var(--field);
+}
+.directory-search:focus-within { color: var(--text); }
+.directory-search > .glyph { flex: none; }
+.directory-search .talks-search { padding-left: 0; background: transparent; }
 .talks-search {
   width: 100%;
+  min-width: 0;
   height: 38px;
   padding: 0 var(--space-3);
   border: 0;

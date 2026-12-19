@@ -100,7 +100,8 @@ pub(super) async fn listing(dir: &Path) -> Result<Option<BTreeMap<String, Found>
             Err(error) => return Err(error),
         };
         let mut files = BTreeMap::new();
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = entry?;
             let name = entry.file_name().to_string_lossy().to_string();
             if name.starts_with('.') || !name.ends_with(".md") {
                 continue;
@@ -114,24 +115,26 @@ pub(super) async fn listing(dir: &Path) -> Result<Option<BTreeMap<String, Found>
 
 /// Brings `path` to `text`, none taking the file away, over what it held as
 /// `before` (none for no file): what another program saved there meanwhile,
-/// other than `before`, is returned to be kept, never lost where the
+/// other than `before`, is kept before releasing it where the
 /// platform can tell (`fastctx_platform::publish_noted`).
-pub(super) async fn bring(path: &Path, text: Option<&str>, before: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+pub(super) async fn bring(
+    world: &fastctx_types::layout::WorldDir,
+    path: &Path,
+    text: Option<&str>,
+    before: Option<&str>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let world = world.clone();
     let (path, text, before) = (path.to_path_buf(), text.map(str::to_string), before.map(str::to_string));
     blocking(move || {
         let Some(text) = text else {
-            return match found(&path)? {
-                Found::Absent => Ok(None),
-                Found::Text(now) if Some(&now) == before.as_ref() => {
-                    fastctx_platform::disk::remove_file(&path)?;
-                    Ok(None)
+            return crate::replicas::displaced::remove(&path, |moved| match found(moved)? {
+                Found::Text(now) if Some(&now) == before.as_ref() => Ok(None),
+                Found::Text(now) => {
+                    crate::replicas::intake::keep_aside(&world, "profile", &path, now.as_bytes()).map(Some)
                 }
-                _ => {
-                    let bytes = fastctx_platform::disk::read(&path)?;
-                    fastctx_platform::disk::remove_file(&path)?;
-                    Ok(Some(bytes))
-                }
-            };
+                Found::Absent | Found::Unread(_) => Err(io::Error::other("the file could not be read for removal")),
+            })
+            .map(Option::flatten);
         };
         if let Some(dir) = path.parent() {
             fastctx_platform::disk::create_dir_all(dir)?;
@@ -140,8 +143,13 @@ pub(super) async fn bring(path: &Path, text: Option<&str>, before: Option<&str>)
             fastctx_platform::publish_noted(&path, text.as_bytes(), fastctx_platform::Permissions::KeepExisting)?;
         let Some(displaced) = noted.displaced else { return Ok(None) };
         let bytes = fastctx_platform::disk::read(&displaced)?;
+        let kept = if Some(bytes.as_slice()) != before.as_deref().map(str::as_bytes) && bytes != text.as_bytes() {
+            Some(crate::replicas::intake::keep_aside(&world, "profile", &path, &bytes)?)
+        } else {
+            None
+        };
         fastctx_platform::disk::remove_file(&displaced)?;
-        Ok((Some(bytes.as_slice()) != before.as_deref().map(str::as_bytes)).then_some(bytes))
+        Ok(kept)
     })
     .await
 }

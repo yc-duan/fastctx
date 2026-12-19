@@ -111,6 +111,15 @@ async fn legacy(world: &WorldDir) -> io::Result<Probe> {
             let mut mismatch = mismatch
                 .or_else(|| legacy_mismatch(&reason))
                 .ok_or_else(|| io::Error::other(format!("unrecognized node refusal: {reason}")))?;
+            // Protocol 13 nodes answer maintenance separately. During
+            // handover it can close that path while still refusing Hello(0).
+            // Treat this as a lost connection, never a legacy installation.
+            if mismatch.node_protocol >= 13 {
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "the node closed its maintenance connection",
+                ));
+            }
             mismatch.client_protocol = fastctx_types::ipc::PROTOCOL;
             mismatch.client_version = env!("CARGO_PKG_VERSION").into();
             Ok(Probe::Legacy { mismatch, process })

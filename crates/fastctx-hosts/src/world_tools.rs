@@ -24,6 +24,8 @@ pub fn read(tool: &str, input: &Value, output: &[Content]) -> (Does, Option<Mach
     });
     let machine = if tool == "run" {
         None
+    } else if tool == fastctx_types::media::TOOL {
+        text("machine").and_then(|name| fastctx_types::access::Written::parse(&name).ok()).map(|w| w.name)
     } else {
         text("node").and_then(|node| node.parse().ok()).or_else(|| head.and_then(machine_of))
     };
@@ -105,8 +107,8 @@ fn push_lines(diff: &mut String, mark: char, text: &str) {
     }
 }
 
-/// An MCP tool result's content blocks: text and images, in order. A block
-/// of another type is said as what it is.
+/// Preserve the order and payloads of MCP results. Blocks with extra
+/// metadata stay intact even if their type is familiar.
 pub fn mcp_content(blocks: &[Value]) -> Vec<Content> {
     blocks
         .iter()
@@ -116,6 +118,13 @@ pub fn mcp_content(blocks: &[Value]) -> Vec<Content> {
                 Some("text") if block.as_object().is_some_and(|o| o.len() == 2) => Content::Text { text: text("text") },
                 Some("image") if block.as_object().is_some_and(|o| o.len() == 3) => {
                     Content::Image { mime: text("mimeType"), base64: text("data") }
+                }
+                Some("audio")
+                    if block.as_object().is_some_and(|o| o.len() == 3)
+                        && block["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/"))
+                        && block["data"].is_string() =>
+                {
+                    Content::AudioUrl { url: format!("data:{};base64,{}", text("mimeType"), text("data")) }
                 }
                 _ => Content::Other { block: block.clone() },
             }

@@ -217,6 +217,11 @@ pub(super) fn section(path: &Path, options: &Options, read: &Read, encoding_fact
         text,
         cost,
         shown,
+        lines: Some(super::LineWindow {
+            shown: read.shown_lines,
+            total,
+            next_character: read.cut.as_ref().map(|cut| cut.to + 1),
+        }),
         partial: read.cut.is_some() || read.out_of_budget,
         failed: false,
         whole: false,

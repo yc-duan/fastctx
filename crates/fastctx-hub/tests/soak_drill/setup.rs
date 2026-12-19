@@ -574,6 +574,7 @@ pub(crate) async fn build(config: Config) -> Result<Lab> {
                 manages: None,
                 direct: None,
                 purge: false,
+                all_assists: false,
                 shown: Vec::new(),
             },
         )

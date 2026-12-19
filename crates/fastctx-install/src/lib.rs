@@ -20,15 +20,18 @@
 pub mod agents;
 pub mod apply;
 pub mod briefing;
+pub mod check_run;
 pub mod claude;
 pub mod codex;
 pub mod connect;
 pub mod direct_firewall;
 mod edits;
-mod jsonc;
 pub mod executable;
 pub mod guidance;
 mod image;
+#[cfg(windows)]
+pub mod interactive;
+mod jsonc;
 pub mod legacy;
 pub mod path_command;
 pub mod placement;
@@ -37,11 +40,10 @@ pub mod program;
 pub mod program_collection;
 pub mod renewal;
 pub mod repair;
-#[cfg(windows)]
-pub mod interactive;
 pub mod server;
 pub mod service;
 mod source;
+pub mod terminal_path;
 pub mod transaction;
 pub mod uninstall;
 pub mod upgrade;

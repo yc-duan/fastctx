@@ -1321,19 +1321,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastctx-agent"
-version = "1.0.1-beta.33"
-dependencies = [
- "fastctx-net",
- "fastctx-platform",
- "fastctx-types",
- "httpdate",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "fastctx-bench"
 version = "1.0.1-beta.33"
 dependencies = [
@@ -1366,8 +1353,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror",
  "tokio",
+ "zip",
 ]
 
 [[package]]
@@ -1416,11 +1405,14 @@ dependencies = [
  "fastctx-platform",
  "fastctx-types",
  "getrandom 0.3.4",
+ "globset",
+ "ignore",
  "image",
  "imara-diff",
  "jiff",
  "libc",
  "memchr",
+ "regex",
  "regex-lite",
  "serde",
  "serde_json",
@@ -1593,7 +1585,6 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bytes",
- "fastctx-agent",
  "fastctx-client",
  "fastctx-content",
  "fastctx-draft",
@@ -1606,7 +1597,6 @@ dependencies = [
  "fastctx-net",
  "fastctx-platform",
  "fastctx-ripgrep",
- "fastctx-sentinel",
  "fastctx-storage",
  "fastctx-sync",
  "fastctx-timeline-core",
@@ -1687,23 +1677,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastctx-sentinel"
-version = "1.0.1-beta.33"
-dependencies = [
- "fastctx-agent",
- "fastctx-net",
- "fastctx-platform",
- "fastctx-types",
- "futures-util",
- "jiff",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "url",
-]
-
-[[package]]
 name = "fastctx-serve"
 version = "1.0.1-beta.33"
 dependencies = [
@@ -1762,6 +1735,7 @@ dependencies = [
  "base64 0.22.1",
  "crossterm",
  "fastctx-client",
+ "fastctx-draft",
  "fastctx-install",
  "fastctx-types",
  "image",

@@ -9,6 +9,7 @@ import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { AccessWords } from "./account-words";
 import { Sheet } from "./confirm";
+import { accountProblem } from "./account-writes";
 import { redrawKeepingFocus } from "./focus";
 
 const accountRule = "[a-z][a-z0-9\\-]{0,63}";
@@ -77,6 +78,10 @@ export class GiveSheet {
     this.draw();
     this.sheet.show();
     this.sheet.body.querySelector<HTMLInputElement>("[name=to]")?.focus();
+  }
+
+  dismiss(): void {
+    this.sheet.dismiss();
   }
 
   private editCap(account: string | null): void {
@@ -161,9 +166,14 @@ export class GiveSheet {
     const controls = [...sheet.body.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button:not(.sheet-close)")];
     sheet.busy = true;
     for (const control of controls) control.disabled = true;
+    const action = sheet.body.querySelector<HTMLButtonElement>(".sheet-go");
+    const original = action?.textContent ?? "";
+    if (action) action.textContent = words.working;
     note.hidden = true;
     try {
-      this.given = await work();
+      const given = await work();
+      if (!note.isConnected) return;
+      this.given = given;
       sheet.busy = false;
       this.capping = null;
       redrawKeepingFocus(sheet.body, () => this.draw());
@@ -173,10 +183,13 @@ export class GiveSheet {
         field.focus();
       }
     } catch (error) {
+      if (!note.isConnected) return;
       sheet.busy = false;
       for (const control of controls) control.disabled = false;
+      if (action) action.textContent = original;
       const shown = sheet.body.querySelector<HTMLElement>(".sheet-note")!;
-      shown.textContent = words.failed(error instanceof Error ? error.message : String(error));
+      shown.textContent = accountProblem(error, words.failed);
+      shown.scrollIntoView({ block: "nearest" });
       shown.title = error instanceof Error ? error.message : String(error);
       shown.hidden = false;
     }

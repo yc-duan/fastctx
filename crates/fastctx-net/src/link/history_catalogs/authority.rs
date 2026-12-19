@@ -15,7 +15,6 @@ use std::{
 #[derive(Default)]
 pub(super) struct Cache {
     view: Weak<View>,
-    index: Index,
     accounts: BTreeMap<AccountName, Arc<Vec<u8>>>,
 }
 #[derive(PartialEq, Eq)]
@@ -27,15 +26,15 @@ impl Cache {
     pub(super) fn get(
         &mut self,
         view: &Arc<View>,
+        index: &Index,
         (account, source): &Key,
         owner: Option<&Conversation>,
     ) -> Fingerprint {
         if !self.view.upgrade().is_some_and(|before| Arc::ptr_eq(&before, view)) {
             self.view = Arc::downgrade(view);
-            self.index = Index::new(view);
             self.accounts.clear();
         }
-        let indexed = Indexed::new(view, &self.index);
+        let indexed = Indexed::new(view, index);
         let common = self
             .accounts
             .entry(account.clone())
@@ -60,7 +59,7 @@ impl Cache {
             .clone();
         let project = match source {
             super::Source::Project(town) => {
-                Some((view.project(town), indexed.authorize(account, Action::Project(town)).is_ok()))
+                Some((indexed.project(town), indexed.authorize(account, Action::Project(town)).is_ok()))
             }
             _ => None,
         };

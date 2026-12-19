@@ -131,6 +131,19 @@ pub(crate) struct History {
     scope: String,
     fence: u64,
 }
+/// A latency-sensitive reader may use the index when it is current.
+/// Leave migration of an older index to a reader that actually needs it.
+pub(crate) fn indexed(directory: &ConversationDir) -> io::Result<Option<History>> {
+    let (database, scope) = super::database(directory)?;
+    let fence = database
+        .read_now(|db| {
+            let latest = sql::head(db, &scope)?.1;
+            Ok((covered(db, &scope)? >= latest).then_some(latest))
+        })
+        .map_err(io::Error::other)?;
+    Ok(fence.map(|fence| History { database, scope, fence }))
+}
+
 pub(crate) fn open(directory: &ConversationDir) -> io::Result<History> {
     let (database, scope) = prepare(directory)?;
     let fence = database.read_now(|db| Ok(sql::head(db, &scope)?.1)).map_err(io::Error::other)?;

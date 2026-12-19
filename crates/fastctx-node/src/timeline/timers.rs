@@ -2,7 +2,6 @@
 //! group 9): each timer it or its goal set, as the machine that fires it
 //! keeps it, written where it changed; one done or cancelled let go. Looked
 //! at by the timeline's job, which a timer set, fired or cancelled asks for.
-//! A sentinel's timers go with the sentinel, not here.
 
 use super::beside::{Beside, writable};
 use crate::Node;

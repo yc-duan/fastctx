@@ -22,8 +22,8 @@
 //! connection to one that stays quiet past `SILENCE` ends; whoever holds
 //! the stream opens it again.
 
-use std::sync::Arc;
 use fastctx_platform::sync::Mutex;
+use std::sync::Arc;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -143,7 +143,10 @@ impl Sender {
         let (sent, written) = oneshot::channel();
         self.outgoing.send(Out::Message(message, sent)).map_err(|_| self.gone())?;
         let mut over = self.over.clone();
+        // A peer can read the final receipt and close before this task runs
+        // again. The completed write is definitive in that race (2026-12-13).
         tokio::select! {
+            biased;
             written = written => written.map_err(|_| self.gone())?,
             _ = over.wait_for(|over| *over) => Err(self.gone()),
         }
@@ -204,7 +207,9 @@ async fn read(
         let message = match next {
             // The hub says why it let the pair go when the far end took
             // nothing; a close that says nothing is the other end done.
-            Some(Ok(WsMessage::Close(Some(frame)))) if !frame.reason.is_empty() => break Some(frame.reason.to_string()),
+            Some(Ok(WsMessage::Close(Some(frame)))) if !frame.reason.is_empty() => {
+                break Some(frame.reason.to_string());
+            }
             None | Some(Ok(WsMessage::Close(_))) => break None,
             Some(Err(error)) => break Some(format!("receiving: {}", dial::describe(&error))),
             Some(Ok(WsMessage::Binary(bytes))) => Received::Bytes(bytes.to_vec()),

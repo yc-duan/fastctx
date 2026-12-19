@@ -117,6 +117,7 @@ fn fixture(machines: usize) -> Book {
                 account: account((i + offset) % accounts),
                 jobs: None,
                 pending: None,
+                basis: None,
             }));
             book.directory.assists.push(Arc::new(Assist {
                 machine: machine(i + accounts),

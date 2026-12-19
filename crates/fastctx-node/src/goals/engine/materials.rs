@@ -64,7 +64,9 @@ pub(super) async fn build(
     work: &Work,
     cause: ReviewCause,
 ) -> Result<Materials, Failure> {
-    let _place = node.places.using(goal.resident.resident.as_str()).await;
+    let id = &goal.resident.resident;
+    let room = node.places.using(id.as_str()).await;
+    let availability = node.residents.availability(id);
     node.residents.active(&goal.resident.resident)?;
     let directory = node.world.conversation(&goal.resident.resident);
     if let Some(materials) = super::material_store::cached(directory.clone(), work.id.to_string()).await? {
@@ -87,7 +89,13 @@ pub(super) async fn build(
         .residents
         .about(&goal.resident.resident)
         .ok_or_else(|| Failure::new("the reviewed conversation is unavailable"))?;
-    let place = crate::placement::artifacts::lease(node, &goal.resident.resident, &about.origin, &about.acting).await?;
+    let scope = crate::plan::load_account(node, id, &about.acting).await?;
+    if scope.as_ref() != Some(&goal.account) {
+        return Err(Failure::refused("the evidence no longer belongs to this account"));
+    }
+    drop(room);
+    let place =
+        crate::placement::artifacts::lease(node, id, &about.origin, &about.acting, goal.account.clone()).await?;
     let now = jiff::Timestamp::now();
     let key = format!(
         "goal-{}",
@@ -133,26 +141,20 @@ pub(super) async fn build(
         full_machine: Some(place.location.machine.clone()),
         truncated: false,
     };
-    let mut observations = None;
-    if cause == ReviewCause::Paused {
-        result.owner_words =
-            recent_owner(node, goal).await?.into_iter().rev().take(4).map(|(_, words)| words).collect();
-        result.owner_words.reverse();
-    } else {
+    if cause != ReviewCause::Paused {
         let owner = match &goal.owner {
-            Owner::User => &goal.resident.resident,
-            Owner::Conversation { address } => &address.resident,
+            Owner::User => &goal.resident,
+            Owner::Conversation { address } => address,
         };
-        if let Some(body) = operations::bounded(node.goals.records.read(&goal.account, "plan", owner.as_str()))
+        if let Some(body) = operations::bounded(node.goals.records.read(&goal.account, "plan", owner.resident.as_str()))
             .await?
             .and_then(|record| record.body)
         {
-            result.plan_claim = Some(
-                body["markdown"]
-                    .as_str()
-                    .ok_or_else(|| Failure::new("the plan record has no Markdown body"))?
-                    .to_string(),
-            );
+            let plan: fastctx_types::plan::Body =
+                serde_json::from_value(body).map_err(|_| Failure::new("the plan record has no readable body"))?;
+            if plan.of().is_some_and(|of| super::super::same(node, of, owner)) {
+                result.plan_claim = Some(plan.markdown);
+            }
         }
         let link = node.link_of(&goal.account.hub).ok_or_else(|| Failure::new("the goal's hub is unavailable"))?;
         let view = crate::authorization::current_view(&link)?;
@@ -163,6 +165,17 @@ pub(super) async fn build(
             })
             .map(|machine| machine.name.clone())
             .collect();
+    }
+
+    // Directory selection, earlier judgments, the plan and publication
+    // may all cross machines. Hold the room only for its local records.
+    let room = review_room(node, goal, work, availability).await?;
+    let mut observations = None;
+    if cause == ReviewCause::Paused {
+        result.owner_words =
+            recent_owner(node, goal).await?.into_iter().rev().take(4).map(|(_, words)| words).collect();
+        result.owner_words.reverse();
+    } else {
         let previous = match &goal.runtime.reviewed_work {
             Some(previous) => super::material_store::observations(directory.clone(), previous.to_string()).await?,
             None => crate::turn_evidence::review::Seen::default(),
@@ -198,13 +211,13 @@ pub(super) async fn build(
             result.blocked_claim = goal.statement.clone();
         }
         if cause == ReviewCause::Idle {
-            let facts =
-                crate::turn_evidence::snapshot_locked(node, &goal.resident.resident, work.turn.clone(), false).await?;
-            result.stopped = facts.stop;
+            let (end, stop) = crate::turn_evidence::ending(node, &goal.resident.resident, work.turn.clone()).await?;
+            result.stopped = stop;
             result.last_words_claim =
-                facts.end.and_then(|end| end.last_message).map(|text| text.chars().take(1200).collect());
+                end.and_then(|end| end.last_message).map(|text| text.chars().take(1200).collect());
         }
     }
+    drop(room);
     let (full, result) = fastctx_platform::task::spawn_blocking(move || {
         let full = File::text("full-materials.json", &serde_json::to_string(&result).map_err(failure)?);
         Ok::<_, Failure>((full, super::material_size::freeze(result)?))
@@ -212,8 +225,31 @@ pub(super) async fn build(
     .await
     .map_err(failure)??;
     files.push(full);
+    if !super::requests(node, id, work.id.as_str()) {
+        return Err(Failure::not_run("the goal no longer requests this review"));
+    }
     place.publish(node, key, files).await?;
+    let _room = review_room(node, goal, work, availability).await?;
     super::material_store::install(directory, work.id.to_string(), result, observations).await
+}
+
+async fn review_room(
+    node: &Arc<Node>,
+    goal: &Goal,
+    work: &Work,
+    availability: Option<u64>,
+) -> Result<crate::data::places::Using, Failure> {
+    let id = &goal.resident.resident;
+    let room = node.places.using(id.as_str()).await;
+    if !super::requests(node, id, work.id.as_str()) || node.residents.availability(id) != availability {
+        return Err(Failure::not_run("the conversation changed during goal review"));
+    }
+    let (about, _) =
+        node.residents.about(id).ok_or_else(|| Failure::not_run("the reviewed conversation is unavailable"))?;
+    if crate::plan::load_account(node, id, &about.acting).await?.as_ref() != Some(&goal.account) {
+        return Err(Failure::refused("the evidence no longer belongs to this account"));
+    }
+    Ok(room)
 }
 
 pub(super) async fn recent_owner(node: &Arc<Node>, goal: &Goal) -> Result<Vec<(String, OwnerWords)>, Failure> {

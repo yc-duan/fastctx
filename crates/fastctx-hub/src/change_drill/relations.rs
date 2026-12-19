@@ -39,6 +39,7 @@ fn request(kind: &str, round: usize, accounts: usize) -> Change {
             direct: None,
             purge: Vec::new(),
             replaces: Vec::new(),
+            edit: None,
         },
         "Plan" => Change::Plan {
             machine: super::machine(0),

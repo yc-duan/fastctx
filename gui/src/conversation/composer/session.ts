@@ -948,10 +948,16 @@ export class ComposerSession {
   /** Bytes still held by this page, while their attachment belongs to a draft. */
   getFile(id: string): File | undefined { return this.files.get(id); }
 
-  async attachFile(file: File, document = this.draft): Promise<ComposerAttachmentAdded> {
-    const added = await this.upload(document, (scope) => this.transport.attachFile(scope, file));
-    if (file.type.startsWith("text/plain")) { this.files.set(added.attachment.id, file); this.emit(); }
+  async attachFile(file: import("../../world/page-upload").SelectedFile, document = this.draft, progress?: import("../../world/page-upload").Progress, signal?: AbortSignal): Promise<ComposerAttachmentAdded> {
+    const added = await this.upload(document, (scope) => this.transport.attachFile(scope, file, progress, signal));
+    if (!("document" in file) && file.type.startsWith("text/plain")) { this.files.set(added.attachment.id, file); this.emit(); }
     return added;
+  }
+
+  async attachStored(picked:import("../../world/storage").PickedFile,document=this.draft):Promise<ComposerAttachmentAdded> {
+    const stored=this.transport.attachStored;
+    if(!stored)throw new Error("this composer cannot receive stored files");
+    return this.upload(document,scope=>stored(scope,picked));
   }
 
   async attachPath(path: string, sent: (bytes: number) => void = () => {}, document = this.draft): Promise<ComposerAttachmentAdded> {

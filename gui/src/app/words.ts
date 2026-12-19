@@ -36,9 +36,10 @@ export interface ShellWords {
   workbench: string;
   /** What the agents did with run (`world-layers.md`). */
   activity: string;
+  storage: string;
   /** Model collaboration's settings, among the kernels'. */
   collaboration: string;
-  /** The workbench's conversations' settings, a row of its group. */
+  memory: string;
   talkSettings: string;
   features: string;
   /** The way to every conversation of a list. */
@@ -49,6 +50,9 @@ export interface ShellWords {
   newTalk: string;
   newProject: string;
   edit: string;
+  allProjects: string;
+  search: string;
+  brief: { newTalk: string; talkSettings: string; storage: string };
   openSidebar: string;
   foldSidebar: string;
   /** The line between the sidebar and the page, dragged. */
@@ -70,6 +74,7 @@ export interface ShellWords {
   unanswered(seconds: number): string;
   /** Asks the local service again now. */
   reconnect: string;
+  connectingHub(name: string): string;
   /** Starts the local service's node anew, needing no administrator. */
   restartService: string;
   restartingService: string;
@@ -221,7 +226,6 @@ export interface NewTalkWords {
   others(shared: boolean): string;
   assisting: string;
   ownedBy(owner: string): string;
-  /** Over the table: all agents, rather than one of them. */
   /** Another person's row in the table: how many machines, how many
    *  logins. */
   personSub(machines: number, logins: number): string;
@@ -247,9 +251,6 @@ export interface NewTalkWords {
   assistAgents(owner: string): string;
   /** When an assistance ends. */
   assistUntil(at: Date, now: Date): string;
-  /** An assisting agent was given files other than images, and no machine of
-   *  the user's can take them. */
-  noFilePlace: string;
   project: string;
   /** The project label when the conversation begins in none. */
   outsideProject: string;
@@ -301,7 +302,6 @@ export const zhNewTalk: NewTalkWords = {
   assistFrom: (owner) => `来自 ${owner}`,
   assistAgents: (owner) => `${owner} 的智能体`,
   assistUntil: (at, now) => `到 ${zhMoment.short(at, now)}`,
-  noFilePlace: "没有能放文件的机器",
   project: "项目",
   outsideProject: "不在项目里",
   here: "本机",
@@ -345,7 +345,6 @@ export const enNewTalk: NewTalkWords = {
   assistFrom: (owner) => `from ${owner}`,
   assistAgents: (owner) => `${owner}'s agents`,
   assistUntil: (at, now) => `until ${enMoment.short(at, now)}`,
-  noFilePlace: "No machine can take the files",
   project: "Project",
   outsideProject: "No project",
   here: "this computer",
@@ -449,8 +448,7 @@ export interface SettingsWords {
   /** How long this computer keeps a command's output once its end was
    *  delivered. */
   retention: string;
-  /** This computer's data: a row, and the way to its page. */
-  data: string;
+  /** Link to the associated settings. */
   dataOpen: string;
   proxy: string;
   /** The proxy's label among this computer's facts. */
@@ -504,8 +502,17 @@ export interface SettingsWords {
   pathDifferent(where: string, version: string): string;
   pathUnknown(where: string): string;
   pathLegacy: string;
+  pathRepair: string;
+  pathUnverified: string;
+  pathBackup: string;
+  pathBlocked: string;
+  pathSources(versions: string): string;
+  pathMissing: string;
   pathTitle: string;
+  pathLegacyTitle: string;
   pathOk: string;
+  fixPath: string;
+  checkPath: string;
   versionOld(node: string, nodeProtocol: number, client: string, clientProtocol: number): string;
   versionNone: string;
   renew: string;
@@ -538,12 +545,6 @@ export interface SettingsWords {
   phoneVendorBattery: string;
   phoneVendorDone: string;
   phoneVendorSet: string;
-  /** How much of the World the phone keeps on itself. */
-  phoneCopy: string;
-  phoneCopyLight: string;
-  phoneCopyWhole: string;
-  phoneCopyLightSaid: string;
-  phoneCopyWholeSaid: string;
   serviceOn: string;
   /** What a startup service does, when its state is pointed at. */
   serviceWhat: string;
@@ -581,7 +582,6 @@ export const zhSettings: SettingsWords = {
   workbenchOff: "隐藏",
   workbenchWhat: "侧栏里的新对话、世界、项目与对话",
   retention: "命令输出保留",
-  data: "本机数据",
   dataOpen: "查看与管理",
   proxy: "连中枢的代理",
   proxyShort: "代理",
@@ -622,9 +622,18 @@ export const zhSettings: SettingsWords = {
   pathLookup: { windows: "命令提示符", bash: "Git Bash", unix: "终端", codex: "Codex" },
   pathDifferent: (where, version) => `${where} 使用的是另一份 fastctx（${version}）`,
   pathUnknown: (where) => `无法确认 ${where} 使用的 fastctx`,
-  pathLegacy: "请勿运行旧版 fastctx unapply：它会删除整个 .fastctx，包括世界数据",
+  pathLegacy: "请勿运行旧版的 fastctx unapply。它会删除整个 .fastctx 目录，包括其中的 Fastctx 数据。",
+  pathRepair: "修复会安装应用随附的程序，并调整当前用户的命令路径。",
+  pathUnverified: "应用可以继续使用。请先核对上方的命令位置。若要在终端使用新版，请将已安装的 fastctx 所在目录排在它前面。",
+  pathBackup: "旧命令无法备份。请核对备份位置，保留原有文件后重试。",
+  pathBlocked: "这个位置已有其他程序。请核对后再重试。",
+  pathSources: (versions) => `查看旧版 ${versions} 的命令位置`,
+  pathMissing: "Codex 配置了 fastctx 命令，当前环境找不到可用的程序。",
   pathTitle: "终端中的 fastctx",
+  pathLegacyTitle: "检测到旧版 fastctx",
   pathOk: "知道了",
+  fixPath: "修复终端命令",
+  checkPath: "请重新打开终端，运行 fastctx --version 核对。已打开的程序仍可能沿用旧路径。",
   versionOld: (node, _nodeProtocol, client) => `本机服务 ${node} 与界面 ${client} 不兼容`,
   versionNone: "本机服务未运行",
   renew: "更新",
@@ -671,16 +680,11 @@ export const zhSettings: SettingsWords = {
   phoneKeep: "后台保持在线",
   phoneKeepOn: "正在运行",
   phoneKeepOff: "没有在运行",
-  phoneKilled: "系统曾在后台结束 Fastctx，因此显示离线。完成以下设置后，切到后台也保持连接。",
+  phoneKilled: "系统曾在后台结束 Fastctx。检查后台权限，减少离线和通知延迟。",
   phoneAutostart: "开启自启动",
   phoneVendorBattery: "设置省电策略",
-  phoneVendorDone: "已设置",
+  phoneVendorDone: "标记为已设置",
   phoneVendorSet: "已设置",
-  phoneCopy: "本机保存",
-  phoneCopyLight: "近期内容",
-  phoneCopyWhole: "全部内容",
-  phoneCopyLightSaid: "保存每段对话的近期内容及计划、笔记，离线可读；更早的内容与较大的文件在打开时获取。",
-  phoneCopyWholeSaid: "保存可读取的全部对话与文件，占用更多空间与流量；切回「近期内容」后，已保存的部分随对话清理释放。",
   serviceOn: "已开启",
   serviceWhat: "断网后自动重连",
   serviceOff: "未开启",
@@ -724,7 +728,6 @@ export const enSettings: SettingsWords = {
   workbenchOff: "Hidden",
   workbenchWhat: "New conversation, Home, projects and conversations in the sidebar",
   retention: "Keep command output",
-  data: "Data",
   dataOpen: "View and manage",
   proxy: "Proxy to the hub",
   proxyShort: "Proxy",
@@ -765,9 +768,18 @@ export const enSettings: SettingsWords = {
   pathLookup: { windows: "Command Prompt", bash: "Git Bash", unix: "Terminal", codex: "Codex" },
   pathDifferent: (where, version) => `${where} uses another fastctx (${version})`,
   pathUnknown: (where) => `Cannot tell which fastctx ${where} uses`,
-  pathLegacy: "Don't run the old fastctx unapply: it deletes the whole .fastctx, Fastctx data included",
+  pathLegacy: "Do not run fastctx unapply from the old version. It deletes the entire .fastctx folder, including your Fastctx data.",
+  pathRepair: "Repair installs the program bundled with the app and adjusts your command path.",
+  pathUnverified: "You can keep using the app. Check the command above before running it. To use the installed fastctx in your terminal, put its directory earlier on your PATH.",
+  pathBackup: "Could not back up the old command. Check the backup location and preserve any existing file before retrying.",
+  pathBlocked: "Another program uses this path. Check the file before retrying.",
+  pathSources: (versions) => `Show command locations for ${versions}`,
+  pathMissing: "Codex is configured to use fastctx, but the current environment can’t resolve the command.",
   pathTitle: "fastctx in your terminal",
+  pathLegacyTitle: "Older fastctx detected",
   pathOk: "Got it",
+  fixPath: "Repair terminal command",
+  checkPath: "Open a new terminal and check fastctx --version. Running programs may still use the old path.",
   versionOld: (node, _nodeProtocol, client) => `Local service ${node} is not compatible with this app (${client})`,
   versionNone: "Local service not running",
   renew: "Update",
@@ -814,16 +826,11 @@ export const enSettings: SettingsWords = {
   phoneKeep: "Stay online in the background",
   phoneKeepOn: "Running",
   phoneKeepOff: "Not running",
-  phoneKilled: "The system stopped Fastctx in the background, so it showed offline. With the settings below it stays connected.",
+  phoneKilled: "The system stopped Fastctx in the background. Check background access to reduce disconnections and delayed notifications.",
   phoneAutostart: "Turn on autostart",
   phoneVendorBattery: "Battery saver",
-  phoneVendorDone: "Done",
+  phoneVendorDone: "Mark as set",
   phoneVendorSet: "Set",
-  phoneCopy: "Kept on this phone",
-  phoneCopyLight: "Recent",
-  phoneCopyWhole: "Everything",
-  phoneCopyLightSaid: "Each conversation's recent part, plan and notes are kept and readable offline; older parts and large files load when opened.",
-  phoneCopyWholeSaid: "Every conversation and file you can read is kept, which takes more space and data; back on Recent, what is kept goes as conversations are cleared.",
   serviceOn: "On",
   serviceWhat: "Reconnects by itself after the network drops",
   serviceOff: "Off",
@@ -1036,6 +1043,7 @@ export const enConsent: ConsentWords = {
 };
 
 export interface PaletteWords {
+  close: string;
   placeholder: string;
   nothing: string;
   actions: string;
@@ -1050,6 +1058,7 @@ export interface PaletteWords {
 }
 
 export const zhPalette: PaletteWords = {
+  close: "关闭搜索",
   placeholder: "搜索页面、对话、命令…",
   nothing: "无匹配结果",
   actions: "操作",
@@ -1063,6 +1072,7 @@ export const zhPalette: PaletteWords = {
 };
 
 export const enPalette: PaletteWords = {
+  close: "Close search",
   placeholder: "Search pages, conversations, commands…",
   nothing: "No results",
   actions: "Actions",
@@ -1194,6 +1204,7 @@ export const zhComposer: ComposerWords = {
     photo: "拍照",
     drop: () => "拖放文件到这里",
     remove: "移除",
+    preparing: "校验中…",
     sending: "上传中…",
     resuming: "等待续传",
     removing: "正在移除…",
@@ -1201,7 +1212,8 @@ export const zhComposer: ComposerWords = {
     retry: "重试",
     size: (bytes) => sizeOf(bytes, ["B", "KB", "MB", "GB"]),
     wait: "上传完成后发送",
-    imagesOnly: "无在线的电脑可保存此文件",
+    stored: "从已存文件添加",
+    accountMismatch: "请使用保存文件的账号，或移除后重新选择文件",
   },
   asks: {
     waiting: "等待确认",
@@ -1409,6 +1421,7 @@ export const enComposer: ComposerWords = {
     photo: "Take a photo",
     drop: () => "Drop files here",
     remove: "Remove",
+    preparing: "Checking…",
     sending: "Uploading…",
     resuming: "Waiting to resume",
     removing: "Removing…",
@@ -1416,7 +1429,8 @@ export const enComposer: ComposerWords = {
     retry: "Retry",
     size: (bytes) => sizeOf(bytes, ["B", "KB", "MB", "GB"]),
     wait: "Wait for uploads to finish",
-    imagesOnly: "No computer is online to keep this file",
+    stored: "Add stored files",
+    accountMismatch: "Choose the account that owns this file, or remove it and choose again.",
   },
   asks: {
     waiting: "Needs your approval",
@@ -1657,7 +1671,9 @@ export const zhShell: ShellWords = {
   agents: "智能体",
   workbench: "工作台",
   activity: "活动",
+  storage: "存储与同步",
   collaboration: "模型协作",
+  memory: "记忆",
   talkSettings: "对话设置",
   features: "功能",
   all: "全部",
@@ -1668,6 +1684,9 @@ export const zhShell: ShellWords = {
   edit: "编辑",
   openSidebar: "显示侧栏",
   foldSidebar: "隐藏侧栏",
+  allProjects: "全部项目",
+  search: "搜索页面与对话",
+  brief: { newTalk: "新对话", talkSettings: "对话设置", storage: "存储与同步" },
   resizeSidebar: "调整侧栏宽度",
   backTo: (page) => `返回${page}`,
   someone: (agent, machine) => `${machine} 上的 ${agent}`,
@@ -1685,6 +1704,7 @@ export const zhShell: ShellWords = {
   unreachable: "本机服务未连接",
   unanswered: (seconds) => `本机服务 ${seconds} 秒未响应`,
   reconnect: "重新连接",
+  connectingHub: (name) => `正在连接网络「${name}」，远端状态可能有延迟`,
   restartService: "重启本机服务",
   restartingService: "正在重启本机服务…",
   restartServiceFailed: (why) => `本机服务没能重启：${why}`,
@@ -1722,7 +1742,9 @@ export const enShell: ShellWords = {
   agents: "Agents",
   workbench: "Workbench",
   activity: "Activity",
+  storage: "Storage & sync",
   collaboration: "Model collaboration",
+  memory: "Memory",
   talkSettings: "Conversation settings",
   features: "Features",
   all: "All",
@@ -1733,6 +1755,9 @@ export const enShell: ShellWords = {
   edit: "Edit",
   openSidebar: "Show sidebar",
   foldSidebar: "Hide sidebar",
+  allProjects: "All projects",
+  search: "Find pages and conversations",
+  brief: { newTalk: "New chat", talkSettings: "Chat setup", storage: "Storage" },
   resizeSidebar: "Resize the sidebar",
   backTo: (page) => `Back to ${page}`,
   someone: (agent, machine) => `${agent} on ${machine}`,
@@ -1750,6 +1775,7 @@ export const enShell: ShellWords = {
   unreachable: "Local service not connected",
   unanswered: (seconds) => `Local service not responding for ${seconds} s`,
   reconnect: "Reconnect",
+  connectingHub: (name) => `Connecting to ${name}. Remote status may be out of date.`,
   restartService: "Restart local service",
   restartingService: "Restarting the local service…",
   restartServiceFailed: (why) => `The local service did not restart: ${why}`,

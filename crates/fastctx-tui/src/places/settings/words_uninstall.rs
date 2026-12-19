@@ -18,8 +18,8 @@ impl Words {
 
     pub(crate) fn removal_keep_more(&self) -> &'static str {
         self.pick(
-            "移除程序、开机服务与 Codex、Claude Code 中的接入；保留记录、登录和机器身份。",
-            "Removes the program, startup service and the Codex and Claude Code integrations; keeps records, logins and this machine's identity.",
+            "移除程序、开机服务和智能体接入。保留记录、登录和机器身份。",
+            "Removes the program, startup service and agent integrations. Keeps records, logins and this machine's identity.",
         )
     }
 
@@ -28,13 +28,13 @@ impl Words {
     }
 
     pub(crate) fn removal_erase_what(&self) -> &'static str {
-        self.pick("清除 Fastctx 在本机的全部内容", "Erase everything fastctx put on this computer")
+        self.pick("移除程序、登录和本机数据", "Remove the program, logins and local data")
     }
 
     pub(crate) fn removal_erase_more(&self) -> &'static str {
         self.pick(
-            "清除 Fastctx 写入的所有内容，不影响本人的文件与设置。移除前先退出已登录的中枢服务器。",
-            "Erases everything fastctx wrote, leaving your own files and settings alone. Signs out of its hubs first.",
+            "移除前会尝试退出已登录的网络。你改过的文件和保留的设置备份会留下。",
+            "Tries to sign out of each network first. Your edited files and saved settings backups stay on this computer.",
         )
     }
 
@@ -51,11 +51,15 @@ impl Words {
         match kind {
             "service" | "task" => self.pick("开机自启", "Startup"),
             "hub-service" | "firewall" | "hub-data" => self.pick("中枢服务器", "Hub"),
-            "codex" | "claude" | "claude-cache" | "claude-work-cache" | "claude-shared-cache" | "claude-trust" => {
-                self.pick("智能体接入", "Agent integrations")
-            }
+            "agent"
+            | "codex"
+            | "claude"
+            | "claude-cache"
+            | "claude-work-cache"
+            | "claude-shared-cache"
+            | "claude-trust" => self.pick("智能体接入", "Agent integrations"),
             "data" | "risk-archive" | "legacy" | "user-files" | "unrecognized" | "unremoved" | "removal-records"
-            | "settings-copies" => self.pick("数据", "Data"),
+            | "settings-copies" | "settings-backup" => self.pick("数据", "Data"),
             "logout" => self.pick("中枢服务器上的本机", "This computer on hubs"),
             _ => self.pick("程序", "Program"),
         }
@@ -70,6 +74,7 @@ impl Words {
             "hub-service" => self.pick("中枢服务器的系统服务", "Hub service"),
             "firewall" => self.pick("防火墙规则", "Firewall rule"),
             "hub-data" => self.pick("中枢服务器数据", "Hub data"),
+            "agent" => self.pick("智能体接入", "Agent integration"),
             "codex" => self.pick("Codex 接入", "Codex integration"),
             "claude" => self.pick("Claude Code 接入", "Claude Code integration"),
             "claude-cache" => self.pick("Claude Code 插件缓存", "Claude Code plugin cache"),
@@ -93,6 +98,7 @@ impl Words {
             "unrecognized" => self.pick("不是 Fastctx 的文件", "Files that are not Fastctx's"),
             "unremoved" => self.pick("没删掉的文件", "Files not removed"),
             "removal-records" => self.pick("卸载自己的记录", "The removal's own records"),
+            "settings-backup" => self.pick("个人设置备份", "Saved settings"),
             "settings-copies" => self.pick("宿主设置的副本", "Copies of host settings"),
             "claude-permission" => self.pick("Claude 自动运行授权", "Claude unattended permission"),
             "account-right" => self.pick("「作为批处理作业登录」权限", "“Log on as a batch job” right"),
@@ -112,6 +118,10 @@ impl Words {
             }
             "unrecognized" => self.pick("不是 Fastctx 写的，原样留着", "Not written by Fastctx, so it stays"),
             "removal-records" => self.pick("Fastctx 退出后随安装包删除", "Removed with the package once Fastctx exits"),
+            "settings-backup" => self.pick(
+                "保留你修改过的设置备份，可能含私人信息，请自行核对",
+                "Backups of your settings may contain private information. Review them separately.",
+            ),
             "settings-copies" => self.pick(
                 "删除失败，其中可能含登录令牌，请手动删除",
                 "Could not be removed and may hold a login token; delete it by hand",

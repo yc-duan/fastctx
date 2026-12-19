@@ -67,7 +67,6 @@ pub(crate) async fn apply(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failu
                 account.account, failure.message
             ));
             node.goals.views.lock().remove(id);
-            crate::sentinels::goal_seams::retire(node, account, resident);
             Ok(())
         }
         done => done,
@@ -94,7 +93,6 @@ async fn forget(node: &Arc<Node>, id: &ResidentId, account: &HubAccount, residen
             super::archive::for_resident(node, &account, id).await?;
             operations::publish(node, id, &current);
             node.goals.views.lock().remove(id);
-            crate::sentinels::goal_seams::retire(node, account, resident);
             return Ok(());
         }
         match operations::bounded(node.goals.records.exchange(

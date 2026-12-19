@@ -6,7 +6,7 @@
 // with its mark: the agents first, the activity and the machines. While the
 // workbench is open (`world-layers.md`), its places follow as a group of
 // their own: a new conversation, the front page and the projects, then each
-// project, its name a way to its overview and its folder opening and closing
+// project, its name and its folder both opening and closing
 // on its conversations (the rest from its "⋯"), and the conversations in
 // no project, most recent first; a conversation is listed as long as it is not archived,
 // whether its agent's process runs or not, and the archived ones are in
@@ -19,6 +19,7 @@
 import { syncedOf } from "../world/sync";
 import { syncRing } from "./sync-draw";
 import { glyph } from "../conversation/glyphs";
+import { HISTORY } from "./preview";
 import { keptSettings, settingsTabOf } from "./talk-settings";
 import { dropZones, followDrags } from "./sidebar-drag";
 import "./sidebar-drag.css";
@@ -34,13 +35,15 @@ import { onPhone } from "./phone";
 import type { MachineFacts, ResidentNow } from "../world/world";
 import type { Place } from "./places";
 import { link } from "./places";
-import { assistantsOf, groupsOf, isComputer, loginLabel, machinesOf, residentIn } from "./reach";
+import { assistantsOf, isComputer, loginLabel, machinesOf } from "./reach";
+import { Folders, sections, type Folder } from "./sidebar-groups";
+import "./sidebar-layout.css";
 import { effect, type Signal } from "./signals";
 import type { Store } from "./store";
 import type { TalkActs } from "./talk-acts";
 import type { TalkMenu } from "./talk-menu";
 import type { TalkMenuWords } from "./talk-menu-words";
-import { assistedBy, unreachedFor, isUnreached } from "./store";
+import { assistedBy, isUnreached } from "./store";
 import { TalkList } from "./talk-list";
 import { factsByMachine, keepWriting, talkRow, talksOf } from "./talk-row";
 import type { ShellWords } from "./words";
@@ -59,6 +62,7 @@ export interface SidebarOptions {
    *  asked from. */
   newProject(login: Login | null): void;
   fold(): void;
+  find(): void;
   acts: TalkActs;
   menu: TalkMenu;
   menuWords: TalkMenuWords;
@@ -90,29 +94,6 @@ const SHOWN = 6;
  *  short meanwhile. A little over the motion's own `--expand`. */
 const FOLDING_MS = 560;
 
-/** Projects, and accounts' parts, folded shut by the reader, kept on this
- *  device. */
-const folded = new Set<string>(
-  (() => {
-    try {
-      // What is not a list of names, written by hand or by another version,
-      // is none: the reader folds again what they want folded.
-      const kept: unknown = JSON.parse(localStorage.getItem("folded") ?? "[]");
-      return Array.isArray(kept) ? kept.filter((name): name is string => typeof name === "string") : [];
-    } catch {
-      return [];
-    }
-  })(),
-);
-
-function keepFolded(): void {
-  try {
-    localStorage.setItem("folded", JSON.stringify([...folded]));
-  } catch {
-    // A device that keeps nothing opens every project again next time.
-  }
-}
-
 export class Sidebar {
   readonly element: HTMLElement;
   private readonly list: HTMLElement;
@@ -121,6 +102,15 @@ export class Sidebar {
   private readonly networks: HTMLElement;
   private readonly popover: Popover;
   private drawn = "";
+  private readonly folders = new Folders();
+  private selection = "";
+  private frame = 0;
+  private collection: {
+    world: WorldNow | null;
+    revision: number;
+    rows: ResidentNow[];
+    sections: ReturnType<typeof sections>;
+  } | null = null;
   /** The local service being started anew: `""` while asked, why it failed
    *  after, `null` otherwise. */
   private restarting: string | null = null;
@@ -140,10 +130,10 @@ export class Sidebar {
     this.element.innerHTML = `
       <div class="sidebar-head">
         <button class="network-switch" type="button" aria-haspopup="menu">${mark()}<span class="network-name"></span>${glyph("chevron", 14)}</button>
+        <button class="icon-button sidebar-search" type="button" aria-label="${escape(words.search)}" aria-keyshortcuts="Control+k Meta+k" title="${escape(words.search)} Ctrl+K">${glyph("search", 18)}</button>
         <button class="icon-button sidebar-fold" type="button" aria-label="${escape(words.foldSidebar)}" title="${escape(words.foldSidebar)} Ctrl+B">${glyph("sidebar", 18)}</button>
         <div class="network-pop" role="menu" aria-label="${escape(words.networks)}" hidden></div>
       </div>
-      <button class="new-talk" type="button">${glyph("plus", 18)}<span>${escape(words.newTalk)}</span><kbd>Ctrl N</kbd></button>
       <div class="sidebar-places"></div>
       <div class="sidebar-update" hidden></div>
       ${dropZones(options.menuWords)}
@@ -170,12 +160,12 @@ export class Sidebar {
       // A link in it goes where it says, and the list folds away.
       if (target.closest("a")) this.popover.hide();
     });
-    this.element.querySelector(".new-talk")!.addEventListener("click", () => options.newTalk());
+    this.element.querySelector(".sidebar-search")!.addEventListener("click", () => options.find());
     this.list.addEventListener("click", (event) => {
       const clicked = event.target as HTMLElement;
       if (clicked.closest("[data-new-talk]")) options.newTalk();
       if (clicked.closest("[data-reconnect]")) {
-        void retryNow().catch((error: unknown) => console.error("reconnecting to the local service", error));
+        void retryNow(true).catch((error: unknown) => console.error("reconnecting", error));
       }
       if (clicked.closest("[data-restart-service]") && this.restarting !== "") this.restartService();
     });
@@ -226,13 +216,11 @@ export class Sidebar {
       if (!toggle) return;
       event.preventDefault();
       const key = toggle.dataset.fold!;
-      if (folded.has(key)) folded.delete(key);
-      else folded.add(key);
-      keepFolded();
+      const open = this.folders.toggle(key);
       // A project's folder opens and closes where it is, its conversations
       // sliding in and out under it; the rest of the list is drawn again.
       const place = toggle.closest<HTMLElement>(".project-place");
-      if (place && this.foldInPlace(place, !folded.has(key))) return;
+      if (place && this.foldInPlace(place, open)) return;
       this.drawn = "";
       this.draw();
     });
@@ -273,6 +261,29 @@ export class Sidebar {
       morph(this.list, html);
     });
     keepWriting(this.list);
+    const selected = this.list.querySelector<HTMLElement>('[aria-current="page"],.project-link.current,.talk-all.current');
+    const key = selected?.getAttribute("href") ?? selected?.dataset.fold ?? (selected ? "new" : "");
+    if (key !== this.selection) {
+      this.selection = key;
+      if (selected) this.reveal();
+    }
+  }
+
+  /** Bring the current row into view on navigation, never as a result of
+   *  a status tick. Only the sidebar is allowed to move. */
+  reveal(): void {
+    cancelAnimationFrame(this.frame);
+    this.frame = requestAnimationFrame(() => {
+      const selected = this.list.querySelector<HTMLElement>('[aria-current="page"],.project-link.current,.talk-all.current');
+      if (!selected || this.element.closest("[inert]")) return;
+      const target = selected.closest(".project-place.shut")?.querySelector(".project-row") ?? selected;
+      const row = target.getBoundingClientRect();
+      const list = this.list.getBoundingClientRect();
+      if (row.height && (row.top < list.top || row.bottom > list.bottom)) {
+        const gap = Math.min(20, list.height / 8);
+        this.list.scrollTop += row.top < list.top ? row.top - list.top - gap : row.bottom - list.bottom + gap;
+      }
+    });
   }
 
   /** What the sidebar says while the local service cannot be followed, with
@@ -281,7 +292,13 @@ export class Sidebar {
     const { store, words } = this.options;
     const trouble = store.trouble.peek();
     const slow = store.unanswered.peek() >= SLOW;
-    if (!trouble && !slow && !this.restarting) return "";
+    if (!trouble && !slow && !this.restarting) {
+      const hub = store.world.peek()?.accounts.hubs[0];
+      if (!store.live || hub?.link.kind !== "connecting") return "";
+      if (!hub.link.last_error && store.clock.peek().getTime() - Date.parse(hub.link.since) < SLOW * 1000) return "";
+      return `<p class="sidebar-trouble" role="status" title="${escape(hub.link.last_error ?? "")}">${escape(words.connectingHub(hub.name))}</p>
+        <div class="sidebar-trouble-acts"><button type="button" class="sidebar-trouble-act" data-reconnect>${escape(words.reconnect)}</button></div>`;
+    }
     const asked = this.restarting === "";
     const restart = inShell() && !onPhone()
       ? `<button type="button" class="sidebar-trouble-act" data-restart-service${asked ? " disabled" : ""}>${escape(asked ? words.restartingService : words.restartService)}</button>`
@@ -325,12 +342,20 @@ export class Sidebar {
     // workbench's, among its others.
     const talking = workbenchShown.on.peek();
     this.drawSwitcher();
-    const begin = this.element.querySelector<HTMLElement>(".new-talk");
-    if (begin) begin.hidden = true;
+    this.folders.select(shownNetwork(store.whole.peek()) ?? "local");
     const beginning = place.kind === "new" && place.town === null;
-    const { listed: talks } = talksOf(world, this.options.acts);
-    this.talkList.drawing(talks);
-    const facts = factsByMachine(world);
+    // The clock changes busy labels, not membership, sorting or grouping.
+    const revision = this.options.acts.changed.peek();
+    if (!talking) {
+      if (this.collection) this.talkList.drawing([]);
+      this.collection = null;
+    } else if (!this.collection || this.collection.world !== world || this.collection.revision !== revision) {
+      const rows = talksOf(world, this.options.acts).listed;
+      this.talkList.drawing(rows);
+      this.collection = { world, revision, rows, sections: sections(world, rows) };
+    }
+    const talks = this.collection?.rows ?? [];
+    const facts = talking ? factsByMachine(world) : new Map<string, MachineFacts>();
     const waiting = talks.filter((r) => r.now?.waiting_for_user).length;
 
     const machines = !!world && machinesOf(world).length > 0;
@@ -338,8 +363,11 @@ export class Sidebar {
     const assisted = assistantsOf(world).length > 0;
     const loggedIn = loginsOf(world?.accounts).length > 0;
     const at = (kinds: Place["kind"][]) => (kinds.includes(place.kind) ? " current" : "");
-    const top = (href: string, current: string, mark: string, name: string, extra = "") =>
-      `<a class="place home${current}" href="${href}"${current.includes("current") ? ' aria-current="page"' : ""}><span class="place-mark">${mark}</span><span class="place-name">${escape(name)}</span>${extra}</a>`;
+    const label = (name: string, brief = name) =>
+      name === brief ? `<span class="place-name">${escape(name)}</span>` :
+        `<span class="place-name"><span class="place-full">${escape(name)}</span><span class="place-brief">${escape(brief)}</span></span>`;
+    const top = (href: string, current: string, mark: string, name: string, extra = "", brief = name) =>
+      `<a class="place home${current}" href="${href}"${current.includes("current") ? ' aria-current="page"' : ""}${brief !== name ? ` aria-label="${escape(name)}"` : ""}><span class="place-mark">${mark}</span>${label(name, brief)}${extra}</a>`;
     // The conversations' settings are the workbench's: they reach no agent
     // that is only connected (`./talk-settings`).
     const settings = settingsTabOf(place) !== null;
@@ -348,16 +376,18 @@ export class Sidebar {
     // (`world-gui.md`, 界面的结构).
     const bench = talking
       ? `<section class="sidebar-group side-bench"><h2 class="side-group-title">${escape(words.workbench)}</h2><div class="side-places">
-          <button class="place home side-begin${beginning ? " current" : ""}" type="button" data-new-talk${beginning ? ' aria-current="page"' : ""}><span class="place-mark">${glyph("plus", 18)}</span><span class="place-name">${escape(words.newTalk)}</span></button>
+          <button class="place home side-begin${beginning ? " current" : ""}" type="button" data-new-talk aria-label="${escape(words.newTalk)}" aria-keyshortcuts="Control+n Meta+n"${beginning ? ' aria-current="page"' : ""}><span class="place-mark">${glyph("plus", 18)}</span>${label(words.newTalk, words.brief.newTalk)}<kbd>Ctrl N</kbd></button>
           ${top(link({ kind: "home" }), at(["home"]), knotMark(), words.world, waiting ? `<span class="count waiting"><span class="spoken">${escape(words.waiting)}</span>${waiting}</span>` : "")}
-          ${top(link({ kind: "projects" }), at(["projects"]), glyph("folder", 18), words.projects)}
-          ${loggedIn ? top(link(keptSettings()), settings ? " current" : "", glyph("settings", 18), words.talkSettings) : ""}
+          ${top(link({ kind: "projects" }), at(["projects"]), glyph("folder", 18), words.allProjects)}
+          ${HISTORY && loggedIn ? top(link({ kind: "feature", feature: "history" }), place.kind === "feature" && place.feature === "history" ? " current" : "", glyph("journal", 18), words.memory) : ""}
+          ${loggedIn ? top(link(keptSettings()), settings ? " current" : "", glyph("settings", 18), words.talkSettings, "", words.brief.talkSettings) : ""}
         </div></section>`
       : "";
     const places = `<div class="side-places">
         ${machines || assisted || !talking ? top(link({ kind: "agents", machine: null }), agentsAt, glyph("agents", 18), words.agents) : ""}
         ${top(link({ kind: "activity" }), at(["activity"]), glyph("history", 18), words.activity)}
         ${machines ? top(link({ kind: "machines" }), at(["machines", "machine"]), glyph("machine", 18), words.machines) : ""}
+        ${top(link({ kind: "storage" }), at(["storage"]), glyph("disk", 18), words.storage, "", words.brief.storage)}
       </div>
       ${bench}
       ${this.serviceTrouble()}`;
@@ -367,27 +397,17 @@ export class Sidebar {
     const marked: Place = place.kind === "history" && place.from ? { kind: "talk", address: place.from } : place;
     // Logged in to more than one account, the sidebar is the World as each
     // of them sees it, one after another; with one, it is that account's.
-    const groups = groupsOf(world);
-    let body: string;
-    if (!talking) {
-      body = "";
-    } else if (world && groups.length > 1) {
-      body = groups
-        .map((group) => {
-          const key = `${group.login.hub}/${group.login.account}`;
-          const shut = folded.has(`group:${key}`);
-          const mine = talks.filter((r) => residentIn(world, group, r) || unreachedFor(world, r, group.login));
-          const asking = mine.some((r) => r.now?.waiting_for_user);
-          return `<section class="sidebar-account${shut ? " shut" : ""}">
-            <h2 class="side-account-title"><button class="side-account-fold${shut && asking ? " asking" : ""}" type="button" data-fold="group:${escape(key)}" aria-expanded="${!shut}" aria-label="${escape(words.groupOf(loginLabel(group.login)))}">${glyph("chevron", 14)}<span class="side-account-name">${escape(group.login.hubName)}<span class="side-account-sep"></span>${escape(group.login.account)}</span></button></h2>
-            ${shut ? "" : `<div class="side-account-body">${this.projects(group.towns, mine, marked, now, facts, key)}${this.loose(group.towns, mine, marked, now, facts)}</div>`}
-          </section>`;
-        })
-        .join("");
-    } else {
-      const towns = groups[0]?.towns ?? (world?.towns ?? []).map((town) => town.town);
-      body = this.projects(towns, talks, marked, now, facts, null) + this.loose(towns, talks, marked, now, facts);
-    }
+    const body = (this.collection?.sections ?? []).map(({ group, folders, outside, asking }) => {
+      const login = group?.login;
+      const key = login ? `${login.hub}/${login.account}` : null;
+      const shut = !!key && this.folders.has(`group:${key}`);
+      const rows = shut ? "" : this.projects(folders, marked, now, facts, key) + this.loose(outside, marked, now, facts);
+      if (!login || !key) return rows;
+      return `<section class="sidebar-account${shut ? " shut" : ""}">
+        <h2 class="side-account-title"><button class="side-account-fold${shut && asking ? " asking" : ""}" type="button" data-fold="group:${escape(key)}" aria-expanded="${!shut}" aria-label="${escape(words.groupOf(loginLabel(login)))}">${glyph("chevron", 14)}<span class="side-account-name">${escape(login.hubName)}<span class="side-account-sep"></span>${escape(login.account)}</span></button></h2>
+        ${shut ? "" : `<div class="side-account-body">${rows}</div>`}
+      </section>`;
+    }).join("");
 
     this.drawFoot(world, place);
     return places + body;
@@ -467,49 +487,22 @@ export class Sidebar {
     const account = me
       ? `<div class="account-row"><a class="place account-place${place.kind === "account" ? " current" : ""}" href="${link({ kind: "account" })}" title="${escape(words.account)}">${glyph("person", 18)}<span class="place-name">${escape(me.account)}</span>${arrivals ? `<span class="count waiting"><span class="spoken">${escape(words.arrivals(arrivals))}</span>${arrivals}</span>` : ""}</a>${ring}</div>`
       : "";
-    const html = `${account}<a class="place settings${place.kind === "settings" || place.kind === "data" ? " current" : ""}" href="${link({ kind: "settings" })}">${glyph("settings", 18)}<span class="place-name">${escape(words.settings)}</span></a>`;
+    const html = `${account}<a class="place settings${place.kind === "settings" ? " current" : ""}" href="${link({ kind: "settings" })}" title="${escape(words.settings)}" aria-label="${escape(words.settings)}">${glyph("settings", 18)}<span class="place-name">${escape(words.settings)}</span></a>`;
     if (html !== this.foot.innerHTML) this.foot.innerHTML = html;
   }
 
-  /** The projects that have a folder: the account's own, those this computer
-   *  keeps a ledger of, and those a conversation listed now says it is in.
-   *  A conversation only kept from before names none: the project it was in
-   *  may be gone, and its folder would stand for nothing. */
-  private folders(towns: string[], talks: ResidentNow[]): { named: Set<string>; unknown: string[] } {
-    const world = this.options.store.world.peek();
-    const named = new Set([...towns, ...(world?.towns ?? []).map((town) => town.town)]);
-    const unknown = [
-      ...new Set(
-        talks
-          .filter((r) => !isUnreached(world, r))
-          .map((r) => r.town)
-          .filter((t): t is string => !!t && !named.has(t)),
-      ),
-    ];
-    return { named, unknown };
-  }
-
-  /** The projects, each open to its conversations. A conversation may live
-   *  in a project this machine keeps no ledger of; it is listed under the
-   *  project's short name all the same. */
-  private projects(towns: string[], talks: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>, group: string | null): string {
-    const { store, words } = this.options;
-    const known = store.world.peek()?.towns ?? [];
-    // Only a project this computer keeps no ledger of is named after its
-    // conversations; one it knows belongs to the account it is in.
-    const { named, unknown } = this.folders(towns, talks);
-    const rows = [...towns, ...unknown]
-      .map((town) => {
-        const name = known.find((t) => t.town === town)?.record.name ?? town;
-        const inside = talks.filter((r) => r.town === town);
-        const shut = folded.has(town);
+  private projects(folders: Folder[], place: Place, now: Date, facts: Map<string, MachineFacts>, group: string | null): string {
+    const { words } = this.options;
+    const rows = folders
+      .map(({ town, name, known, inside }) => {
+        const shut = this.folders.has(town);
         const asking = inside.some((r) => r.now?.waiting_for_user);
         const current = (place.kind === "project" || place.kind === "history") && place.town === town;
         // Its folder and its name alike open and close it on its
         // conversations where it is; its overview is in its "⋯" (user
         // 2026-10-29). Shut, it says how many are in it, in clay while one
         // of them waits on the user.
-        return `<li class="project-place${shut ? " shut" : ""}" data-drop="town" data-town="${escape(town)}" data-name="${escape(name)}"${named.has(town) ? "" : " data-unknown"}>
+        return `<li class="project-place${shut ? " shut" : ""}" data-drop="town" data-town="${escape(town)}" data-name="${escape(name)}"${known ? "" : " data-unknown"}>
           <div class="place-row project-row" data-own-press>
             <button class="project-fold" type="button" data-fold="${escape(town)}" aria-expanded="${!shut}" aria-label="${escape(words.agentsIn(name))}" title="${escape(words.agentsIn(name))}">${glyph(shut ? "folder" : "folder-open", 18)}</button>
             <button class="place project-link${current ? " current" : ""}" type="button" data-fold="${escape(town)}" aria-expanded="${!shut}">
@@ -543,6 +536,12 @@ export class Sidebar {
     place.querySelector(".project-link")?.setAttribute("aria-expanded", String(open));
     row.innerHTML = glyph(open ? "folder-open" : "folder", 18);
     // The next drawing is the one that matches what is now shown.
+    // One shared project can be visible to two signed-in accounts.
+    if (this.list.querySelectorAll(`.project-place[data-town="${CSS.escape(place.dataset.town ?? "")}"]`).length > 1) {
+      this.drawn = "";
+      this.draw();
+      return true;
+    }
     this.drawn = this.compose();
     this.folding = performance.now() + FOLDING_MS;
     return true;
@@ -576,9 +575,7 @@ export class Sidebar {
 
   /** The conversations in no project, and those kept from before in a
    *  project that has no folder. */
-  private loose(towns: string[], talks: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>): string {
-    const { named, unknown } = this.folders(towns, talks);
-    const outside = talks.filter((r) => !r.town || (!named.has(r.town) && !unknown.includes(r.town)));
+  private loose(outside: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>): string {
     // With none outside a project, the group is still a place to drop one
     // into while a conversation is dragged (`sidebar-drag.ts`).
     return outside.length

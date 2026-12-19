@@ -133,7 +133,7 @@ impl View for NotesPage {
         Act::Stay
     }
 
-    fn key(&mut self, _ctx: &Ctx, key: KeyEvent) -> Act {
+    fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
         let count = self.items().len();
         if self.narrowing {
             match key.code {
@@ -165,6 +165,16 @@ impl View for NotesPage {
                     Some((history, name)) => self.open(&self.shelf.histories[history], Some(name)),
                     None => Act::Stay,
                 }
+            }
+            KeyCode::Char('z') => {
+                let index = self.items().get(self.list.selected).map_or(0, |(at, _)| *at);
+                let Some(history) = self.shelf.histories.get(index) else { return Act::Stay };
+                let mut crumbs = self.shelf.crumbs.clone();
+                if !history.title.is_empty() {
+                    crumbs.push(history.title.clone());
+                }
+                let source = fastctx_client::archive::Source::Notes { scope: history.scope.clone() };
+                crate::places::archive::open(ctx, crumbs, source)
             }
             KeyCode::Char('n') => match self.shelf.histories.first() {
                 Some(history) => self.open(history, None),
@@ -255,6 +265,7 @@ impl View for NotesPage {
             vec![
                 ("Enter", words.key_read_note()),
                 ("n", words.key_new_note()),
+                ("z", words.pick("导出这组笔记", "Export notes")),
                 ("/", words.key_narrow()),
                 ("Esc", words.kit_back()),
             ]

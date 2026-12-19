@@ -14,6 +14,9 @@ mod packages;
 pub(crate) mod repair;
 mod retry;
 mod schedule;
+mod snapshot;
+use snapshot::renewing;
+pub(crate) use snapshot::{report, state};
 pub(crate) mod submission;
 mod withdrawal;
 
@@ -26,10 +29,7 @@ use std::time::Duration;
 
 use fastctx_install::renewal::{read_json, write_json};
 use fastctx_types::AccountName;
-use fastctx_types::update::{
-    ASKED_SINCE, App, Asked, Failed, Fetching, Kind, Looked, Manifest, Renewing, Report, Settings, Stage, State,
-    UpdateCall,
-};
+use fastctx_types::update::{ASKED_SINCE, App, Failed, Fetching, Looked, Manifest, Settings, Stage, State, UpdateCall};
 use fastctx_update::Cache;
 
 use crate::Node;
@@ -44,7 +44,7 @@ pub(crate) struct Updates {
     doctor: Mutex<doctor::Seen>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Held {
     settings: Settings,
     looked: Looked,
@@ -177,32 +177,29 @@ pub(crate) fn start(node: &Arc<Node>) {
             let mut moved = node.topics.watch();
             loop {
                 let seen = node.topics.revision(fastctx_types::topics::UPDATE);
-                let due = fastctx_update::github::wait(&node.updates.held.lock().looked);
-                let now = tokio::time::Instant::now();
-                if due.is_zero() && now >= settled {
-                    look(&node);
-                }
-                auto(&node);
-                report(&node);
-                // What is under way is followed closely, as it always was. Else
-                // nothing here moves until the state of updates changes (every
-                // change of it says so on the UPDATE topic: a hub's news of
-                // versions, a download, the application opening or closing, a
-                // repair, a choice), GitHub falls due, or the long safety net.
-                let next = if under_way(&node) {
-                    UNDER_WAY
-                } else {
+                // Reconciliation inspects installed packages, local hubs and
+                // renewal files. A slow disk must not hold an async worker.
+                let next = fastctx_platform::roles::in_place("reconciling installed updates", || {
+                    let due = fastctx_update::github::wait(&node.updates.held.lock().looked);
+                    let now = tokio::time::Instant::now();
+                    if due.is_zero() && now >= settled {
+                        look(&node);
+                    }
+                    auto(&node);
+                    report(&node);
+                    if under_way(&node) {
+                        return UNDER_WAY;
+                    }
                     let (github, retry) = {
                         let held = node.updates.held.lock();
                         (fastctx_update::github::wait(&held.looked), held.attempt.delay.next)
                     };
                     let github = if now < settled { github.max(settled - now) } else { github };
-                    // A failed attempt is tried again when its delay ends.
                     let retry = retry.map(|next| {
                         Duration::from_millis(next.duration_since(jiff::Timestamp::now()).as_millis().max(0) as u64)
                     });
                     retry.map_or(github, |retry| github.min(retry)).clamp(UNDER_WAY, QUIET)
-                };
+                });
                 let deadline = tokio::time::Instant::now() + next;
                 loop {
                     tokio::select! {
@@ -284,169 +281,10 @@ fn look(node: &Arc<Node>) {
     });
 }
 
-/// What kind of device this machine is for its updates.
-fn kind(node: &Node, held: &Held) -> Kind {
-    if crate::managed::is_managed(node) {
-        Kind::Managed
-    } else if held.app.is_some() {
-        Kind::App
-    } else {
-        Kind::Headless
-    }
-}
-
-/// How updates stand here now. What is offered is the release the owner
-/// chose, while it is newer than what runs here, or else the newest on the
-/// line of what runs here (`world-upgrade.md`, 正式版与测试版).
-pub(crate) fn state(node: &Node) -> State {
-    let links: Vec<_> = node.links().into_iter().filter(|link| link.membership_active()).collect();
-    let networks: Vec<_> = links.iter().filter_map(|link| link.update_network()).collect();
-    let policies_known = networks.len() == links.len();
-    let held = node.updates.held.lock();
-    let cache = cache(node);
-    let context = fastctx_update::state::Context {
-        kind: kind(node, &held),
-        connected: !links.is_empty(),
-        policies_known,
-        hub_here: fastctx_install::service::registered_hubs(&node.root).is_ok_and(|hubs| !hubs.is_empty()),
-        networks,
-        cached: cache.manifests(),
-        activity: held.activity.clone(),
-    };
-    fastctx_update::state::calculate(
-        State {
-            running: Some(env!("CARGO_PKG_VERSION").to_string()),
-            settings: held.settings.clone(),
-            chosen: held.chosen.clone(),
-            looked: held.looked.clone(),
-            fetching: held.fetching.clone(),
-            failed: held.attempt.failed.clone().or_else(|| {
-                let plan = fastctx_install::renewal::read(&node.root).ok().flatten()?;
-                // A step waited on says why without having failed.
-                if plan.phase != fastctx_types::renewal::Phase::Failed {
-                    return None;
-                }
-                let version = plan.error_version.unwrap_or(plan.candidate.build.version);
-                // A program this node runs already, or one older, is no
-                // failure to tell now.
-                if !fastctx_types::kernel::later(&version, env!("CARGO_PKG_VERSION")) {
-                    return None;
-                }
-                Some(Failed { version, target: fastctx_update::kernel::target(), why: plan.error?, reason: None })
-            }),
-            retry_at: repair::retry_at(node).or_else(|| held.attempt.failed.as_ref().and(held.attempt.delay.next)),
-            kept: cache.kept(),
-            app: held.app.clone(),
-            kernel_target: fastctx_update::kernel::target(),
-            renewing: renewing(node),
-            take: held.take.clone(),
-            open: application::open(),
-            repair_supported: true,
-            repair_routing: true,
-            repair: repair::snapshot(node),
-            ..State::default()
-        },
-        context,
-    )
-}
-
-/// The change of World program under way here, or the last one not taken.
-/// A failed change to a program this node runs already, or one older, is
-/// no failure to tell, as `failed` above has it.
-fn renewing(node: &Node) -> Option<Renewing> {
-    let plan = fastctx_install::renewal::read(&node.root).ok().flatten()?;
-    let version = plan.candidate.build.version;
-    let done = plan.phase == fastctx_types::renewal::Phase::Complete
-        || (plan.phase == fastctx_types::renewal::Phase::Failed
-            && !fastctx_types::kernel::later(&version, env!("CARGO_PKG_VERSION")));
-    (!done).then_some(Renewing { version, phase: plan.phase, error: plan.error })
-}
-
 /// The version of the application that carries this machine's World
 /// program, when one does.
 pub(crate) fn application(node: &Node) -> Option<String> {
     node.updates.held.lock().app.as_ref().map(|app| app.version.clone())
-}
-
-/// The hubs this machine runs, as each hub's settings name it.
-fn hubs_here(node: &Node) -> Vec<fastctx_net::ids::HubId> {
-    #[derive(serde::Deserialize)]
-    struct Named {
-        id: fastctx_net::ids::HubId,
-    }
-    let directories = fastctx_install::service::registered_hubs(&node.root).unwrap_or_default();
-    directories
-        .iter()
-        .filter_map(|directory| read_json::<Named>(&directory.join("hub.json")).ok().flatten().map(|hub| hub.id))
-        .collect()
-}
-
-/// What this machine tells its hubs of versions now.
-pub(crate) fn report(node: &Node) {
-    if !fastctx_platform::follows_releases() {
-        return;
-    }
-    let state = state(node);
-    let held = node.updates.held.lock();
-    let cache = cache(node);
-    let mut found: Vec<Manifest> =
-        [held.looked.stable.clone(), held.looked.beta.clone()].into_iter().flatten().collect();
-    // A release whose package is kept here is known here too.
-    found.extend(held.looked.newer.iter().cloned());
-    found.extend(cache.manifests().into_iter().take(1));
-    found.sort_by_key(|manifest| std::cmp::Reverse(manifest.semver()));
-    found.dedup_by(|a, b| a.version == b.version);
-    let mut holds = cache.held();
-    if let (Some(app), Some(carried)) = (&held.app, &held.carried) {
-        for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
-            if fastctx_platform::disk::is_file(carried.join(format!("fastctx-{triple}.tar.gz"))) {
-                holds.push(fastctx_types::update::Held {
-                    version: app.version.clone(),
-                    target: format!("fastctx-{triple}"),
-                });
-            }
-        }
-    }
-    let report = Report {
-        kernel: env!("CARGO_PKG_VERSION").to_string(),
-        app: held.app.clone(),
-        github: held.looked.github,
-        found,
-        // Its owner's choice is known only once its settings are read.
-        relays: held.settings.relays && held.started,
-        holds,
-        asked: None,
-        hub_here: false,
-        github_speed: held.github_speed,
-        target: Some(fastctx_update::kernel::target()),
-        package_progress: true,
-        stage: state.stage,
-        auto: state.auto_enabled.or(Some(state.auto)),
-        auto_chosen: held.settings.chosen && kind(node, &held) != Kind::Managed,
-        kind: Some(kind(node, &held)),
-        github_at: held.looked.github_at,
-        check_failure: held.looked.failure.clone(),
-        checked_at: held.looked.at,
-        checking: held.looked.checking,
-        updates_view: true,
-        repair_supported: true,
-        repair: state.repair,
-    };
-    drop(held);
-    let hubs = hubs_here(node);
-    let asked = read_json::<AskedFile>(&dir(node).join("asked.json"))
-        .ok()
-        .flatten()
-        .filter(|asked| asked.from != env!("CARGO_PKG_VERSION"));
-    for link in node.links() {
-        let mut report = report.clone();
-        let hub = link.membership().id;
-        if let Some(asked) = asked.as_ref().filter(|asked| asked.hub == hub) {
-            report.asked = Some(Asked { by: asked.by.clone(), from: asked.from.clone() });
-        }
-        report.hub_here = hubs.contains(&hub);
-        link.report_versions(report);
-    }
 }
 
 /// An interface here asks.
@@ -595,12 +433,16 @@ fn fetch(node: &Arc<Node>, version: String, target: String) -> Result<(), String
             Ok(manifest) => bring(&node, &manifest, &target).await,
             Err(why) => Err(why.into()),
         };
-        let outcome = withdrawal::check(&node, &version).and(outcome);
-        fetching.take_off();
-        if let Err(why) = outcome {
-            node.log.line(format_args!("bringing {target} of {version} here: {why}"));
-            retry::failed(&node, Failed { version, target, why: why.why, reason: Some(why.reason) });
+        // Publish the result before removing the in-progress indicator:
+        // a reader must not see a failed download as a fresh offer.
+        match withdrawal::check(&node, &version).and(outcome) {
+            Ok(_) => retry::downloaded(&node, &version, &target),
+            Err(why) => {
+                node.log.line(format_args!("bringing {target} of {version} here: {why}"));
+                retry::failed(&node, Failed { version, target, why: why.why, reason: Some(why.reason) });
+            }
         }
+        fetching.take_off();
         report(&node);
     });
     Ok(())
@@ -615,7 +457,17 @@ async fn bring(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<Pa
     let links = node.links();
     let sources: Vec<_> = links.iter().map(|link| link.as_ref()).collect();
     let progressing = node.clone();
+    let mut last = None;
     let mut progress = move |progress: fastctx_update::Progress| {
+        let now = std::time::Instant::now();
+        if last.is_some_and(|(at, via)| {
+            via == progress.via
+                && progress.total != Some(progress.received)
+                && now.duration_since(at) < Duration::from_millis(200)
+        }) {
+            return;
+        }
+        last = Some((now, progress.via));
         let mut held = progressing.updates.held.lock();
         if let Some(fetching) = &mut held.fetching
             && fetching.version == manifest.version
@@ -636,16 +488,18 @@ async fn bring(node: &Arc<Node>, manifest: &Manifest, target: &str) -> Result<Pa
             .carried
             .as_ref()
             .filter(|_| held.app.as_ref().is_some_and(|app| app.version == manifest.version))
-            .map(|dir| dir.join(format!("{target}.tar.gz")))
-            .filter(|path| fastctx_platform::disk::is_file(path));
+            .map(|dir| dir.join(format!("{target}.tar.gz")));
         (held.looked.clone(), carried)
     };
     let network_now = looked.github == Some(false) && looked.github_at <= looked.at;
-    let brought = node
-        .updates
-        .packages
-        .obtain(&cache, manifest, target, &sources, network_now, carried, &mut progress, log)
-        .await?;
+    let root = node.root.clone();
+    let (carried, hubs) = fastctx_platform::task::blocking(move || {
+        let carried = carried.filter(|path| fastctx_platform::disk::is_file(path));
+        (carried, snapshot::hosted(&root))
+    })
+    .await;
+    let sources = fastctx_update::pool::Sources { links: &sources, network_now, carried, hubs };
+    let brought = node.updates.packages.obtain(&cache, manifest, target, sources, &mut progress, log).await?;
     withdrawal::check(node, &manifest.version)?;
     if let Some(at) = brought.github_at {
         github_reached(node, at);

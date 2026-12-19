@@ -10,7 +10,9 @@ use tokio::sync::watch;
 
 use crate::Cache;
 use crate::pace::{Pace, Verdict};
-use crate::pool::{Local, Log, Request};
+use crate::pool::{Local, Log, Request, Sources};
+mod nearby;
+mod network;
 
 /// Bytes delivered here by a source; subscribers see the leading active source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +55,8 @@ pub async fn obtain(
             eprintln!("{message}");
         }
     });
-    POOL.get_or_init(Default::default).obtain(cache, manifest, target, links, network_now, None, progress, log).await
+    let sources = Sources { links, network_now, ..Sources::default() };
+    POOL.get_or_init(Default::default).obtain(cache, manifest, target, sources, progress, log).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -69,64 +72,16 @@ pub(crate) async fn run(
     let package = &request.package;
     let version = &request.version;
     let target = &request.target;
+    let mut rejected = std::collections::HashMap::new();
     let started = Instant::now();
     let github_pace = Mutex::new(Pace::new(started));
     let github_total = Mutex::new(package.size);
     let shown = Mutex::new(Shown { progress });
-    let mut hub_heard = |received, total| {
-        shown.lock().tell(Via::Network, received, total);
-    };
     let mut github_heard = |received, total: Option<u64>| {
         let total = total.or(package.size);
         github_pace.lock().heard(Instant::now(), received);
         *github_total.lock() = total;
         shown.lock().tell(Via::Github, received, total);
-    };
-    // The network's source asks each hub that keeps versions in turn. It
-    // failed for want of the line alone when every hub's line was down, or
-    // dropped while the package came (`SourceFailure::unconnected`).
-    let hub = async {
-        let mut failures = Vec::new();
-        let mut unconnected = true;
-        for link in &request.links {
-            let line = || match link.status() {
-                fastctx_net::link::Status::Online { since, .. } => Some(since),
-                _ => None,
-            };
-            let before = line();
-            let result = async {
-                if before.is_none() {
-                    return Err(Problem::from("not connected to the hub"));
-                }
-                hub_heard(0, package.size);
-                from_hub(link, version, target, package.size, hub_file, &mut hub_heard, &|| {}).await?;
-                verified(hub_file, &package.signature, version).await
-            }
-            .await;
-            match result {
-                Ok(()) => return Ok(()),
-                Err(why) => {
-                    unconnected &= before.is_none() || line() != before;
-                    log(format!("bringing {target} of {version} through {}: {why}", link.hub_name()));
-                    failures.push(Problem::new(why.reason, format!("{}: {}", link.hub_name(), why.why)));
-                    match tokio::fs::remove_file(hub_file).await {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => return Err((Problem::new(FailureReason::Disk, error.to_string()), false)),
-                    }
-                }
-            }
-        }
-        let unconnected = unconnected && !failures.is_empty();
-        let reason = if failures.iter().any(|problem| problem.reason == FailureReason::Signature) {
-            FailureReason::Signature
-        } else if failures.iter().any(|problem| problem.reason == FailureReason::Disk) {
-            FailureReason::Disk
-        } else {
-            FailureReason::Other
-        };
-        let why = failures.iter().map(|problem| problem.why.as_str()).collect::<Vec<_>>().join("; ");
-        Err((Problem::new(reason, why), unconnected))
     };
     let local_source = local.clone();
     let github = async {
@@ -144,30 +99,72 @@ pub(crate) async fn run(
         verified(local_file, &package.signature, version).await?;
         Ok::<_, Problem>((speed, downloaded.then(jiff::Timestamp::now)))
     };
-    tokio::pin!(hub, github);
+    tokio::pin!(github);
     // GitHub first, judged patiently; the network joins once GitHub fails or
     // goes too slowly, or at once where the last check could not reach it.
-    let (mut hub_going, mut github_going) = (false, true);
+    let mut hub = None;
+    let mut github_going = true;
+    let mut next_network = Instant::now();
+    let mut retry_network = true;
     let mut hub_tried = false;
+    let mut last_providers = None;
+    let mut disconnected_since: Option<Instant> = None;
     let mut failures = Vec::new();
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     let deadline = tokio::time::sleep(Duration::from_secs(45 * 60));
     tokio::pin!(deadline);
     loop {
         let verdict = github_pace.lock().verdict(Instant::now(), *github_total.lock());
-        if !hub_tried
-            && !request.links.is_empty()
-            && (request.network_now || !github_going || verdict != Verdict::Promising)
+        let providers = local.borrow().network.clone();
+        // A client can join after a helper started or before a hub
+        // advertised its version cache on a new connection.
+        if hub.is_none()
+            && let Some(providers) = &providers
+            && last_providers.as_ref().is_none_or(|prior| !std::sync::Arc::ptr_eq(providers, prior))
+        {
+            last_providers = Some(providers.clone());
+            retry_network = true;
+            hub_tried = false;
+            next_network = Instant::now();
+            for (id, cache_here) in &providers.hubs {
+                if rejected.contains_key(id)
+                    || !providers.links.iter().any(|link| link.membership_active() && link.hub() == id)
+                {
+                    continue;
+                }
+                match nearby::copy(request, id, cache_here, hub_file, log).await {
+                    Ok(true) => {
+                        let path =
+                            cache.keep(version, target, hub_file).map_err(|e| Problem::new(FailureReason::Disk, e))?;
+                        return Ok(Brought { path, github_speed: None, github_at: None });
+                    }
+                    Ok(false) => {}
+                    Err(error) if error.reason == FailureReason::Signature => {
+                        rejected.insert(id.clone(), error);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let available = providers
+            .as_ref()
+            .is_some_and(|network| network.links.iter().any(|link| link.membership_active() && link.keeps_versions()));
+        if hub.is_none()
+            && retry_network
+            && available
+            && Instant::now() >= next_network
+            && let Some(network) = providers
+            && (network.immediate || !github_going || verdict != Verdict::Promising)
         {
             hub_tried = true;
-            hub_going = true;
             log(format!(
                 "bringing {target} of {version}: starting the network source; GitHub active={github_going}, pace={verdict:?}"
             ));
+            hub = Some(Box::pin(network::obtain(request, network, hub_file, rejected.clone(), &shown, log)));
         }
         tokio::select! {
-            result = &mut hub, if hub_going => {
-                hub_going = false;
+            result = async { hub.as_mut().expect("active network source").await }, if hub.is_some() => {
+                hub = None;
                 let (result, unconnected) = match result {
                     Ok(()) => (cache.keep(version, target, hub_file).map_err(|e| Problem::new(FailureReason::Disk, e)), false),
                     Err((why, unconnected)) => (Err(why), unconnected),
@@ -177,6 +174,17 @@ pub(crate) async fn run(
                     Err(why) => {
                         log(format!("bringing {target} of {version} from the network: {why}"));
                         shown.lock().failed(Via::Network, why.clone());
+                        // A stalled direct transfer may outlive a hub restart.
+                        // Retry transient failures, but never loop on a bad
+                        // signature or a local disk error.
+                        retry_network = !matches!(why.reason, FailureReason::Signature | FailureReason::Disk);
+                        next_network = Instant::now() + if unconnected { Duration::from_secs(3) } else { Duration::from_secs(45) };
+                        if unconnected {
+                            disconnected_since.get_or_insert_with(Instant::now);
+                        } else {
+                            disconnected_since=None;
+                        }
+                        failures.retain(|(via, _, _)| *via != Via::Network);
                         failures.push((Via::Network, why, unconnected));
                     }
                 }
@@ -195,7 +203,19 @@ pub(crate) async fn run(
             _ = tick.tick() => {}
             () = &mut deadline => return Err(Problem::new(FailureReason::Sources { sources: sources(&failures) }, format!("bringing {target} of {version} took more than 45 minutes"))),
         }
-        if !hub_going && !github_going && (hub_tried || request.links.is_empty()) {
+        if hub.is_none() && !github_going && (hub_tried || !available) {
+            if local
+                .borrow()
+                .network
+                .as_ref()
+                .is_some_and(|p| last_providers.as_ref().is_none_or(|prior| !std::sync::Arc::ptr_eq(p, prior)))
+            {
+                continue;
+            }
+            if available && retry_network && disconnected_since.is_some_and(|at| at.elapsed() < Duration::from_secs(30))
+            {
+                continue;
+            }
             let reason = if failures.iter().any(|(_, p, _)| p.reason == FailureReason::Signature) {
                 FailureReason::Signature
             } else if failures.iter().any(|(_, p, _)| p.reason == FailureReason::Disk) {
@@ -228,42 +248,6 @@ async fn verified(path: &Path, signature: &str, version: &str) -> Result<(), Pro
         .await
         .map_err(|error| Problem::new(FailureReason::Signature, format!("checking the package's signature: {error}")))?
         .map_err(|why| Problem::new(FailureReason::Signature, why))
-}
-
-/// The package from the hub: asked for, prepared there when it holds none
-/// yet, then handed. `ready` hears that the hub holds it and its handing
-/// is next, after a wait in the hub's queue.
-async fn from_hub(
-    link: &Link,
-    version: &str,
-    target: &str,
-    expected: Option<u64>,
-    file: &Path,
-    progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
-    ready: &(dyn Fn() + Send + Sync),
-) -> Result<(), Problem> {
-    let (sender, mut preparation) = watch::channel(PackageProgress::default());
-    let ask = link.ask_package_progress(version, target, Some(sender));
-    tokio::pin!(ask);
-    let mut reporting = true;
-    let ready_now = loop {
-        tokio::select! {
-            result = &mut ask => break result?,
-            changed = preparation.changed(), if reporting => {
-                if changed.is_ok() {
-                    let heard = *preparation.borrow_and_update();
-                    // Preparation and the final transfer are consecutive work.
-                    progress(0, expected.or(heard.total));
-                } else { reporting = false; }
-            }
-        }
-    };
-    let size = ready_now.size;
-    ready();
-    let mut heard = |received, _| progress(received, Some(size));
-    let result = link.package_with_reason(version, target, size, file, &mut heard).await;
-    drop(ready_now);
-    result
 }
 
 struct Shown<'a> {

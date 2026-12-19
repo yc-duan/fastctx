@@ -12,13 +12,14 @@ pub(super) const IDLE: &str =
     "The turn ended with no verified work to wake it; checking ten seconds of continuous idle.";
 pub(super) const WAITING: &str = "Waiting on work that will wake this conversation.";
 pub(super) const STANDING_REMIND: &str = "The goal stands, and this stop leaves nothing to wake you. Leave what will: \
-     a background job, a sentinel (`fastctx sense`), or a colleague's answer. If the next stop leaves nothing \
+     a background job or a colleague's answer. If the next stop leaves nothing \
      either, the goal is paused.";
 pub(super) const STANDING_UNWOKEN: &str = "The standing goal stopped twice in a row with nothing left to wake it.";
 pub(super) const WAITING_CHANGED: &str = "The colleague's current goal changed what this conversation is waiting for.";
-pub(super) const REVIEW_EXHAUSTED: &str = "Two consecutive sentinel suggestions were delivered; this stop is accepted.";
-pub(super) const REVIEW_FAILED: &str = "The goal's sentinel could not judge this stop after three attempts.";
-pub(super) const UNREVIEWED: &str = "No sentinel checks this goal, so the stop stands for the user to look at.";
+pub(super) const REVIEW_EXHAUSTED: &str =
+    "The reviewer has already made two consecutive suggestions. This stop stands.";
+pub(super) const REVIEW_FAILED: &str = "Codex could not review this stop after three attempts.";
+pub(super) const UNREVIEWED: &str = "This stop stands without an independent review.";
 pub(super) const RETRY_LIMIT: &str = "The goal has failed for six hours while this machine was online.";
 pub(super) const QUOTA_RECOVERED: &str = "The goal's usage pause has ended.";
 pub(super) const QUOTA_UNKNOWN: &str = "The host has not confirmed that ordinary usage is allowed.";
@@ -54,7 +55,7 @@ pub(super) fn review(cause: ReviewCause, verdict: &Verdict) -> String {
                 ReviewCause::Paused => "when you marked it paused",
             };
             format!(
-                "The goal's sentinel, a smaller model that checks this goal while the user is away, looked\nafter your turn ended {why}.\nIt looked at: {looked}\nIt saw: {saw}\nIt thinks: {thinks}\nThis is a suggestion; you decide."
+                "The user's Codex reviewer checked the stop {why}.\nEvidence reviewed — {looked}\nFinding — {saw}\nSuggestion — {thinks}\nDecide for yourself."
             )
         }
     }
@@ -75,7 +76,7 @@ pub(super) fn reminder(
         let kind = match handle.kind {
             WaitKind::Job => "job",
             WaitKind::Colleague => "colleague",
-            WaitKind::Sentinel => "sentinel",
+            WaitKind::Sentinel => "retired wait",
             WaitKind::Timer => "timer",
         };
         let state = match &handle.liveness {

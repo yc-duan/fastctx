@@ -123,7 +123,7 @@ pub(crate) async fn attempt(
         prepare(&directory)?;
         crate::residents::activity::prepare(&directory, "messages")?;
         let value = serde_json::to_value(&line.what)?;
-        let bytes = serde_json::to_vec(&line)?.len();
+        let bytes = fastctx_types::json_size(&line)?;
         records::write_at(&directory, fastctx_storage::Priority::Normal, bytes, move |rows| {
             if rows.get::<serde_json::Value>("answer-attempts", &key)?.as_ref() == Some(&value) {
                 return Ok(());

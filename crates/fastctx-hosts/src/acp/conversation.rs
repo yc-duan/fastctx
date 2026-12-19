@@ -123,9 +123,9 @@ struct Turn {
     prompts: BTreeSet<u64>,
     items: Items,
     usage: Usage,
-    /// How its latest answered prompt ended: its stop reason, or why it has
-    /// no answer.
-    last: Option<Result<String, String>>,
+    /// All prompts must complete. A late success cannot erase a refusal,
+    /// cancellation or failure of a different prompt in the same turn.
+    outcome: Option<Result<String, String>>,
     model: Option<String>,
     effort: Option<Value>,
     /// Started by `/compact`: it ends as the conversation's compaction.
@@ -139,6 +139,22 @@ fn remember_ended(ended: &mut VecDeque<String>, id: String) {
         ended.pop_front();
     }
     ended.push_back(id);
+}
+
+impl Turn {
+    fn answered(&mut self, result: Result<String, String>) {
+        fn priority(result: &Result<String, String>) -> u8 {
+            match result {
+                Ok(stop) if stop == "end_turn" => 0,
+                Ok(stop) if stop == "cancelled" => 1,
+                Ok(_) => 2,
+                Err(_) => 3,
+            }
+        }
+        if self.outcome.as_ref().is_none_or(|earlier| priority(&result) > priority(earlier)) {
+            self.outcome = Some(result);
+        }
+    }
 }
 
 /// A turn's tokens as its prompts' answers counted them.
@@ -515,7 +531,7 @@ impl Conversation {
             prompts: BTreeSet::from([id]),
             items: Items::new(turn_id.clone()),
             usage: Usage::default(),
-            last: None,
+            outcome: None,
             model: model.as_ref().and_then(Value::as_str).map(str::to_string),
             effort,
             compaction,
@@ -759,13 +775,17 @@ impl Conversation {
         if !turn.prompts.remove(&id) {
             return;
         }
-        turn.last = Some(match answer {
+        let result = match answer {
             Ok(answer) => {
                 turn.usage.add(&answer["usage"]);
-                Ok(answer["stopReason"].as_str().unwrap_or("end_turn").to_string())
+                answer["stopReason"]
+                    .as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("{} answered a prompt without its stop reason", self.name))
             }
             Err(error) => Err(error.to_string()),
-        });
+        };
+        turn.answered(result);
         if turn.prompts.is_empty() {
             let turn = state.turn.take().expect("checked above");
             self.end(&mut state, turn);
@@ -784,7 +804,7 @@ impl Conversation {
             for id in unrouted {
                 turn.prompts.remove(id);
             }
-            turn.last = Some(Err(format!("{} stopped as the turn ran ({why})", self.name)));
+            turn.answered(Err(format!("{} stopped as the turn ran ({why})", self.name)));
             self.end(&mut state, turn);
         }
         drop(state);
@@ -802,7 +822,7 @@ impl Conversation {
         for happened in turn.items.close(at) {
             self.emit(at, happened);
         }
-        if turn.compaction && matches!(turn.last, Some(Ok(ref stop)) if stop == "end_turn") {
+        if turn.compaction && matches!(turn.outcome, Some(Ok(ref stop)) if stop == "end_turn") {
             let item = Item {
                 id: "compaction".to_string(),
                 draft: None,
@@ -812,7 +832,7 @@ impl Conversation {
             };
             self.emit(at, Happened::Finished { turn: turn.id.clone(), item });
         }
-        let (how, reason, error) = match &turn.last {
+        let (how, reason, error) = match &turn.outcome {
             Some(Ok(stop)) if stop == "end_turn" => (TurnHow::Completed, None, None),
             Some(Ok(stop)) if stop == "cancelled" => (TurnHow::Interrupted, None, None),
             Some(Ok(stop)) => (

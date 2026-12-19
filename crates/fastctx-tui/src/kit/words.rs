@@ -217,6 +217,18 @@ impl Words {
         self.pick("从这些位置开始", "Start from one of these")
     }
 
+    pub(crate) fn folders_empty(&self) -> &'static str {
+        self.pick("没有可见文件或文件夹", "No visible files or folders")
+    }
+
+    pub(crate) fn folders_legacy(&self) -> &'static str {
+        self.pick("旧版只能列出文件夹，按 o 可直接输入文件路径", "Older computer. Use o to open a file by path.")
+    }
+
+    pub(crate) fn folders_retry(&self) -> &'static str {
+        self.pick("重读目录", "Reload folder")
+    }
+
     pub(crate) fn folders_none(&self) -> &'static str {
         self.pick("这里没有文件夹", "No folders here")
     }
@@ -238,6 +250,6 @@ impl Words {
     }
 
     pub(crate) fn folders_key_hidden(&self) -> &'static str {
-        self.pick("隐藏的文件夹", "hidden ones")
+        self.pick("隐藏项目", "hidden items")
     }
 }

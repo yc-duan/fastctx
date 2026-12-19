@@ -121,6 +121,12 @@ export class FolderPicker {
     });
   }
 
+  close(): void {
+    this.asks++;
+    this.options = null;
+    this.sheet.close();
+  }
+
   /** Opens on `options.machine`; the folder chosen goes to `options.chosen`
    *  as the window closes. */
   open(options: FolderPickerOptions): void {

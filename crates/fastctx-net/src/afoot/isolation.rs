@@ -4,7 +4,6 @@ use fastctx_types::town::{Afloat, Afoot, AfootChange, AfootJob, AfootResident, A
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::sync::Arc;
 
 pub type Problems = BTreeMap<String, String>;
 
@@ -55,17 +54,11 @@ pub fn state<R: Clone + Serialize, J: Clone + Serialize>(
     problems
 }
 
-/// Valid snapshots stay shared; only a rejected update needs a corrected copy.
-pub fn snapshot<R: Clone + Serialize, J: Clone + Serialize>(
-    next: &mut Arc<AfootState<R, J>>,
-    before: Option<&AfootState<R, J>>,
-) -> Problems {
-    if next.residents.values().all(|entry| super::bounded::fits(entry).is_ok())
+/// Whether the projection can be shared unchanged by all readers. A rejected
+/// item needs the last accepted value from each reader's own history.
+pub fn fits<R: Serialize, J: Serialize>(next: &AfootState<R, J>) -> bool {
+    next.residents.values().all(|entry| super::bounded::fits(entry).is_ok())
         && next.jobs.values().all(|entry| super::bounded::fits(entry).is_ok())
-    {
-        return Problems::new();
-    }
-    state(Arc::make_mut(next), before)
 }
 
 fn changed<K: Ord + Display, V: Afloat<Id = K> + Clone + Serialize>(

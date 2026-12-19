@@ -19,9 +19,11 @@ mod accounts;
 mod addresses;
 pub mod admission;
 mod afoot;
+mod answer_pack;
 mod answering;
 mod answers;
 mod asked;
+pub use asked::question_kind;
 mod asset_lines;
 mod assets;
 mod calls;
@@ -30,6 +32,7 @@ mod clock;
 mod collab;
 mod conversation_history;
 mod direct;
+mod heartbeat;
 mod history_api;
 mod history_catalogs;
 mod history_switch;
@@ -41,6 +44,7 @@ mod owned_plans;
 mod owned_records;
 mod posting;
 mod topic_history;
+mod view_index;
 pub use posting::{Posted, Posting};
 mod line;
 mod login_identity;
@@ -406,7 +410,9 @@ pub(crate) struct Inner {
     /// Replaced whole on each refresh, so a reader holds it as it was.
     view: Mutex<Arc<View>>,
     /// Publish a view and notify its readers before another view supersedes it.
-    publishing_view: Mutex<()>,
+    publishing_view: Mutex<view_changes::Publication>,
+    /// Gaps in a session's deltas request a fresh view from its single reader.
+    view_requested: Notify,
     /// One refresh of the view at a time, or one change to it; others wait,
     /// and one that waited takes what a refresh begun meanwhile found.
     refreshing: tokio::sync::Mutex<Refreshed>,
@@ -415,6 +421,8 @@ pub(crate) struct Inner {
     /// The connection on which the hub last gave the whole view, 0 before
     /// any (`Link::view_current`).
     view_synced: AtomicU64,
+    /// Wakes editors waiting for a committed record to appear in a pushed view.
+    view_updates: Notify,
     /// Whether a write of the view to disk is due, and when the last one
     /// began (`view_changes`).
     keeping: std::sync::atomic::AtomicBool,
@@ -437,7 +445,7 @@ pub(crate) struct Inner {
     taking: fastctx_platform::doing::Mutex<()>,
     /// What this session was last told of how each machine is connected,
     /// and when among the hub's changes (`presence`).
-    presences: Mutex<HashMap<MachineName, (u64, crate::directory::Presence)>>,
+    presences: Mutex<HashMap<MachineName, presence::Latest>>,
     /// The hub's clock beside this machine's (`clock`).
     clock: Mutex<clock::Clock>,
     /// An application knows when its network changed or it returned to the foreground.
@@ -494,6 +502,7 @@ struct Letters {
 /// What the last refresh of the view found, by its number.
 #[derive(Default)]
 pub(crate) struct Refreshed {
+    generation: Option<u64>,
     last: Option<(u64, Result<(), String>)>,
 }
 
@@ -515,6 +524,7 @@ pub(crate) struct Connection {
 pub(crate) struct Waiter {
     events: mpsc::UnboundedSender<CallEvent>,
     on: CallOn,
+    reopenable: bool,
 }
 
 pub(crate) enum CallEvent {
@@ -606,10 +616,12 @@ impl Link {
             letters: Mutex::new(Letters { file: letters_file, next }),
             letters_writing: Mutex::new(()),
             view: Mutex::new(Arc::new(view)),
-            publishing_view: Mutex::new(()),
+            publishing_view: Mutex::new(view_changes::Publication::default()),
+            view_requested: Notify::new(),
             refreshing: tokio::sync::Mutex::new(Refreshed::default()),
             refreshes: AtomicU64::new(0),
             view_synced: AtomicU64::new(0),
+            view_updates: Notify::new(),
             keeping: std::sync::atomic::AtomicBool::new(false),
             kept_at: Mutex::new(None),
             status,
@@ -1037,7 +1049,13 @@ impl Link {
     /// a change to this machine's own ways to the hub ends the connection
     /// the view would have come by, and the next one takes it.
     pub async fn manage(&self, account: &AccountName, change: Change) -> Result<Told, String> {
+        let expected = accounts::Expected::for_edit(&self.view(), account, &change);
         let told = self.inner.ask(Question::Manage { account: account.clone(), change }).await?;
+        if let Some(expected) = expected
+            && expected.arrived(self).await
+        {
+            return Ok(told);
+        }
         if let Err(error) = self.inner.refresh().await {
             self.inner.node.log(format!("asking the hub for the view after a change: {error}"));
         }
@@ -1343,24 +1361,28 @@ impl Inner {
     async fn refresh(&self) -> Result<(), String> {
         let asked = self.refreshes.load(Ordering::SeqCst);
         let mut one = self.refreshing.lock().await;
+        let generation = self.connection.lock().as_ref().map(|connection| connection.generation);
         if let Some((began, found)) = &one.last
+            && one.generation == generation
             && *began > asked
         {
             return found.clone();
         }
         let began = self.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
         let found = self.refresh_now().await;
+        one.generation = generation;
         one.last = Some((began, found.clone()));
         found
     }
 
     async fn refresh_now(&self) -> Result<(), String> {
-        let Told::Directory { mut view } = self.ask(Question::Directory).await? else {
+        let (generation, answer) = self.read_on_hub(Question::Directory).await?;
+        let Told::Directory { mut view } = answer else {
             return Err("the hub answered something else".to_string());
         };
         // Its times by this machine's clock.
         self.localize(&mut view);
-        self.adopt(*view)
+        self.adopt(generation, *view)
     }
 
     /// Checks that `envelope` is for this machine and that the view lets
@@ -1382,6 +1404,14 @@ impl Inner {
     /// Who said `envelope`, by the view as it is now: why not, when it does
     /// not let them, which a grant made just now may not be in yet.
     pub(super) fn admits_now(&self, envelope: &Envelope) -> Result<Caller, String> {
+        if self
+            .connection
+            .lock()
+            .as_ref()
+            .is_some_and(|active| self.view_synced.load(Ordering::Acquire) != active.generation)
+        {
+            return Err("waiting for this connection's directory".into());
+        }
         if envelope.hub != self.hub {
             return Err(format!("it is for {} on {}", envelope.to, envelope.hub));
         }
@@ -1424,10 +1454,18 @@ impl Inner {
                 .ok_or_else(|| format!("not connected to the hub: {}", self.not_connected()))?;
             return self.ask_on(connection, question).await?.ok_or_else(|| UNANSWERED.to_string());
         }
-        fastctx_platform::doing::outside("the hub's answer, including its first connection", within, async {
+        self.read_on_hub(question).await.map(|(_, answer)| answer)
+    }
+
+    /// Include the connection which supplied a snapshot. Directory revision
+    /// numbers are meaningful only within that connection.
+    async fn read_on_hub(&self, question: Question) -> Result<(u64, Told), String> {
+        fastctx_platform::doing::outside("the hub's answer, including its first connection", within(&question), async {
             let connection =
                 self.connected().await.ok_or_else(|| format!("not connected to the hub: {}", self.not_connected()))?;
-            self.asked_on(connection, question, None).await?.ok_or_else(|| UNANSWERED.to_string())
+            let generation = connection.generation;
+            let answer = self.asked_on(connection, question, None).await?.ok_or_else(|| UNANSWERED.to_string())?;
+            Ok((generation, answer))
         })
         .await
         .map_err(|late| late.to_string())?
@@ -1476,6 +1514,7 @@ impl Inner {
     ) -> Result<Option<Told>, String> {
         let within = within(&question);
         asked::note(&question);
+        let operation = question_kind(&question);
         let id = self.next_id();
         let frames = crate::question_parts::frames(id, question, submission, self.view().ledger_parts)?;
         let multipart = frames.len() > 1;
@@ -1498,9 +1537,17 @@ impl Inner {
         }
         // The answer, or the end of the connection, which drops the sender.
         match fastctx_platform::doing::outside("the hub's answer", within, answered).await {
-            Ok(Ok(answer)) => answer.map(Some),
+            Ok(Ok(answer)) => {
+                if answer.is_err() {
+                    fastctx_platform::readings::counter_of("net.question_failed", operation).add(1);
+                }
+                answer.map(Some)
+            }
             Ok(Err(_)) => Ok(None),
-            Err(late) => Err(late.to_string()),
+            Err(late) => {
+                fastctx_platform::readings::counter_of("net.question_timeout", operation).add(1);
+                Err(late.to_string())
+            }
         }
     }
 

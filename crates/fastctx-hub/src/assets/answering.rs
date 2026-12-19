@@ -46,7 +46,7 @@ pub(crate) fn answer(
     let scope = serve::scope_of(&request).map(str::to_string);
     let stream = serve::stream_of(&request).map(str::to_string);
     let store = hub.store();
-    let answer = origin.check(&store.book.directory).and_then(|()| {
+    let answer = origin.check_indexed(&store.indexed()).and_then(|()| {
         let basis = || store.basis().to_string();
         serve::ask_in(&hub.assets, &store.indexed(), &basis, from, &origin.key, request, room, whole, most)
     });
@@ -55,12 +55,21 @@ pub(crate) fn answer(
     // after what is to be told was taken.
     let drained = hub.assets.drain_pushes();
     let now = hub.store();
+    let latest = now.indexed();
+    let answer = origin.check_indexed(&latest).and(answer);
     let answer = match (answer, scope) {
-        (Ok(reply), Some(key)) => serve::recheck(&hub.assets, &now.indexed(), from, &key, stream.as_deref(), reply),
+        (Ok(reply), Some(key)) => serve::recheck(&hub.assets, &latest, from, &key, stream.as_deref(), reply),
         (Ok(reply @ Reply::Holdings { .. }), None) => {
-            serve::recheck_holdings(&hub.assets, &now.indexed(), now.basis(), from, reply)
+            serve::recheck_holdings(&hub.assets, &latest, now.basis(), from, reply)
         }
-        (answer, _) => answer,
+        (Ok(mut reply), None) => {
+            if let Reply::Changes { streams, .. } = &mut reply {
+                super::changes::filter(&hub.assets, &latest, from, streams).map(|()| reply)
+            } else {
+                Ok(reply)
+            }
+        }
+        (Err(error), _) => Err(error),
     };
     let pushes = hub.assets.take_pushes(drained, &now.indexed());
     (answer, pushes)

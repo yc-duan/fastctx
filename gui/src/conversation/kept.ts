@@ -43,7 +43,9 @@ export class KeptPages<T extends KeepablePage = KeepablePage> {
     this.pages.set(key, page);
     this.away.delete(key);
     const kept = page;
-    if (again) queueMicrotask(() => kept.resume());
+    if (again) queueMicrotask(() => {
+      if (this.pages.get(key) === kept && !this.away.has(key)) kept.resume();
+    });
     return page;
   }
 
@@ -64,7 +66,9 @@ export class KeptPages<T extends KeepablePage = KeepablePage> {
   /** Brings a turn of the page for `key` into view, once it is shown. */
   reach(key: string, turn: string): void {
     const page = this.pages.get(key);
-    if (page?.reach) queueMicrotask(() => page.reach!(turn));
+    if (page?.reach) queueMicrotask(() => {
+      if (this.pages.get(key) === page && !this.away.has(key)) page.reach!(turn);
+    });
   }
 
   /** Ends the page for `key`, so that it is made anew next time. */

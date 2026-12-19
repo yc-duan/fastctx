@@ -2,6 +2,8 @@
 //! make and show them (`fastctx_types::accounts`).
 
 mod admission;
+mod limits;
+pub(super) use limits::Expected;
 
 use fastctx_types::AccountName;
 use fastctx_types::accounts::{
@@ -59,6 +61,7 @@ impl Link {
                 direct,
                 purge,
                 shown,
+                all_assists,
             } => {
                 return self
                     .assist(
@@ -83,6 +86,7 @@ impl Link {
                         assisting,
                         purge,
                         shown,
+                        all_assists,
                     )
                     .await
                     .map(|()| None);
@@ -175,12 +179,18 @@ impl Link {
         assisting: bool,
         purge: bool,
         shown: Vec<fastctx_types::access::GrantId>,
+        all_assists: bool,
     ) -> Result<(), String> {
         // One who manages the login with its owner names the assistance as
         // the hub keeps it, and the hub alone says what of it they change:
         // its machine's logins are not theirs to ask for, nor is another
         // spelling of the login theirs to end.
         let view = self.view();
+        if all_assists {
+            return self.common_limits(account, &assist, assisting, purge, shown).await;
+        }
+        let edit =
+            (assisting && view.assist_edits && !shown.is_empty()).then(|| crate::wire::AssistEdit::One(shown.clone()));
         if assisting && assist.manages == Some(true) && !view.managing {
             let hub = self.hub_name();
             return Err(format!("the hub {hub} keeps no one managing a login with its owner; upgrade it for that"));
@@ -232,10 +242,37 @@ impl Link {
                 direct: None,
                 purge: Vec::new(),
                 replaces: Vec::new(),
+                edit,
             };
             return self.manage(account, change).await.map(|_| ());
         }
-        let homes = if !assisting && self.view().member(&assist.machine).is_some_and(|member| !member.online) {
+        // A live grant already names its login. Resolving the spelling again
+        // would download the machine's entire login inventory for every edit.
+        let existing = view.assists.iter().find(|entry| entry.same(&assist));
+        if assisting && !shown.is_empty() {
+            let now = existing.into_iter().flat_map(|entry| entry.grants()).collect::<std::collections::BTreeSet<_>>();
+            if now != shown.iter().collect() {
+                return Err("the assistance is not as it was shown; look at it again before changing it".into());
+            }
+        }
+        // A unique, already canonical grant can also be withdrawn while
+        // the computer is unresponsive. Ambiguous legacy aliases still
+        // need its authoritative directory mapping.
+        let known = edit.is_some()
+            || view.purges
+                && self.view_current()
+                && existing
+                    .is_some_and(|entry| entry.grant.is_some() && (!assisting || entry.live(jiff::Timestamp::now())))
+                && !view.assists.iter().any(|entry| {
+                    entry.machine == assist.machine
+                        && entry.account == assist.account
+                        && entry.agent == assist.agent
+                        && entry.home != assist.home
+                        && super::login_identity::may_alias(&entry.home, &assist.home)
+                });
+        let homes = if known {
+            Vec::new()
+        } else if !assisting && self.view().member(&assist.machine).is_some_and(|member| !member.online) {
             let view = self.view();
             let related: Vec<_> = view
                 .assists
@@ -315,6 +352,7 @@ impl Link {
                 direct: assist.direct,
                 purge: grants,
                 replaces,
+                edit,
             };
             // Such a hub keeps every limit an assistance has: what it was
             // asked stands, and nothing is ended for a view not read again.
@@ -339,6 +377,7 @@ impl Link {
                     direct: None,
                     purge: Vec::new(),
                     replaces: Vec::new(),
+                    edit: None,
                 },
             )
             .await?;
@@ -359,6 +398,7 @@ impl Link {
             direct: assist.direct,
             purge: Vec::new(),
             replaces: Vec::new(),
+            edit: None,
         };
         self.manage(account, change(assisting, true)).await?;
         let limits = (assist.until, assist.weekly, assist.daily, assist.five_hour, assist.turns);
@@ -412,6 +452,9 @@ impl Link {
         let view = self.view();
         let me = view.me();
         HubAccounts {
+            assist_edits: view.assist_edits,
+            automatic_memory: view.automatic_memory,
+            background_codex: view.background_codex,
             hub: self.membership().id.clone(),
             name: view.hub_name.clone(),
             addresses: self.hub_addresses(),
@@ -558,6 +601,7 @@ impl Link {
                     })
                 })
                 .map(|project| ProjectSeen {
+                    id: Some(project.town.clone()),
                     name: project.name.clone(),
                     owner: project.owner.clone(),
                     granted: project.granted.iter().cloned().collect(),

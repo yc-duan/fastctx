@@ -15,14 +15,22 @@ pub struct Answers {
     pub source: MachineSource,
     replies: Vec<(AccountName, RemoteReply)>,
     unanswered: Vec<AccountFailure>,
+    pub(super) retained_at: Option<Timestamp>,
 }
 
 /// One group per hub and machine key, in completion order within each group.
 pub fn collect(heard: Vec<(Asked, Heard)>) -> Vec<Answers> {
     let mut groups: Vec<Answers> = Vec::new();
+    let mut positions = std::collections::HashMap::new();
     for (asked, heard) in heard {
-        let at = groups.iter().position(|group| group.source.same_machine(&asked.source)).unwrap_or_else(|| {
-            groups.push(Answers { source: asked.source.clone(), replies: Vec::new(), unanswered: Vec::new() });
+        let key = (asked.source.hub.clone(), asked.source.key.clone());
+        let at = *positions.entry(key).or_insert_with(|| {
+            groups.push(Answers {
+                source: asked.source.clone(),
+                replies: Vec::new(),
+                unanswered: Vec::new(),
+                retained_at: None,
+            });
             groups.len() - 1
         });
         let group = &mut groups[at];
@@ -48,7 +56,11 @@ impl Answers {
     }
 
     fn observation(&self) -> Option<Observation> {
-        Some(Observation { source: self.source.clone(), unanswered: self.unanswered.clone() })
+        Some(Observation {
+            source: self.source.clone(),
+            unanswered: self.unanswered.clone(),
+            retained_at: self.retained_at,
+        })
     }
 
     fn offline(&self) -> Option<Option<Timestamp>> {

@@ -5,6 +5,7 @@
 // made by one can be undone for a moment from the drawing's corner. The
 // people's cards (`map-people.ts`) open here too.
 
+import { hostOf, withPort } from "./address";
 import { leave } from "./leave";
 import { escape } from "../conversation/prose";
 import type { Point } from "../map-canvas";
@@ -175,7 +176,7 @@ export class MachineCards {
     const seen = member.reach?.seen ? [hostOf(member.reach.seen)] : [];
     const cards = (member.reach?.interfaces ?? []).map(hostOf).filter((host) => !seen.includes(host));
     const choice = (host: string, note: string, checked: boolean) =>
-      `<label class="choice map-card-choice"><input type="checkbox" name="host" value="${escape(host)}"${checked ? " checked" : ""}><span class="mono">${escape(host)}</span><span class="choice-note">${escape(note)}</span></label>`;
+      `<label class="choice map-card-choice"><input type="checkbox" name="host" value="${escape(host)}"${checked ? " checked" : ""}><span>${escape(host)}</span><span class="choice-note">${escape(note)}</span></label>`;
     this.show(
       key,
       `<p class="map-card-title">${escape(words.directTitle(machine.written))}</p>
@@ -184,7 +185,7 @@ export class MachineCards {
          ...seen.map((host) => choice(host, words.directSeen, true)),
          ...cards.map((host) => choice(host, words.directCard, !seen.length)),
        ].join("")}</div></fieldset>
-       <label class="field map-card-port"><span class="field-label">${escape(words.directPort)}</span><input class="mono" name="port" inputmode="numeric" value="${DIRECT_PORT}" autocomplete="off" spellcheck="false" required></label>
+       <label class="field map-card-port"><span class="field-label">${escape(words.directPort)}</span><input name="port" inputmode="numeric" value="${DIRECT_PORT}" autocomplete="off" spellcheck="false" required></label>
        <p class="map-card-wrong" role="alert" hidden></p>
        <details class="map-card-more"><summary>${escape(words.more)}</summary><p>${escape(words.directWhat)}</p></details>
        <footer class="map-card-acts"><button class="text-button" type="button" data-card="cancel">${escape(words.cancel)}</button><button class="text-button map-card-go" type="submit">${escape(words.directGo)}</button></footer>`,
@@ -237,9 +238,9 @@ export class MachineCards {
       key,
       `<p class="map-card-title">${escape(words.relayTitle(machine.written))}</p>
        <fieldset class="map-card-field"><legend>${escape(words.relayAddresses)}</legend><div class="choice-options">${cards
-         .map((host, index) => `<label class="choice map-card-choice"><input type="checkbox" name="host" value="${escape(host)}"${index === 0 ? " checked" : ""}><span class="mono">${escape(host)}</span><span class="choice-note">${escape(words.directCard)}</span></label>`)
+         .map((host, index) => `<label class="choice map-card-choice"><input type="checkbox" name="host" value="${escape(host)}"${index === 0 ? " checked" : ""}><span>${escape(host)}</span><span class="choice-note">${escape(words.directCard)}</span></label>`)
          .join("")}</div></fieldset>
-       <label class="field map-card-port"><span class="field-label">${escape(words.directPort)}</span><input class="mono" name="port" inputmode="numeric" value="${DIRECT_PORT}" autocomplete="off" spellcheck="false" required></label>
+       <label class="field map-card-port"><span class="field-label">${escape(words.directPort)}</span><input name="port" inputmode="numeric" value="${DIRECT_PORT}" autocomplete="off" spellcheck="false" required></label>
        <p class="map-card-wrong" role="alert" hidden></p>
        <details class="map-card-more"><summary>${escape(words.more)}</summary><p>${escape(words.relayWhat)}</p></details>
        <footer class="map-card-acts"><button class="text-button" type="button" data-card="cancel">${escape(words.cancel)}</button><button class="text-button map-card-go" type="submit">${escape(words.relayGo)}</button></footer>`,
@@ -352,18 +353,6 @@ export class MachineCards {
   private circle(machines: Machine[]): void {
     this.host.arrived(machines.map((machine) => `m:${machine.written}`));
   }
-}
-
-/** An address as the hub or a network card gives it, without a port. */
-function hostOf(address: string): string {
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(address);
-  if (bracketed) return bracketed[1]!;
-  return /^[^:]+:\d+$/.test(address) ? address.slice(0, address.lastIndexOf(":")) : address;
-}
-
-/** A host and a port as one address, an IPv6 host in brackets. */
-function withPort(host: string, port: number): string {
-  return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
 /** A machine others connect to directly, drawn small for a card: its ring

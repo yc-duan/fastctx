@@ -5,6 +5,8 @@ import { en, zh } from "../words";
 import type { GoalStatus, NodeState, PausedBy } from "./types";
 
 export interface SideWords {
+  syncFailed: string;
+  retry: string;
   /** The conversation's own parts, each a word in the side's first line. */
   pages: { plan: string; goal: string; collab: string; history: string; files: string };
   /** The side's first page: the parts at a glance. */
@@ -95,6 +97,8 @@ export interface GoalWords {
   failed: string;
   /** The goal changed elsewhere before what the user did reached it. */
   changed: string;
+  discard: string;
+  saving: string;
   /** The empty field's placeholder, and its act. */
   ask: string;
   start: string;
@@ -115,9 +119,9 @@ export interface GoalWords {
   /** The agent's account of a goal done or blocked. */
   done: string;
   blocked: string;
-  /** The goal's sentinel, last it looked. */
-  sentinel: string;
-  sentinelAt: (at: string) => string;
+  /** The goal's review, last it looked. */
+  review: string;
+  reviewedAt: (at: string) => string;
   looked: string;
   saw: string;
   thinks: string;
@@ -164,6 +168,8 @@ function clock(ms: number, now: number, locale: string, today: string, tomorrow:
 
 export const zhSide: SideWords = {
   pages: { plan: "计划", goal: "目标", collab: "协作", history: "笔记", files: "文件" },
+  syncFailed: "暂时无法同步",
+  retry: "重试",
   home: { name: "概览", none: "暂无计划与协作", shows: "侧栏显示的内容", hidden: "都收起来了，右键选择要显示的内容", away: "在独立窗口" },
   file: { outside: "用默认程序打开", reading: "读取中…", missing: "找不到这个文件", failed: "读取失败", interrupted: "连接中断，正在重连…" },
   panel: "侧面板",
@@ -192,7 +198,7 @@ export const zhSide: SideWords = {
     bar: { active: "进行中的目标", paused: "已暂停", blocked: "阻碍", complete: "已完成" },
     states: { active: "进行中", paused: "已暂停", blocked: "阻碍", complete: "已完成" },
     paused: (by, until) =>
-      by === "quota"
+      by === "pending" ? "正在同步暂停状态" : by === "quota"
         ? until
           ? `额度用完，${until} 继续`
           : "额度用完"
@@ -201,7 +207,7 @@ export const zhSide: SideWords = {
           : by === "world"
             ? "已停止，待决定"
             : by === "agent"
-              ? "按指示暂停"
+              ? "智能体暂停"
               : "手动暂停",
     pause: "暂停",
     resume: "继续",
@@ -211,6 +217,8 @@ export const zhSide: SideWords = {
     undo: "撤回",
     failed: "目标修改失败",
     changed: "目标已在别处修改，请确认后再改",
+    discard: "取消",
+    saving: "正在保存",
     ask: "描述目标",
     start: "设为目标",
     save: "保存",
@@ -224,8 +232,8 @@ export const zhSide: SideWords = {
     separator: "，",
     done: "完成说明",
     blocked: "阻碍说明",
-    sentinel: "观测",
-    sentinelAt: (at) => `${at} 查看`,
+    review: "目标复核",
+    reviewedAt: (at) => `${at} 查看`,
     looked: "查看",
     saw: "发现",
     thinks: "认为",
@@ -259,6 +267,8 @@ export const zhSide: SideWords = {
 
 export const enSide: SideWords = {
   pages: { plan: "Plan", goal: "Goal", collab: "Team", history: "Notes", files: "Files" },
+  syncFailed: "Sync interrupted",
+  retry: "Retry",
   home: { name: "Overview", none: "No plan or helpers yet", shows: "What the side shows", hidden: "Everything is put away; right-click to choose what is shown", away: "In its own window" },
   file: { outside: "Open with default app", reading: "Reading…", missing: "File not found", failed: "Could not read this file", interrupted: "Disconnected, reconnecting…" },
   panel: "Side panel",
@@ -287,14 +297,14 @@ export const enSide: SideWords = {
     bar: { active: "Goal", paused: "Paused", blocked: "Blocked", complete: "Done" },
     states: { active: "Under way", paused: "Paused", blocked: "Blocked", complete: "Done" },
     paused: (by, until) =>
-      by === "quota"
+      by === "pending" ? "Syncing pause" : by === "quota"
         ? until
           ? `Out of quota, goes on at ${until}`
           : "Out of quota"
         : by === "world"
           ? "Stopped; needs a decision"
           : by === "agent"
-            ? "Paused on request"
+            ? "Paused by agent"
             : "Paused manually",
     pause: "Pause",
     resume: "Resume",
@@ -303,7 +313,9 @@ export const enSide: SideWords = {
     cleared: "Goal cleared",
     undo: "Undo",
     failed: "Could not change the goal",
-    changed: "Changed elsewhere; review before changing",
+    changed: "The goal changed elsewhere. Review the latest version.",
+    discard: "Cancel",
+    saving: "Saving",
     ask: "Describe the goal",
     start: "Set as goal",
     save: "Save",
@@ -317,8 +329,8 @@ export const enSide: SideWords = {
     separator: ", ",
     done: "How it was done",
     blocked: "What blocks it",
-    sentinel: "Watcher",
-    sentinelAt: (at) => `Looked at ${at}`,
+    review: "Goal review",
+    reviewedAt: (at) => `Looked at ${at}`,
     looked: "Looked at",
     saw: "Saw",
     thinks: "Thinks",

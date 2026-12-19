@@ -37,6 +37,8 @@ pub struct Permit {
 pub enum Ask {
     /// Where the streams this machine orders of `scopes` stand.
     Heads { permit: Permit, scopes: Vec<String> },
+    /// Latest signed timeline page at its publisher's chain head.
+    Window { permit: Permit, scope: String },
     /// Frames of `stream` from the one holding `from`, at most `frames` of
     /// them: answered `Told::Frames`, each frame naming its body's length in
     /// `apart`, the bodies following in order as one run of bytes.
@@ -50,6 +52,9 @@ pub enum Ask {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "told", rename_all = "snake_case")]
 pub enum Told {
+    Window {
+        page: Box<Window>,
+    },
     Heads {
         heads: Vec<Head>,
     },
@@ -82,4 +87,18 @@ pub struct Head {
     pub scope: String,
     pub stream: String,
     pub next: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
+}
+
+/// A signed initial view of an ordered timeline, followed by ordinary
+/// frames. The statement also binds the request's scope and stream.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Window {
+    pub generation: String,
+    pub next: u64,
+    pub head: Bytes,
+    pub low: Option<(Bytes, Bytes)>,
+    pub entries: Vec<crate::assets::Entry>,
+    pub signature: Bytes,
 }

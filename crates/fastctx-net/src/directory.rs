@@ -311,6 +311,19 @@ impl Assist {
     }
 }
 
+pub(crate) fn body_key(directory: &impl crate::authorization::Lookup, machine: &MachineName) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let member = directory.find_member(machine)?;
+    let home = member.home.as_ref()?;
+    let opened = directory.find_account(home)?.opened.as_millisecond();
+    let mut hasher = Sha256::new();
+    hasher.update(b"fastctx-body/1");
+    hasher.update(member.key.as_bytes());
+    hasher.update(home.as_str().as_bytes());
+    hasher.update(opened.to_le_bytes());
+    Some(hasher.finalize()[..16].iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 impl Directory {
     /// Whether `a` and `b` are kept from linking directly (`Assist::direct`):
     /// a login of one assists an account the other is a machine of — its
@@ -521,16 +534,7 @@ impl Directory {
     /// key, its owner and when the owner's account was opened, as one name.
     /// None for a machine with no owner here.
     pub fn body_of(&self, machine: &MachineName) -> Option<String> {
-        use sha2::{Digest, Sha256};
-        let member = self.member(machine)?;
-        let home = member.home.as_ref()?;
-        let opened = self.account(home)?.opened.as_millisecond();
-        let mut hasher = Sha256::new();
-        hasher.update(b"fastctx-body/1");
-        hasher.update(member.key.as_bytes());
-        hasher.update(home.as_str().as_bytes());
-        hasher.update(opened.to_le_bytes());
-        Some(hasher.finalize()[..16].iter().map(|byte| format!("{byte:02x}")).collect())
+        body_key(self, machine)
     }
 
     /// Managing a machine has the same authority as working on it
@@ -866,6 +870,18 @@ pub struct View {
     /// (`Assist::direct`). Earlier hubs omit it, and would drop the word.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub assist_direct: bool,
+    /// Assistance edits can be bound to the grants the editor saw.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assist_edits: bool,
+    /// The hub enforces account-private automatic memory and fences its writer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_memory: bool,
+    /// Independent workbench Codex tasks and their private result records.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_codex: bool,
+    /// Understands a request to collect completed job output on a data link.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collect_output: bool,
     /// Whether this hub reads the health its members' heartbeats carry
     /// (`fastctx_types::health`). Older hubs omit it, and are told none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1010,6 +1026,12 @@ pub struct View {
     /// (`AgentRequest::Open`); an earlier one cannot read it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_set: bool,
+    /// Project edits are reconciled with the writer's view of the preceding record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_edits: bool,
+    /// The hub understands account storage policy and file metadata.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub storage: bool,
     /// The hub accepts account-level Claude subagent changes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subagents: bool,
@@ -1111,6 +1133,10 @@ impl View {
             synced: Vec::new(),
             direct_links: false,
             assist_direct: false,
+            assist_edits: false,
+            automatic_memory: false,
+            background_codex: false,
+            collect_output: false,
             health: false,
             trial: Vec::new(),
             forwarders: Vec::new(),
@@ -1144,6 +1170,8 @@ impl View {
             scratch_locations: false,
             goal_commands: false,
             goal_set: false,
+            project_edits: false,
+            storage: false,
             subagents: false,
             family_prompts: false,
             collab_presets: false,

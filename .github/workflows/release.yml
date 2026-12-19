@@ -2,7 +2,7 @@ name: Release
 
 # Every platform's installer from one commit: the command-line programs built and run on the machines
 # they are for; World's installers carrying those very programs; each package signed bound to the
-# release's version; and the manifest the updater reads. Nothing goes to npm.
+# release's version; and the manifest the updater reads. Only a stable tag publishes the corresponding npm artifact.
 #
 # A release is built once (AGENTS.md, 发版). A push to a ci/ branch builds, signs and tests every
 # platform's programs: each program's smoke test on the machines it is for, on Linux once more as an
@@ -27,6 +27,11 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      network_macos:
+        description: Run the optional macOS network drills on a branch
+        type: boolean
+        default: false
   push:
     tags: ['v*']
     branches: ['ci/**']
@@ -768,11 +773,10 @@ jobs:
           path: tests
           if-no-files-found: error
 
-  # In two parts at once, as on Windows (network-windows). Not run for now:
-  # the same drills run on Linux and on Windows, and these wait longest for
-  # a runner, with the renewal drills held up behind them.
+  # Linux and Windows run these on every CI branch. Keep the extra Mac
+  # runners available for renewal unless explicitly requested.
   network-macos:
-    if: false
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && inputs.network_macos
     needs: kernel-macos
     name: network ${{ matrix.target }} ${{ matrix.part }}
     strategy:
@@ -1089,6 +1093,7 @@ jobs:
           path: kernel
       # The boot service takes a new release's kernel by this signature alone, with no administrator.
       - name: Sign the World program it carries
+        id: signed
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -1096,6 +1101,7 @@ jobs:
         run: |
           version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$version" ../kernel/fastctx.exe
+          if [[ "$version" != *-* ]]; then echo "stable=true" >> "$GITHUB_OUTPUT"; fi
       - name: Build the installer
         working-directory: gui
         run: node scripts/release.mjs --prepared --kernel-signed --kernel ../kernel/fastctx.exe --target '${{ matrix.target }}' --out ../dist/gui
@@ -1126,6 +1132,14 @@ jobs:
           if ($process.HasExited) { throw "Fastctx exited with $($process.ExitCode)" }
           & scripts/window-shot.ps1 -ProcessId $process.Id -Path "shots/windows-${{ matrix.arch }}.png"
           Stop-Process -Id $process.Id
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'arm64' && steps.signed.outputs.stable == 'true'
+        with:
+          name: windows-arm-command
+          path: |
+            kernel/fastctx.exe
+            kernel/fastctx.exe.sig
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always() && matrix.arch == 'arm64'
         with:
@@ -1342,7 +1356,7 @@ jobs:
       - name: Install the build's system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf squashfs-tools xvfb x11-utils imagemagick file libfuse2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf squashfs-tools xvfb x11-utils imagemagick file libfuse2 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
       - uses: dtolnay/rust-toolchain@1.92.0
         with:
           components: rust-docs
@@ -1397,7 +1411,7 @@ jobs:
       - name: Install the build's system packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf squashfs-tools xvfb x11-utils imagemagick file libfuse2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf squashfs-tools xvfb x11-utils imagemagick file libfuse2 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
       - uses: dtolnay/rust-toolchain@1.92.0
       - uses: actions/setup-python@v5
         with:
@@ -1795,11 +1809,35 @@ jobs:
         with:
           name: signed-kernels
           path: assets
-      - name: Write the updater's manifest
+      - name: Identify the release
+        id: version
         run: |
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          python3 scripts/release-manifest.py --version "$version" --assets assets --output assets/latest.json \
-            --notes "This is a beta release of the new Fastctx, for testing before the stable release."
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" != *-* ]]; then echo "stable=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.stable == 'true'
+        with:
+          name: windows-arm-command
+          path: windows-arm
+      - name: Assemble and verify both npm entry points and all native packages
+        if: steps.version.outputs.stable == 'true'
+        run: |
+          python3 scripts/npm_bundle.py --assets assets --windows-arm windows-arm \
+            --notices dist/THIRD_PARTY_LICENSES.md --output dist
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.stable == 'true'
+        with:
+          name: npm-packages
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+      - name: Write the updater's manifest
+        env:
+          version: ${{ steps.version.outputs.version }}
+        run: |
+          notes="Fastctx $version."
+          if [[ "$version" == *-* ]]; then notes="This is a beta release of the new Fastctx, for testing before the stable release."; fi
+          python3 scripts/release-manifest.py --version "$version" --assets assets --output assets/latest.json --notes "$notes"
           ls -la assets
       - uses: actions/upload-artifact@v4
         with:
@@ -1808,7 +1846,7 @@ jobs:
             assets/latest.json
             assets/SHA256SUMS
             assets/fastctx-*-unknown-linux-gnu.tar.gz
-            assets/fastctx-x86_64-pc-windows-msvc.zip
+            assets/fastctx-*-pc-windows-msvc*.zip
             assets/fastctx-*-apple-darwin.tar.gz
             assets/*-setup.exe
             assets/*.dmg
@@ -1822,6 +1860,8 @@ jobs:
   # that run has passed; nothing is built again.
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
+    outputs:
+      run: ${{ steps.built.outputs.run }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -1846,18 +1886,42 @@ jobs:
           path: release
           run-id: ${{ steps.built.outputs.run }}
           github-token: ${{ github.token }}
-      - name: Publish the release
+      - uses: actions/download-artifact@v4
+        if: ${{ !contains(github.ref_name, '-') }}
+        with:
+          name: npm-packages
+          path: packages-built
+          run-id: ${{ steps.built.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Check all npm names before publishing a stable release
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: python3 scripts/npm_release.py packages-built --check-registry
+      - name: Verify and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          test "$GITHUB_REF_NAME" = "v$version"
-          test "$(python3 -c 'import json; print(json.load(open("release/latest.json"))["version"])')" = "$version"
-          # A test release is a prerelease, which releases/latest and the old updaters never see; a
-          # stable one is the latest.
-          case "$version" in
-            *-*) gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "Fastctx $version" \
-                   --notes "This is a beta release of the new Fastctx, for testing before the stable release." release/* ;;
-            *) gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "Fastctx $version" \
-                 --notes "Fastctx $version." release/* ;;
-          esac
+        run: python3 scripts/publish_release.py
+
+  # Give the registry job only the permissions it needs. Rerunning just
+  # this job after an interrupted upload reuses the exact same tarballs.
+  npm:
+    needs: publish
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    concurrency: npm-stable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-packages
+          path: packages-built
+          run-id: ${{ needs.publish.outputs.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: python3 scripts/npm_release.py packages-built --publish

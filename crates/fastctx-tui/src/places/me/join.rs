@@ -46,7 +46,7 @@ pub(super) struct JoinPage {
     /// What came of it, a line each.
     result: Option<Vec<Line<'static>>>,
     /// The hub made here, to log in to once `fastctx hub init` is done.
-    founded: Option<(String, AccountName)>,
+    founded: Option<(String, AccountName, bool)>,
     list: List,
 }
 
@@ -231,8 +231,8 @@ impl JoinPage {
                 let mut public = Vec::new();
                 for part in self.form.text("public").split([',', ' ']).filter(|part| !part.is_empty()) {
                     match part.parse::<std::net::SocketAddr>() {
-                        Ok(at) => public.push(at),
-                        Err(_) => {
+                        Ok(at) if at.port() != 0 => public.push(at),
+                        _ => {
                             self.form.wrong("public", words.join_public_hint());
                             return Act::Stay;
                         }
@@ -242,16 +242,18 @@ impl JoinPage {
                     self.form.wrong("public", words.join_public_hint());
                     return Act::Stay;
                 }
-                // The World program installed here, else this one.
-                let program = fastctx_install::apply::Places::here()
-                    .ok()
-                    .map(|places| places.root.join("bin").join(if cfg!(windows) { "fastctx.exe" } else { "fastctx" }))
-                    .filter(|path| path.exists())
-                    .or_else(|| std::env::current_exe().ok());
-                let Some(program) = program else { return Act::Stay };
+                // The installed program may still have an older CLI.
+                let program = match std::env::current_exe() {
+                    Ok(program) => program,
+                    Err(error) => {
+                        self.form.failed(error.to_string());
+                        return Act::Stay;
+                    }
+                };
                 let mut args = vec![
                     "hub".to_string(),
                     "init".into(),
+                    "--resume".into(),
                     "--name".into(),
                     network.clone(),
                     "--admin".into(),
@@ -260,11 +262,12 @@ impl JoinPage {
                 for at in &public {
                     args.extend(["--public".to_string(), at.to_string()]);
                 }
-                if self.form.on("service") {
+                let service = self.form.on("service");
+                if service {
                     args.push("--service".into());
                 }
                 let port = public[0].port();
-                self.founded = Some((format!("127.0.0.1:{port}"), admin));
+                self.founded = Some((format!("127.0.0.1:{port}"), admin, service));
                 Act::HandOver(HostCommand { hold: None, program, args, env: Vec::new() })
             }
         }
@@ -287,13 +290,13 @@ impl View for JoinPage {
         let words = &ctx.words;
         let look = &ctx.look;
         let got = match got.downcast::<Returned>() {
-            // Back from `fastctx hub init`: logged in to the network made.
+            // The password is entered only at the login step.
             Ok(returned) => {
                 match (returned.0, self.founded.take()) {
-                    (Ok(Some(0)), Some(made)) => {
+                    (Ok(Some(0)), Some((address, admin, service))) => {
                         self.joining = Joining::Password;
-                        self.form = Self::form(ctx, Joining::Password, Some(made));
-                        self.form.wrong("password", words.join_founded());
+                        self.form = Self::form(ctx, Joining::Password, Some((address, admin)));
+                        self.form.hint_at("password", words.join_founded(service));
                     }
                     (Ok(code), _) => self.form.failed(words.join_found_failed(code)),
                     (Err(why), _) => self.form.failed(why),

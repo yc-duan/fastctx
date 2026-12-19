@@ -65,6 +65,7 @@ pub(crate) fn seed(hub: &Hub) -> Vec<Standing> {
                 target_generation: 0,
                 standing: standing.clone(),
                 stream: None,
+                background: false,
                 at: tokio::time::Instant::now(),
                 diagnostic: Arc::new(diagnostics::Call {
                     id: i as u64,

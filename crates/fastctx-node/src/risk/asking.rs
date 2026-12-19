@@ -50,7 +50,7 @@ impl Risk {
             let _changing = self.changing.lock().await;
             // Judged again, and the subject read again, as it is written.
             let subject = still()?;
-            let said = subjects::said_of(&subject);
+            let released = subject.clone();
             let asking = Asking {
                 name: ask.op.clone(),
                 by: Some(by.clone()),
@@ -62,7 +62,7 @@ impl Risk {
             };
             let cause = Cause::Holder { hub: by.hub.clone(), account: by.account.clone(), op: ask.op.clone() };
             let (answer, let_go) = self.ask_now(node, agent, dir, asking, cause).await;
-            (answer, let_go.then_some(said))
+            (answer, let_go.then_some(released))
         };
         self.applied(node, agent, dir, &login, let_go).await;
         answer
@@ -308,37 +308,49 @@ impl Risk {
     /// The login's holds are published and its turns stopped as what is
     /// paused now says; where a pause was let go, the words that waited for
     /// it, as it said (`let_go`), go now, not once their try's time comes.
-    async fn applied(
-        &self,
-        node: &Arc<Node>,
-        agent: &AgentName,
-        dir: &Path,
-        login: &LoginId,
-        let_go: Option<[String; 2]>,
-    ) {
-        self.changed.send_modify(|count| *count += 1);
-        crate::usage::recheck(node, agent, dir).await;
-        // What the logins and the conversations say of their pauses.
+    async fn applied(&self, node: &Arc<Node>, agent: &AgentName, dir: &Path, login: &LoginId, let_go: Option<Subject>) {
         crate::logins::pauses_changed(node);
         node.shown_changed();
-        let Some(said) = let_go else { return };
-        let said = Arc::new(said);
-        for id in node.residents.ids() {
-            if let Some((about, _)) = node.residents.about(&id)
-                && about.host.agent == *agent
-                && match &about.login {
-                    Some(born_in) => born_in == login,
-                    None => {
-                        crate::usage::login_dir(node, &about).is_some_and(|home| crate::homes::same_dir(&home, dir))
-                    }
-                }
-            {
+        self.changed.send_modify(|count| *count += 1);
+        crate::usage::recheck(node, agent, dir).await;
+        let Some(subject) = let_go else { return };
+        let said = Arc::new(subjects::said_of(&subject));
+        let waiting = {
+            let (node, agent, path, login) = (node.clone(), agent.clone(), dir.to_owned(), login.clone());
+            fastctx_platform::task::blocking(move || {
+                node.residents
+                    .ids()
+                    .into_iter()
+                    .filter(|id| {
+                        let Some((about, _)) = node.residents.about(id) else { return false };
+                        if about.host.agent != agent
+                            || !subjects::subjects_of(&node, &about).iter().any(|s| subject.covers(s))
+                        {
+                            return false;
+                        }
+                        match &about.login {
+                            Some(born_in) => *born_in == login,
+                            None => crate::usage::login_dir(&node, &about)
+                                .is_some_and(|home| crate::homes::same_dir(&home, &path)),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+        };
+        use futures_util::StreamExt;
+        futures_util::stream::iter(waiting)
+            .for_each_concurrent(4, |id| {
                 let said = said.clone();
-                crate::lifecycle::retry::due_now_where(node, &id, move |reason| said.iter().any(|said| said == reason))
+                async move {
+                    crate::lifecycle::retry::due_now_where(node, &id, move |reason| {
+                        said.iter().any(|said| said == reason)
+                    })
                     .await;
-                crate::lifecycle::retry::changed(node, &id);
-            }
-        }
+                    crate::lifecycle::retry::changed(node, &id);
+                }
+            })
+            .await;
     }
 
     /// The pauses in force on `login`, and `written`, the standing just

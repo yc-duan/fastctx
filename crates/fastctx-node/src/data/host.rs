@@ -10,6 +10,7 @@
 //! the session alone in directories named with the session's id: beside that
 //! file, and under `file-history`, `session-env`, `uploads` and `dev-mods`.
 
+use super::catalog::Catalog;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,19 +28,26 @@ const CLAUDE_SESSION_DIRECTORIES: [&str; 4] = ["file-history", "session-env", "u
 pub(super) const CLAUDE_DEFAULT_DAYS: u32 = 30;
 
 /// The record files of each Codex thread under `home`, by thread id.
-pub(super) fn codex_rollouts(home: &Path) -> io::Result<HashMap<String, Vec<PathBuf>>> {
+pub(super) fn codex_rollouts(catalog: &mut Catalog, home: &Path) -> io::Result<HashMap<String, Vec<PathBuf>>> {
     let mut rollouts: HashMap<String, Vec<PathBuf>> = HashMap::new();
     for root in [home.join("sessions"), home.join("archived_sessions")] {
-        collect_rollouts(&root, &mut rollouts)?;
+        collect_rollouts(catalog, &root, &mut rollouts)?;
     }
     Ok(rollouts)
 }
 
-fn collect_rollouts(directory: &Path, rollouts: &mut HashMap<String, Vec<PathBuf>>) -> io::Result<()> {
-    for path in super::space::entries(directory)? {
-        let metadata = fastctx_platform::disk::symlink_metadata(&path)?;
+fn collect_rollouts(
+    catalog: &mut Catalog,
+    directory: &Path,
+    rollouts: &mut HashMap<String, Vec<PathBuf>>,
+) -> io::Result<()> {
+    for path in catalog.entries(directory)? {
+        let Some(metadata) = catalog.checked(&path, fastctx_platform::disk::symlink_metadata(&path))? else { continue };
+        if fastctx_platform::owned_directory::is_link(&metadata) {
+            continue;
+        }
         if metadata.is_dir() {
-            collect_rollouts(&path, rollouts)?;
+            collect_rollouts(catalog, &path, rollouts)?;
             continue;
         }
         // `rollout-<time>-<thread>.jsonl`, compressed or not; a thread id is
@@ -59,39 +67,43 @@ fn collect_rollouts(directory: &Path, rollouts: &mut HashMap<String, Vec<PathBuf
 
 /// The Claude Code sessions each resident here had, from the directories
 /// the World's plugin keeps for them: `(session, its directory)`.
-pub(crate) fn claude_sessions(world: &WorldDir) -> io::Result<HashMap<ResidentId, Vec<(String, PathBuf)>>> {
+pub(super) fn claude_sessions(
+    catalog: &mut Catalog,
+    world: &WorldDir,
+) -> io::Result<HashMap<ResidentId, Vec<(String, PathBuf)>>> {
     let mut sessions: HashMap<ResidentId, Vec<(String, PathBuf)>> = HashMap::new();
-    for directory in super::space::entries(&fastctx_hosts::claude::exchange::sessions(world.path()))? {
+    for directory in catalog.entries(&fastctx_hosts::claude::exchange::sessions(world.path()))? {
         let Some(session) = directory.file_name().and_then(|name| name.to_str()).map(str::to_string) else {
             continue;
         };
-        let resident = match fastctx_platform::disk::read(directory.join("resident.json")) {
-            Ok(bytes) => serde_json::from_slice::<ResidentId>(&bytes).map_err(io::Error::other)?,
+        let path = directory.join("resident.json");
+        let decoded = match fastctx_platform::disk::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<ResidentId>(&bytes).map_err(io::Error::other),
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
+            Err(error) => Err(error),
         };
+        let Some(resident) = catalog.checked(&path, decoded)? else { continue };
         sessions.entry(resident).or_default().push((session, directory));
     }
     Ok(sessions)
 }
 
 /// What Claude Code keeps of one session, where the plugin said its record
-/// is or, when it did not say, under `home`; and whether the plugin ever
-/// said where its record is.
-pub(crate) fn claude_session_files(
+/// is or, when it did not say, under `home`.
+pub(super) fn claude_session_files(
+    catalog: &mut Catalog,
     home: &Path,
     session: &str,
     exchange: Option<&Path>,
-) -> io::Result<(Vec<PathBuf>, bool)> {
+) -> io::Result<Vec<PathBuf>> {
     // A session's id names files here; one of any other shape names none.
     if session.is_empty() || !session.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') {
-        return Ok((Vec::new(), false));
+        return Ok(Vec::new());
     }
     let pointed = match exchange {
         Some(exchange) => fastctx_hosts::claude::exchange::transcript(exchange)?,
         None => None,
     };
-    let said = pointed.is_some();
     let (home, mut transcripts) = match pointed {
         // `<home>/projects/<project>/<session>.jsonl`
         Some(transcript) => {
@@ -117,15 +129,9 @@ pub(crate) fn claude_session_files(
                 .map_or_else(|| home.to_path_buf(), Path::to_path_buf);
             (home, vec![transcript])
         }
-        None => {
-            let mut found = Vec::new();
-            for project in super::space::entries(&home.join("projects"))? {
-                found.push(project.join(format!("{session}.jsonl")));
-            }
-            (home.to_path_buf(), found)
-        }
+        None => (home.to_path_buf(), Vec::new()),
     };
-    for project in super::space::entries(&home.join("projects"))? {
+    for project in catalog.projects(&home.join("projects"), session)? {
         let transcript = project.join(format!("{session}.jsonl"));
         if !transcripts.contains(&transcript) {
             transcripts.push(transcript);
@@ -152,13 +158,13 @@ pub(crate) fn claude_session_files(
         files.push(debug);
     }
     let temporary = std::env::var_os("CLAUDE_CODE_TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    for project in super::space::entries(&temporary.join("claude"))? {
+    for project in catalog.projects(&temporary.join("claude"), session)? {
         let images = project.join(session);
         if fastctx_platform::disk::exists(&images)? {
             files.push(images);
         }
     }
-    Ok((files, said))
+    Ok(files)
 }
 
 /// The folder Claude Code keeps under `home`'s `projects` for sessions that

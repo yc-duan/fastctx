@@ -40,8 +40,7 @@ const TITLE_MODEL: &str = "gpt-5.6-luna";
 /// it; counted in characters, not bytes.
 const MAX_CHARS: usize = 36;
 
-/// The prompt is kept under this, so a long first message does not crowd
-/// out the instructions.
+/// Bound the excerpt of the first message on a character boundary.
 const PROMPT_MAX_BYTES: usize = 960;
 
 /// How long a title may take before it is given up on.
@@ -51,8 +50,7 @@ const WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// what it used to reach the root's ledger.
 const LATE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The instructions the official client gives, verbatim.
-const INSTRUCTIONS: &str = "Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Capitalize only the first word unless the user's language, proper nouns, acronyms, or code terms require otherwise. Preserve ticket references exactly. Write in the user's language. Do not use quotes, markdown, or trailing punctuation. Do not answer the request.";
+const INSTRUCTIONS: &str = "Name this conversation from its first message. Return a one-line title in the user's language, at most 36 characters. Keep names, code terms and ticket IDs exact. Omit quotation marks, markup and trailing punctuation.";
 
 impl CodexHost {
     pub(super) fn title_usage(&self, thread: &str, method: &str, params: &Value, at: jiff::Timestamp) {
@@ -113,8 +111,7 @@ impl CodexHost {
             (if lists_luna { Some(TITLE_MODEL.to_string()) } else { current }, cwd)
         };
         let cwd = cwd.unwrap_or_else(|| self.workdir.clone());
-        // A hidden thread that keeps nothing on disk, is listed nowhere, and
-        // can neither run tools nor touch the machine.
+        let (config, base) = super::background::config::restricted(&server, &cwd, None).await?;
         let started = server
             .request(
                 "thread/start",
@@ -125,7 +122,9 @@ impl CodexHost {
                     "ephemeral": true,
                     "threadSource": "thread_title",
                     "environments": [],
-                    "config": config(),
+                    "config": config,
+                    "baseInstructions": base,
+                    "developerInstructions": INSTRUCTIONS,
                 }),
             )
             .await?;
@@ -134,6 +133,10 @@ impl CodexHost {
             .and_then(Value::as_str)
             .ok_or("the hidden title thread started without an id")?
             .to_string();
+        if let Err(error) = super::background::config::ready(&server, &temp, false).await {
+            let _ = server.request("thread/unsubscribe", json!({ "threadId": temp })).await;
+            return Err(error);
+        }
         if !may_ask() {
             let _ = server.request("thread/unsubscribe", json!({ "threadId": temp })).await;
             return Err(NOT_ASKED.to_string());
@@ -185,10 +188,11 @@ impl CodexHost {
         let (sender, answered) = oneshot::channel();
         self.lock().title_waiters.insert(temp.to_string(), sender);
         let result = async {
-            let mut prompt = format!("{INSTRUCTIONS}\n\nUser prompt:\n{user_text}");
+            let mut prompt = user_text.to_string();
             truncate(&mut prompt, PROMPT_MAX_BYTES);
             let mut params = json!({
                 "threadId": temp,
+                "environments": [],
                 "input": [{ "type": "text", "text": prompt, "textElements": [] }],
                 "outputSchema": output_schema(),
             });
@@ -235,45 +239,6 @@ pub(super) fn read_turn_message(params: &Value) -> Option<String> {
             _ => None,
         }
     })
-}
-
-/// The settings the hidden thread starts with: everything that would make it
-/// do more than answer with text turned off.
-fn config() -> Value {
-    let mut config = serde_json::Map::new();
-    for feature in [
-        "apps",
-        "code_mode",
-        "code_mode_only",
-        "context_management",
-        "current_time_reminder",
-        "deferred_executor",
-        "enable_fanout",
-        "goals",
-        "hooks",
-        "image_generation",
-        "memories",
-        "multi_agent",
-        "multi_agent_v2",
-        "plugins",
-        "request_permissions_tool",
-        "shell_snapshot",
-        "shell_tool",
-        "standalone_web_search",
-        "token_budget",
-        "tool_suggest",
-        "unified_exec",
-        "view_image",
-    ] {
-        config.insert(format!("features.{feature}"), json!(false));
-    }
-    config.insert("cloud.skills.enabled".into(), json!(false));
-    config.insert("skills.include_instructions".into(), json!(false));
-    config.insert("tools.experimental_request_user_input.enabled".into(), json!(false));
-    config.insert("tools.update_plan.enabled".into(), json!(false));
-    config.insert("web_search".into(), json!("disabled"));
-    config.insert("default_permissions".into(), json!(":read-only"));
-    Value::Object(config)
 }
 
 /// The shape the model must answer in: one short title.

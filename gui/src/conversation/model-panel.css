@@ -88,6 +88,15 @@
   max-width: none;
 }
 
+.model-compaction {
+  margin: 0;
+  padding: 5px var(--space-2);
+  color: var(--text-2);
+  font-size: var(--size-fine);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 .model-panel .effort-name {
   font-size: var(--body-size);
 }
@@ -331,97 +340,13 @@ button.job-what {
   cursor: pointer;
 }
 
-button.job-what[aria-expanded="true"] .job-command {
-  color: var(--text-strong);
-}
-
-/* Turned to a job's output: its row at the top leads back, the others and
-   the title give way, the output fills the rest, read from the machine as
-   it is scrolled, following the end. */
-.job-back {
-  display: none;
-  color: var(--text-3);
-}
-
-.job-back .glyph {
-  transform: rotate(90deg);
-}
-
-.jobs-pop.reading .jobs-title,
-.jobs-pop.reading .job-item:not(.reading) {
-  display: none;
-}
-
-.jobs-pop.reading {
-  overflow: hidden;
-}
-
-.jobs-pop.reading .jobs-list,
-.job-item.reading {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.job-item.reading .job-back {
-  display: inline-grid;
-  grid-area: back;
-  align-self: center;
-}
-
-.job-item.reading .job-what {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas:
-    "back command"
-    ". where";
-  column-gap: 6px;
-  justify-items: start;
-  align-content: center;
-}
-
-.job-item.reading .job-command {
-  grid-area: command;
-  max-width: 100%;
-}
-
-.job-item.reading .job-where {
-  grid-area: where;
-}
-
-.job-output {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin: 2px var(--space-1) var(--space-1);
-  font-size: var(--size-text);
-  color: var(--text-3);
-}
-
-.job-output .lv-viewport {
-  flex: 1;
-  min-height: 0;
-}
-
-.job-output.failed {
-  color: var(--wrong);
-}
-
-.job-item.ended .pulse {
-  animation: none;
-  opacity: 0.35;
-}
 
 .job-command {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   color: var(--text);
   text-decoration: none;
 }
@@ -435,14 +360,6 @@ button.job-what:hover .job-command {
   align-self: flex-start;
   font-size: var(--size-text);
   color: var(--text-3);
-}
-
-/* When a sentinel next wakes its conversation, after where it lives. */
-.job-wake {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: var(--space-2);
 }
 
 .job-stop {
@@ -482,17 +399,6 @@ button.job-what:hover .job-command {
     animation-name: sheet-rise;
   }
 
-  /* On a phone a command's output is read over the whole screen. */
-  .jobs-pop:has(.job-output) {
-    top: 0;
-    max-height: none;
-    padding-top: calc(var(--space-3) + var(--safe-top));
-    border-radius: 0;
-  }
-
-  .jobs-pop:has(.job-output) .job-output .lv-viewport {
-    height: calc(100dvh - 160px - var(--safe-top) - var(--safe-bottom));
-  }
 }
 
 :root[data-reduced] .composer-jobs .glyph,
@@ -503,59 +409,6 @@ button.job-what:hover .job-command {
 .job-row .pulse {
   width: 6px;
   height: 6px;
-}
-
-/* A sentinel's row: its sentence in the text's own face, how it watches
-   beneath, quiet. */
-.job-item.watching .job-row {
-  align-items: start;
-  padding-block: var(--space-2);
-}
-
-/* The mark and the withdrawal stand by the sentence, its first line. */
-.job-mark,
-.job-item.watching .job-stop {
-  display: inline-grid;
-  place-items: center;
-  height: 1lh;
-  color: var(--text-3);
-}
-
-/* A finger's target, centred on the sentence's line. */
-@media (pointer: coarse) {
-  .job-item.watching .job-stop {
-    height: 44px;
-    margin-block: calc((1lh - 44px) / 2);
-  }
-}
-
-.job-sentence,
-.job-plan {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.job-sentence {
-  color: var(--text);
-}
-
-.job-plan {
-  color: var(--text-3);
-}
-
-/* A watcher's row leads to its own page. */
-a.job-what {
-  align-self: stretch;
-  justify-content: center;
-  color: inherit;
-  text-decoration: none;
-}
-
-a.job-what:hover .job-sentence {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 /* Nothing in the panel is text to select: a drag on the slider must not

@@ -33,15 +33,40 @@ fn database(directory: &ConversationDir) -> io::Result<(Database, String)> {
     Ok((database, conversation))
 }
 
+/// The encoded row and search terms are prepared before the writer
+/// takes a transaction, including when another record retires with it.
+pub(crate) struct Prepared {
+    key: String,
+    body: Vec<u8>,
+    tags: search::Tags,
+}
+
+impl Prepared {
+    pub(crate) fn new(key: &str, event: &SessionEvent) -> io::Result<Self> {
+        Ok(Self { key: key.to_string(), body: serde_json::to_vec(event)?, tags: search::Tags::of(event) })
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.key.len() + self.body.len()
+    }
+
+    pub(crate) fn append(
+        self,
+        db: &fastctx_storage::rusqlite::Connection,
+        conversation: &str,
+    ) -> fastctx_storage::Result<bool> {
+        sql::append(db, conversation, &self.key, &self.body, &self.tags)
+    }
+}
+
 pub fn append(directory: &ConversationDir, key: &str, event: &SessionEvent) -> io::Result<bool> {
     let (database, conversation) = database(directory)?;
-    let (key, body) = (key.to_string(), serde_json::to_vec(event)?);
-    let tags = search::Tags::of(event);
+    let row = Prepared::new(key, event)?;
     // An event is told live before it is kept and the host keeps its own
-    // record: its row does not wait for the disk (`records::write_relaxed_at`).
+    // record: its row does not wait for the disk (records::write_relaxed_at).
     database
-        .write_relaxed_now_at(fastctx_storage::Priority::Interactive, body.len() + key.len(), move |db| {
-            sql::append(db, &conversation, &key, &body, &tags)
+        .write_relaxed_now_at(fastctx_storage::Priority::Interactive, row.bytes(), move |db| {
+            row.append(db, &conversation)
         })
         .map_err(io::Error::other)
 }
@@ -97,10 +122,15 @@ pub(crate) fn page(directory: &ConversationDir, after: u64, through: Option<u64>
         let mut query=transaction.prepare_cached("SELECT sequence,body FROM session_events WHERE conversation=?1 AND sequence>?2 AND sequence<=?3 ORDER BY sequence LIMIT ?4")?;
         let rows=query.query_map(params![conversation,after.to_be_bytes().as_slice(),fence.to_be_bytes().as_slice(),limit.clamp(1,512) as i64],|row|Ok((row.get::<_,Vec<u8>>(0)?,row.get::<_,Vec<u8>>(1)?)))?;
         let mut events=Vec::new();
+        let mut bytes = 0;
         for row in rows {
             let (sequence,body)=row?;
+            bytes += body.len();
             let event=serde_json::from_slice(&body).map_err(|error|fastctx_storage::Error::with_kind(fastctx_storage::ErrorKind::Corrupt,error.to_string()))?;
             events.push((sql::number(sequence)?,event));
+            if bytes >= 4 * 1024 * 1024 {
+                break;
+            }
         }
         drop(query);
         transaction.commit()?;

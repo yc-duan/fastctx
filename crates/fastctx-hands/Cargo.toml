@@ -22,10 +22,13 @@ fastctx-platform = { path = "../fastctx-platform" }
 fastctx-pdf = { path = "../fastctx-pdf" }
 fastctx-types = { path = "../fastctx-types" }
 getrandom = { version = "0.3", features = ["std"] }
+globset = "0.4"
+ignore = "0.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 jiff.workspace = true
 imara-diff = { version = "0.2", default-features = false }
 memchr = "2"
+regex = "1"
 regex-lite = "0.1"
 aho-corasick = "1"
 serde.workspace = true
@@ -34,7 +37,7 @@ sha2 = "0.10"
 stacker = "0.1"
 tempfile = "3"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "process", "io-util"] }
 unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]

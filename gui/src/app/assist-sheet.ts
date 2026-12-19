@@ -1,23 +1,16 @@
-// One login of an agent assisting others (`world-gui.md`, 账号、机器、共享与
-// 协助): how much of its own five-hour window it lends at most and how many
-// turns it runs at once, for the whole login; whom it assists now, each until when and, for Claude Code,
-// up to how much a day and a week, changed or ended in place; then whom it
-// assists next, the network's accounts that match listed under the name as
-// it is typed. The hub ends an assistance by itself at its deadline; the
-// login's machine holds each account to its allowances
-// (`world-agent-logins.md`, 用量).
+// Edit an existing login from a machine, including when it is offline.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
-import type { AccountChange, AssistSeen, HubAccounts, Login } from "../world/accounts";
-import type { LimitWindow } from "../world/agents";
+import { managesOf, type AccountChange, type AssistSeen } from "../world/accounts";
+import { t } from "../labels";
+import { accountProblem } from "./account-writes";
 import { wholeDollars } from "../world/money";
 import type { AccessWords, EndAssistWords } from "./account-words";
 import { Confirm, Sheet } from "./confirm";
 import { redrawKeepingFocus } from "./focus";
 import { NameSuggest } from "./name-suggest";
 import { WhenPicker } from "./when";
-import { windowOf } from "./usage/model";
 
 const accountRule = "[a-z][a-z0-9\\-]{0,63}";
 
@@ -30,12 +23,14 @@ export interface Terms {
   until: Date | null;
   daily: number | null;
   weekly: number | null;
+  share: number | null;
   fiveHour: number | null;
   turns: number | null;
 }
 
 /** One account the login assists, on its terms. */
 export interface Assistance {
+  source: AssistSeen;
   to: string;
   /** Its grants, as the hub gave them (`AssistSeen::grants`). */
   grants: string[];
@@ -48,22 +43,20 @@ export interface Assistance {
 
 /** Lets the login assist `to` on `terms`, or no longer when there are
  *  none; answers the assistances as they are then. */
-export type Assist = (to: string, terms: Terms | null, shown?: string[]) => Promise<Assistance[]>;
+export type Assist = (to: string, terms: Terms | null, source?: AssistSeen) => Promise<Assistance[]>;
 
 /** What the sheet opens on. */
 export interface AssistOpening {
   title: string;
   assistances: Assistance[];
   assist: Assist;
+  limits(entries: AssistSeen[], fiveStop: number | null, turns: number | null): Promise<Assistance[]>;
   /** The assistance opened to be changed at once. */
   editing?: string | null;
   /** Whether amounts can be set: Claude Code keeps what it costs. */
   costs: boolean;
   /** The accounts listed as one is typed. */
   names: string[];
-  /** The login's five-hour window as last read, none when it never was;
-   *  absent where the page that opens the sheet does not read it. */
-  window?: LimitWindow | null;
 }
 
 const dollars = (micro: number | undefined) => (micro ? micro / 1_000_000 : null);
@@ -73,23 +66,7 @@ const dollars = (micro: number | undefined) => (micro ? micro / 1_000_000 : null
 export function assistancesIn(assists: AssistSeen[], machine: string, agent: string, home: string | null): Assistance[] {
   return assists
     .filter((assist) => assist.machine === machine && assist.agent === agent && (assist.home ?? null) === home)
-    .map((assist) => ({ to: assist.account, grants: assist.grants ?? [], until: assist.until ?? null, daily: dollars(assist.daily), weekly: dollars(assist.weekly), fiveHour: assist.five_hour ?? null, turns: assist.turns ?? null }));
-}
-
-/** The terms an assistance the hub keeps was given on. */
-export function termsOf(assist: AssistSeen): Terms {
-  return { until: assist.until ? new Date(assist.until) : null, daily: dollars(assist.daily), weekly: dollars(assist.weekly), fiveHour: assist.five_hour ?? null, turns: assist.turns ?? null };
-}
-
-/** The five-hour window among a login's windows. */
-export function fiveHourWindow(windows: LimitWindow[]): LimitWindow | null {
-  return windowOf(windows, 300);
-}
-
-/** The accounts a login may have assisted, as its hub tells them: every
- *  one it knows of but the login's own. */
-export function namesOn(hub: HubAccounts | null | undefined, login: Login): string[] {
-  return (hub?.accounts ?? []).map((account) => account.name).filter((name) => name !== login.account);
+    .map((assist) => ({ source: assist, to: assist.account, grants: assist.grants ?? [], until: assist.until ?? null, daily: dollars(assist.daily), weekly: dollars(assist.weekly), fiveHour: assist.five_hour ?? null, turns: assist.turns ?? null }));
 }
 
 /** Asks once, then ends the assistance of `to` for good: what was born
@@ -102,11 +79,11 @@ export function endAssist(
   shown: string[],
   act: () => Promise<void>,
   done: () => void,
-): void {
+): () => void {
   // Never unbound: an assistance whose grants are not at hand here is not
   // ended for good, lest one given again since be taken for it.
   const bound = () => (shown.length ? act() : Promise.reject(new Error(words.endAssistStale)));
-  confirm.ask({ title: words.endAssistTitle(to), what: words.endAssistWhat(to), go: words.endAssistGo, act: bound, done });
+  return confirm.question({ title: words.endAssistTitle(to), what: words.endAssistWhat(to), go: words.endAssistGo, act: bound, done });
 }
 
 /** The change that has the login assist `to` on `terms`, or no longer. */
@@ -120,7 +97,9 @@ export function assistChange(machine: string, agent: string, home: string | null
     assisting: !!terms,
     // Ended for good: what was born under it is deleted (`endAssist`), the
     // assistance as it was shown as that was asked.
-    ...(terms ? {} : { purge: true, ...(shown.length ? { shown } : {}) }),
+    ...(terms ? {} : { purge: true }),
+    ...(shown.length ? { shown } : {}),
+    ...(terms?.share ? { share: terms.share } : {}),
     ...(terms?.until ? { until: terms.until.toISOString() } : {}),
     ...(terms?.weekly ? { weekly: Math.round(terms.weekly * 1_000_000) } : {}),
     ...(terms?.daily ? { daily: Math.round(terms.daily * 1_000_000) } : {}),
@@ -142,7 +121,7 @@ export class AssistSheet {
   private readonly sheet = new Sheet("device-sheet assist-sheet");
   /** Asks before an assistance is ended for good (`endAssist`). */
   private readonly ending: Confirm;
-  private opening: AssistOpening = { title: "", assistances: [], assist: async () => [], costs: false, names: [] };
+  private opening!: AssistOpening;
   private assistances: Assistance[] = [];
   /** The share of its five-hour window the login lends at most, which every
    *  assistance it gives carries; kept here for the next one while it
@@ -154,6 +133,8 @@ export class AssistSheet {
   private fresh: WhenPicker;
   private editing: Editing = null;
   private readonly suggest: NameSuggest;
+  private cancelEnd: (() => void) | undefined;
+  private freshAmounts = { daily: "", weekly: "" };
 
   constructor(private readonly words: AccessWords) {
     this.ending = new Confirm(words);
@@ -165,9 +146,8 @@ export class AssistSheet {
       if (!button || button.disabled) return;
       if (button.dataset.takeBack) {
         const to = button.dataset.takeBack;
-        // Bound to the assistance as it is shown now (codex-87c8bbd9).
         const shown = this.assistances.find((one) => one.to === to)?.grants ?? [];
-        endAssist(this.ending, words, to, shown, () => this.change(to, null, shown), () => {});
+        this.cancelEnd = endAssist(this.ending, words, to, shown, () => this.change(to, null), () => {});
       }
       else if (button.dataset.change) this.edit(button.dataset.change);
       else if (button.hasAttribute("data-window")) this.editWindow();
@@ -180,12 +160,13 @@ export class AssistSheet {
       const input = event.target;
       if (!(input instanceof HTMLInputElement) || input.name !== "weekly") return;
       const line = input.closest("label")?.querySelector<HTMLElement>("[data-fable]");
-      if (line) line.textContent = this.fableOf(input.value);
+      if (line) line.textContent = this.fableOf(input.value, line.dataset.fable === "share");
     });
     this.sheet.body.addEventListener("submit", (event) => {
       event.preventDefault();
       if (this.editing) return this.save();
       const to = this.sheet.body.querySelector<HTMLInputElement>("[name=to]")!.value.trim();
+      if (this.assistances.some((one) => one.to === to)) return this.edit(to);
       const amounts = this.amounts(".assist-new");
       if (amounts && to) void this.change(to, { until: this.fresh.value, ...amounts, fiveHour: this.fiveHour, turns: this.turns });
     });
@@ -194,6 +175,7 @@ export class AssistSheet {
   /** Opens the sheet on whom the login assists now. */
   open(opening: AssistOpening): void {
     this.opening = opening;
+    this.freshAmounts = { daily: "", weekly: "" };
     this.assistances = opening.assistances;
     this.fiveHour = shareOf(opening.assistances);
     this.turns = turnsOf(opening.assistances);
@@ -213,10 +195,15 @@ export class AssistSheet {
     } else this.sheet.body.querySelector<HTMLInputElement>("[name=to]")?.focus();
   }
 
+  dismiss(): void {
+    this.cancelEnd?.();
+    this.sheet.dismiss();
+  }
+
   private edit(to: string | null): void {
     const found = this.assistances.find((one) => one.to === to);
     this.editing = found
-      ? { kind: "one", to: found.to, picker: new WhenPicker(this.words.when, found.until ? new Date(found.until) : null), daily: found.daily ? String(found.daily) : "", weekly: found.weekly ? String(found.weekly) : "" }
+      ? { kind: "one", to: found.to, picker: new WhenPicker(this.words.when, found.until ? new Date(found.until) : null), daily: found.daily ? String(found.daily) : "", weekly: String(found.source.share ?? found.weekly ?? "") }
       : null;
     redrawKeepingFocus(this.sheet.body, () => this.draw());
     if (this.editing?.kind === "one") this.editing.picker.reveal();
@@ -251,30 +238,49 @@ export class AssistSheet {
       return void this.setLogin({ turns });
     }
     if (editing?.kind !== "one") return;
-    const amounts = this.amounts(".assist-edit");
+    const amounts = this.amounts(".assist-edit", this.assistances.find((one) => one.to === editing.to)?.source);
     if (amounts) void this.change(editing.to, { until: editing.picker.value, ...amounts, fiveHour: this.fiveHour, turns: this.turns });
   }
 
   /** The amounts typed under `within`, or none when one is not an amount,
    *  said beside the sheet's foot. */
-  private amounts(within: string): { daily: number | null; weekly: number | null } | null {
-    if (!this.opening.costs) return { daily: null, weekly: null };
+  private amounts(within: string, source?: AssistSeen): Pick<Terms, "daily" | "weekly" | "share"> | null {
+    if (!this.opening.costs) return { daily: null, weekly: null, share: null };
     const typed = (name: string) => this.sheet.body.querySelector<HTMLInputElement>(`${within} [name=${name}]`)?.value ?? "";
     const daily = amountOf(typed("daily"));
-    const weekly = amountOf(typed("weekly"));
-    if (daily === undefined || weekly === undefined) {
-      this.say(daily === undefined ? this.words.dailyBad : this.words.weeklyBad);
+    if (daily === undefined) {
+      this.say(this.words.dailyBad);
       return null;
     }
-    return { daily, weekly };
+    if (legacy(source)) {
+      const weekly = amountOf(typed("weekly"));
+      if (weekly === undefined) {
+        this.say(this.words.weeklyBad);
+        return null;
+      }
+      return { daily, weekly, share: null };
+    }
+    const share = shareTyped(typed("weekly"));
+    if (share === undefined || (share === null && !(source && managesOf(source)))) {
+      this.say(t("每周份额请填 1 到 100 的整数。", "Enter a weekly share from 1 to 100."));
+      return null;
+    }
+    // Keep the dollar counterpart for older readers, on the same basis
+    // as other grants on this login.
+    const reference = this.assistances.map((one) => one.source).find((row) => row.weekly && row.share);
+    const perPercent = reference ? reference.weekly! / reference.share! : 30_000_000;
+    const weekly = share === null ? null : share === source?.share && source.weekly ? dollars(source.weekly) : share * perPercent / 1_000_000;
+    return { daily, weekly, share };
   }
 
   private draw(): void {
     const { words, sheet, editing, opening } = this;
     const now = new Date();
     const typed = sheet.body.querySelector<HTMLInputElement>("[name=to]")?.value ?? "";
-    const typedDaily = sheet.body.querySelector<HTMLInputElement>(".assist-new [name=daily]")?.value ?? "";
-    const typedWeekly = sheet.body.querySelector<HTMLInputElement>(".assist-new [name=weekly]")?.value ?? "";
+    for (const key of ["daily", "weekly"] as const) {
+      const input = sheet.body.querySelector<HTMLInputElement>(`.assist-new [name=${key}]`);
+      if (input) this.freshAmounts[key] = input.value;
+    }
     const rows = this.assistances
       .map((one) => {
         const until = one.until ? new Date(one.until) : null;
@@ -286,7 +292,7 @@ export class AssistSheet {
           <button class="text-button quiet-button" type="button" data-take-back="${escape(one.to)}">${escape(words.endAssist)}</button>
           ${
             open
-              ? `<div class="assist-edit"><div class="assist-edit-when"></div>${opening.costs ? this.amountFields(editing.daily, editing.weekly) : ""}${this.acts()}</div>`
+              ? `<div class="assist-edit"><div class="assist-edit-when"></div>${opening.costs ? this.amountFields(editing.daily, editing.weekly, one.source) : ""}${this.acts()}</div>`
               : ""
           }
         </li>`;
@@ -296,7 +302,7 @@ export class AssistSheet {
       ${sheet.head(opening.title, words.close)}
       <p class="confirm-what">${escape(words.assistWhat)}</p>
       <p class="field-hint give-sees">${glyph("shield", 14)}<span>${escape(words.assistSees)}</span></p>
-      ${this.windowLine(now)}
+      ${this.windowLine()}
       ${this.turnsLine()}
       <section class="give-list">
         <h3 class="field-label">${escape(words.assisting)}</h3>
@@ -310,7 +316,7 @@ export class AssistSheet {
         <label class="field"><span class="field-label">${escape(words.assistWho)}</span>
           <input name="to" autocomplete="off" spellcheck="false" autocapitalize="off" pattern="${accountRule}" placeholder="${escape(words.toHint)}" value="${escape(typed)}"></label>
         <div class="field assist-when"><span class="field-label">${escape(words.assistUntil)}</span></div>
-        ${opening.costs ? this.amountFields(typedDaily, typedWeekly) : ""}
+        ${opening.costs ? this.amountFields(this.freshAmounts.daily, this.freshAmounts.weekly) : ""}
       </div>`
       }
       <p class="sheet-note" role="alert" hidden></p>
@@ -325,30 +331,12 @@ export class AssistSheet {
     }
   }
 
-  /** The login's five-hour window as a bar, its share marked on it, and
-   *  the share to press and change. */
-  private windowLine(now: Date): string {
+  private windowLine(): string {
     const { words, editing, fiveHour } = this;
-    const window = this.opening.window ?? null;
-    const drawn = this.opening.window !== undefined;
-    const used = window && !(window.resets_at && new Date(window.resets_at) <= now) ? window.used_tenths / 10 : null;
-    const read = !window
-      ? words.fiveHourUnread
-      : used === null
-        ? words.fiveHourReset
-        : words.fiveHourRead(Math.round(used), window.resets_at ? words.moment.short(new Date(window.resets_at), now) : null);
-    const over = used !== null && fiveHour !== null && used >= fiveHour;
     const open = editing?.kind === "window";
     return `<section class="assist-window-line${open ? " editing" : ""}">
       <span class="field-label">${escape(words.fiveHour)}</span>
-      ${
-        drawn
-          ? `<span class="assist-window${window ? "" : " unread"}${over ? " over" : ""}" title="${escape(read)}">
-        <span class="assist-window-used" style="width:${Math.min(100, used ?? 0).toFixed(1)}%"></span>
-        ${fiveHour !== null ? `<span class="assist-window-share" style="left:${fiveHour}%"></span>` : ""}
-      </span>`
-          : "<span></span>"
-      }
+      <span></span>
       <button class="assist-until${fiveHour === null ? " none" : ""}" type="button" data-window title="${escape(words.fiveHourHint)}"><span>${escape(fiveHour === null ? words.fiveHourNone : words.fiveHourOf(fiveHour))}</span></button>
       ${
         open
@@ -379,26 +367,35 @@ export class AssistSheet {
   /** What one may spend a day and a week, pressed to change. */
   private amountsPill(one: Assistance): string {
     const { words } = this;
-    const said = [one.daily ? words.dailyOf(wholeDollars(one.daily)) : "", one.weekly ? words.weeklyOf(wholeDollars(one.weekly)) : ""].filter(Boolean);
+    const said = [
+      managesOf(one.source) ? t("共管", "Manager") : "",
+      one.daily ? words.dailyOf(wholeDollars(one.daily)) : "",
+      one.source.share ? t(`每周 ${one.source.share}%`, `${one.source.share}% weekly`) : one.weekly ? words.weeklyOf(wholeDollars(one.weekly)) : "",
+    ].filter(Boolean);
     const inside = said.length ? said.map((part) => `<span>${escape(part)}</span>`).join("") : `<span>${escape(words.noAllowance)}</span>`;
-    return `<button class="assist-until assist-amounts-pill${said.length ? "" : " none"}" type="button" data-change="${escape(one.to)}" title="${escape(`${words.dailyHint}\n${words.weeklyHint}`)}">${inside}</button>`;
+    return `<button class="assist-until assist-amounts-pill${said.length ? "" : " none"}" type="button" data-change="${escape(one.to)}" title="${escape(said.join(t("，", ", ")) || words.noAllowance)}">${inside}</button>`;
   }
 
-  /** The daily and weekly amounts side by side: dollars, empty for no
-   *  limit. */
-  private amountFields(daily: string, weekly: string): string {
-    const field = (name: string, label: string, hint: string, value: string, under = "") =>
-      `<label class="field assist-amount" title="${escape(hint)}"><span class="field-label">${escape(label)}</span>
-      <span class="assist-amount-input"><span class="assist-unit">$</span><input name="${name}" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="${escape(this.words.weeklyNone)}" value="${escape(value)}"></span>${under}</label>`;
+  private amountFields(daily: string, weekly: string, source?: AssistSeen): string {
     const { words } = this;
-    // Kept in its place while empty, so typing the first digit moves nothing.
-    const fable = `<span class="field-hint assist-fable" data-fable title="${escape(words.fableHint)}">${escape(this.fableOf(weekly))}</span>`;
-    return `<div class="assist-amounts">${field("daily", words.daily, words.dailyHint, daily)}${field("weekly", words.weekly, words.weeklyHint, weekly, fable)}</div>`;
+    const share = !legacy(source);
+    const label = share ? t("每周份额", "Weekly share") : words.weekly;
+    const hint = share ? t("每周额度的百分比", "Percent of the weekly allowance") : words.weeklyHint;
+    const dollar = '<span class="assist-unit">$</span>';
+    const input = (name: string, value: string, percent: boolean) =>
+      `<span class="assist-amount-input">${percent ? "" : dollar}<input name="${name}" inputmode="${percent ? "numeric" : "decimal"}" autocomplete="off" spellcheck="false" placeholder="${percent && !(source && managesOf(source)) ? "1–100" : escape(words.weeklyNone)}" value="${escape(value)}">${percent ? '<span class="assist-unit">%</span>' : ""}</span>`;
+    return `<div class="assist-amounts">
+      <label class="field assist-amount" title="${escape(words.dailyHint)}"><span class="field-label">${escape(words.daily)}</span>${input("daily", daily, false)}</label>
+      <label class="field assist-amount" title="${escape(hint)}"><span class="field-label">${escape(label)}</span>${input("weekly", weekly, share)}
+        <span class="field-hint assist-fable" data-fable="${share ? "share" : "amount"}">${escape(this.fableOf(weekly, share))}</span></label>
+    </div>`;
   }
 
-  /** The Fable limit a weekly amount as typed brings: half of it, to the
-   *  cent; nothing while it is no amount. */
-  private fableOf(weekly: string): string {
+  private fableOf(weekly: string, share: boolean): string {
+    if (share) {
+      const value = shareTyped(weekly);
+      return value ? t(`Fable 最多 ${value / 2}%`, `Fable up to ${value / 2}%`) : "";
+    }
     const amount = amountOf(weekly);
     if (typeof amount !== "number") return "";
     const half = Math.round(amount * 50) / 100;
@@ -411,10 +408,11 @@ export class AssistSheet {
   }
 
   /** Has the login assist `to` on `terms`, or no longer. */
-  private async change(to: string, terms: Terms | null, shown: string[] = []): Promise<void> {
+  private async change(to: string, terms: Terms | null): Promise<void> {
     if (terms?.until && terms.until <= new Date()) return this.say(this.words.untilPassed);
     const wasNew = !!terms && !(this.editing?.kind === "one" && this.editing.to === to);
-    await this.run(() => this.opening.assist(to, terms, shown), wasNew);
+    const source = this.assistances.find((one) => one.to === to)?.source;
+    await this.run(() => this.opening.assist(to, terms, source), wasNew, !terms);
   }
 
   /** Sets what holds for the whole login, the share of its five-hour
@@ -428,32 +426,28 @@ export class AssistSheet {
       this.edit(null);
       return;
     }
-    await this.run(async () => {
-      let now = given;
-      for (const one of given) {
-        const terms = {
-          until: one.until ? new Date(one.until) : null,
-          daily: one.daily,
-          weekly: one.weekly,
-          fiveHour: change.fiveHour !== undefined ? change.fiveHour : one.fiveHour,
-          turns: change.turns !== undefined ? change.turns : one.turns,
-        };
-        now = await this.opening.assist(one.to, terms);
-      }
-      return now;
-    }, false);
+    const five = change.fiveHour === undefined ? this.fiveHour : change.fiveHour;
+    const turns = change.turns === undefined ? this.turns : change.turns;
+    await this.run(() => this.opening.limits(given.map((one) => one.source), five, turns), false);
   }
 
   /** Does `work` with the sheet held still, and draws what it answers. */
-  private async run(work: () => Promise<Assistance[]>, wasNew: boolean): Promise<void> {
+  private async run(work: () => Promise<Assistance[]>, wasNew: boolean, confirming = false): Promise<void> {
     const { sheet, words } = this;
     if (sheet.busy) return;
     const controls = [...sheet.body.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button:not(.sheet-close)")];
+    const opening = this.opening;
+    const active = controls.filter((control) => !control.disabled);
+    const submit = !confirming && sheet.body.querySelector<HTMLButtonElement>(".sheet-go");
+    const original = submit ? submit.textContent : "";
+    if (submit) submit.textContent = words.working;
     sheet.busy = true;
-    for (const control of controls) control.disabled = true;
+    for (const control of active) control.disabled = true;
     sheet.body.querySelector<HTMLElement>(".sheet-note")!.hidden = true;
     try {
-      this.assistances = await work();
+      const changed = await work();
+      if (opening !== this.opening || !sheet.dialog.open) return;
+      this.assistances = changed;
       this.fiveHour = shareOf(this.assistances) ?? (this.assistances.length ? null : this.fiveHour);
       this.turns = turnsOf(this.assistances) ?? (this.assistances.length ? null : this.turns);
       sheet.busy = false;
@@ -467,9 +461,12 @@ export class AssistSheet {
         field.focus();
       }
     } catch (error) {
+      if (opening !== this.opening || !sheet.dialog.open) return;
       sheet.busy = false;
-      for (const control of controls) control.disabled = false;
-      this.say(words.failed(error instanceof Error ? error.message : String(error)), error);
+      if (submit) submit.textContent = original;
+      for (const control of active) control.disabled = false;
+      if (confirming) throw error;
+      this.say(accountProblem(error, words.failed), error);
     }
   }
 
@@ -478,7 +475,12 @@ export class AssistSheet {
     note.textContent = text;
     note.title = error instanceof Error ? error.message : error ? String(error) : "";
     note.hidden = false;
+    note.scrollIntoView({ block: "nearest" });
   }
+}
+
+function legacy(source?: AssistSeen): boolean {
+  return !!source && !source.share && !!(source.weekly || source.daily);
 }
 
 /** The share the login's assistances carry; they carry one alike. */

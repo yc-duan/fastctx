@@ -126,7 +126,7 @@ export interface JobDeed {
   tail: string[];
 }
 
-/** A job, a colleague's turn or a sentinel stopped. */
+/** A job, or a colleague's turn stopped. */
 export interface StopDeed {
   kind: "stop";
   command: string | null;
@@ -147,6 +147,7 @@ export interface FanDeed {
 /** What an `on` that carried a command told of it: how it ended, and
  *  whether its input was the output of the command before it. */
 export interface OnSaid {
+  step?: string;
   end: StepEnd | null;
   piped: boolean;
   tail: string | null;
@@ -179,9 +180,7 @@ export interface PictureDeed {
 export interface WorldDeed {
   kind: "world";
   command: string | null;
-  act: "plan" | "goal-complete" | "goal-blocked" | "goal-pause" | "sense";
-  /** What a sentinel watches for. */
-  said: string | null;
+  act: "plan" | "goal-complete" | "goal-blocked" | "goal-pause";
 }
 
 /** A command named and nothing more: what it printed is in the run's own
@@ -245,7 +244,7 @@ export interface DeedWords {
    *  rows name it after the verb `world.look`. */
   looks: { machines: string; working: string; projects: string; plan: string; goal: string; accounts: string; usage(of: string): string };
   /** The World's own doings, as their rows say them. */
-  world: Record<"wait" | "stop" | "enter" | "plan" | "sense" | "look", string>;
+  world: Record<"wait" | "stop" | "enter" | "plan" | "look", string>;
   /** What the plan is called on its row. */
   thePlan: string;
   /** A goal settled: the verb its row says, and what its card says. */
@@ -274,8 +273,6 @@ export interface DeedWords {
   inBackground: string;
   /** A project entered. */
   entered: string;
-  /** A sentinel set: it says when what it watches for comes. */
-  watching: string;
   /** Other looking, gathered with files read and searches. */
   looked(count: number): string;
   errors(count: number): string;

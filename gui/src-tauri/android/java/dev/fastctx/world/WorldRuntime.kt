@@ -57,6 +57,8 @@ object WorldRuntime {
     }
 
     fun reconnect() { if (started) reconnectNative() }
+    fun openDocument(key: String) = PickedDocuments.open(key)
+    fun clearDocuments() = PickedDocuments.clear()
     fun networkChoices(target: String) = network.choices(target)
     fun configuration(): String = context.getSharedPreferences("world", Context.MODE_PRIVATE)
         .getString("notificationPolicy", "{\"enabled\":false,\"rules\":[]}")!!

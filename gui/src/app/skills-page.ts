@@ -22,7 +22,7 @@ import { pickables, type Pickable } from "./agent-machines";
 import { arrive } from "./arrive";
 import type { Confirm } from "./confirm";
 import { detailOf } from "./problem";
-import { AccountChoice, loginKey } from "./profile-account";
+import { AccountChoice } from "./profile-account";
 import type { ProfileWords } from "./profile-words";
 import type { Page } from "./shell";
 import type { FilesWords } from "../files/words";
@@ -113,7 +113,9 @@ export class SkillsPage implements Page {
   /** The sources found on the account's computers; none until read, or
    *  where they cannot be. */
   private sources: SkillSources | null = null;
-  private shownLogin: string | null = null;
+  private shownLogin: Login | null = null;
+  private latest = 0;
+  private cancelQuestion: (() => void) | null = null;
   private readAt = 0;
   private chosen: Chosen | null;
   /** The skill being written in place of the one read. */
@@ -206,7 +208,9 @@ export class SkillsPage implements Page {
     document.removeEventListener("visibilitychange", this.seen);
     removeEventListener("focus", this.seen);
     clearTimeout(this.saidTimer);
+    this.cancelQuestion?.();
     this.choice.leave();
+    this.latest++;
     this.shelf.leave();
     this.film?.destroy();
     menuOf().close();
@@ -233,7 +237,7 @@ export class SkillsPage implements Page {
   private world(world: WorldNow | null): void {
     this.choice.draw(world);
     const login = this.choice.chosen();
-    if (login && loginKey(login) !== this.shownLogin) return void this.load(login);
+    if (login !== this.shownLogin) return void this.load(login);
     // The World moves often; the page is drawn again only once a computer
     // came, went, or changed its name.
     const machines = pickables(world)
@@ -262,10 +266,18 @@ export class SkillsPage implements Page {
     if (login) void this.load(login);
   }
 
-  private async load(login: Login): Promise<void> {
-    const key = loginKey(login);
-    // Another account's skills: what was read, chosen and open was this one's.
-    if (this.shownLogin !== null && this.shownLogin !== key) {
+  private async load(login: Login | null): Promise<void> {
+    if (login !== this.choice.chosen()) return;
+    const latest = ++this.latest;
+    if (this.shownLogin !== null && this.shownLogin !== login) {
+      this.cancelQuestion?.();
+      this.cancelQuestion = null;
+      this.sending = Promise.resolve();
+      this.film?.destroy();
+      menuOf().close();
+      this.status.replaceChildren();
+      this.said = false;
+      clearTimeout(this.saidTimer);
       this.editing = null;
       this.sources = null;
       this.heads = [];
@@ -276,7 +288,8 @@ export class SkillsPage implements Page {
       this.chosen = null;
       this.state = { kind: "none" };
     }
-    this.shownLogin = key;
+    this.shownLogin = login;
+    if (!login) return this.draw();
     const before = this.state.kind === "ready" && this.chosen ? keyOf(this.chosen) : null;
     if (this.state.kind !== "ready") {
       this.state = { kind: "reading" };
@@ -290,7 +303,7 @@ export class SkillsPage implements Page {
     try {
       const heads = await calls.heads(login.hubName, login.account);
       const answered = await sources;
-      if (this.shownLogin !== key) return;
+      if (latest !== this.latest || !this.same(login)) return;
       this.heads = heads;
       // Read across a change of them, they are older than what the change
       // answered, or will.
@@ -304,7 +317,7 @@ export class SkillsPage implements Page {
         else if (read.state === "read") this.foundOld.add(found);
       }
     } catch (error) {
-      if (this.shownLogin !== key) return;
+      if (latest !== this.latest || !this.same(login)) return;
       if (this.state.kind !== "ready") this.state = { kind: "failed", detail: detailOf(error) };
     }
     this.settle();
@@ -319,13 +332,11 @@ export class SkillsPage implements Page {
   /** The login whose skills are shown. */
   private login(): Login | null {
     const login = this.choice.chosen();
-    return login && loginKey(login) === this.shownLogin ? login : null;
+    return login === this.shownLogin ? login : null;
   }
 
-  /** Whether `login` is still the one whose skills are shown: told by what
-   *  it is, the World drawing its logins anew as it moves. */
   private same(login: Login): boolean {
-    return loginKey(login) === this.shownLogin;
+    return login === this.shownLogin && this.choice.current(login);
   }
 
   /** The computers of the network of the account shown, this one among
@@ -538,12 +549,14 @@ export class SkillsPage implements Page {
     if (!cached) this.foundRead.set(key, { state: "reading" });
     void this.options.read(at.machine.written, fileOf(at.source.source, at.skill.item)).then(
       (text) => {
+        if (!this.same(login)) return;
         this.foundRead.set(key, { state: "read", value: text });
         if (still()) this.drawSheet();
       },
       (error: unknown) => {
         // What was read before stands; what never was says why. It is read
         // again once the shelf is.
+        if (!this.same(login)) return;
         if (!cached) this.foundRead.set(key, { state: "failed", detail: detailOf(error), away: !at.machine.online });
         if (still()) this.drawSheet();
       },
@@ -574,7 +587,7 @@ export class SkillsPage implements Page {
   private leaving(then: () => void, kept?: () => void): void {
     if (!this.editing || !this.editor.changed()) return then();
     const s = this.options.words.skills;
-    this.options.confirm.ask({ title: s.discardTitle, what: "", go: s.discard, act: async () => {}, done: then, ...(kept ? { left: kept } : {}) });
+    this.cancelQuestion = this.options.confirm.question({ title: s.discardTitle, what: "", go: s.discard, act: async () => {}, done: then, ...(kept ? { left: kept } : {}) });
   }
 
   /** Back to the shelf from a sheet standing alone. */
@@ -615,15 +628,17 @@ export class SkillsPage implements Page {
   }
 
   private async import(): Promise<void> {
+    const login = this.login();
     const pick = this.options.calls.pick;
-    if (!pick) return;
+    if (!pick || !login) return;
     let picked;
     try {
       picked = await pick();
     } catch (error) {
-      return this.failed(this.options.words.skills.importUnread, error);
+      if (this.same(login)) this.failed(this.options.words.skills.importUnread, error);
+      return;
     }
-    if (!picked) return;
+    if (!picked || !this.same(login)) return;
     // A folder of skills, each a folder of its own in it: all taken in.
     const several = skillsIn(picked.files);
     if (several.length) return this.importSeveral(several);
@@ -653,7 +668,7 @@ export class SkillsPage implements Page {
       fresh.push({ name, files: one.files });
     }
     if (!fresh.length) return this.failed(s.importNone, left.join(s.listed));
-    this.options.confirm.ask({
+    this.cancelQuestion = this.options.confirm.question({
       title: s.importSeveral(fresh.length),
       what: fresh.map((one) => one.name).join(s.listed),
       ...(left.length ? { fields: `<p class="confirm-what">${escape(s.importLeft(left.join(s.listed)))}</p>` } : {}),
@@ -672,6 +687,7 @@ export class SkillsPage implements Page {
     clearTimeout(this.saidTimer);
     this.said = false;
     for (const [at, one] of fresh.entries()) {
+      if (!this.same(login)) return;
       this.status.innerHTML = `<span class="prof-said">${escape(s.importing(at + 1, fresh.length))}</span>`;
       try {
         const done = await this.options.calls.write(login.hubName, login.account, one.name, null, one.files);
@@ -680,10 +696,11 @@ export class SkillsPage implements Page {
         failed.push(one.name);
       }
     }
+    if (!this.same(login)) return;
     this.status.innerHTML = "";
     if (failed.length < fresh.length) this.saidNow();
     if (this.same(login)) await this.load(login);
-    if (failed.length) this.failed(s.importFailed, failed.join(s.listed));
+    if (failed.length && this.same(login)) this.failed(s.importFailed, failed.join(s.listed));
   }
 
   /** Turns the sheet to the fields of the account's own skill read. */
@@ -748,6 +765,7 @@ export class SkillsPage implements Page {
     let standing = kept !== null;
     let expected = kept?.version ?? null;
     for (let tries = 1; ; tries += 1) {
+      if (!this.same(login)) return;
       const changes = kept && standing && expected !== null ? folderChanges(kept.files, files) : null;
       if (changes && !changes.length) break;
       const done =
@@ -761,8 +779,8 @@ export class SkillsPage implements Page {
         expected = null;
       } else expected = done.current?.version ?? null;
     }
-    this.saidNow();
     if (!this.same(login)) return;
+    this.saidNow();
     // Another skill came to be written, or this one was left, while it was
     // saved: what stands now is not this save's to close or choose.
     if (this.editing !== editing) return void this.load(login);
@@ -783,9 +801,10 @@ export class SkillsPage implements Page {
     try {
       listed = (await this.options.calls.versions(login.hubName, login.account, chosen.name)).filter((one) => !one.retired);
     } catch (error) {
-      return this.failed(s.versionsUnread, error);
+      if (this.same(login)) this.failed(s.versionsUnread, error);
+      return;
     }
-    if (this.chosen !== chosen) return;
+    if (!this.same(login) || this.chosen !== chosen) return;
     const newest = listed[0]?.version;
     if (newest === undefined) return this.failed(s.versionsUnread, "");
     const entries = listed.slice(0, VERSIONS_SHOWN).map((one) => ({ act: `v:${one.version}`, label: s.versionLine(one.version, new Date(one.at), one.by), checked: one.version === newest }));
@@ -799,7 +818,7 @@ export class SkillsPage implements Page {
    *  the user agrees, and reads it afresh. */
   private restore(login: Login, name: string, version: number): void {
     const s = this.options.words.skills;
-    this.options.confirm.ask({
+    this.cancelQuestion = this.options.confirm.question({
       title: s.restoreTitle(version),
       what: s.restoreWhat,
       go: s.restore,
@@ -818,7 +837,7 @@ export class SkillsPage implements Page {
 
   private remove(login: Login, kept: SkillFolder): void {
     const s = this.options.words.skills;
-    this.options.confirm.ask({
+    this.cancelQuestion = this.options.confirm.question({
       title: s.removeTitle(kept.name),
       what: s.removeWhat,
       go: s.remove,
@@ -849,9 +868,11 @@ export class SkillsPage implements Page {
     if (!login || chosen?.kind !== "gone") return;
     try {
       const done = await this.options.calls.revive(login.hubName, login.account, chosen.name);
+      if (!this.same(login)) return;
       if (done !== true) throw new Error("the skill changed meanwhile");
     } catch (error) {
-      return this.failed(this.options.words.saveFailed, error);
+      if (this.same(login)) this.failed(this.options.words.saveFailed, error);
+      return;
     }
     this.own = null;
     this.chosen = { kind: "own", name: chosen.name };
@@ -870,7 +891,7 @@ export class SkillsPage implements Page {
     if (!login || chosen?.kind !== "gone" || !head) return;
     const s = this.options.words.skills;
     let left = false;
-    this.options.confirm.ask({
+    this.cancelQuestion = this.options.confirm.question({
       title: s.forgetTitle(chosen.name),
       what: s.forgetWhat,
       go: s.forget,
@@ -912,8 +933,10 @@ export class SkillsPage implements Page {
     let saved = true;
     try {
       await sent;
+      if (!this.same(login)) return true;
       this.saidNow();
     } catch (error) {
+      if (!this.same(login)) return false;
       saved = false;
       this.failed(this.options.words.saveFailed, error);
     }
@@ -993,7 +1016,7 @@ export class SkillsPage implements Page {
     if (!login || !pickPath || !nameFolder) return;
     try {
       const path = await pickPath();
-      if (!path) return;
+      if (!path || !this.same(login)) return;
       this.moved += 1;
       const sources = await nameFolder(login.hubName, login.account, path, true).finally(() => (this.moved += 1));
       if (!this.same(login)) return;
@@ -1003,7 +1026,7 @@ export class SkillsPage implements Page {
       // Its skills are found by the computer's next look, a moment later.
       window.setTimeout(() => this.same(login) && void this.load(login), 2500);
     } catch (error) {
-      this.failed(this.options.words.saveFailed, error);
+      if (this.same(login)) this.failed(this.options.words.saveFailed, error);
     }
   }
 
@@ -1016,7 +1039,7 @@ export class SkillsPage implements Page {
     const here = this.shelfNow().machines.some((machine) => machine.here && machine.sources.some((one) => one.source.id === id));
     if (!login || !source || !nameFolder || !here) return;
     const s = this.options.words.skills;
-    this.options.confirm.ask({
+    this.cancelQuestion = this.options.confirm.question({
       title: s.dropFolderTitle,
       what: source.source.location,
       go: s.dropFolder,
@@ -1036,7 +1059,7 @@ export class SkillsPage implements Page {
 
   /** Says, in a sheet over the page, that something did not go through. */
   private failed(title: string, error: unknown): void {
-    this.options.confirm.ask({ title, what: typeof error === "string" ? error : detailOf(error), go: this.options.close, gentle: true, act: async () => {}, done: () => {} });
+    this.cancelQuestion = this.options.confirm.question({ title, what: typeof error === "string" ? error : detailOf(error), go: this.options.close, gentle: true, act: async () => {}, done: () => {} });
   }
 
   private saidNow(): void {

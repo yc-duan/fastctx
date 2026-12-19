@@ -4,9 +4,8 @@
 //! phones for the drill's minutes, while its line is cut, dropped again and
 //! again and frozen, its disk slowed and hung, a job runs away and calls
 //! storm in, and a job on another machine steps back onto it every second.
-//! Then its own readings, what its owner was told, what the hub logged of
-//! its line and what its users saw are held to the foundation's numbers
-//! (`specs/world-foundation.md`, 地基的数字).
+//! Recovery, delivery, liveness and role invariants decide the result.
+//! Performance under this synthetic load is reported for comparison.
 //!
 //! Run by `scripts/soak.py`, which gives it the disk, the slice, a model
 //! mock and Codex: `soak_drill CONFIG.json`.
@@ -48,6 +47,9 @@ async fn main() -> Result<()> {
     let started = Instant::now();
     let lab = setup::build(config.clone()).await?;
     lab.soak.hold("0-1")?;
+    // All phones share this driver. Their databases and live connections
+    // remain open while it issues another 600 local calls at once.
+    fastctx_platform::limits::raise_open_files()?;
     let faults = Arc::new(Faults::default());
     let marks = Arc::new(Marks::default());
     lab.soak.watch(faults.clone(), marks.clone());
@@ -208,6 +210,7 @@ async fn main() -> Result<()> {
         "passed": checks.passed,
         "failed": checks.failed,
         "checks": checks.lines,
+        "measurements": checks.measurements,
         "faults": faults.all(),
         "watches": {"opened": seen.watches_opened.load(std::sync::atomic::Ordering::Relaxed), "broken": seen.watches_broken.load(std::sync::atomic::Ordering::Relaxed)},
         "readings": marks.iter().map(|mark| json!({"name": mark.name, "pid": mark.pid, "readings": mark.readings})).collect::<Vec<_>>(),

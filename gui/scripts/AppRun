@@ -6,7 +6,17 @@ APPDIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export APPDIR
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export PATH="$APPDIR/usr/bin:$PATH"
+# Pair WebKit with the modules and scanner from this build. Keep the
+# registry of these movable paths separate from other media players.
+export GST_PLUGIN_SYSTEM_PATH_1_0="$APPDIR/usr/lib/gstreamer-1.0"
+export GST_PLUGIN_PATH_1_0=""
+export GST_PLUGIN_SCANNER_1_0="$APPDIR/usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
+if [ -n "${XDG_CACHE_HOME:-${HOME:-}}" ]; then
+    export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/dev.fastctx.world/gstreamer/registry.bin"
+fi
+
+# Both executables are opened by absolute path. Keep the login's PATH so
+# terminal checks can see an older installation ahead of the user's copy.
 for hook in "$APPDIR"/apprun-hooks/*.sh; do
     [ -f "$hook" ] || continue
     . "$hook"

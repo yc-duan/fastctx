@@ -257,7 +257,13 @@ export interface HostAgentEnd {
 }
 
 /** What one of the host's own agents did, as its host keeps it. */
+export type AgentWindow =
+  | { direction: "latest" }
+  | { direction: "earlier" | "later"; offset: number; anchor: number[] };
+
 export interface AgentActivity {
+  earlier?: AgentWindow;
+  later?: AgentWindow;
   agent?: HostAgentStart;
   events: SessionEvent[];
   unavailable?: string;
@@ -329,7 +335,7 @@ export interface GoalQuestion {
 }
 
 export type WorldFact =
-  | { fact: "delivery_failed"; id: string }
+  | { fact: "delivery_failed"; id: string; job?: [string, string] }
   | { fact: "desk_taken"; by: Address }
   | { fact: "desk_outside" }
   | { fact: "desk_free"; by: Address }

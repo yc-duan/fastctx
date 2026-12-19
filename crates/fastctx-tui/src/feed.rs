@@ -143,8 +143,11 @@ async fn watch(
             }
             Ok(fastctx_client::Update::Moment(moment)) => Data::Event(moment.event),
             Ok(fastctx_client::Update::History(history)) => Data::History(history),
-            // The listing says whether it works; the feed shows the session.
-            Ok(fastctx_client::Update::Now { .. }) => continue,
+            Ok(fastctx_client::Update::Now { kept, .. }) => {
+                let pending: Vec<_> =
+                    kept.into_iter().filter_map(|item| item.undelivered.map(|failure| *failure)).collect();
+                Data::Got(Box::new(pending))
+            }
             Ok(fastctx_client::Update::Extended(history)) => {
                 for event in history {
                     if sender.send((page, Data::Event(event))).is_err() {
@@ -281,7 +284,7 @@ pub async fn features(world: World, sender: UnboundedSender<fastctx_types::featu
 /// Does a job and sends its answer to the page that asked.
 pub fn run(world: World, sender: Sender, page: u64, job: Job) {
     tokio::spawn(async move {
-        let result = work(&world, job.clone()).await.map_err(|error| error.to_string());
+        let result = work(&world, job.clone()).await.map_err(Box::new);
         let _ = sender.send((page, Data::Done { job, result }));
     });
 }
@@ -292,20 +295,25 @@ async fn work(world: &World, job: Job) -> Result<Done, fastctx_client::Error> {
         // input box sends them.
         // Named here, the words come back told by their delivery: the line
         // shown sending is matched to them by it (`Transcript::resaid`).
-        Job::Talk { to, machine, text, .. } => match world.talk_long(to, Some(machine.into()), text, Some(fastctx_client::attachments::words_id())).await {
-            Ok((said, sent)) => Done::Said(said, sent),
-            // Refused before anything could run (`not_run`): words that may
-            // have gone — any other failure, a connection that broke, an
-            // answer that did not come — are not offered to be sent again.
-            Err(fastctx_client::Error::Call(fastctx_client::CallError::Failed(failure))) if failure.not_run => {
-                Done::Refused(failure.message)
+        Job::Talk { to, machine, text, .. } => {
+            match world.talk_long(to, Some(machine.into()), text, Some(fastctx_client::attachments::words_id())).await {
+                Ok((said, sent)) => Done::Said(said, sent),
+                // Refused before anything could run (`not_run`): words that may
+                // have gone — any other failure, a connection that broke, an
+                // answer that did not come — are not offered to be sent again.
+                Err(fastctx_client::Error::Call(fastctx_client::CallError::Failed(failure))) if failure.not_run => {
+                    Done::Refused(failure.message)
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
-        },
-        Job::Stop { resident, machine } => Done::Stopped(world.stop(resident, Some(machine.into()), None, None).await?.1),
+        }
+        Job::Stop { resident, machine } => {
+            Done::Stopped(world.stop(resident, Some(machine.into()), None, None).await?.1)
+        }
         Job::Attach { resident } => Done::Attachable(world.attach(resident).await?),
         Job::Open { agent, town, node, text, choices } => {
-            let (said, first) = world.open_long(agent, town, node.map(Into::into), text, Default::default(), choices).await?;
+            let (said, first) =
+                world.open_long(agent, town, node.map(Into::into), text, Default::default(), choices).await?;
             Done::Opened(said, first)
         }
         Job::OpenTown { town, fields } => Done::Record(Box::new(world.open_town(town, fields, None, None).await?)),

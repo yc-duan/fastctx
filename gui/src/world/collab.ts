@@ -119,19 +119,25 @@ export interface CollabView {
 /** An account's settings at a hub, or, with no account, this computer's
  *  own, which apply while it is in no network. */
 export function readCollab(hub: string | null, account: string | null): Promise<CollabView> {
-  if (import.meta.env.DEV && !inShell()) return import("../specimen/collab").then((specimen) => (shown ??= specimen.specimenCollab()));
+  if (import.meta.env.DEV && !inShell()) return import("../specimen/collab").then((specimen) => {
+    const key = JSON.stringify([hub, account]);
+    if (!shown.has(key)) shown.set(key, specimen.specimenCollab());
+    return structuredClone(shown.get(key)!);
+  });
   return invoke("collab_read", { hub, account });
 }
 
 /** The specimen's settings, as last written. */
-let shown: CollabView | null = null;
+const shown = new Map<string, CollabView>();
 
 /** Writes the settings over the version they were read at; the new version.
  *  This computer's own are written only while it is in no network. */
 export function writeCollab(hub: string | null, account: string | null, collab: Collab): Promise<number> {
   if (import.meta.env.DEV && !inShell()) {
     const version = collab.version + 1;
-    if (shown) shown = { ...shown, collab: { ...collab, version } };
+    const key = JSON.stringify([hub, account]);
+    const view = shown.get(key);
+    if (view) shown.set(key, { ...view, collab: { ...collab, version } });
     return Promise.resolve(version);
   }
   return invoke("collab_write", { hub, account, collab });

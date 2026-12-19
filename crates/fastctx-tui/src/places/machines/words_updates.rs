@@ -151,7 +151,7 @@ impl Words {
     }
 
     pub(crate) fn updates_minimum_mark(&self) -> &'static str {
-        self.pick("最低", "Minimum")
+        self.pick("提醒", "Reminder")
     }
 
     pub(crate) fn updates_rollout_mark(&self, share: u8) -> String {
@@ -165,12 +165,16 @@ impl Words {
         self.pick("已撤回", "Withdrawn")
     }
 
+    pub(crate) fn connection_minimum(&self) -> &'static str {
+        self.pick("连接所需版本", "Connection minimum")
+    }
+
     pub(crate) fn updates_minimum(&self) -> &'static str {
-        self.pick("网络要求至少", "Network requires at least")
+        self.pick("更新提醒版本", "Update reminder")
     }
 
     pub(crate) fn updates_no_minimum(&self) -> &'static str {
-        self.pick("不要求", "None")
+        self.pick("未设置", "None")
     }
 
     pub(crate) fn updates_managed_auto(&self) -> &'static str {

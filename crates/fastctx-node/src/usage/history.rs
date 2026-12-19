@@ -2,7 +2,7 @@
 //! (`super::day_index`). Prefix sums retain exact moving-day and reset
 //! boundaries.
 use super::ledger::{self, Entry, Reading, Use};
-use super::tail::{Read, Tail};
+use super::tail::Tail;
 use fastctx_types::access::HubAccount;
 use fastctx_types::usage::{KindsUsd, Tokens, Usd};
 use jiff::{SignedDuration, Timestamp};
@@ -10,6 +10,20 @@ use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The interval boundaries are shared by both the rolling-day cuts and
+/// the finished report, including a manager's separately filtered view.
+pub(super) struct Rows {
+    pub entries: Vec<Entry>,
+    pub spans: Vec<super::report::Span>,
+    pub boundaries: Vec<Timestamp>,
+    pub with_windows: bool,
+}
+
+pub(super) struct Cuts<'a> {
+    pub extra: &'a [Timestamp],
+    pub with_windows: bool,
+}
 
 #[derive(Default)]
 pub(super) struct History {
@@ -45,10 +59,35 @@ pub(super) struct Day {
     folded: Vec<Timestamp>,
 }
 impl Day {
+    #[cfg(any(test, feature = "storage-drill"))]
     pub fn new(rows: &[Entry]) -> Self {
         let mut day = Self::default();
         day.extend(rows);
         day
+    }
+
+    fn read(file: &Path) -> io::Result<Self> {
+        let mut day = Self::default();
+        day.update(file, &mut Tail::default())?;
+        Ok(day)
+    }
+
+    fn update(&mut self, file: &Path, tail: &mut Tail) -> io::Result<()> {
+        let mut rows = Vec::new();
+        tail.visit(file, |next| {
+            if let Some((_, row)) = next {
+                rows.push(row);
+                if rows.len() >= 256 {
+                    self.extend(&rows);
+                    rows.clear();
+                }
+            } else {
+                *self = Self::default();
+            }
+            Ok(())
+        })?;
+        self.extend(&rows);
+        Ok(())
     }
 
     /// The day's readings and the logins' accounts, as written.
@@ -83,8 +122,14 @@ impl Day {
         for row in rows {
             for (who, mut usage) in row.uses() {
                 usage.call = None;
-                let key = serde_json::to_string(&(&who, &usage.model, usage.usd.is_some(), usage.kinds.is_some()))
-                    .expect("usage key serializes");
+                let key = serde_json::to_string(&(
+                    &who,
+                    &usage.model,
+                    usage.usd.is_some(),
+                    usage.kinds.is_some(),
+                    usage.fast,
+                ))
+                .expect("usage key serializes");
                 let group = self.groups.entry(key.clone()).or_insert_with(|| Group { who, points: Vec::new() });
                 grown.entry(key).or_insert(group.points.len());
                 group.points.push((row.usage_at(), usage));
@@ -153,7 +198,7 @@ impl Day {
 /// point before it: each point's own use becomes the group's through it.
 fn sum_from(points: &mut [(Timestamp, Use)], from: usize) {
     let mut sum = match from {
-        0 => Use { model: String::new(), usd: None, tokens: Tokens::default(), kinds: None, call: None },
+        0 => Use { model: String::new(), fast: None, usd: None, tokens: Tokens::default(), kinds: None, call: None },
         _ => points[from - 1].1.clone(),
     };
     for (_, usage) in &mut points[from..] {
@@ -205,8 +250,21 @@ impl History {
         resets: &[(Option<String>, fastctx_types::usage::UsageReset)],
         cut: &[Timestamp],
     ) -> io::Result<Vec<Entry>> {
+        self.gather(path, since, now, reading, resets, Cuts { extra: cut, with_windows: true }).map(|rows| rows.entries)
+    }
+
+    pub fn gather(
+        &mut self,
+        path: &Path,
+        since: Timestamp,
+        now: Timestamp,
+        reading: Option<&Reading>,
+        resets: &[(Option<String>, fastctx_types::usage::UsageReset)],
+        cut: Cuts<'_>,
+    ) -> io::Result<Rows> {
         let files = ledger::days(path, since)?;
-        self.days.retain(|file, _| files.contains(file));
+        let held: std::collections::HashSet<_> = files.iter().collect();
+        self.days.retain(|file, _| held.contains(file));
         let lasting = self.lasting && !self.distrusted;
         if lasting && !self.pruned {
             super::day_index::prune(path, &files);
@@ -223,15 +281,7 @@ impl History {
                     self.today = Some((today.clone(), Tail::default(), Day::default()));
                 }
                 let (_, tail, day) = self.today.as_mut().expect("today's day kept");
-                match tail.read(file)? {
-                    Read::Same => {}
-                    Read::Grew(rows) => day.extend(rows.iter().map(|(_, row)| row)),
-                    Read::Whole(rows) => {
-                        *day = Day::default();
-                        day.extend(rows.iter().map(|(_, row)| row));
-                    }
-                    Read::Gone => *day = Day::default(),
-                }
+                day.update(file, tail)?;
                 current = Some(());
             } else if !self.days.contains_key(file) {
                 match lasting.then(|| super::day_index::load(path, file)).flatten() {
@@ -256,17 +306,19 @@ impl History {
             .filter_map(|file| self.days.get(file))
             .chain(today_day)
             .collect();
-        let mut entries: Vec<Entry> = days.iter().flat_map(|day| day.readings.iter().cloned()).collect();
+        let readings = days.iter().flat_map(|day| day.readings.iter());
         let week = super::readings::week(reading, now);
-        let periods = super::report::boundaries(&super::report::spans(&entries, week, resets), week);
+        let spans = super::report::spans(readings.clone(), week, resets);
+        let periods = super::report::boundaries(&spans, week);
+        let mut entries: Vec<_> = if cut.with_windows { readings.cloned().collect() } else { Vec::new() };
         let mut cuts = periods.clone();
         cuts.extend([now - SignedDuration::from_hours(24), week.start, week.end.max(now)]);
-        cuts.extend_from_slice(cut);
+        cuts.extend_from_slice(cut.extra);
         for day in days {
             day.summaries(&cuts, &periods, &mut entries);
         }
         entries.sort_by_key(Entry::at);
-        Ok(entries)
+        Ok(Rows { entries, spans, boundaries: periods, with_windows: cut.with_windows })
     }
 
     /// Holds one of the days just read from the index of the ledger at
@@ -277,7 +329,7 @@ impl History {
     fn check(&mut self, path: &Path, indexed: Vec<(PathBuf, Day)>) -> io::Result<Vec<(PathBuf, Day)>> {
         let picked = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.subsec_nanos() as usize);
         let (file, day) = &indexed[picked % indexed.len()];
-        if super::day_index::same(day, &Day::new(&ledger::read(file)?)) {
+        if super::day_index::same(day, &Day::read(file)?) {
             super::day_index::CHECKED.add(1);
             self.checked = true;
             return Ok(indexed);
@@ -289,7 +341,7 @@ impl History {
         indexed
             .into_iter()
             .map(|(file, _)| {
-                let day = Day::new(&ledger::read(&file)?);
+                let day = Day::read(&file)?;
                 Ok((file, day))
             })
             .collect()
@@ -303,7 +355,7 @@ fn past(path: &Path, file: &Path, lasting: bool) -> io::Result<Day> {
     // Its stamp before its rows: a row written meanwhile leaves the index
     // one of a file that has changed since, which is read again.
     let stamp = lasting.then(|| super::day_index::stamp(file).ok()).flatten();
-    let day = Day::new(&ledger::read(file)?);
+    let day = Day::read(file)?;
     if let Some(stamp) = stamp {
         let _ = super::day_index::save(path, file, &day, stamp);
     }

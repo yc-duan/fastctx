@@ -52,11 +52,13 @@ impl Entry {
 #[derive(Default)]
 pub(super) struct Catalogs {
     entries: Mutex<BTreeMap<Key, Arc<Entry>>>,
+    pub(super) index: super::view_index::Cache,
     authority: Mutex<authority::Cache>,
 }
 impl Catalogs {
     fn authority(&self, view: &Arc<View>, key: &Key, owner: Option<&Conversation>) -> authority::Fingerprint {
-        self.authority.lock().get(view, key, owner)
+        let index = self.index.get(view);
+        self.authority.lock().get(view, &index, key, owner)
     }
     fn entry(&self, key: &Key, view: &Arc<View>) -> Arc<Entry> {
         self.entries

@@ -3,15 +3,17 @@
 // it, a sheet of its own filling the page, come into from that family's card
 // of the models' settings. A family not written yet shows the prompt every
 // agent was given before the two were apart, which it follows until it is
-// saved. It is written over the version it was read at; written elsewhere in
-// the meantime, the page says so and offers that version in place of its
-// own. What is typed and not yet saved stays on this device until it is.
+// saved. A concurrent edit is applied over the latest profile, keeping the
+// other fields. Drafts remain on this device until saved or signed out.
 
 import { escape } from "../conversation/prose";
 import { glyph } from "../conversation/glyphs";
 import type { Login } from "../world/accounts";
 import { PROMPT_MOST, promptOf, type ProfileView } from "../world/profile";
-import { AccountChoice, loginKey, type ProfileCalls } from "./profile-account";
+import { AccountChoice, type ProfileCalls } from "./profile-account";
+import { ProfileText } from "./profile-text";
+import { signedIn } from "./account-id";
+import { readEditor, saveProfile, trackProfile } from "./profile-writes";
 import type { ProfileWords } from "./profile-words";
 import { detailOf } from "./problem";
 import type { Page } from "./shell";
@@ -31,9 +33,6 @@ export interface PromptPageOptions {
 
 /** How long 「已保存」 stays after saving. */
 const SAID_MS = 2400;
-/** How many times a save is written over the version standing now before
- *  it is given up. */
-const SAVE_TRIES = 3;
 /** The share of the most a prompt may hold past which how much it holds is
  *  shown. */
 const SHOWN_FROM = 0.75;
@@ -52,7 +51,8 @@ export class PromptPage implements Page {
   private readonly account: AccountChoice;
   private readonly stop: () => void;
   private state: State = { kind: "none" };
-  private shownLogin: string | null = null;
+  private shownLogin: Login | null = null;
+  private draft: ProfileText | null = null;
   private text: HTMLTextAreaElement | null = null;
   private saving = false;
   private saidUntil = 0;
@@ -65,9 +65,7 @@ export class PromptPage implements Page {
     this.account = new AccountChoice(words, (login) => void this.load(login));
     this.element = document.createElement("div");
     this.element.className = "prof-page prompt-page";
-    // Its way back names the family, and where that keeps its arrow alone,
-    // as on a phone, the head does (`profile.css`).
-    this.element.innerHTML = `${options.head(`<h1 class="page-title"><span class="pp-of">${escape(words.prompt.of(options.name))}</span>${escape(words.prompt.named[options.agent])}</h1><span class="prof-account-place"></span>`)}
+    this.element.innerHTML = `${options.head(`<h1 class="page-title" aria-label="${escape(this.title)}">${escape(words.prompt.named[options.agent])}</h1><span class="prof-account-place"></span>`)}
       <div class="prof-body"></div>`;
     this.element.querySelector(".prof-account-place")!.replaceWith(this.account.element);
     this.body = this.element.querySelector<HTMLElement>(".prof-body")!;
@@ -90,7 +88,7 @@ export class PromptPage implements Page {
       const world = options.store.world.get();
       this.account.draw(world);
       const login = this.account.chosen();
-      if (login && loginKey(login) !== this.shownLogin) void this.load(login);
+      if (login !== this.shownLogin) void this.load(login);
     });
   }
 
@@ -100,21 +98,21 @@ export class PromptPage implements Page {
     this.account.leave();
   }
 
-  private login(): Login | null {
-    return this.account.chosen();
-  }
-
-  private async load(login: Login): Promise<void> {
-    const key = loginKey(login);
-    this.shownLogin = key;
+  private async load(login: Login | null): Promise<void> {
+    this.shownLogin = login;
+    this.saving = false;
+    this.saidUntil = 0;
     this.note = null;
-    if (this.state.kind !== "ready") this.setState({ kind: "reading" });
+    clearTimeout(this.saidTimer);
+    this.draft = login ? new ProfileText(this.account, `prompt.${this.options.agent}`) : null;
+    if (!login) return this.setState({ kind: "none" });
+    this.setState({ kind: "reading" });
     try {
-      const view = await this.options.calls.read(login.hubName, login.account);
-      if (this.shownLogin !== key) return;
+      const view = await readEditor(this.options.calls, login);
+      if (!this.account.current(login)) return;
       this.setState(view.kept && view.families ? { kind: "ready", view } : { kind: "older" });
     } catch (error) {
-      if (this.shownLogin === key) this.setState({ kind: "failed", detail: detailOf(error) });
+      if (this.account.current(login)) this.setState({ kind: "failed", detail: detailOf(error) });
     }
   }
 
@@ -143,7 +141,7 @@ export class PromptPage implements Page {
             <footer class="prompt-foot"><span class="prompt-size"></span><span class="prompt-note" role="status"></span><button class="sheet-go prompt-save" type="button" data-save title="${escape(words.prompt.reaches(name, this.options.agent))}">${escape(words.prompt.save)}</button></footer>
           </div>`;
         this.text = this.body.querySelector<HTMLTextAreaElement>(".prompt-text")!;
-        this.text.value = this.draft() ?? saved;
+        this.text.value = this.draft?.read() ?? saved;
         this.drawFoot();
       }
     }
@@ -154,31 +152,8 @@ export class PromptPage implements Page {
     return this.state.kind === "ready" ? promptOf(this.state.view.profile, this.options.agent) : "";
   }
 
-  private draftKey(): string | null {
-    return this.shownLogin === null ? null : `profile.prompt.${this.options.agent}.${this.shownLogin}`;
-  }
-
-  private draft(): string | null {
-    const key = this.draftKey();
-    if (!key) return null;
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
-
-  /** What is typed and not saved stays on this device; once it is saved, or
-   *  typed back to what is, it goes. */
   private keepDraft(): void {
-    const key = this.draftKey();
-    if (!key || !this.text) return;
-    try {
-      if (this.text.value === this.saved()) localStorage.removeItem(key);
-      else localStorage.setItem(key, this.text.value);
-    } catch {
-      // Kept on the page only.
-    }
+    if (this.text) this.draft?.keep(this.text.value, this.saved());
   }
 
   private bytes(): number {
@@ -210,7 +185,8 @@ export class PromptPage implements Page {
   }
 
   private async save(): Promise<void> {
-    const login = this.login();
+    const login = this.account.chosen();
+    const draft = this.draft;
     if (this.saving || !login || this.state.kind !== "ready" || !this.text) return;
     const view = this.state.view;
     const prompt = this.text.value;
@@ -219,34 +195,25 @@ export class PromptPage implements Page {
     this.note = null;
     this.drawFoot();
     try {
-      // What the user saves stands: written elsewhere since it was read, the
-      // profile is read again and this prompt written over the version
-      // standing now, the rest of it as it stands (the user, 2026-11-18:
-      // "我们不应该管用户在不在别处修改，直接读现成的就行了").
-      let standing = view;
-      for (let tries = 1; ; tries += 1) {
-        const prompts = { ...standing.profile.prompts, [this.options.agent]: prompt };
-        try {
-          const version = await this.options.calls.write(login.hubName, login.account, { ...standing.profile, prompts });
-          standing.profile = { ...standing.profile, prompts, version };
-          break;
-        } catch (error) {
-          if (tries >= SAVE_TRIES) throw error;
-          const now = await this.options.calls.read(login.hubName, login.account);
-          if (now.profile.version === standing.profile.version) throw error;
-          standing = now;
-          this.state = { kind: "ready", view: now };
-        }
-      }
+      const current = signedIn(this.options.store, login);
+      const saved = await trackProfile(login, saveProfile(this.options.calls, login, view.profile, (base) => ({
+        ...base, prompts: { ...base.prompts, [this.options.agent]: prompt },
+      }), current));
+      if (current()) draft?.clear(prompt);
+      if (!this.account.current(login)) return;
+      view.profile = saved;
       this.keepDraft();
       this.saidUntil = Date.now() + SAID_MS;
       clearTimeout(this.saidTimer);
       this.saidTimer = window.setTimeout(() => this.drawFoot(), SAID_MS + 50);
     } catch (error) {
+      if (!this.account.current(login)) return;
       this.note = { text: this.options.words.saveFailed, detail: detailOf(error) };
     } finally {
-      this.saving = false;
-      this.drawFoot();
+      if (this.account.current(login)) {
+        this.saving = false;
+        this.drawFoot();
+      }
     }
   }
 }

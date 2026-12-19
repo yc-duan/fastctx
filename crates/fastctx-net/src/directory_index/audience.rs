@@ -1,7 +1,7 @@
 //! Recipient discovery follows reverse indices, then applies the shared policy.
 
 use super::{Indexed, ordered};
-use crate::authorization::{Action, Lookup};
+use crate::authorization::Action;
 use fastctx_types::{AccountName, MachineName, access::TownId};
 use std::collections::BTreeSet;
 
@@ -44,17 +44,23 @@ impl Indexed<'_> {
         )
     }
 
-    /// Members entitled to project notifications, including assisting hosts.
-    pub fn project_readers(&self, town: &TownId) -> Vec<usize> {
-        let Some(project) = self.find_project(town) else { return Vec::new() };
+    /// Candidate readers by project. Apply the current policy to each
+    /// account before exposing any record or notification.
+    pub fn project_accounts(&self, town: &TownId) -> BTreeSet<AccountName> {
+        let Some(project) = self.project(town) else { return BTreeSet::new() };
         let mut accounts = project.granted.clone();
         accounts.extend(project.frozen.iter().cloned());
         accounts.insert(project.owner.clone());
         if let Some(machine) = &project.shared_on {
             accounts.extend(self.holders(machine));
         }
+        accounts
+    }
+
+    /// Members entitled to project notifications, including assisting hosts.
+    pub fn project_readers(&self, town: &TownId) -> Vec<usize> {
         ordered(
-            accounts
+            self.project_accounts(town)
                 .iter()
                 .filter(|account| self.authorize(account, Action::Project(town)).is_ok())
                 .flat_map(|account| self.acting_members(account)),

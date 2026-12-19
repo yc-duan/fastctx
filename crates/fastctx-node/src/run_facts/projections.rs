@@ -36,6 +36,13 @@ impl Call {
     }
 }
 pub(super) fn job_key(update: &fastctx_types::run_facts::JobFacts) -> Result<String> {
-    serde_json::to_string(&(&update.call_id, &update.machine, &update.job))
-        .map_err(|error| fastctx_storage::Error::new(error.to_string()))
+    job_key_of(&update.call_id, &update.machine, &update.job)
+}
+
+pub(super) fn job_key_of(
+    call: &str,
+    machine: &fastctx_types::MachineName,
+    job: &fastctx_types::JobId,
+) -> Result<String> {
+    serde_json::to_string(&(call, machine, job)).map_err(|error| fastctx_storage::Error::new(error.to_string()))
 }

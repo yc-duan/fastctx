@@ -40,6 +40,8 @@ export interface FilesWords {
     places: string;
     /** This machine does not list its files to this version. */
     unlisted: string;
+    retry: string;
+    next: string;
   };
   view: {
     tabs: string;
@@ -78,6 +80,8 @@ export interface FilesWords {
     offline: string;
     /** The files changed lately, offered where none is opened. */
     lately: string;
+    earlier: string;
+    partial: string;
   };
   turn: {
     changed(n: number): string;
@@ -132,6 +136,8 @@ export const zhFiles: FilesWords = {
     shows: "显示哪些文件",
     reading: "正在读取",
     failed: "读取失败",
+    retry: "重新读取",
+    next: "继续读取这个目录",
     empty: "空文件夹",
     unchanged: "这里没有文件改动",
     more: (n) => `还有 ${n} 项`,
@@ -168,6 +174,8 @@ export const zhFiles: FilesWords = {
     choose: "从左侧选择一个文件",
     offline: "这台电脑不在线",
     lately: "最近改动",
+    earlier: "查看更早的改动",
+    partial: "只读到部分改动",
   },
   turn: {
     changed: (n) => `本轮改了 ${n} 个文件`,
@@ -211,6 +219,8 @@ export const enFiles: FilesWords = {
     shows: "Which files are shown",
     reading: "Reading",
     failed: "Could not be read",
+    retry: "Retry",
+    next: "Load more entries",
     empty: "Empty folder",
     unchanged: "No file was changed here",
     more: (n) => `${n} more`,
@@ -247,6 +257,8 @@ export const enFiles: FilesWords = {
     choose: "Choose a file on the left",
     offline: "This computer is offline",
     lately: "Changed lately",
+    earlier: "Load earlier changes",
+    partial: "Partial record",
   },
   turn: {
     changed: (n) => `${n} ${n === 1 ? "file" : "files"} changed this turn`,

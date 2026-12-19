@@ -1,0 +1,9 @@
+# Retired baseline writer or directory	Current transition boundary
+crates/fastctx-node/src/sentinels	crates/fastctx-node/src/retired.rs
+crates/fastctx-node/src/sentinels/settings.rs	crates/fastctx-node/src/retired.rs
+crates/fastctx-node/src/sentinels/keys.rs	crates/fastctx-node/src/retired.rs
+crates/fastctx-sentinel/src/resident/storage.rs	crates/fastctx-node/src/retired.rs
+crates/fastctx-sentinel/src/state.rs	crates/fastctx-node/src/retired.rs
+crates/fastctx-sentinel/src/wake.rs	crates/fastctx-node/src/retired.rs
+crates/fastctx-sentinel/src/resident/goal.rs	crates/fastctx-node/src/retired.rs
+gui/src/sentinel/overview.ts	crates/fastctx-node/src/retired.rs

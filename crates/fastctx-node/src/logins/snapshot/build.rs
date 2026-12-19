@@ -9,7 +9,7 @@ use fastctx_types::{
     AgentName,
     agents::{AgentHome, HomeFound, Integration},
     ipc::Failure,
-    logins::{AgentLogins, Found, Login, MachineLogins},
+    logins::{AgentLogins, Found, Login, MachineLogins, RefreshPending},
 };
 use std::{
     collections::{BTreeSet, HashSet},
@@ -28,6 +28,7 @@ pub(super) struct Built {
     pub value: MachineLogins,
     pub next: usize,
     pub more: bool,
+    pub retry: bool,
     pub keys: Vec<String>,
 }
 struct Source {
@@ -56,17 +57,11 @@ fn side<'a>(value: &'a mut MachineLogins, agent: &str) -> &'a mut AgentLogins {
     }
 }
 
-fn unavailable(mut login: Login, reason: &str) -> Login {
-    login.launcher = None;
-    login.limits = fastctx_types::agents::Fact::failed(reason);
-    login.models.clear();
-    login.unattended = None;
-    login.drift = Some(fastctx_types::logins::Drift::Changed {
-        location: login.dir.display().to_string(),
-        reason: format!("the connection state is the previous reading; {reason}"),
-    });
+fn incomplete(mut login: Login) -> Login {
+    login.refresh_pending = Some(RefreshPending::Inventory);
     login
 }
+
 pub(super) fn failure(node: &Node, what: &str, error: &Failure) {
     node.log.line(format_args!("reading {what} for the login list: {}", error.message));
 }
@@ -85,6 +80,7 @@ pub(super) async fn all(
     previous_keys: &[String],
 ) -> Result<Built, Failure> {
     let deadline = Instant::now() + TOTAL;
+    let mut retry = false;
     let loading = node.clone();
     let Source { context, record, chosen } = read(node, deadline, "reading the login record", move || {
         Ok(Source {
@@ -100,6 +96,7 @@ pub(super) async fn all(
         codex: AgentLogins::default(),
         claude: AgentLogins::default(),
         by_login: true,
+        background_codex: true,
         others: prior.map(|prior| prior.others.clone()).unwrap_or_default(),
         folders: prior.map(|prior| prior.folders.clone()).unwrap_or_default(),
     };
@@ -125,6 +122,7 @@ pub(super) async fn all(
         let dirs = match dirs {
             Ok(dirs) => dirs,
             Err(error) => {
+                retry = true;
                 failure(node, "directories", &error);
                 let mut dirs = vec![(context.default_of(agent).to_path_buf(), Found::Default)];
                 dirs.extend(record.of(agent).logins.iter().map(|login| (login.dir.clone(), login.found)));
@@ -188,16 +186,27 @@ pub(super) async fn all(
         if index < work.len() {
             let (agent, dir, found) = &work[index];
             let old = previous.get(&(agent.to_string(), walk::key(dir))).copied();
-            let login =
-                match row::one(node, &context, &record, homes.clone(), aliases.clone(), agent, dir, *found, deadline)
-                    .await
-                {
-                    Ok(login) => Some(login),
-                    Err(error) => {
-                        failure(node, "connection state", &error);
-                        old.cloned().map(|login| unavailable(login, &error.message))
-                    }
-                };
+            let login = match row::one(
+                node,
+                &context,
+                &record,
+                homes.clone(),
+                aliases.clone(),
+                agent,
+                dir,
+                *found,
+                old,
+                deadline,
+            )
+            .await
+            {
+                Ok(login) => Some(login),
+                Err(error) => {
+                    failure(node, "connection state", &error);
+                    retry = true;
+                    old.cloned().map(incomplete)
+                }
+            };
             if let Some(login) = login {
                 put(side(&mut value, agent), login);
             }
@@ -209,7 +218,7 @@ pub(super) async fn all(
             };
             let (reading, ctx, kept) = (node.clone(), context.clone(), record.clone());
             let shown = read(node, deadline, "reading another agent's login", move || {
-                logins::others::side(&reading, &ctx, &kept, agent, &[])
+                logins::others::side(&reading, &ctx, &kept, agent)
             })
             .await;
             match shown {
@@ -220,10 +229,11 @@ pub(super) async fn all(
                     value.others.remove(&name);
                 }
                 Err(error) => {
+                    retry = true;
                     failure(node, agent.name, &error);
                     if let Some(old) = value.others.get_mut(&name) {
                         for login in old.listed.iter_mut().chain(&mut old.candidates) {
-                            *login = unavailable(login.clone(), &error.message);
+                            login.refresh_pending = Some(RefreshPending::Inventory);
                         }
                     }
                 }
@@ -257,7 +267,10 @@ pub(super) async fn all(
     .await
     {
         Ok(folders) => value.folders = folders,
-        Err(error) => failure(node, "folder searches", &error),
+        Err(error) => {
+            retry = true;
+            failure(node, "folder searches", &error);
+        }
     }
     let positions: std::collections::HashMap<_, _> =
         work.iter().enumerate().map(|(index, (agent, dir, _))| ((agent.to_string(), walk::key(dir)), index)).collect();
@@ -266,7 +279,7 @@ pub(super) async fn all(
         side.listed.sort_by_key(|login| positions.get(&(agent.to_string(), walk::key(&login.dir))).copied());
         side.candidates.sort_by_key(|login| positions.get(&(agent.to_string(), walk::key(&login.dir))).copied());
     }
-    Ok(Built { value, next: if next < count { next } else { 0 }, more: next < count, keys })
+    Ok(Built { value, next: if next < count { next } else { 0 }, more: next < count, keys, retry })
 }
 
 pub(super) async fn quotas(
@@ -289,16 +302,7 @@ pub(super) async fn quotas(
         else {
             continue;
         };
-        let (reading, kept, name) = (node.clone(), record.clone(), agent.clone());
-        login.limits = read(node, deadline, "reading updated login usage", move || {
-            Ok(if name == "codex" {
-                logins::limits::of(&reading, &kept, &dir)
-            } else {
-                logins::claude_limits(&reading, &dir)
-            })
-        })
-        .await
-        .unwrap_or_else(|error| fastctx_types::agents::Fact::failed(error.message));
+        super::quota::refresh(node, &record, &agent, login, deadline).await;
     }
     Ok(value)
 }

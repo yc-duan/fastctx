@@ -7,7 +7,7 @@ use fastctx_platform::sync::Mutex;
 use fastctx_platform::{Permissions, publish};
 use fastctx_types::{
     ipc::Failure,
-    logins::{AgentLogins, Identified, MachineLogins, Scan, Stage},
+    logins::{AgentLogins, Identified, MachineLogins, RefreshPending, Scan, Stage},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -48,6 +48,7 @@ struct Held {
     scan: Option<Option<Scan>>,
     identities: BTreeMap<(String, String), Identified>,
     changes: BTreeMap<(String, String), fastctx_types::logins::LoginChange>,
+    connection_revision: u64,
     quota: BTreeSet<(String, std::path::PathBuf)>,
     full: bool,
     cursor: usize,
@@ -100,6 +101,7 @@ fn empty(node: &Node) -> MachineLogins {
         codex: AgentLogins::default(),
         claude: AgentLogins::default(),
         by_login: true,
+        background_codex: true,
         others: BTreeMap::new(),
         folders: Vec::new(),
     }
@@ -146,7 +148,7 @@ fn load(node: &Node, held: &mut Held) -> Result<(), Failure> {
     }
     held.body = serde_json::to_vec(&saved).map_err(|error| Failure::new(error.to_string()))?;
     held.agents = saved.agents.map(Arc::new);
-    held.value = Some(Arc::new(saved.logins));
+    held.value = Some(Arc::new(MachineLogins { background_codex: true, ..saved.logins }));
     held.projected = true;
     Ok(())
 }
@@ -208,6 +210,28 @@ pub(crate) fn read(node: &Node) -> Result<MachineLogins, Failure> {
     current(node).map(|(value, _)| value)
 }
 
+/// Use only a named account whose identity also matches the usage ledger.
+pub(crate) fn claude_billing(node: &Node, dir: &Path) -> Option<(String, fastctx_types::usage_calls::FastBilling)> {
+    use fastctx_types::{agents::Fact, usage_calls::FastBilling};
+    let (cached, identity) = {
+        let held = node.logins.listing.held.lock();
+        (held.value.clone(), held.identities.get(&("claude".to_string(), walk::key(dir))).cloned())
+    };
+    let found = identity.or_else(|| {
+        cached?.claude.listed.iter().find(|entry| crate::homes::same_dir(&entry.dir, dir))?.identity.clone()
+    })?;
+    let Fact::Known { value } = found.who else { return None };
+    if !value.logged_in || (value.email.is_none() && value.organization.is_none()) {
+        return None;
+    }
+    let billing = match value.method.as_deref()? {
+        "claude.ai" => FastBilling::Credits,
+        "api_key" => FastBilling::Api,
+        _ => return None,
+    };
+    Some((crate::usage::accounts::key(&value, &()), billing))
+}
+
 pub(crate) fn agents(node: &Node) -> Result<fastctx_types::agents::AgentsReply, Failure> {
     let (value, agents) = current(node)?;
     Ok(legacy::overlay(&value, agents.as_deref()))
@@ -251,11 +275,21 @@ fn current(node: &Node) -> Result<Current, Failure> {
         for login in side.listed.iter_mut().chain(&mut side.candidates) {
             let key = (agent.to_string(), walk::key(&login.dir));
             login.change = changes.get(&key).cloned();
+            if agent == crate::antigravity::HOST {
+                login.limits = if login.workbench {
+                    crate::antigravity::limits::kept(node, &login.dir)
+                } else {
+                    fastctx_types::agents::Fact::unavailable("only the workbench reads limits")
+                };
+            }
             if let Some(identity) = identities.get(&key) {
-                if login.identity.as_ref().map(|known| &known.who) != Some(&identity.who) {
+                if login.identity.as_ref() != Some(identity) {
                     login.limits = fastctx_types::agents::Fact::unavailable(
                         "the login changed; its current usage has not been projected yet",
                     );
+                    login.ledger = None;
+                    login.mine = None;
+                    login.refresh_pending = Some(RefreshPending::Usage);
                 }
                 login.identity = Some(identity.clone());
             }
@@ -268,6 +302,14 @@ fn current(node: &Node) -> Result<Current, Failure> {
             .into_iter()
             .map(|dir| fastctx_types::logins::Folder { search: prior.remove(&walk::key(&dir)).flatten(), dir })
             .collect();
+    }
+    // Pauses have their own durable state. Reads must reflect changes even
+    // when an inventory scan is still running or no scan is needed.
+    for (agent, side) in [("codex", &mut value.codex), ("claude", &mut value.claude)] {
+        for login in &mut side.listed {
+            login.pauses = node.risk.pauses_at(agent, &login.dir);
+            login.auto_off = node.risk.auto_off_at(agent, &login.dir);
+        }
     }
     crate::logins::search_progress::overlay(node, &mut value);
     Ok((value, agents))
@@ -286,27 +328,39 @@ pub(crate) fn ask(node: &Node) {
         passes::ask(node, PASS.name);
     }
 }
-pub(crate) fn progress(node: &Node, agent: &str, dir: &Path, change: fastctx_types::logins::LoginChange) {
-    let value = node.logins.listing.held.lock().value.clone();
-    let mut dirs = vec![dir.to_path_buf()];
-    if let Some(side) = value.as_ref().and_then(|value| value.of(agent)) {
-        dirs.extend(
-            side.listed
-                .iter()
-                .chain(&side.candidates)
-                .filter(|login| crate::homes::same_dir(&login.dir, dir))
-                .map(|login| login.dir.clone()),
-        );
-    }
+/// A change uses the directory resolved at admission. Updating a step
+/// never scans the login roots or reads the filesystem again.
+pub(crate) fn progress(
+    node: &Node,
+    agent: &str,
+    dir: &Path,
+    edit: impl FnOnce(&mut fastctx_types::logins::LoginChange),
+) {
+    let key = (agent.to_string(), walk::key(dir));
     let mut held = node.logins.listing.held.lock();
-    for dir in dirs {
-        let key = (agent.to_string(), walk::key(&dir));
-        if !held.changes.contains_key(&key) && held.changes.len() >= ROWS {
-            held.changes.pop_first();
-        }
-        held.changes.insert(key, change.clone());
+    if !held.changes.contains_key(&key) && held.changes.len() >= ROWS {
+        held.changes.pop_first();
+    }
+    edit(held.changes.entry(key).or_insert_with(|| fastctx_types::logins::LoginChange {
+        into: true,
+        started_at: jiff::Timestamp::now(),
+        steps: Vec::new(),
+        end: None,
+    }));
+    drop(held);
+    crate::logins::changed(node);
+}
+
+pub(crate) fn committed(node: &Node, agent: &str, dir: &Path, into: bool, workbench: Option<bool>) {
+    let mut held = node.logins.listing.held.lock();
+    held.connection_revision = held.connection_revision.wrapping_add(1);
+    held.full = true;
+    if let Some(value) = &mut held.value {
+        super::connection::apply(Arc::make_mut(value), agent, dir, into, workbench);
+        held.body.clear();
     }
 }
+
 pub(crate) fn chosen(node: &Node, added: &kept::Added) {
     node.logins.listing.held.lock().folders = Some(added.folders.clone());
     ask(node);
@@ -418,20 +472,21 @@ async fn restore(node: &Arc<Node>) {
 pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
     let making = node.logins.listing.making.clone().lock_owned().await;
     restore(node).await;
-    let (full, quota, prior, cursor, keys, prior_agents) = {
+    let (full, quota, prior, cursor, keys, prior_agents, revision) = {
         let mut held = node.logins.listing.held.lock();
         let quota = std::mem::take(&mut held.quota);
         // A request arriving during a cycle also needs the already-read head
         // refreshed, but must not keep resetting the tail's progress.
         let full = if held.cursor != 0 { held.full } else { std::mem::take(&mut held.full) };
-        (full, quota, held.value.clone(), held.cursor, held.keys.clone(), held.agents.clone())
+        (full, quota, held.value.clone(), held.cursor, held.keys.clone(), held.agents.clone(), held.connection_revision)
     };
     let refresh_programs = full || cursor != 0 || quota.is_empty() || prior.is_none();
     let built = if let Some(prior) = prior.as_ref().filter(|_| !refresh_programs) {
         build::quotas(node, (**prior).clone(), quota).await.map(|value| build::Built {
             value,
             next: cursor,
-            more: full || cursor != 0,
+            more: false,
+            retry: false,
             keys,
         })
     } else {
@@ -441,7 +496,19 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
         build::all(node, prior.as_deref(), cursor, &keys).await
     };
     match built {
-        Ok(build::Built { value, next, more, keys }) => {
+        Ok(build::Built { value, next, more, keys, mut retry }) => {
+            let mut deferred = BTreeSet::new();
+            for (agent, side) in [("codex", &value.codex), ("claude", &value.claude)] {
+                for login in side.listed.iter().chain(&side.candidates) {
+                    match login.refresh_pending {
+                        Some(RefreshPending::Inventory) => retry = true,
+                        Some(RefreshPending::Usage) => {
+                            deferred.insert((agent.to_string(), login.dir.clone()));
+                        }
+                        None => {}
+                    }
+                }
+            }
             let agents = if refresh_programs {
                 legacy::project(node, &value).await
             } else {
@@ -450,11 +517,12 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
             let saving = node.clone();
             match fastctx_platform::task::spawn_blocking(move || {
                 let _making = making;
-                save(&saving, value, agents)
+                save(&saving, value, agents, revision)
             })
             .await
             {
                 Ok(Ok(())) => {
+                    let unfinished = retry || !deferred.is_empty();
                     let again = {
                         let mut held = node.logins.listing.held.lock();
                         held.cursor = next;
@@ -463,12 +531,15 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
                         if refresh_programs && !more {
                             held.looked = Some(std::time::Instant::now());
                         }
-                        more || held.full || !held.quota.is_empty()
+                        let again = more || held.full || !held.quota.is_empty();
+                        held.full |= retry;
+                        held.quota.extend(deferred);
+                        again
                     };
                     if again && node.logins.listing.ready.load(Ordering::Acquire) {
                         passes::ask(node, PASS.name);
                     }
-                    passes::Left::Nothing
+                    if unfinished { passes::Left::Work } else { passes::Left::Nothing }
                 }
                 Ok(Err(error)) => {
                     node.log.line(format_args!("keeping the login list: {}", error.message));
@@ -486,32 +557,27 @@ pub(crate) async fn refresh(node: &Arc<Node>) -> passes::Left {
         }
     }
 }
-fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::AgentsReply) -> Result<(), Failure> {
-    // What each Claude Code login's ledger comes to this week, rounded to
-    // what the pages show (`crate::usage::ledger_week`).
-    let told = node.earlier.ledger_in_logins();
-    for login in value.claude.listed.iter_mut() {
-        login.ledger = if told { crate::usage::ledger_week(node, &login.dir) } else { None };
-    }
-    // The pauses in force on each, every one: who asks sees what it may
-    // (`remote::seen`).
-    for (agent, side) in [("codex", &mut value.codex), ("claude", &mut value.claude)] {
-        for login in side.listed.iter_mut() {
-            login.pauses = node.risk.pauses_at(agent, &login.dir);
-            login.auto_off = node.risk.auto_off_at(agent, &login.dir);
-        }
-    }
+fn save(
+    node: &Node,
+    mut value: MachineLogins,
+    agents: fastctx_types::agents::AgentsReply,
+    revision: u64,
+) -> Result<(), Failure> {
     validate(&value)?;
     for side in [&mut value.codex, &mut value.claude].into_iter().chain(value.others.values_mut()) {
         for login in side.listed.iter_mut().chain(&mut side.candidates) {
             login.change = None;
+            login.pauses.clear();
+            login.auto_off = false;
         }
     }
     let body = serde_json::to_vec(&Saved { version: 1, logins: value.clone(), agents: Some(agents.clone()) })
         .map_err(|error| Failure::new(error.to_string()))?;
-    let same = node.logins.listing.held.lock().body == body;
-    if same {
-        return Ok(());
+    {
+        let held = node.logins.listing.held.lock();
+        if held.connection_revision != revision || held.body == body {
+            return Ok(());
+        }
     }
     let bytes = &body;
     if bytes.len() > BYTES as usize {
@@ -520,6 +586,11 @@ fn save(node: &Node, mut value: MachineLogins, agents: fastctx_types::agents::Ag
     publish(&path(node), bytes, Permissions::Private).map_err(|error| Failure::new(error.to_string()))?;
     {
         let mut held = node.logins.listing.held.lock();
+        // A commit may also have raced the disk write. Its newer answer
+        // stays visible and its scheduled pass will replace this snapshot.
+        if held.connection_revision != revision {
+            return Ok(());
+        }
         held.loaded = true;
         held.failed = None;
         held.body = body;

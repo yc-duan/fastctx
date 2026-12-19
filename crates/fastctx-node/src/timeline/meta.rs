@@ -66,7 +66,13 @@ pub(super) async fn produce(
         return Ok(0);
     }
     let removed = node.residents.removed(resident);
-    let title = node.residents.now(resident).and_then(|now| now.title);
+    let now = node.residents.now(resident);
+    let active = now.as_ref().map_or(about.born_at, |n| n.since.max(n.last_tool_at.unwrap_or(n.since)));
+    // The recent-history window has day precision. Coalesce a burst of
+    // actions without making the directory change with every event.
+    let active_ms = active.as_millisecond().div_euclid(60_000) * 60_000;
+    let first_words = now.as_ref().and_then(|n| n.first_words.clone());
+    let title = now.and_then(|now| now.title);
     let (reading, looked, asked, of, holds) =
         (library.clone(), scope.clone(), node.clone(), resident.clone(), held.clone());
     let (options, kept_here) = fastctx_platform::task::blocking(move || {
@@ -86,7 +92,7 @@ pub(super) async fn produce(
         ("about", Some(serde_json::to_vec(&about).map_err(failure)?)),
         (
             "place",
-            Some(serde_json::to_vec(&serde_json::json!({ "project": town, "machine": lives })).map_err(failure)?),
+            Some(serde_json::to_vec(&serde_json::json!({ "project": town, "machine": lives,"active_ms":active_ms,"first_words":first_words })).map_err(failure)?),
         ),
         ("title", title.map(|title| serde_json::to_vec(&serde_json::json!({ "title": title })).unwrap_or_default())),
         (

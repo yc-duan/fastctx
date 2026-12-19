@@ -150,7 +150,14 @@ impl Keeping {
     /// What to tell the conversation's machine this device holds.
     pub fn held(&self) -> Held {
         let Some(index) = &self.index else {
-            return Held { version: None, segments: Vec::new(), latest_first: true, since: None, marks: true };
+            return Held {
+                version: None,
+                segments: Vec::new(),
+                text_only: false,
+                latest_first: true,
+                since: None,
+                marks: true,
+            };
         };
         let mut bytes = 0;
         let mut first = index.layout.len();
@@ -162,6 +169,7 @@ impl Keeping {
         Held {
             version: index.version.clone(),
             segments: index.layout[first..].to_vec(),
+            text_only: false,
             latest_first: false,
             since: None,
             marks: true,

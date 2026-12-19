@@ -138,8 +138,9 @@ function ruler(start: number, end: number, today: number, words: TroubleWords): 
     .map((from, index) => {
       const to = bounds[index + 1]!;
       const day = new Date(from).getDay();
-      const [whole, short] = from >= today ? [words.today, words.today] : [words.weekday(day), words.weekdayShort(day)];
-      return `<span class="tv-day" style="left:${at((from + to) / 2)}"><span class="tv-whole">${escape(whole)}</span><span class="tv-short">${escape(short)}</span></span>`;
+      const whole = from >= today ? words.today : words.weekday(day);
+      const short = words.weekdayShort(day);
+      return `<span class="tv-day${from >= today ? " today" : ""}" title="${escape(whole)}" style="left:${at((from + to) / 2)}"><span class="tv-whole">${escape(whole)}</span><span class="tv-short">${escape(short)}</span></span>`;
     })
     .join("");
   const ticks = midnights

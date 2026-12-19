@@ -19,7 +19,21 @@ impl World {
 
     /// Also decides visibility of machines retained by an interface across restarts.
     pub async fn world_now_known(&self, known: Vec<String>) -> Result<WorldNow, Error> {
-        match self.ask(Call::WorldNow { known }).await? {
+        self.snapshot(known, false).await
+    }
+
+    /// Wake the retry waiters here and, for a computer, also the node
+    /// responsible for its offline links. Older nodes just supply a view.
+    pub async fn retry_connections(&self) -> Result<(), Error> {
+        self.retry_now();
+        if self.device().is_none() {
+            self.snapshot(Vec::new(), true).await?;
+        }
+        Ok(())
+    }
+
+    async fn snapshot(&self, known: Vec<String>, reconnect: bool) -> Result<WorldNow, Error> {
+        match self.ask(Call::WorldNow { known, reconnect }).await? {
             Reply::WorldNow(world) => Ok(*world),
             other => Err(Error::Unexpected(format!("{other:?}"))),
         }

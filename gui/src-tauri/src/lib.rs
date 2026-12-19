@@ -4,9 +4,11 @@
 //! watched conversation streams the session's events to the page as they
 //! come. The page speaks as the person at this machine, never as a session.
 
+mod account_notice;
 mod accounts;
 #[cfg(target_os = "android")]
 mod android;
+mod background;
 #[cfg(desktop)]
 mod board;
 mod book;
@@ -17,6 +19,7 @@ mod composer_documents;
 mod composer_legacy_input;
 mod connection;
 mod data;
+mod diagnostics;
 #[cfg(desktop)]
 mod doctor;
 mod features;
@@ -32,23 +35,26 @@ mod layers;
 mod local_repair;
 #[cfg(desktop)]
 mod local_service;
+mod memories;
 mod plan;
 mod profile;
 mod projects;
 #[cfg(desktop)]
 mod repair_probe;
-mod sentinel_controls;
-mod sentinels;
 mod skills;
 mod startup;
+mod storage_watch;
 mod sync_status;
 mod topics;
 mod transcript;
+mod turn_commands;
 mod updates;
 mod world_watch;
 
 #[cfg(desktop)]
 mod founding;
+#[cfg(desktop)]
+mod legacy_jobs;
 #[cfg(target_os = "linux")]
 mod linux_service;
 #[cfg(desktop)]
@@ -66,8 +72,6 @@ mod risk;
 mod setup;
 #[cfg(desktop)]
 mod terminal;
-#[cfg(desktop)]
-mod user_path;
 
 use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
@@ -83,7 +87,7 @@ use fastctx_types::project::{MapView, Record, RecordFields, Stamp};
 use fastctx_types::residents::Landed;
 use fastctx_types::session::control::{Control, Controlled, Offers};
 use fastctx_types::town::{LookedUp, WorldWho};
-use fastctx_types::{Address, AgentName, ResidentId, TownName};
+use fastctx_types::{Address, ResidentId, TownName};
 use serde::Serialize;
 use tauri::Manager as _;
 use tauri::async_runtime::JoinHandle;
@@ -93,6 +97,7 @@ mod attachment_files;
 mod binary_reading;
 #[cfg(windows)]
 mod desktop_presence;
+mod export_archive;
 mod export_text;
 mod folder_picker;
 mod held_reads;
@@ -104,6 +109,7 @@ mod logins;
 mod names;
 #[cfg(windows)]
 mod package_removal;
+mod page_upload;
 mod reading;
 mod save_as;
 mod uploading;
@@ -204,8 +210,14 @@ fn connection_state(shell: tauri::State<'_, Shell>) -> connection::State {
 /// Everything that broke is tried again now: the page calls this when the
 /// window comes to the front or the system says the network is back.
 #[tauri::command]
-fn reconnect(shell: tauri::State<'_, Shell>) {
-    shell.world().retry_now();
+async fn reconnect(shell: tauri::State<'_, Shell>, network: Option<bool>) -> Result<(), String> {
+    let world = shell.world();
+    if network.unwrap_or(false) {
+        world.retry_connections().await.map_err(|error| error.to_string())
+    } else {
+        world.retry_now();
+        Ok(())
+    }
 }
 
 /// The wait before try number `tries` of what the page asks of `machine`,
@@ -487,52 +499,6 @@ async fn upload_path(
     uploading::from_path(&world, target, machine, std::path::Path::new(&path), sent).await
 }
 
-/// Carries bytes the page holds to a machine. The bytes are the body; whom
-/// they are for (the target as JSON) and what they are come as headers,
-/// each percent-encoded, since a name may be in any language.
-#[fastctx_gui_command::command]
-async fn upload_bytes(
-    shell: tauri::State<'_, Shell>,
-    request: tauri::ipc::Request<'_>,
-) -> Result<fastctx_types::attachments::Attachment, String> {
-    let header = |name: &str| -> Result<String, String> {
-        let raw = request.headers().get(name).ok_or(format!("the upload names no {name}"))?;
-        decoded(raw.to_str().map_err(|error| error.to_string())?)
-    };
-    #[cfg(target_os = "android")]
-    let bytes = android::uploading::bytes(request.body())?;
-    #[cfg(not(target_os = "android"))]
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("the attachment's bytes did not come as bytes".into());
-    };
-    let target: fastctx_types::attachments::UploadTarget =
-        serde_json::from_str(&header("target")?).map_err(|error| format!("the upload's target: {error}"))?;
-    let machine = machine(Some(header("machine")?).filter(|name| !name.is_empty()))?;
-    #[cfg(not(target_os = "android"))]
-    let bytes = bytes.clone();
-    let world = shell.world();
-    #[cfg(target_os = "android")]
-    android::readiness::wait(&world, machine.as_ref()).await?;
-    uploading::from_bytes(&world, target, machine, header("name")?, header("type")?, bytes).await
-}
-
-/// Undoes `encodeURIComponent`.
-fn decoded(text: &str) -> Result<String, String> {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&first, tail)) = rest.split_first() {
-        if first == b'%' && tail.len() >= 2 {
-            let pair = std::str::from_utf8(&tail[..2]).map_err(|error| error.to_string())?;
-            bytes.push(u8::from_str_radix(pair, 16).map_err(|error| format!("%{pair}: {error}"))?);
-            rest = &tail[2..];
-        } else {
-            bytes.push(first);
-            rest = tail;
-        }
-    }
-    String::from_utf8(bytes).map_err(|error| error.to_string())
-}
-
 /// A project's overview: its map, and who is in its town now.
 #[derive(Serialize)]
 struct Project {
@@ -548,35 +514,6 @@ async fn project(shell: tauri::State<'_, Shell>, town: String) -> Result<Project
     Ok(Project { map: map.map_err(|error| error.to_string())?, who: who.map_err(|error| error.to_string())? })
 }
 
-/// Asks an agent into the World for the user: on a machine, in a town,
-/// with the user's words as the first it hears.
-// Each argument is a named field of the page's call; a struct would only
-// nest them one level deeper there.
-#[allow(clippy::too_many_arguments)]
-#[fastctx_gui_command::command]
-async fn open(
-    shell: tauri::State<'_, Shell>,
-    agent: String,
-    town: Option<String>,
-    machine_name: Option<String>,
-    text: String,
-    model: Option<String>,
-    effort: Option<String>,
-    attachments: Option<Vec<fastctx_types::attachments::Attachment>>,
-    choices: Option<fastctx_types::agents::Choices>,
-) -> Result<Spoken, String> {
-    let agent = AgentName::try_from(agent.as_str()).map_err(|error| error.to_string())?;
-    let town = town.map(|town| TownName::try_from(town).map_err(|error| error.to_string())).transpose()?;
-    let options = fastctx_types::agents::SessionOptions { model, reasoning_effort: effort, ..Default::default() };
-    let (attachments, choices) = (attachments.unwrap_or_default(), choices.unwrap_or_default());
-    let said = shell
-        .world()
-        .open_with_attachments(agent, town, machine(machine_name)?, text, options, attachments, choices)
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(Spoken { to: said.to, landed: said.landed, delivery: said.delivery })
-}
-
 /// What happened in the World after a moment, as each machine's records
 /// say now; the whole World, or one project's machines.
 #[fastctx_gui_command::command]
@@ -584,10 +521,16 @@ async fn since(
     shell: tauri::State<'_, Shell>,
     since: String,
     town: Option<String>,
+    recent: Option<fastctx_types::since::Recent>,
 ) -> Result<fastctx_types::since::WorldSince, String> {
     let since: jiff::Timestamp = since.parse().map_err(|error: jiff::Error| error.to_string())?;
     let town = town.map(|town| TownName::try_from(town).map_err(|error| error.to_string())).transpose()?;
-    shell.world().since(since, town).await.map_err(|error| error.to_string())
+    let world = shell.world();
+    match recent {
+        Some(wanted) => world.recent_turns(since, wanted).await,
+        None => world.since(since, town).await,
+    }
+    .map_err(|error| error.to_string())
 }
 
 /// The agents each machine can start, as their official programs say:
@@ -604,26 +547,6 @@ async fn agents(
     let world = shell.world();
     if at_once.unwrap_or(false) { world.agents_at_once(machine).await } else { world.agents(machine).await }
         .map_err(|error| error.to_string())
-}
-
-/// Stops the turn a resident is running; says whether one was. Seeing no
-/// turn, `words` are the ids of the words on their way the stop is for.
-#[fastctx_gui_command::command]
-async fn stop(
-    shell: tauri::State<'_, Shell>,
-    resident_id: String,
-    machine_name: Option<String>,
-    turn: Option<String>,
-    words: Option<Vec<String>>,
-) -> Result<bool, String> {
-    let words =
-        words.map(|words| words.iter().filter_map(|id| id.parse::<fastctx_types::NoticeId>().ok()).collect::<Vec<_>>());
-    let (_, stopped) = shell
-        .world()
-        .stop(resident(resident_id)?, machine(machine_name)?, turn, words)
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(stopped)
 }
 
 /// Stops a job the user chose, on the machine it runs on: the World tells
@@ -654,11 +577,14 @@ async fn folders(
     machine_name: Option<String>,
     path: Option<String>,
     cursor: Option<String>,
+    include_files: Option<bool>,
 ) -> Result<fastctx_types::focus::Folders, fastctx_types::ipc::Failure> {
     let machine = machine(machine_name).map_err(fastctx_types::ipc::Failure::new)?;
-    shell.world().folders_page(machine, path, cursor).await.map_err(|error| match error {
-        fastctx_client::world::Error::Call(fastctx_client::CallError::Failed(failure)) => failure,
-        other => fastctx_types::ipc::Failure::new(other.to_string()),
+    shell.world().directory_page(machine, path, cursor, include_files.unwrap_or(false)).await.map_err(|error| {
+        match error {
+            fastctx_client::world::Error::Call(fastctx_client::CallError::Failed(failure)) => failure,
+            other => fastctx_types::ipc::Failure::new(other.to_string()),
+        }
     })
 }
 
@@ -949,18 +875,6 @@ async fn save_as(
     save_as::save(app, window, path, suggested_name).await
 }
 
-/// Save a text the page made, such as a conversation as Markdown, where the
-/// user chooses on this device.
-#[fastctx_gui_command::command]
-async fn export_text(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    text: String,
-    suggested_name: String,
-) -> save_as::Outcome {
-    export_text::export(app, window, text, suggested_name).await
-}
-
 /// The system's own folder picker on this computer; none when the user
 /// cancelled it.
 #[fastctx_gui_command::command]
@@ -1181,12 +1095,16 @@ pub fn run() {
     updates::take_left(&context.config().identifier);
     let builder = tauri::Builder::default()
         .manage(startup::Startup::default())
+        .manage(export_text::Exports::default())
+        .manage(page_upload::Uploads::default())
         // Its script also sends every link that opens a new window to the
         // system's browser, where the webview alone would drop it.
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             #[cfg(desktop)]
             app.manage(removal::State::default());
+            #[cfg(desktop)]
+            app.manage(legacy_jobs::Listing::default());
             #[cfg(desktop)]
             app.manage(remote_world::Sessions::default());
             if let Some(window) = app.get_webview_window("main") {
@@ -1211,6 +1129,12 @@ pub fn run() {
             Ok(())
         })
         .on_page_load(|webview, payload| {
+            if webview.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                export_text::Exports::reap(webview.app_handle());
+                if let Some(files) = webview.app_handle().try_state::<page_upload::Uploads>() {
+                    files.close_page();
+                }
+            }
             if webview.label() == "main"
                 && payload.event() == tauri::webview::PageLoadEvent::Started
                 && let Some(shell) = webview.app_handle().try_state::<Shell>()
@@ -1292,20 +1216,17 @@ pub fn run() {
             plan::plan_read,
             plan::plan_write,
             plan::plan_watch,
-            sentinel_controls::sentinel_list,
-            sentinel_controls::sentinel_stop,
-            sentinel_controls::sentinel_record,
-            sentinel_controls::sentinel_overview,
-            sentinels::sentinel_settings_read,
             skills::skill_files,
             skills::skill_folder_pick,
-            sentinels::sentinel_settings_write,
-            sentinels::sentinel_key_set,
-            sentinels::sentinel_try,
             profile::profile_read,
             profile::profile_subagents,
             profile::profile_write,
             profile::mcp,
+            background::codex_task,
+            background::codex_task_watch,
+            background::plan_brief_watch,
+            memories::personal_memories,
+            memories::memories_watch,
             history_switch::history_switch_read,
             history_switch::history_switch_write,
             collab::collab_read,
@@ -1325,12 +1246,15 @@ pub fn run() {
             features::features_set,
             features::features_language,
             features::features_watch,
-            #[cfg(desktop)]
             data::data,
+            storage_watch::storage_watch,
             data::machine_copies,
             data::conversation_retention,
             #[cfg(desktop)]
             doctor::doctor_readings,
+            #[cfg(desktop)]
+            doctor::check_run,
+            diagnostics::diagnostic_report,
             sync_status::sync_status,
             accounts::account_change,
             accounts::server_command,
@@ -1357,6 +1281,7 @@ pub fn run() {
             risk::risk_auto,
             logins::agent_usage,
             logins::agent_calls,
+            logins::agent_calls_csv,
             topics::world_topics,
             projects::project_map,
             projects::project_who,
@@ -1397,12 +1322,13 @@ pub fn run() {
             composer_legacy_input::composer_sync_text,
             composer::composer_update,
             composer::composer_attach_path,
-            composer::composer_attach_bytes,
+            page_upload::upload_file,
+            page_upload::upload_slice,
+            page_upload::cancel_upload,
             talk,
             upload_path,
-            upload_bytes,
-            open,
-            stop,
+            turn_commands::open,
+            turn_commands::stop,
             stop_job,
             manage,
             forget_conversation,
@@ -1428,13 +1354,25 @@ pub fn run() {
             cancel_read,
             open_local,
             save_as,
-            export_text,
+            export_archive::export_archive,
+            export_text::write_export,
+            export_text::export_text,
             pick_folder,
+            #[cfg(desktop)]
+            folder_picker::pick_attachments,
             reveal,
             allow_privacy,
             read_binary,
             control,
             offers,
+            #[cfg(desktop)]
+            legacy_jobs::retained_jobs,
+            #[cfg(desktop)]
+            legacy_jobs::retained_jobs_close,
+            #[cfg(desktop)]
+            legacy_jobs::retained_output,
+            #[cfg(desktop)]
+            legacy_jobs::export_retained_output,
             #[cfg(desktop)]
             setup_state,
             #[cfg(desktop)]

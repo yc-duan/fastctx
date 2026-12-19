@@ -4,6 +4,7 @@
 //! another account that may see the machine
 //! sees its listed logins, and one some of them assist sees those alone.
 
+use fastctx_net::link::CallFailure;
 use fastctx_types::access::Written;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -78,14 +79,8 @@ pub(crate) async fn query(
         None if machine.is_none() => reachable,
         None => Vec::new(),
     };
-    let reading = crate::elsewhere::Reading::of(machine.as_ref(), at_once);
-    let (heard, asking) = crate::elsewhere::ask(node, crate::elsewhere::Kind::Logins, reachable, reading).await;
-    machines.extend(crate::elsewhere::listed(
-        heard,
-        asking,
-        |answers| answers.logins(),
-        |machine, observation| MachineLoginsHeard::Asking { observation, machine },
-    ));
+    let reading = fastctx_net::around::inventory::Reading::of(machine.as_ref(), at_once);
+    machines.extend(node.elsewhere.inventory.logins(reachable, reading).await);
     Ok(WorldLogins { machine: here, machines })
 }
 
@@ -514,6 +509,7 @@ pub(crate) async fn usage(
     agent: AgentName,
     dir: PathBuf,
     lean: bool,
+    history: Option<String>,
 ) -> Result<UsageReport, Failure> {
     let told = |mut report: UsageReport| {
         if lean {
@@ -522,7 +518,7 @@ pub(crate) async fn usage(
         report
     };
     if node.is_here(&machine) {
-        return here_usage(node, agent, dir, crate::usage::Reader::WHOLE).await.map(told);
+        return here_usage(node, agent, dir, crate::usage::Reader::WHOLE, lean, history).await;
     }
     // The machine, which tells all of it as the asker may see it; from the
     // copies here where it is away or does not answer (§28.58): they hold
@@ -541,21 +537,16 @@ pub(crate) async fn usage(
         return Ok(told(report));
     }
     // A machine of a release before answers whole, and is made lean here.
-    match ask(
-        node,
-        acting,
-        &machine,
-        Purpose::Look,
-        RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean },
-    )
-    .await
-    {
-        Ok(RemoteReply::AgentUsage(report)) => Ok(told(*report)),
-        Ok(_) => Err(other(&machine)),
-        Err(failure) => match copied().await {
+    let call = RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean, history };
+    match node.call(acting, &machine, Purpose::Look, call).await {
+        Ok(Ok(RemoteReply::AgentUsage(report))) => Ok(told(*report)),
+        Ok(Ok(_)) => Err(other(&machine)),
+        Ok(Err(failure)) => Err(failure),
+        Err(error) if unavailable(&error) => match copied().await {
             Ok(Some(report)) => Ok(told(report)),
-            _ => Err(failure),
+            _ => Err(Failure::new(error.to_string())),
         },
+        Err(error) => Err(Failure::new(error.to_string())),
     }
 }
 
@@ -585,22 +576,29 @@ pub(crate) async fn calls(
     {
         return Ok(page);
     }
-    match ask(
-        node,
-        acting,
-        &machine,
-        Purpose::Look,
-        RemoteCall::AgentCalls { agent: agent.clone(), dir: dir.clone(), query: query.clone() },
-    )
-    .await
-    {
-        Ok(RemoteReply::AgentCalls(page)) => Ok(*page),
-        Ok(_) => Err(other(&machine)),
-        Err(failure) => match copied().await {
+    let call = RemoteCall::AgentCalls { agent: agent.clone(), dir: dir.clone(), query: query.clone() };
+    match node.call(acting, &machine, Purpose::Look, call).await {
+        Ok(Ok(RemoteReply::AgentCalls(page))) => Ok(*page),
+        Ok(Ok(_)) => Err(other(&machine)),
+        Ok(Err(failure)) => Err(failure),
+        Err(error) if unavailable(&error) => match copied().await {
             Ok(Some(page)) => Ok(page),
-            _ => Err(failure),
+            _ => Err(Failure::new(error.to_string())),
         },
+        Err(error) => Err(Failure::new(error.to_string())),
     }
+}
+
+// An explicit denial or a response from the source is final. Copies
+// can only fill a gap left by a missing transport response.
+fn unavailable(error: &CallFailure) -> bool {
+    matches!(
+        error,
+        CallFailure::NotConnected { .. }
+            | CallFailure::Offline { .. }
+            | CallFailure::Unreachable { .. }
+            | CallFailure::Unknown { .. }
+    )
 }
 
 async fn here_calls(
@@ -630,13 +628,24 @@ async fn here_usage(
     agent: AgentName,
     dir: PathBuf,
     reader: crate::usage::Reader,
+    lean: bool,
+    history: Option<String>,
 ) -> Result<UsageReport, Failure> {
     crate::usage::stir(node, agent.as_str(), &dir);
     let node = node.clone();
-    fastctx_platform::task::spawn_blocking(move || crate::usage::report(&node, agent.as_str(), &dir, &reader))
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?
-        .map_err(|error| Failure::new(format!("reading what the login was used for: {error}")))
+    fastctx_platform::task::spawn_blocking(move || {
+        let mut report = crate::usage::report(&node, agent.as_str(), &dir, &reader, lean)?;
+        if lean {
+            report.lean();
+            if let Some(known) = history {
+                crate::usage::chart::prepare(&mut report, &known);
+            }
+        }
+        Ok::<_, std::io::Error>(report)
+    })
+    .await
+    .map_err(|error| Failure::new(error.to_string()))?
+    .map_err(|error| Failure::new(format!("reading what the login was used for: {error}")))
 }
 
 /// Answers another machine's call about this machine's logins, for
@@ -719,7 +728,7 @@ pub(crate) async fn answer(
             }
             super::submitted::read_limits(node, agent, dir, true).await.map(logins)
         }
-        RemoteCall::AgentUsage { agent, dir, lean } => {
+        RemoteCall::AgentUsage { agent, dir, lean, history } => {
             let record = super::here(node).await?;
             let side = record.of(agent.as_str()).ok_or_else(|| Failure::not_run(format!("{agent} keeps no logins")))?;
             let login = side
@@ -740,12 +749,9 @@ pub(crate) async fn answer(
                 owner: crate::placement::owned(view.member(&view.me), &asker.account),
                 may_reset: asker.hands,
             };
-            here_usage(node, agent, login.dir.clone(), reader).await.map(|mut report| {
-                if lean {
-                    report.lean();
-                }
-                RemoteReply::AgentUsage(Box::new(report))
-            })
+            here_usage(node, agent, login.dir.clone(), reader, lean, history)
+                .await
+                .map(|report| RemoteReply::AgentUsage(Box::new(report)))
         }
         RemoteCall::AgentCalls { agent, dir, query } => {
             let record = super::here(node).await?;

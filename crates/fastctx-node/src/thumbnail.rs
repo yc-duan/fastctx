@@ -15,12 +15,7 @@ use fastctx_types::thumbnail::{Thumbnail, ThumbnailRequest};
 /// How long one picture may take to decode.
 const DECODER: std::time::Duration = std::time::Duration::from_secs(60);
 
-struct Cancel(Arc<AtomicBool>);
-impl Drop for Cancel {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
+use crate::attachment_files::Cancel;
 
 struct Worker(Arc<fastctx_platform::child::Child>);
 impl Drop for Worker {

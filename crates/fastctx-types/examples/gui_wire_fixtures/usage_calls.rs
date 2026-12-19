@@ -7,6 +7,7 @@ use fastctx_types::{Call, Reply};
 pub fn fixtures() -> Fixtures {
     let at = "2026-10-20T12:00:00Z".parse().unwrap();
     let row = UsageCall {
+        fast: None,
         cursor: CallCursor { at, key: "example-request".into() },
         who: None,
         model: Some("claude-sonnet-5-5".into()),
@@ -25,6 +26,8 @@ pub fn fixtures() -> Fixtures {
     let private = UsageCall { conversation: None, turn: None, ..row.clone() };
     // A compaction the host made in the background, which it names.
     let compaction = UsageCall {
+        model: Some("claude-opus-5-5".into()),
+        fast: Some(FastBilling::Credits),
         source: CallSource::Background,
         agent: None,
         purpose: Some("compact".into()),
@@ -36,7 +39,13 @@ pub fn fixtures() -> Fixtures {
         next: Some(CallCursor { at, key: "next-page".into() }),
         total: Some(240),
         size: None,
-        sum: None,
+        sum: Some(UsageCallsSum {
+            credits: Some(Usd(35)),
+            usd: Usd(105),
+            input: 300,
+            output: 150,
+            ..Default::default()
+        }),
     };
     let query = UsageCallsQuery {
         source: Some(CallSource::Agent),

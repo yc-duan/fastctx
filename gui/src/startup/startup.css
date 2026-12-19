@@ -22,7 +22,7 @@
 
 .su-title {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-emphasis);
   font-weight: 400;
   font-size: var(--size-title);
   line-height: var(--leading-heading);

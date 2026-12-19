@@ -49,6 +49,11 @@
 }
 
 /* Pens. */
+.fl-paper {
+  fill: var(--bg);
+  color: var(--bg);
+}
+
 .fl-ink {
   fill: var(--text-2);
   color: var(--text-2);

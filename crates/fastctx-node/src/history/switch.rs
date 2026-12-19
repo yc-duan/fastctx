@@ -35,9 +35,12 @@ pub(crate) fn read(
     node: &Node,
     hub: Option<&HubName>,
     account: Option<&AccountName>,
+    conversation: bool,
 ) -> Result<HistorySwitch, Failure> {
     match account {
-        Some(account) => crate::world::hub_link(node, hub)?.history_switch_read(account).map_err(Failure::new),
+        Some(account) => {
+            crate::world::hub_link(node, hub)?.history_switch_for(account, conversation).map_err(Failure::new)
+        }
         None => {
             own(node, hub)?;
             super::own_switch::read(node)

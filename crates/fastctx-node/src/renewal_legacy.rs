@@ -170,7 +170,7 @@ pub(crate) fn notices(generation: u32, reply: &mut Reply) {
     for delivery in notices {
         let text = match &delivery.notice {
             Notice::Sentinel { observation } => {
-                fastctx_types::sentinel_words::notification(observation, jiff::Timestamp::now())
+                fastctx_types::sentinel_notice::notification(observation, jiff::Timestamp::now())
             }
             Notice::World { fact: WorldFact::DeliveryFailed { .. } | WorldFact::Woke { .. }, text } => text.clone(),
             _ => continue,

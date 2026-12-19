@@ -10,37 +10,9 @@
   height: 100%;
 }
 
-/* The settings: a row of tabs that stays where it is, and under it the
-   sheet of the one chosen, the tab and the sheet one block of fill. */
-.st-tabs {
-  flex: none;
-  display: flex;
-  gap: 2px;
-  width: var(--board);
-  margin: var(--space-2) auto 0;
-}
-
-.st-tab {
-  min-height: 38px;
-  padding: 0 var(--space-5);
-  border-radius: var(--radius-m) var(--radius-m) 0 0;
-  color: var(--text-3);
-  font-size: var(--size-text);
-  transition: color var(--hover) var(--ease);
-}
-
-.st-tab:hover {
-  color: var(--text);
-}
-
-.st-tab[aria-selected="true"] {
-  background: var(--fill);
-  color: var(--text-strong);
-}
-
-.st-tab:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+.settings-page {
+  container: settings / inline-size;
+  --board: var(--page-width);
 }
 
 .settings {
@@ -51,9 +23,7 @@
 .st-sheet {
   width: var(--board);
   margin: 0 auto var(--space-8);
-  padding: var(--space-5) var(--space-6) var(--space-6);
-  border-radius: var(--radius-l);
-  background: var(--fill);
+  padding: var(--space-2) 0 var(--space-6);
 }
 
 /* The room under the tabs: the sheet stands in it as tall as what it
@@ -81,10 +51,6 @@
   }
 }
 
-.st-sheet.first {
-  border-top-left-radius: 0;
-}
-
 .st-pane[hidden] {
   display: none;
 }
@@ -95,16 +61,6 @@
   grid-column: 1 / -1;
   display: flex;
   margin-top: var(--space-6);
-}
-
-@media (max-width: 600px) {
-  .st-tab {
-    padding: 0 var(--space-4);
-  }
-
-  .st-sheet {
-    padding: var(--space-4);
-  }
 }
 
 .facts {
@@ -216,22 +172,6 @@
   height: 100%;
 }
 
-/* The head lies over the page's top across its width, so the way back has
-   the room every page's has; only its buttons take the pointer, and what
-   scrolls under it is still reached. */
-.welcome-page > .page-head {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 1;
-  pointer-events: none;
-}
-
-.welcome-page > .page-head button {
-  pointer-events: auto;
-}
-
 .welcome {
   flex: 1;
 }
@@ -240,43 +180,6 @@
   width: var(--board);
   margin-left: auto;
   margin-right: auto;
-}
-
-.welcome-hero {
-  padding-top: clamp(var(--space-8), 9dvh, 96px);
-  text-align: center;
-}
-
-.welcome-mark {
-  width: 104px;
-  height: auto;
-  color: var(--pen-graphite);
-  mix-blend-mode: var(--pen-blend);
-}
-
-.welcome-title {
-  margin: var(--space-3) 0 0;
-  font-family: var(--font-emphasis);
-  font-weight: 400;
-  font-size: calc(var(--size-title) * 1.2);
-  letter-spacing: 0.02em;
-  color: var(--text-strong);
-}
-
-.welcome-lede {
-  margin: var(--space-2) 0 0;
-  font-size: var(--body-size);
-  line-height: var(--leading-prose);
-  color: var(--text-2);
-}
-
-.welcome-here {
-  margin-top: var(--space-8);
-  padding-bottom: var(--space-10);
-}
-
-.welcome-body {
-  margin-top: var(--space-8);
 }
 
 .welcome-form-title {
@@ -349,7 +252,6 @@
   margin: 0 0 var(--space-3) -6px;
 }
 
-
 .welcome-way-title {
   font-family: var(--font-emphasis);
   font-size: var(--size-h3);
@@ -363,13 +265,6 @@
 
 /* What the hub is, once, under the ways in; and under a form's title,
    what making a World asks of the machine the hub goes on. */
-.welcome-hub-is {
-  margin: var(--space-4) 0 0;
-  font-size: var(--size-text);
-  line-height: var(--leading-ui);
-  color: var(--text-3);
-}
-
 .welcome-form-what {
   margin: var(--space-1) 0 var(--space-4);
   font-size: var(--size-text);
@@ -578,9 +473,7 @@
 }
 
 .home-dir code {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   color: var(--text-3);
 }
 
@@ -629,9 +522,7 @@
   outline: 0;
   background: var(--field);
   color: var(--text);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
 }
 
 .home-add-dir::placeholder {
@@ -661,8 +552,6 @@
   border-radius: var(--radius-s);
   background: var(--fill-strong);
   box-shadow: inset 0 -1px 0 var(--rule);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
   font-size: var(--size-fine);
   text-align: center;
   color: var(--text-2);
@@ -715,6 +604,63 @@
 
 /* The notice of another fastctx first on a PATH: a line each, its path
    under it in the code face. */
+.path-sheet .sheet-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.path-sheet .sheet-head, .path-sheet .sheet-foot { flex: none; }
+.path-sheet .sheet-go { max-width: 100%; }
+.path-sheet .sheet-go[data-repair] {
+  width: min(9em, 100%);
+  min-height: 38px;
+  height: auto;
+  padding-block: var(--space-2);
+}
+.path-sheet:lang(en) .sheet-go[data-repair] { width: min(15.25em, 100%); }
+@media (max-width: 420px) {
+  .path-sheet:lang(en) .sheet-foot > :first-child { display: none; }
+  .path-sheet:lang(en) .sheet-go[data-repair] { width: 100%; }
+}
+
+.path-body {
+  flex: auto;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+
+.path-body .choice-margin { margin-top: 0; }
+.path-body summary {
+  cursor: pointer;
+  color: var(--text-2);
+  padding-block: var(--space-2);
+}
+
+.path-response {
+  display: grid;
+  margin-top: var(--space-3);
+  font-size: var(--size-text);
+  line-height: var(--leading-prose);
+  color: var(--text-2);
+}
+
+.path-response > * {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+.path-response [aria-hidden] { visibility: hidden; }
+.path-next.failed, .path-next.failed summary { color: var(--wrong); }
+.path-next.failed summary { padding: 0; }
+.path-next.failed code {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--text-2);
+  user-select: text;
+  white-space: pre-wrap;
+  font-size: var(--size-fine);
+}
+
 .path-rows {
   display: grid;
   gap: var(--space-3);
@@ -724,13 +670,16 @@
 }
 
 .path-row {
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
+.path-row > * { min-width: 0; }
+.path-row span { overflow-wrap: anywhere; }
 .path-row code {
-  font-family: var(--font-code);
-  font-size: var(--size-text);
+  font-size: var(--size-fine);
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
@@ -795,11 +744,6 @@
    a phone's screen. */
 .reader-facts .fact {
   white-space: normal;
-}
-
-.reader-path {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
 }
 
 .reader-body {
@@ -954,44 +898,8 @@ a.details-job {
   color: var(--wrong);
 }
 
-/* On a phone, scanning the computer's QR code is the way in: one wide
-   button with the drawing of a code's frame. */
-.scan-form {
-  padding-top: var(--space-4);
-}
-
-.scan-code {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: 56px;
-  margin: var(--space-2) 0 var(--space-4);
-  border-radius: var(--radius-l);
-  background: var(--accent-wash);
-  color: var(--text-strong);
-  font-size: var(--size-text);
-  transition: background-color var(--hover) var(--ease);
-}
-
-.scan-code:hover {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-.scan-code .welcome-way-mark {
-  width: 32px;
-  margin: 0;
-}
-
 .quiet-button.danger {
   color: var(--wrong);
-}
-
-/* In: the hero gives way to the World's drawing with this computer on
-   it, a short title under it, and only what is left to decide. */
-.login-page.in .welcome-hero {
-  display: none;
 }
 
 .welcome-done {
@@ -1088,6 +996,8 @@ a.details-job {
 }
 
 .segment {
+  text-align: center;
+  justify-content: center;
   min-height: 30px;
   padding: 3px 14px;
   border-radius: 8px;
@@ -1213,7 +1123,6 @@ a.details-job {
   margin: var(--space-2) 0 0;
 }
 
-
 /* The server being added, above its steps. */
 .remote-host {
   margin: 0;
@@ -1322,7 +1231,7 @@ a.details-job {
   column-gap: var(--space-1);
 }
 
-.token-sheet .device-facts dd > .mono {
+.token-sheet .device-facts dd > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1450,6 +1359,11 @@ a.details-job {
     min-height: 36px;
   }
 
+  .settings-device .facts dd.sd-wide,
+  .settings-device .facts dd.sd-hub {
+    grid-column: 1 / -1;
+  }
+
   .settings-device .facts dd.sd-act {
     grid-column: 2;
   }
@@ -1526,17 +1440,6 @@ a.details-job {
 
 /* In: the drawing, the line that says where, who, and the way in, held
    together in the middle of the page. The drawing is a picture only. */
-.login-page.in .welcome {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-
-.login-page.in .welcome-body {
-  width: min(560px, 100%);
-  margin: 0 auto;
-}
-
 .welcome-done .welcome-drawing {
   height: clamp(200px, 30dvh, 300px);
   margin-top: 0;

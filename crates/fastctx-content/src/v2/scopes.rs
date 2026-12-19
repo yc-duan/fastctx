@@ -14,6 +14,12 @@ use crate::Result;
 use fastctx_storage::Priority;
 use fastctx_storage::rusqlite::{Connection, OptionalExtension, params};
 
+/// Both machine and body scopes can hold conversations. A body's own
+/// log and records have the same prefix, but no conversation history.
+pub(super) fn conversation(key: &str) -> bool {
+    key.starts_with("c/") || (key.starts_with("b/") && !key.ends_with("/log") && !key.ends_with("/records"))
+}
+
 /// Rows one purge pass removes.
 const PURGE_PASS: i64 = 2048;
 
@@ -37,14 +43,35 @@ pub(super) fn open_holding(db: &Connection, scope: i64, acl_revision: i64) -> fa
     let holding: i64 = db
         .prepare_cached("SELECT COALESCE(MAX(holding), 0) + 1 FROM holdings WHERE scope = ?1")?
         .query_row([scope], |row| row.get(0))?;
-    db.prepare_cached("INSERT INTO holdings (scope, holding, started, ended, acl_revision) VALUES (?1, ?2, ?3, NULL, ?4)")?
-        .execute(params![scope, holding, now(), acl_revision])?;
+    db.prepare_cached(
+        "INSERT INTO holdings (scope, holding, started, ended, acl_revision) VALUES (?1, ?2, ?3, NULL, ?4)",
+    )?
+    .execute(params![scope, holding, now(), acl_revision])?;
     // Held anew, its streams are read anew (JJ01).
     super::view::held_anew(db, scope)?;
     Ok(holding)
 }
 
 impl Library {
+    /// The live conversation holdings without copying their descriptors.
+    pub fn conversation_holdings(&self) -> Result<std::collections::HashMap<String, i64>> {
+        Ok(self.database().read_now(|db| {
+            let mut statement = db.prepare_cached(
+                "SELECT key,holding FROM scopes WHERE state='live' AND holding IS NOT NULL
+                 AND (key GLOB 'c/*' OR key GLOB 'b/*')",
+            )?;
+            let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+            let mut held = std::collections::HashMap::new();
+            for row in rows {
+                let (key, holding) = row?;
+                if conversation(&key) {
+                    held.insert(key, holding);
+                }
+            }
+            Ok(held)
+        })?)
+    }
+
     /// The current holding period of `scope` here, if it is held: what a
     /// write made now carries (`Commit::holding`).
     /// Whether `scope` is known here at all: begun, described, held or let
@@ -88,8 +115,10 @@ impl Library {
             if let Some((id, _, _)) = held(db, &key)? {
                 return Ok(id);
             }
-            db.prepare_cached("INSERT INTO scopes (key, description, state, holding) VALUES (?1, NULL, 'provisional', NULL)")?
-                .execute([&key])?;
+            db.prepare_cached(
+                "INSERT INTO scopes (key, description, state, holding) VALUES (?1, NULL, 'provisional', NULL)",
+            )?
+            .execute([&key])?;
             let id = db.last_insert_rowid();
             let holding = open_holding(db, id, 0)?;
             db.prepare_cached("UPDATE scopes SET holding = ?2 WHERE id = ?1")?.execute(params![id, holding])?;
@@ -267,7 +296,13 @@ impl Library {
 
 /// `Library::install` in the transaction `db` is in, the scope written as
 /// `hub`'s network's; `hub` empty where the library is a hub's own.
-pub(super) fn install_in(db: &Connection, key: &str, hub: &str, description: Vec<u8>, acl_revision: i64) -> fastctx_storage::Result<i64> {
+pub(super) fn install_in(
+    db: &Connection,
+    key: &str,
+    hub: &str,
+    description: Vec<u8>,
+    acl_revision: i64,
+) -> fastctx_storage::Result<i64> {
     match held(db, key)? {
         Some((id, state, Some(holding))) if state == "provisional" || state == "live" => {
             // A description that says otherwise may let this device hold
@@ -301,8 +336,11 @@ pub(super) fn revoke_in(db: &fastctx_storage::rusqlite::Connection, key: &str) -
     let Some((id, _, Some(holding))) = held(db, key)? else { return Ok(()) };
     db.prepare_cached("UPDATE scopes SET state = 'disabled', holding = NULL WHERE id = ?1")?.execute([id])?;
     db.prepare_cached("DELETE FROM wanted_in WHERE scope = ?1")?.execute([id])?;
-    db.prepare_cached("UPDATE holdings SET ended = ?3 WHERE scope = ?1 AND holding = ?2")?
-        .execute(params![id, holding, now()])?;
+    db.prepare_cached("UPDATE holdings SET ended = ?3 WHERE scope = ?1 AND holding = ?2")?.execute(params![
+        id,
+        holding,
+        now()
+    ])?;
     db.prepare_cached("INSERT OR IGNORE INTO purges (scope, holding, phase, position) VALUES (?1, ?2, 'rows', NULL)")?
         .execute(params![id, holding])?;
     Ok(())

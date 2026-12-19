@@ -1,23 +1,15 @@
-// A machine's files (`gui-files`): its folders as a tree on one side, the
-// file opened on the other. The tree shows everything the machine lists,
-// or only what agents changed; the changed files are marked in both, so
-// the page is where "what was changed here" and "what is there" are one
-// look. It is come into from a changed file anywhere (the activity page, a
-// conversation), which it opens at once among its folders, and from a
-// machine's own page.
-//
-// The folders are read from the machine one at a time as they are opened;
-// its changes are kept by their ids and read again as its book moves, a
-// reading adding only what is new. On a narrow window the tree and the file take
-// the page in turn.
+// The directory listing, file contents and recent activity arrive
+// independently. Each machine owns a separate tree and set of viewers.
 
+import { BookReader } from "./book-reader";
+import type { ReadWindow } from "./book-pages";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { Page } from "../app/shell";
 import { fileRow, figures } from "./changed";
 import { Changes, fileKey, filesOf, plain, split, tally, within, type ChangedFile, type FileChange } from "./model";
 import { RecentFileViews } from "./recent";
-import { FileTree, type Listing, type TreeMode } from "./tree";
+import { FileTree, type ListDirectory, type TreeMode } from "./tree";
 import { FileView, type ViewSeams, type ViewTab } from "./view";
 import type { FilesWords } from "./words";
 import "./files.css";
@@ -44,10 +36,8 @@ export interface FilesPageOptions {
   machines(): FilesMachine[];
   places(machine: string): Promise<Places>;
   /** A folder's listing; none where machines cannot list their files. */
-  list: ((machine: string, path: string) => Promise<Listing>) | null;
-  /** A machine's changes of late: all of them, or what came since it was
-   *  last asked; either fills the same book. */
-  changes(machine: string): Promise<FileChange[]>;
+  list: ListDirectory | null;
+  changes: ReadWindow;
   /** Calls `read` whenever `machine`'s changes may have moved: as its book
    *  changes, where that is told (`app/numbers.ts`). None for the specimen,
    *  read every `AGAIN_MS`. Returns what stops it. */
@@ -79,11 +69,13 @@ export class FilesPage implements Page {
   private mode: TreeMode;
   private places: Places = { home: null, places: [] };
   private readonly book = new Changes();
+  private history: BookReader | null = null;
   private drawn = -1;
   private readonly tree: FileTree;
   private view: FileView | null = null;
   private readonly recent = new RecentFileViews();
   private readonly main: HTMLElement;
+  private readonly placeStatus = document.createElement("div");
   /** Stops following the machine's changes. */
   private following: (() => void) | null = null;
   /** A reading of the changes to try again, the last having failed. */
@@ -109,9 +101,18 @@ export class FilesPage implements Page {
       <main class="fb-main"></main>
     </div>`;
     this.main = this.element.querySelector<HTMLElement>(".fb-main")!;
+    const header = this.element.querySelector<HTMLElement>(".page-head-title");
+    header?.insertAdjacentHTML("beforebegin", `<button class="text-button fb-back" type="button">${glyph("back",18)}<span>${escape(words.tree.label)}</span></button>`);
+    if (header) header.innerHTML = `<span class="fb-title">${escape(words.title)}</span><b class="fb-current"></b>`;
+    this.element.querySelector(".fb-bar")!.insertAdjacentHTML("beforeend",
+      `<button class="icon-button fb-reload" type="button" title="${escape(words.tree.retry)}" aria-label="${escape(words.tree.retry)}">${glyph("reread",17)}</button>`);
+    this.placeStatus.className = "fb-book";
+    this.placeStatus.hidden = true;
+    this.placeStatus.addEventListener("click", () => void this.loadPlaces());
+    this.element.querySelector(".fb-crumbs")!.after(this.placeStatus);
     this.tree = new FileTree({
       words,
-      list: options.list ? (path) => options.list!(this.machine, path) : null,
+      list: options.list ? (path, cursor, live) => options.list!(this.machine, path, cursor, live) : null,
       chosen: (path) => this.open(path, this.book.of(this.machine, path).length && this.mode === "changed" ? "changes" : null),
       detail: options.seams.detail,
     });
@@ -130,7 +131,7 @@ export class FilesPage implements Page {
     });
     document.addEventListener("pointerdown", this.outside);
     this.drawBar();
-    void this.enter(options.tab);
+    this.enter(options.tab);
     this.follow();
   }
 
@@ -152,13 +153,36 @@ export class FilesPage implements Page {
     this.following?.();
     this.following = null;
     document.removeEventListener("pointerdown", this.outside);
+    this.history?.stop();
     this.tree.leave();
     this.view?.leave();
     this.recent.clear();
   }
 
   forgetRecent(): void {
+    this.asked++;
+    this.history?.stop();
+    this.history?.element.remove();
+    this.history = null;
+    this.following?.();
+    this.following = null;
+    clearTimeout(this.retrying);
     this.recent.clear();
+    this.view?.leave();
+    this.view = null;
+    this.path = null;
+    this.folder = null;
+    this.book.replace([]);
+    this.root = null;
+    this.places = {home:null, places:[]};
+    this.tree.reset();
+    this.tree.changed([]);
+    this.element.classList.remove("fb-reading", "fb-partial");
+    this.placeStatus.hidden = true;
+    this.shutMenu();
+    this.drawCrumbs();
+    this.drawModes();
+    this.drawMain();
   }
 
   /** Another file of this page asked for from outside it; or, with no
@@ -168,7 +192,7 @@ export class FilesPage implements Page {
     if (machine !== this.machine) {
       this.machine = machine;
       this.path = path;
-      void this.enter(tab);
+      this.enter(tab);
       this.follow();
       return;
     }
@@ -192,8 +216,15 @@ export class FilesPage implements Page {
 
   /** Comes onto the machine: where its tree starts, what was changed
    *  there, and the file asked for. */
-  private async enter(tab: ViewTab | null): Promise<void> {
-    const asked = (this.asked += 1);
+  private enter(tab: ViewTab | null): void {
+    this.asked++;
+    clearTimeout(this.retrying);
+    this.history?.stop();
+    this.history?.element.remove();
+    this.history = new BookReader(this.options.words, this.options.changes, this.machine, (changes) => this.showChanges(changes));
+    this.element.classList.toggle("fb-reading", this.path !== null);
+    this.element.querySelector(".fb-side")!.append(this.history.element);
+    this.tree.reset();
     this.view?.leave();
     this.view = null;
     this.recent.clear();
@@ -206,14 +237,27 @@ export class FilesPage implements Page {
     this.tree.changed([]);
     this.tree.show(null, this.mode);
     this.drawMain();
-    const [places] = await Promise.all([this.options.places(this.machine).catch(() => ({ home: null, places: [] }) as Places), this.readChanges(true).catch(() => this.readAgainSoon())]);
-    if (this.left || asked !== this.asked) return;
-    this.places = places;
+    if (this.path !== null) this.open(this.path, tab, false);
+    void this.readChanges(true).catch(() => this.readAgainSoon());
+    void this.loadPlaces();
+  }
+
+  private async loadPlaces(): Promise<void> {
+    const asked = this.asked;
+    this.placeStatus.hidden = true;
+    try {
+      const places = await this.options.places(this.machine);
+      if (this.left || asked !== this.asked) return;
+      this.places = places;
+    } catch (error) {
+      if (this.left || asked !== this.asked) return;
+      this.placeStatus.hidden = false;
+      this.placeStatus.innerHTML = `<button type="button" class="text-button">${escape(this.options.words.tree.retry)}</button><span>${escape(this.options.seams.detail(error))}</span>`;
+    }
     this.root = this.rootFor(this.path);
     this.drawCrumbs();
     this.tree.show(this.mode === "changed" ? null : this.root, this.mode);
-    if (this.path !== null) this.open(this.path, tab, false);
-    else this.drawMain();
+    if (this.path !== null) this.tree.select(this.path);
   }
 
   /** The place a tree showing `path` starts at: the machine's home where
@@ -236,24 +280,23 @@ export class FilesPage implements Page {
     }, AGAIN_MS);
   }
 
-  /** Reads the machine's changes; one that cannot be read leaves what is
-   *  shown, and, with `told`, says so. */
   private async readChanges(told = false): Promise<void> {
-    const machine = this.machine;
-    let changes: FileChange[];
-    try {
-      changes = await this.options.changes(machine);
-    } catch (error) {
-      if (told) throw error;
-      return;
-    }
-    if (this.left || machine !== this.machine) return;
-    this.book.take(changes);
+    const history = this.history;
+    if (!history) return;
+    await history.load();
+    if (this.left || history !== this.history) return;
+    if (told && history.problem) throw new Error("The activity book could not be read");
+    clearTimeout(this.retrying);
+  }
+
+  private showChanges(changes: FileChange[]): void {
+    this.element.classList.toggle("fb-partial", !!this.history?.partial);
+    this.book.replace(changes);
     if (this.book.revision === this.drawn) return;
     this.drawn = this.book.revision;
     const files = this.files();
     this.tree.changed(files);
-    if (this.path !== null) this.view?.update(this.book.of(machine, this.path));
+    if (this.path !== null) this.view?.update(this.book.of(this.machine, this.path));
     else this.drawMain();
     this.drawModes();
   }
@@ -337,18 +380,19 @@ export class FilesPage implements Page {
     if (this.path !== path || !view?.reusable) {
       this.park();
       view = this.recent.take(path) ?? new FileView({
-        words: options.words, seams: options.seams, machine: this.machine, path, changes, tab: tab ?? undefined, now: options.now,
+        words: options.words, seams: options.seams, machine: this.machine, path, changes, tab: tab ?? undefined, now: options.now, history: options.changes,
       });
     }
     this.path = path;
     this.view = view;
     view.update(changes);
     if (tab) view.turn(tab);
-    const back = document.createElement("button");
-    back.type = "button";
-    back.className = "text-button page-back fb-back";
-    back.innerHTML = `${glyph("back", 18)}<span>${escape(options.words.tree.label)}</span>`;
-    this.main.replaceChildren(back, view.element);
+    const current = this.element.querySelector<HTMLElement>(".fb-current");
+    if (current) {
+      current.textContent = split(path).name;
+      current.title = path;
+    }
+    this.main.replaceChildren(view.element);
     this.element.classList.add("fb-reading");
     view.shown();
     // A file outside the folder shown brings the tree to where it lies.
@@ -395,6 +439,12 @@ export class FilesPage implements Page {
 
   private pressed(event: MouseEvent): void {
     const target = event.target as HTMLElement;
+    if (target.closest(".fb-reload")) {
+      this.tree.reread();
+      if (!this.root) void this.loadPlaces();
+      void this.readChanges();
+      return;
+    }
     if (target.closest(".fb-pick")) {
       if (this.element.querySelector(".fb-menu")) this.shutMenu();
       else this.openMenu();
@@ -406,9 +456,11 @@ export class FilesPage implements Page {
       if (machine === this.machine) return;
       this.machine = machine;
       this.path = null;
+      this.folder = null;
       this.element.classList.remove("fb-reading");
       this.options.moved(this.options.link(machine, null, null));
-      void this.enter(null);
+      this.enter(null);
+      this.follow();
       return;
     }
     const mode = target.closest<HTMLElement>("[data-mode]")?.dataset.mode as TreeMode | undefined;

@@ -127,7 +127,7 @@ pub(super) async fn exercise(
         json!(null),
     );
     let local = World::new(WorldDir::under(host), Peer::Command { resident: Some(shared.to.clone()), session: None });
-    super::shared_controls::exercise(owner, bob, &local, &shared.to).await?;
+    super::shared_controls::exercise(owner, bob, &shared.to).await?;
     let town: TownName = "shared-machine-history".parse()?;
     local
         .open_town(

@@ -1,7 +1,7 @@
 //! A session on a login assisting another account works for the accounts
 //! it assists (`world-network.md`, 共享机器与智能体协助), and takes a new
-//! turn only while one of them may still use that login here, within the
-//! allowances the assistance gives it (`usage`). When the assistance is
+//! turn only while one of them may still use that login here and every
+//! account charged for the turn is within its allowance (`usage`). When the assistance is
 //! ended or reaches its deadline, the turn already running goes on, which
 //! the owner sees and may stop (收回立刻生效); nothing starts another:
 //! words, a colleague's answer or a queued message for it stay kept, and go
@@ -44,6 +44,25 @@ pub(crate) fn own_accounts(node: &Node, acting: &Acting) -> bool {
         node.link_of(&account.hub)
             .is_some_and(|link| link.view().me().is_some_and(|me| me.logins.contains(&account.account)))
     })
+}
+
+/// Using an assisted login for the first time changes the directory while
+/// the opening call is in flight. Retry only the identity check that ran
+/// before any session was created, never an action or a denied grant.
+pub(crate) async fn preparing<T, F>(node: &Node, acting: &Acting, check: F) -> Result<T, Failure>
+where
+    T: Send + 'static,
+    F: Fn() -> Result<T, Failure> + Send + 'static,
+{
+    let (result, check) = fastctx_platform::task::blocking(move || (check(), check)).await;
+    if result.as_ref().is_err_and(crate::authorization::view_pending)
+        && let Acting::Accounts { accounts } = acting
+    {
+        let links: Vec<_> = accounts.iter().filter_map(|a| node.link_of(&a.hub)).collect();
+        futures_util::future::join_all(links.iter().map(|l| l.await_publication())).await;
+        return fastctx_platform::task::blocking(check).await;
+    }
+    result
 }
 
 /// Whom a session the World starts here for `acting`, in `agent`'s login
@@ -378,40 +397,30 @@ pub(crate) fn check_turn(node: &Node, id: &fastctx_types::ResidentId, about: &Ab
 
 /// `check_turn`, a pause aside.
 fn check_allowed(node: &Node, id: &fastctx_types::ResidentId, about: &About) -> Result<(), TurnRefusal> {
-    let Acting::Accounts { accounts } = &about.acting else {
-        // The machine's own turns are held by the login's Fable line alone.
-        if let Some(line) = crate::usage::fable_line(node, about) {
-            let options = crate::session_options::read(node, id)?;
-            if line.applies(options.model.as_deref().or(about.model.as_deref())) {
-                return Err(Failure::not_run(line.said(None)).into());
+    if let Acting::Accounts { accounts } = &about.acting {
+        let Some((first, others)) = accounts.split_first() else {
+            return Err(crate::authorization::no_subject().into());
+        };
+        let mut permission = permitted(node, about, first);
+        for account in others {
+            if permission.is_ok() {
+                break;
             }
+            permission = permitted(node, about, account);
         }
-        return Ok(());
-    };
-    if accounts.is_empty() {
-        return Err(crate::authorization::no_subject().into());
-    }
-    let options = crate::session_options::read(node, id)?;
-    let model = options.model.as_deref().or(about.model.as_deref());
-    let mut refused = None;
-    let mut spent = None;
-    for account in accounts {
-        if let Err(failure) = permitted(node, about, account) {
-            refused = Some(failure);
-            continue;
-        }
+        permission?;
         if assisting_known(node, &about.acting)? && host::assisted(node, id)? != Some(true) {
             return Err(TurnRefusal { failure: host::legacy(), permanent: true });
         }
-        match crate::usage::used_up(node, about, account, model) {
-            None => return Ok(()),
-            Some(used) => {
-                spent.get_or_insert(used.said(Some(account)));
-            }
-        }
+    } else if about.host.agent.as_str() != "claude" {
+        return Ok(());
     }
-    if let Some(said) = spent {
-        return Err(Failure::not_run(said).into());
+    let options = crate::session_options::read(node, id)?;
+    let model = options.model.as_deref().or(about.model.as_deref());
+    if let Some((account, limit)) = crate::usage::turn_limit(node, about, model)
+        && (account.is_some() || limit.applies(model))
+    {
+        return Err(Failure::not_run(limit.said(account.as_ref())).into());
     }
-    Err(refused.unwrap_or_else(crate::authorization::no_subject).into())
+    Ok(())
 }

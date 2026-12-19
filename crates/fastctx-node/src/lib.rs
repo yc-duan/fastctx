@@ -9,12 +9,11 @@
 //! it records what happened while it was away, such as jobs whose
 //! supervisor did not survive a restart of the machine.
 
-mod account_features;
 mod account_records;
+mod account_watches;
 mod accounts_narrowed;
 pub mod activity;
 mod activity_book;
-mod antigravity;
 mod admission;
 mod admitted;
 mod adoption;
@@ -22,6 +21,7 @@ mod afoot;
 mod again;
 mod agent_activity;
 mod agents;
+mod antigravity;
 mod around;
 mod asked;
 mod assets;
@@ -67,6 +67,7 @@ pub use ending::flush_log;
 mod asset_preservation;
 mod content_upkeep;
 mod conversation_store;
+mod credential_shape;
 mod earlier_ways;
 mod elsewhere;
 mod facts;
@@ -85,6 +86,7 @@ mod goals;
 pub mod handoff;
 /// The records of moves of logins' directories (`fastctx move-login`).
 pub use logins::moves as login_moves;
+mod background;
 mod held_history;
 mod here;
 mod history;
@@ -95,7 +97,6 @@ mod idle_compaction;
 mod inbox;
 mod incarnations;
 mod initializing;
-mod inspect;
 mod intake;
 mod job_accounts;
 mod job_assets;
@@ -125,6 +126,8 @@ mod machine;
 mod managed;
 mod management;
 mod mcp;
+mod media;
+mod memories;
 mod memory_room;
 mod network_changes;
 mod obligations;
@@ -168,13 +171,13 @@ pub mod replacement;
 mod replicas;
 mod residents;
 mod retention;
+mod retired;
 mod risk;
 mod run_facts;
 mod run_receipts;
 mod run_stops;
 mod said;
 mod scratch;
-mod sentinels;
 mod server;
 mod server_invitation;
 mod session_live;
@@ -279,15 +282,17 @@ pub(crate) struct Node {
     timers: std::sync::OnceLock<Arc<timers::store::Store>>,
     turn_activity: turn_evidence::Activities,
     goals: goals::Services,
-    sentinel_waits: Arc<dyn turn_evidence::waiting::SentinelWaits>,
-    sentinels: sentinels::Services,
+    native_watches: fastctx_platform::sync::Mutex<std::collections::HashSet<fastctx_types::ResidentId>>,
     mcp_keeping: fastctx_platform::sync::Mutex<()>,
     /// The authorizations of bridged MCP servers begun here and not finished.
     mcp_authorizing: crate::mcp::authorize::Pending,
     job_watches: job_watch::Watches,
+    collect_output: tokio::sync::watch::Sender<()>,
     plan_files: plan_file::PlanFiles,
     copies: placement::copies::Copies,
     context_bodies: context::memory::Bodies,
+    memories: memories::Libraries,
+    background: background::Tasks,
     replicas: replicas::Copies,
     /// What this machine keeps in memory of each history scope, when it
     /// has no network (`history::shelf`).
@@ -304,8 +309,8 @@ pub(crate) struct Node {
     collaboration_reads: colleagues::tree::Reads,
     collaboration_followed: colleagues::live::Followed,
     cut_histories: cut_history::CutHistories,
-    /// What 本机数据 last measured here (`data::Measured`).
-    data_space: data::Measured,
+    /// A measurement shared by concurrent readers.
+    inventory: data::Inventory,
     plan_reads: plan_reads::Reads,
     skill_copies: skills::copies::Copies,
     /// The account's skills as folders any program may change.
@@ -498,7 +503,6 @@ impl Node {
         self.contexts.reading.changed(self);
         self.views.send_modify(|changes| *changes = changes.wrapping_add(1));
         self.topics.changed_prefix(fastctx_types::topics::MAP_PREFIX);
-        self.topics.changed(fastctx_types::topics::SENTINELS);
         self.topics.changed(fastctx_types::topics::UPDATE);
         self.shown_changed();
     }
@@ -1018,11 +1022,11 @@ pub async fn run_prepared(
                 timers: Default::default(),
                 turn_activity: Default::default(),
                 goals: goals::connected(weak.clone()),
-                sentinel_waits: Arc::new(sentinels::goal_seams::Waits(weak.clone())),
-                sentinels: sentinels::connected(weak.clone()),
+                native_watches: Default::default(),
                 mcp_keeping: fastctx_platform::sync::Mutex::new(()),
                 mcp_authorizing: Default::default(),
                 job_watches: Default::default(),
+                collect_output: tokio::sync::watch::Sender::new(()),
                 plan_files: Default::default(),
                 copies: Default::default(),
                 context_bodies: Default::default(),
@@ -1034,7 +1038,7 @@ pub async fn run_prepared(
                 collaboration_reads: Default::default(),
                 collaboration_followed: Default::default(),
                 cut_histories: Default::default(),
-                data_space: Default::default(),
+                inventory: Default::default(),
                 plan_reads: Default::default(),
                 skill_copies: Default::default(),
                 skill_folders: Default::default(),
@@ -1081,8 +1085,10 @@ pub async fn run_prepared(
                 shown: tokio::sync::watch::channel(0).0,
                 world_shown: Default::default(),
                 memory_changes: tokio::sync::watch::channel(0).0,
+                memories: Default::default(),
+                background: Default::default(),
                 facts: facts::Facts::default(),
-                elsewhere: elsewhere::Answers::default(),
+                elsewhere: elsewhere::Answers::new(weak.clone()),
                 forget_asks: forget::Asks::default(),
                 stuck: Default::default(),
                 usage: usage::Usage::default(),
@@ -1178,9 +1184,6 @@ pub async fn run_prepared(
         updates::observe(&node);
         claude::start(&node).context("writing the World's Claude Code plugin")?;
         composer::prepare_recovery(&node);
-        if node.database.fault().is_none() {
-            retention::start(&node).context("starting command artifact retention")?;
-        }
         Ok::<_, anyhow::Error>(())
     })
     .await??;
@@ -1206,14 +1209,13 @@ pub async fn run_prepared(
             assets::logs::start(&node);
             claude::tool_results::start(&node);
 
-            sentinels::wakes::start(&node);
             management::register(&node);
             record_changes::register(&node);
             record_writes::register(&node);
             control::submission::register(&node);
             talk::submission::register(&node);
             goals::submission::register(&node);
-            sentinels::submission::register(&node);
+            retired::register(&node);
             logins::submitted::register(&node);
             content_upkeep::register(&node);
             outbox::register(&node);
@@ -1245,6 +1247,9 @@ pub async fn run_prepared(
                 node.effects_changed.notify_waiters();
                 return;
             }
+            // Even an empty installation reads scoped job receipts during
+            // the initial sweep. Wait for the record reader to open.
+            retention::start(&node);
             startup::recover(&node).await;
             node.effects_ready.store(true, std::sync::atomic::Ordering::Release);
             node.effects_changed.notify_waiters();
@@ -1263,7 +1268,7 @@ pub async fn run_prepared(
                 conversation_retention::expiry::start(&node);
                 recovery::start(&node, jobs_reconciled);
                 goals::start(&node);
-                sentinels::start(&node);
+                account_watches::start(&node);
                 skills::follow(&node);
                 on_delivery::resume(&node);
                 received::resume(&node);

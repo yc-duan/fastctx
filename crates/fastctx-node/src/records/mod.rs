@@ -50,6 +50,7 @@ CREATE INDEX IF NOT EXISTS conversation_records_message ON conversation_records(
 CREATE UNIQUE INDEX IF NOT EXISTS conversation_timer_id ON conversation_records(identity) WHERE family='timers';
 CREATE INDEX IF NOT EXISTS conversation_timers_due ON conversation_records(arrival,identity) WHERE family='timers';
 CREATE INDEX IF NOT EXISTS conversation_timers_owner ON conversation_records(category,identity) WHERE family='timers';
+CREATE INDEX IF NOT EXISTS conversation_output_due ON conversation_records(arrival,identity) WHERE family='collect-output';
 CREATE UNIQUE INDEX IF NOT EXISTS conversation_control_request_id ON conversation_records(identity) WHERE family='control-requests';
 CREATE INDEX IF NOT EXISTS conversation_records_expiry ON conversation_records(expires) WHERE expires IS NOT NULL;
 CREATE TABLE IF NOT EXISTS conversation_record_links (

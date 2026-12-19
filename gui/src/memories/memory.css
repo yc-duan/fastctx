@@ -1,0 +1,319 @@
+@import "./organizer.css";
+/* A quiet index with the controls and their scope always in view. */
+.features-body.mem-page {
+  padding: 0 var(--gutter) max(var(--safe-bottom), var(--space-8));
+  container: memories / inline-size;
+}
+.mem-desk {
+  --mem-gap: var(--page-chapter-gap);
+  margin-inline: auto;
+  max-width: var(--page-measure);
+  display: grid;
+  grid-template-columns: minmax(19em, 0.86fr) minmax(0, 1.14fr);
+  gap: var(--mem-gap);
+  padding-top: var(--space-3);
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.mem-desk h2,
+.mem-desk h3,
+.mem-desk p,
+.mem-form p {
+  margin: 0;
+}
+.mem-desk :is(h2, h3) {
+  font: inherit;
+  font-family: var(--font-emphasis);
+  color: var(--text-strong);
+}
+.mem-desk h2, .mem-desk .mem-book .mem-project {
+  font: 400 var(--size-head) / var(--leading-heading) var(--font-emphasis);
+  color: var(--text-strong);
+}
+.mem-muted,
+.mem-account,
+.mem-owner,
+.mem-cost,
+.mem-result,
+.mem-blank p,
+.mem-login-info {
+  color: var(--text-2);
+}
+.mem-options {
+  min-width: 0;
+  align-self: start;
+}
+.mem-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+}
+.mem-head > :first-child {
+  margin-right: auto;
+}
+.mem-account > span,
+.mem-toggle,
+.mem-project,
+.mem-origin,
+.mem-action,
+.mem-sources > blockquote a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  min-width: 0;
+}
+.mem-action,
+.mem-project,
+.mem-origin {
+  border-radius: var(--radius-m);
+  transition: background-color var(--hover) var(--ease), color var(--hover) var(--ease);
+}
+.mem-action {
+  padding: 4px 12px;
+  background: var(--fill);
+}
+.mem-account .mem-action {
+  background: none;
+}
+.mem-action:hover,
+.mem-project:hover,
+.mem-origin:hover {
+  background: var(--fill-strong);
+  color: var(--text-strong);
+}
+.mem-toggle {
+  min-height: 42px;
+}
+.mem-toggle[aria-busy="true"] .switch-track {
+  opacity: 0.62;
+}
+.mem-account {
+  min-width: 0;
+}
+.mem-scene {
+  max-width: 17em;
+  display: block;
+}
+.mem-running .mem-pulse {
+  transform-origin: center;
+  transform-box: fill-box;
+}
+:root:not([data-reduced]) .mem-running .mem-pulse {
+  animation: mem-organizing var(--breath) var(--ease-in-out) infinite alternate;
+}
+@keyframes mem-organizing {
+  from { transform: scale(0.92); opacity: 0.68; }
+  to { transform: scale(1.08); opacity: 1; }
+}
+.mem-cost {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-block: var(--space-3);
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+.mem-wide {
+  grid-column: 1 / -1;
+}
+.mem-classic {
+  margin-top: var(--space-8);
+  padding-top: var(--space-4);
+}
+.mem-classic .text-button {
+  margin-top: var(--space-2);
+  padding-inline-start: 0;
+}
+.mem-error {
+  color: var(--wrong);
+  overflow-wrap: anywhere;
+}
+.mem-error:not(:empty),
+.mem-result:not(:empty) {
+  margin-top: var(--space-2);
+}
+.mem-error:empty,
+.mem-result:empty {
+  display: none;
+}
+.mem-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+  color: var(--text-2);
+  background: var(--field);
+  border-radius: var(--radius-m);
+}
+.mem-search input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  border: 0;
+  outline: none;
+  color: var(--text);
+  font: inherit;
+  background: transparent;
+}
+.mem-article {
+  overflow-x: auto;
+  user-select: text;
+  line-height: 1.72;
+  padding-block: var(--space-1);
+}
+.mem-article :is(p, ul, ol, pre, table, h1, h2, h3, h4, h5, h6, blockquote) {
+  font-size: inherit;
+  margin: 0;
+}
+.mem-desk .mem-entry .mem-article > * + * {
+  margin-top: var(--space-2);
+}
+.mem-article :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--font-emphasis);
+  line-height: 1.5;
+}
+.mem-article :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+.mem-article li::marker {
+  color: var(--text-2);
+}
+.mem-article pre {
+  white-space: pre-wrap;
+}
+.mem-article table {
+  border-collapse: collapse;
+}
+.mem-article :is(th, td) {
+  text-align: start;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--rule);
+}
+.mem-continue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  color: var(--text-2);
+}
+.mem-entry :is(.mem-entry-text, blockquote p) {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.mem-origin {
+  padding: 0 4px;
+  gap: 5px;
+}
+.mem-origin[aria-expanded=true] .glyph:last-child {
+  rotate: 180deg;
+}
+.mem-sources > blockquote {
+  background: var(--fill);
+  border-radius: var(--radius-m);
+  padding: 12px 16px 8px;
+  margin: var(--space-1) 0 0;
+}
+.mem-sources > blockquote > div {
+  color: var(--text-2);
+  font-size: var(--size-fine);
+  margin-bottom: 4px;
+}
+.mem-sources > blockquote a,
+.mem-login-info a {
+  color: var(--accent-bright);
+}
+.mem-blank {
+  display: grid;
+  justify-items: center;
+  margin-top: clamp(24px, 11vh, 110px);
+  gap: var(--space-2);
+  text-align: center;
+}
+.mem-blank h3,
+.mem-blank .mem-action {
+  margin-top: var(--space-2);
+}
+.mem-blank .film-picture {
+  width: 9em;
+}
+.mem-sheet .sheet-body {
+  display: flex;
+  flex-direction: column;
+  max-height: min(calc(88dvh - var(--space-5)), 48em);
+}
+.mem-sheet .sheet-head,
+.mem-sheet .sheet-foot { flex: none; }
+@media (max-width: 760px) {
+  .mem-sheet .sheet-body { max-height: min(92dvh, calc(100dvh - var(--safe-top))); }
+}
+.mem-form {
+  display: grid;
+  min-height: 0;
+  gap: 16px;
+}
+.mem-form label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.mem-form :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  background: var(--field);
+  color: var(--text);
+  border: 0;
+  border-radius: var(--radius-m);
+  font: inherit;
+  outline: none;
+  padding: 8px 12px;
+}
+.mem-form textarea {
+  resize: vertical;
+  min-height: 7em;
+  line-height: 1.6;
+}
+.mem-login-info {
+  overflow-wrap: anywhere;
+}
+.mem-login-info:empty {
+  display: none;
+}
+.mem-desk.mem-older {
+  display: block;
+  max-width: 35em;
+}
+@container memories (max-width: 46em) {
+  .mem-desk {
+    display: flex;
+    flex-direction: column;
+    padding-top: var(--space-2);
+    gap: var(--space-4);
+  }
+  .mem-options {
+    width: 100%;
+  }
+  .mem-account {
+    margin-bottom: 0;
+  }
+  .mem-organizer {
+    display: flow-root;
+  }
+
+  .mem-classic {
+    margin-top: var(--space-4);
+    padding-top: var(--space-2);
+  }
+  .mem-classic p {
+    display: inline;
+  }
+  .mem-classic .text-button {
+    margin: 0 0 0 6px;
+  }
+  .mem-blank {
+    margin-top: var(--space-6);
+  }
+}

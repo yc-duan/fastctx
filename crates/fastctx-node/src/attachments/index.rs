@@ -208,7 +208,14 @@ pub(super) fn put(directory: &ConversationDir, file: &Attachment, reference: boo
     let (identity, original, body) = encoded(file)?;
     prepare(directory)?;
     let id = file.id.to_string();
+    let managed = reference && file.original.is_some();
     records::write_at(directory, Priority::Interactive, body.len() + 256, move |rows| {
+        if managed {
+            if rows.exists("file-detached", &id)? {
+                return Err(Error::new("this attachment was removed from the draft"));
+            }
+            rows.delete("file-reservations", &id)?;
+        }
         if reference {
             let old: Option<(String, i64)> = rows.connection().query_row("SELECT identity,length(body) FROM conversation_records WHERE conversation=?1 AND family='attachment-pins' AND category='reference' AND json_extract(body,'$.id')=?2 AND identity!=?3", (rows.conversation(), &id, format!("reference:{identity}")), |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
             if let Some((old, bytes)) = old {
@@ -224,20 +231,25 @@ pub(super) fn put(directory: &ConversationDir, file: &Attachment, reference: boo
 }
 
 pub(super) fn reference(directory: &ConversationDir, file: &Attachment) -> io::Result<Option<Attachment>> {
-    let (identity, _, _) = encoded(file)?;
+    let (identity, original, _) = encoded(file)?;
     prepare(directory)?;
     records::read(directory, |rows| {
         let direct = rows.connection().query_row("SELECT body FROM conversation_records WHERE conversation=?1 AND family='attachment-pins' AND category='reference' AND json_extract(body,'$.id')=?2", (rows.conversation(),file.id.as_str()), |row| row.get::<_,Vec<u8>>(0)).optional()?;
         if let Some(body) = direct {
             let kept: Attachment = records::decode(&body)?;
-            return if kept == *file {
+            return if super::compatibility::matches(&kept, file) {
                 Ok(Some(kept))
             } else {
                 Err(Error::new("the attachment differs from its registered original"))
             };
         }
         let body = rows.connection().query_row("SELECT body FROM conversation_records WHERE conversation=?1 AND family=?2 AND identity=?3 AND category='inherited'", (rows.conversation(), FAMILY, format!("inherited:{identity}")), |row| row.get::<_,Vec<u8>>(0)).optional()?;
-        body.as_deref().map(records::decode).transpose()
+        if body.is_some() || file.original.is_some() {
+            return body.as_deref().map(records::decode).transpose();
+        }
+        let body=rows.connection().query_row("SELECT body FROM conversation_records WHERE family='attachment-pins' AND category='inherited' AND conversation=?1 AND arrival=?2 LIMIT 1",(rows.conversation(),original),|row|row.get::<_,Vec<u8>>(0)).optional()?;
+        let kept: Option<Attachment> = body.as_deref().map(records::decode).transpose()?;
+        Ok(kept.filter(|entry| super::compatibility::matches(entry, file)))
     })
 }
 
@@ -269,9 +281,9 @@ pub(super) fn inherit(source: &ConversationDir, target: &ConversationDir, retain
     prepare(source)?;
     prepare(target)?;
     let (_, source) = records::locate(source)?;
-    let mut keys = std::collections::BTreeSet::new();
+    let mut keys = std::collections::BTreeMap::new();
     for file in retained {
-        keys.insert(encoded(file)?.0);
+        keys.insert(encoded(file)?.0, file.original.is_some());
         if keys.len() > MAX_ROWS as usize {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -282,10 +294,12 @@ pub(super) fn inherit(source: &ConversationDir, target: &ConversationDir, retain
     for group in keys.into_iter().collect::<Vec<_>>().chunks(16) {
         let (source, keys) = (source.clone(), group.to_vec());
         records::write_at(target, Priority::Interactive, keys.len() * ROW_BYTES, move |rows| {
-            for key in keys {
+            for (key, stored) in keys {
                 let value = rows.connection().query_row("SELECT arrival,body FROM conversation_records WHERE conversation=?1 AND family=?2 AND identity IN (?3,?4,?5) LIMIT 1", (&source, FAMILY, format!("original:{key}"), format!("reference:{key}"), format!("inherited:{key}")), |row| Ok((row.get::<_,Vec<u8>>(0)?, row.get::<_,Vec<u8>>(1)?))).optional()?;
                 if let Some((original, body)) = value {
                     insert(rows, &key, &original, &body, "inherited")?;
+                } else if stored {
+                    return Err(Error::new("an inherited file has no verified reference at its source"));
                 }
             }
             Ok(())
@@ -367,4 +381,59 @@ fn candidates(
             )?
             .collect::<Result<Vec<_>, _>>()?)
     })
+}
+
+/// Remember the home and original before the sender can register the
+/// upload. A deletion that interrupts the final acknowledgement can then
+/// release the use. Reservations are not delivered or readable attachments.
+pub(super) fn reserve(directory: &ConversationDir, file: &Attachment) -> io::Result<()> {
+    if file.original.is_none() {
+        return Ok(());
+    }
+    let (_, pin, body) = encoded(file)?;
+    let id = file.id.to_string();
+    records::write_at(directory, Priority::Interactive, body.len() + 256, move |rows| {
+        if rows.exists("file-detached", &id)? {
+            return Err(Error::new("this attachment was removed from the draft"));
+        }
+        rows.put_raw_ordered("file-reservations", &id, &body, &pin)
+    })
+}
+
+/// Discard only a draft's direct reference. A file that reached a
+/// message, including one kept by a fork, stays part of that history.
+pub(crate) fn detach(rows: &records::Rows<'_>, id: &fastctx_types::NoticeId) -> fastctx_storage::Result<()> {
+    let direct = rows
+        .connection()
+        .prepare_cached(
+            "SELECT identity,body,arrival FROM conversation_records WHERE conversation=?1
+         AND family='attachment-pins' AND category='reference' AND json_extract(body,'$.id')=?2",
+        )?
+        .query_row((rows.conversation(), id.as_str()), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, Vec<u8>>(2)?))
+        })
+        .optional()?;
+    let Some((identity, body, pin)) = direct else { return Ok(()) };
+    let file: Attachment = records::decode(&body)?;
+    if file.original.is_none() || file.conversation().resident.as_str() != rows.conversation() {
+        return Ok(());
+    }
+    let delivered: bool = rows
+        .connection()
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM conversation_records AS r, json_each(CAST(r.body AS TEXT)) AS f
+         WHERE r.conversation=?1 AND r.family='delivered-attachments' AND json_extract(f.value,'$.id')=?2)",
+        )?
+        .query_row((rows.conversation(), id.as_str()), |r| r.get(0))?;
+    if delivered {
+        return Ok(());
+    }
+    let mut budget = rows.get::<Budget>(BUDGET, "current")?.unwrap_or_default();
+    budget.rows = budget.rows.saturating_sub(1);
+    budget.bytes = budget.bytes.saturating_sub(body.len() as u64);
+    rows.delete(FAMILY, &identity)?;
+    rows.delete("file-reservations", id.as_str())?;
+    rows.put("file-detached", id.as_str(), &true)?;
+    rows.put(BUDGET, "current", &budget)?;
+    super::releases::detached(rows, &file, pin)
 }

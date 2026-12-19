@@ -12,6 +12,18 @@ use std::time::SystemTime;
 type Revision = Option<(u64, SystemTime)>;
 type Opened = (Option<CapturedNotes>, Vec<WriteFact>, Revision);
 
+pub(super) fn matches(
+    decoding: &fastctx_types::lines::Decoding,
+    notes: &[fastctx_types::run_facts::OutputNoteMatch],
+) -> bool {
+    match decoding {
+        fastctx_types::lines::Decoding::Immutable { annotation: Some(expected), .. } => {
+            serde_json::to_vec(notes).is_ok_and(|bytes| format!("{:x}", Sha256::digest(bytes)) == *expected)
+        }
+        _ => true,
+    }
+}
+
 pub(super) fn verify(projection: Option<&CapturedNotes>, expected: Option<&str>) -> Result<(), String> {
     let Some(expected) = expected else { return Ok(()) };
     let notes = projection.map(CapturedNotes::matches).unwrap_or_default();

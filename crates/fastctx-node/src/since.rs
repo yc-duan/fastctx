@@ -4,7 +4,7 @@ mod records;
 
 use std::sync::Arc;
 
-use fastctx_types::access::{Acting, Purpose};
+use fastctx_types::access::{Acting, Purpose, Written};
 use fastctx_types::ipc::Failure;
 use fastctx_types::remote::RemoteCall;
 use fastctx_types::since::*;
@@ -43,11 +43,13 @@ pub async fn query(
     works_here: bool,
     since: Timestamp,
     town: Option<TownName>,
+    recent: Option<&Recent>,
 ) -> Result<WorldSince, Failure> {
     let machine = node.machine();
     let mut issues = Vec::new();
     match &town {
         Some(town) => crate::town::access::ready(node, acting, town).await?,
+        None if recent.is_some() => {}
         None => {
             if let Err(error) = crate::ledger::query(node, None).await {
                 issues.push(SinceIssue { source: "the projects' ledgers".to_string(), reason: error });
@@ -59,7 +61,9 @@ pub async fn query(
     let mut events = Vec::new();
     let mut undated = Vec::new();
     // This machine answers only to whom works on it, as for `who`.
-    if works_here || crate::around::looks_here(node, acting) {
+    if (works_here || crate::around::looks_here(node, acting))
+        && recent.is_none_or(|wanted| wanted.includes(None, &Written::from(&machine)))
+    {
         // This machine's own records are filtered as the other machines
         // filter theirs: by whom each conversation works for.
         let looker = crate::admission::seen::Looker::Here(acting);
@@ -80,7 +84,10 @@ pub async fn query(
         // machines are offline. Their resident records remain unavailable.
         events.extend(ledger_events(node, since, town, &mut issues).await?);
     }
-    let reachable = crate::around::reachable_each(node, acting, Purpose::Look);
+    let mut reachable = crate::around::reachable_each(node, acting, Purpose::Look);
+    if let Some(wanted) = recent {
+        reachable.retain(|entry| wanted.includes(Some(&entry.link.membership().id), &entry.written));
+    }
     let heard = crate::around::ask_known(
         reachable,
         |_| RemoteCall::Since { since, town: town.clone() },
@@ -105,7 +112,12 @@ pub async fn query(
     answers.sort_by(|a, b| a.machine().cmp(b.machine()));
     told(node, acting, &mut events);
     let events = merge_events(events, &mut issues);
-    Ok(WorldSince { machine, since, town, machines: answers, events, undated, issues, limitations: limitations() })
+    let report =
+        WorldSince { machine, since, town, machines: answers, events, undated, issues, limitations: limitations() };
+    Ok(match recent {
+        Some(wanted) => wanted.project(report),
+        None => report,
+    })
 }
 
 /// Who wrote a project's version, or a journal's entry or description, and

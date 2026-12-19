@@ -77,7 +77,7 @@ fn command(spec: &Value) -> Result<Command, String> {
 impl Server {
     /// Starts the server `name` as `spec` says, telling `changed` each time
     /// its tools change, from its first listing on.
-    pub(super) fn start(name: &str, spec: &Value, changed: mpsc::UnboundedSender<()>) -> Arc<Self> {
+    pub(super) fn start(name: &str, spec: &Value, changed: mpsc::Sender<()>) -> Arc<Self> {
         let server = Arc::new(Self {
             name: name.to_owned(),
             state: watch::Sender::new(State::Starting),
@@ -95,7 +95,7 @@ impl Server {
             Ok(started) => started,
             Err(why) => {
                 server.state.send_replace(State::Gone(why));
-                let _ = changed.send(());
+                let _ = changed.try_send(());
                 return server;
             }
         };
@@ -107,7 +107,7 @@ impl Server {
 
     /// Greets the server, lists its tools, then lists them again each time it
     /// says they changed, one listing after another, until it stops.
-    async fn greet(self: Arc<Self>, connection: Arc<Connection>, changed: mpsc::UnboundedSender<()>) {
+    async fn greet(self: Arc<Self>, connection: Arc<Connection>, changed: mpsc::Sender<()>) {
         let greeting = json!({
             "protocolVersion": PROTOCOL,
             "capabilities": {},
@@ -122,7 +122,7 @@ impl Server {
                     _ => {
                         self.stopped(format!("it did not start: {why}"));
                         connection.kill();
-                        let _ = changed.send(());
+                        let _ = changed.try_send(());
                         return;
                     }
                 },
@@ -130,7 +130,7 @@ impl Server {
         }
         if let Err(why) = connection.notify("notifications/initialized", json!({})) {
             self.stopped(format!("it did not start: {why}"));
-            let _ = changed.send(());
+            let _ = changed.try_send(());
             return;
         }
         let mut pauses = LIST_AGAIN.iter();
@@ -149,7 +149,7 @@ impl Server {
                 },
             }
         }
-        let _ = changed.send(());
+        let _ = changed.try_send(());
         let mut state = self.state.subscribe();
         loop {
             tokio::select! {
@@ -159,7 +159,7 @@ impl Server {
             match list(&self.name, &connection).await {
                 Ok(tools) => {
                     self.listed(tools);
-                    let _ = changed.send(());
+                    let _ = changed.try_send(());
                 }
                 Err(why) => eprintln!("fastctx serve: listing the tools of the MCP server {} again: {why}", self.name),
             }
@@ -207,7 +207,7 @@ impl Server {
         self: Arc<Self>,
         connection: Arc<Connection>,
         mut inbound: mpsc::UnboundedReceiver<Inbound>,
-        changed: mpsc::UnboundedSender<()>,
+        changed: mpsc::Sender<()>,
     ) {
         while let Some(message) = inbound.recv().await {
             match message {
@@ -233,7 +233,7 @@ impl Server {
                     self.connection.lock().take();
                     // Why it did not start, where it did not, says more.
                     self.stopped(format!("it stopped ({why})"));
-                    let _ = changed.send(());
+                    let _ = changed.try_send(());
                     break;
                 }
             }

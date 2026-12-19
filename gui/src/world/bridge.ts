@@ -3,9 +3,11 @@
 // core's client. Outside the shell there is no World to reach, and
 // `inShell` says so.
 
+import { timed } from "../measurements";
+import { sendFile, type Progress } from "./page-upload";
 import type { RetentionAnswer, RetentionAsk } from "./retention";
 import type { ArchiveRead, PauseAsk, PauseEvent, PauseState } from "./risk";
-import type { UsageCallsQuery, UsageCallsPage } from "./usage-calls";
+import type { CallsCsvPart, UsageCallsQuery, UsageCallsPage } from "./usage-calls";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { closeDelivery, observe, retryDeliveries } from "./delivery";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -18,10 +20,10 @@ import type { WorldSince } from "./since";
 import type { FileRange } from "./file-read";
 import type { HeldRead } from "./reads";
 import type { Attachment, FilePlace, SentUploadTarget, UploadTarget } from "./attachments";
-import type { ConnectionState } from "./device";
+import type { ConnectionMode, ConnectionState } from "./device";
 import type { Focus } from "./focus";
 import type { BytesRead, TextRead } from "../app/reader";
-import type { Address, AgentActivity, MachineName, SessionEvent } from "./events";
+import type { Address, AgentActivity, AgentWindow, MachineName, SessionEvent } from "./events";
 import type { Cut, Edge, FindDoc, Found, PartRead, Window } from "../conversation/conversation";
 import type { AccountChange, AccountsReply, HubAccount, TokenPeek } from "./accounts";
 import type { UsageReport } from "./usage";
@@ -51,6 +53,18 @@ export function inShell(): boolean {
  *  carries none of that. */
 export function onComputer(): boolean {
   return inShell() && !/Android|iPhone|iPad/i.test(navigator.userAgent);
+}
+
+let mode: ConnectionMode | null = null;
+
+/** The shell chooses its transport before any page is created. A desktop
+ *  started with --device has native dialogs but no local node. */
+export function setConnectionMode(selected: ConnectionMode): void {
+  mode = selected;
+}
+
+export function withLocalNode(): boolean {
+  return onComputer() && mode === "local";
 }
 
 /** Opens a web link in the system's browser, outside the app. */
@@ -262,7 +276,7 @@ export interface NotSaid {
 /** The user's words to a conversation. Said again under the same `id`, as
  *  after an answer that never came, they go in once. */
 export function talk(who: Address, text: string, attachments: Attachment[] = [], filesOn: string | null = null, id: string | null = null): Promise<{ to: Address; landed: Landed; delivery?: string | null }> {
-  return invoke("talk", { residentId: who.resident, machineName: who.machine, text, attachments, filesOn, id });
+  return timed("talk", () => invoke("talk", { residentId: who.resident, machineName: who.machine, text, attachments, filesOn, id }));
 }
 
 /** The wait before try number `tries` of what goes to `machine`, as the
@@ -276,9 +290,9 @@ export function pause(tries: number, machine: MachineName | null, done: () => vo
 
 /** Everything that broke is tried again now: the window came to the front,
  *  or the system says the network is back. */
-export function retryNow(): Promise<void> {
+export function retryNow(network = false): Promise<void> {
   retryDeliveries();
-  return invoke("reconnect");
+  return invoke("reconnect", { network });
 }
 
 /** Asks this computer's node service to start the node anew, as its user may
@@ -290,10 +304,10 @@ export function restartLocalService(): Promise<void> {
 /** An upload as the shell takes it: where the file goes, when it goes to a
  *  machine of an assisted user's, as `place` says. */
 function sentTarget(machine: MachineName, target: UploadTarget, place: FilePlace | null): SentUploadTarget {
-  return { kind: "sent", machine, target, operation: crypto.randomUUID(), ...(place ? { account: place.account, files_on: place.filesOn } : {}) };
+  return { kind: "sent", machine, target, operation: crypto.randomUUID(), ...(place??{}) };
 }
 
-/** Stores a file on this computer and registers its location with the conversation. */
+/** Pass a native path to the shell. The account controls where the original lives. */
 export function uploadPath(machine: MachineName, target: UploadTarget, path: string, sent: (bytes: number) => void, place: FilePlace | null = null): Promise<Attachment> {
   const pieces = new Channel<number>();
   pieces.onmessage = sent;
@@ -301,18 +315,9 @@ export function uploadPath(machine: MachineName, target: UploadTarget, path: str
   return invoke("upload_path", { target: upload, machineName: machine, path, sent: pieces });
 }
 
-/** Keeps pasted bytes on this computer, or at the conversation's home on a phone. */
-export async function uploadBytes(machine: MachineName, target: UploadTarget, file: File, place: FilePlace | null = null): Promise<Attachment> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const upload = sentTarget(machine, target, place);
-  return invoke("upload_bytes", bytes, {
-    headers: {
-      target: encodeURIComponent(JSON.stringify(upload)),
-      machine: encodeURIComponent(machine),
-      name: encodeURIComponent(file.name),
-      type: encodeURIComponent(file.type),
-    },
-  });
+/** Stream a file held by the WebView with a stable operation across retries. */
+export function uploadBytes(machine: MachineName, target: UploadTarget, file: import("./page-upload").SelectedFile, place: FilePlace | null = null, progress?: Progress): Promise<Attachment> {
+  return sendFile(machine, file, sentTarget(machine, target, place), progress);
 }
 
 /** What the user chose for a conversation they open, beyond its agent,
@@ -343,14 +348,26 @@ export function open(
   effort: string | null = null,
   attachments: Attachment[] = [],
   choices: Choices = {},
+  reportWaiting?: () => void,
 ): Promise<{ to: Address; landed: Landed; delivery?: string | null }> {
-  return invoke("open", { agent, town, machineName: machine, text, model, effort, attachments, choices });
+  const waiting = reportWaiting ? new Channel<null>() : null;
+  let active = true;
+  if (waiting) waiting.onmessage = () => { if (active) reportWaiting?.(); };
+  return timed("open", async () => {
+    try {
+      return await invoke<{ to: Address; landed: Landed; delivery?: string | null }>("open", {
+        agent, town, machineName: machine, text, model, effort, attachments, choices, waiting,
+      });
+    } finally {
+      active = false;
+    }
+  });
 }
 
 /** What happened in the World after a moment, as each machine's records
  *  say now. */
-export function since(at: Date, town: string | null): Promise<WorldSince> {
-  return invoke("since", { since: at.toISOString(), town });
+export function recentTurns(at: Date, hub: string | null, machines: string[]): Promise<WorldSince> {
+  return invoke("since", { since: at.toISOString(), town: null, recent: { hub, machines } });
 }
 
 /** The agents each machine can start, as their own programs say; one
@@ -480,7 +497,7 @@ export function changeAgentLogin(
   expected?: string,
   workbench?: boolean,
 ): Promise<LoginChange> {
-  return invoke("change_agent_login", { machineName: machine, agentName: agent, dir, into, raiseOutputLimit, takeBack, expected, workbench });
+  return timed("change_agent_login", () => invoke("change_agent_login", { machineName: machine, agentName: agent, dir, into, raiseOutputLimit, takeBack, expected, workbench }));
 }
 
 /** Reads a login's limits afresh on its machine. */
@@ -510,7 +527,7 @@ export function setAgentWeek(machine: MachineName, agent: string, dir: string, w
  *  a holder of the machine asking as `by` (`agent-pause-risk-control`): how
  *  each subject's use of the login stands then. */
 export function riskPause(machine: MachineName, agent: string, dir: string, by: HubAccount, ask: PauseAsk): Promise<PauseState[]> {
-  return invoke("risk_pause", { machineName: machine, agentName: agent, dir, by, ask });
+  return timed("risk_pause", () => invoke("risk_pause", { machineName: machine, agentName: agent, dir, by, ask }));
 }
 
 /** Reads the archive of the conversation `resident`, sealed on `machine`,
@@ -556,13 +573,17 @@ export function setIdleCompaction(machine: MachineName, agent: string, dir: stri
 /** What a login on a machine was used for, as this device's accounts may
  *  see it; `lean`, only what the usage pages draw, which a node of a release
  *  before answers whole. */
-export function agentUsage(machine: MachineName, agent: string, dir: string, lean = false): Promise<UsageReport> {
-  return invoke("agent_usage", { machineName: machine, agentName: agent, dir, lean });
+export function agentUsage(machine: MachineName, agent: string, dir: string, lean = false, history?: string): Promise<UsageReport> {
+  return timed("agent_usage", () => invoke("agent_usage", { machineName: machine, agentName: agent, dir, lean, history }));
 }
 
 /** Request records, already filtered and redacted by the login's machine. */
 export function agentCalls(machine: MachineName, agent: string, dir: string, query: UsageCallsQuery = {}): Promise<UsageCallsPage> {
-  return invoke("agent_calls", { machineName: machine, agentName: agent, dir, query });
+  return timed("agent_calls", () => invoke("agent_calls", { machineName: machine, agentName: agent, dir, query }));
+}
+
+export function agentCallsCsv(machine: MachineName, agent: string, dir: string, query: UsageCallsQuery): Promise<CallsCsvPart> {
+  return invoke("agent_calls_csv", { machineName: machine, agentName: agent, dir, query });
 }
 
 /** Residents or jobs in detail, from every machine that has them. */
@@ -574,6 +595,7 @@ export function look(ids: string[]): Promise<LookedUp[]> {
 /** What a version of a project's record says, before the World stamps it;
  *  what is left out stays as it was. */
 export interface RecordFields {
+  base?: number;
   name?: string | null;
   what?: string | null;
   description?: string | null;
@@ -702,7 +724,7 @@ export function machineLog(hub: string, account: string, before: number | null =
 /** Makes `change` as `account` at the hub named `hub`; resolves to a token
  *  when it made one. */
 export function accountChange(hub: string | null, account: string, change: AccountChange): Promise<string | null> {
-  return invoke("account_change", { hubName: hub, accountName: account, change });
+  return timed(change.change === "assist" ? "assist" : "account_change", () => invoke("account_change", { hubName: hub, accountName: account, change }));
 }
 
 /** The line that installs fastctx on Linux servers and registers each as a
@@ -796,7 +818,7 @@ export function removalPlan(everything: boolean): Promise<RemovalPlan> {
 
 /** Removes fastctx from this computer, telling each step as it is done;
  *  the rights it needs are asked for once. */
-export function removeHere(everything: boolean, onEvent: (event: RemovalEvent) => void): Promise<void> {
+export function removeHere(reviewed: RemovalPlan, onEvent: (event: RemovalEvent) => void): Promise<{ ready: boolean; error: string | null }> {
   const events = new Channel<RemovalEvent>();
   events.onmessage = (event) => {
     try {
@@ -805,7 +827,7 @@ export function removeHere(everything: boolean, onEvent: (event: RemovalEvent) =
       console.error("a step of the removal could not be shown", event, error);
     }
   };
-  return invoke("removal_run", { everything, events });
+  return invoke("removal_run", { reviewed, events });
 }
 
 /** Closes World and has its own uninstaller take it, and with everything
@@ -826,7 +848,7 @@ export function applyHosts(codex: boolean, claude: boolean, raise: boolean, into
 
 /** Does something to a resident's conversation, besides speaking into it. */
 export function control(who: Address, what: Control): Promise<Controlled> {
-  return invoke("control", { residentId: who.resident, machineName: who.machine, control: what });
+  return timed("control", () => invoke("control", { residentId: who.resident, machineName: who.machine, control: what }));
 }
 
 /** What a resident's conversation offers now. */
@@ -841,8 +863,8 @@ export function itemDetail(address: Address, turn: string | null, item: string):
 
 /** One of the host's own agents' own record, as its host keeps it, read
  *  from the machine the conversation that started it lives on. */
-export function agentActivity(address: Address, agent: string): Promise<AgentActivity> {
-  return invoke("agent_activity", { address, agent });
+export function agentActivity(address: Address, agent: string, window?: AgentWindow): Promise<AgentActivity> {
+  return invoke("agent_activity", { address, agent, window: window ?? { direction: "latest" } });
 }
 
 /** Whether this interface runs in the Android shell, which reads QR codes

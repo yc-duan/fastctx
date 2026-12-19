@@ -1,9 +1,5 @@
-//! The files the user attached follow the conversation to each machine it
-//! runs a script on: before the script starts there, those its scratch on
-//! that machine does not hold yet are brought into it, from wherever each is
-//! kept, for the account the conversation works for. A file is brought once:
-//! what a script then does with its copy is its own (`world-run.md`,
-//! 用户附的文件).
+//! Materialize requested working copies only. Concurrent requests for the
+//! same attachment share one transfer and verify it before publication.
 
 use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};

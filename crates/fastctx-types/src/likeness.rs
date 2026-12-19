@@ -8,16 +8,24 @@
 use crate::session::{Happened, SessionEvent};
 use sha2::{Digest, Sha256};
 
+/// The timeline name of one accepted delivery.
+pub fn delivery_name(delivery: &crate::NoticeId) -> String {
+    format!("delivery/{}", serde_json::to_string(delivery).unwrap_or_default())
+}
+
+/// The timeline name of a terminal report.
+pub fn terminal_name(turn: &str) -> String {
+    format!("ended/{turn}")
+}
+
 /// What names an event apart from what it holds, when something does.
 pub fn event_name(event: &SessionEvent) -> Option<String> {
     match &event.happened {
         Happened::Finished { item, .. } => Some(format!("item/{}", item.id)),
-        Happened::Heard { delivery: Some(delivery), .. } => {
-            Some(format!("delivery/{}", serde_json::to_string(delivery).unwrap_or_default()))
-        }
+        Happened::Heard { delivery: Some(delivery), .. } => Some(delivery_name(delivery)),
         Happened::Heard { message: Some(message), .. } => Some(format!("words/{}", message.id)),
         Happened::TurnStarted { turn } => Some(format!("started/{turn}")),
-        Happened::TurnEnded { turn, .. } => Some(format!("ended/{turn}")),
+        Happened::TurnEnded { turn, .. } => Some(terminal_name(turn)),
         _ => None,
     }
 }

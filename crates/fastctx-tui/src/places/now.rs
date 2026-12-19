@@ -125,6 +125,9 @@ impl NowPage {
     /// Those that wait for the user, then those at work: the longest at it
     /// first.
     fn waiting_and_working(ctx: &Ctx) -> (Vec<&ResidentNow>, Vec<&ResidentNow>) {
+        if !ctx.conversations {
+            return Default::default();
+        }
         let waits = |resident: &&ResidentNow| resident.now.as_ref().is_some_and(|now| now.waiting_for_user);
         let since = |resident: &&ResidentNow| resident.now.as_ref().map(|now| now.since);
         let talks = Self::talks(ctx);
@@ -139,6 +142,35 @@ impl NowPage {
         waiting.sort_by_key(since);
         working.sort_by_key(since);
         (waiting, working)
+    }
+
+    /// A short way back into recent work on an otherwise quiet screen.
+    /// Use the standing view only; no histories or extra machine calls.
+    fn recent(ctx: &Ctx) -> Vec<&ResidentNow> {
+        if !ctx.conversations {
+            return Vec::new();
+        }
+        let mut recent = Self::talks(ctx);
+        recent.retain(|r| {
+            matches!(r.about.origin, Origin::User)
+                && !r.about.side
+                && r.moved.is_none()
+                && r.sealed.is_none()
+                && !fastctx_client::town::busy(r)
+                && !r.now.as_ref().is_some_and(|now| now.waiting_for_user)
+        });
+        let order = |a: &&ResidentNow, b: &&ResidentNow| {
+            fastctx_client::town::latest(b)
+                .cmp(&fastctx_client::town::latest(a))
+                .then_with(|| a.about.id.cmp(&b.about.id))
+                .then_with(|| a.about.machine.cmp(&b.about.machine))
+        };
+        if recent.len() > 5 {
+            recent.select_nth_unstable_by(5, order);
+            recent.truncate(5);
+        }
+        recent.sort_by(order);
+        recent
     }
 
     fn jobs(ctx: &Ctx) -> Vec<&RunningJob> {
@@ -259,6 +291,11 @@ impl NowPage {
             return Some(Under::Job(job));
         }
         at -= jobs.len();
+        let recent = Self::recent(ctx);
+        if let Some(resident) = recent.get(at) {
+            return Some(Under::Talk(resident));
+        }
+        at -= recent.len();
         self.happened().get(at).map(|event| Under::Happened(of(event)))
     }
 
@@ -371,7 +408,7 @@ impl View for NowPage {
             return Act::Stay;
         }
         let (waiting, working) = Self::waiting_and_working(ctx);
-        let alive = waiting.len() + working.len() + Self::jobs(ctx).len();
+        let alive = waiting.len() + working.len() + Self::jobs(ctx).len() + Self::recent(ctx).len();
         let count = alive + self.happened().len();
         if self.list.key(&key, count) {
             return Act::Stay;
@@ -412,7 +449,13 @@ impl View for NowPage {
                 Some(Under::Talk(resident)) => Self::open(ctx, &fastctx_client::town::address(resident)),
                 Some(Under::Job(job)) => {
                     let crumbs = vec![words.world().to_string(), text::fit(&text::first_line(&job.command), 40)];
-                    let page = LinesPage::output(crumbs, job.written(), job.output.clone(), job.job.clone());
+                    let page = LinesPage::output(
+                        crumbs,
+                        job.written(),
+                        job.output.clone(),
+                        job.job.clone(),
+                        job.owner.resident(),
+                    );
                     Act::Push(Page::View(Box::new(page)))
                 }
                 Some(Under::Happened(Some(address))) if ctx.conversations => Self::open(ctx, address),
@@ -453,7 +496,7 @@ impl View for NowPage {
             let town = resident.town.as_ref()?;
             ctx.world.as_ref()?.towns.iter().find(|one| one.town == *town).map(|one| one.record.name.clone())
         };
-        let (waiting, working) = if ctx.conversations { Self::waiting_and_working(ctx) } else { Default::default() };
+        let (waiting, working) = Self::waiting_and_working(ctx);
         // A conversation's line: its name and project, then its agent and
         // since when it stands as it does, in columns of one width.
         let listed: Vec<&ResidentNow> = waiting.iter().chain(&working).copied().collect();
@@ -465,7 +508,7 @@ impl View for NowPage {
         let abouts = who::agent_column(ctx, &listed, width.saturating_sub(3 + 2 + since_cells));
         let talk_row = |resident: &ResidentNow, item: usize, waits: bool| {
             let mark = if waits { Span::styled("•", look.text(Role::Caution)) } else { who::mark(ctx, resident) };
-            let mut left = vec![mark, Span::raw("  "), Span::styled(who::talk_name(resident), look.text(Role::Text))];
+            let mut left = vec![mark, Span::raw("  "), crate::pages::title(ctx, who::talk_name(resident))];
             if let Some(project) = project(resident) {
                 left.push(Span::styled(format!("  {project}"), look.text(Role::Faint)));
             }
@@ -491,8 +534,12 @@ impl View for NowPage {
                 rows.push(talk_row(resident, item, false));
                 // What it last did, under it.
                 if let Some(action) = &resident.last_action {
-                    let said = format!("   {} {}", action.hand, text::first_line(&action.what));
-                    rows.push(Row::new(Span::styled(said, look.text(Role::Faint))).item(item));
+                    let detail = Line::from(vec![
+                        Span::styled("   └ ", look.text(Role::Faint)),
+                        Span::styled(format!("{} ", action.hand), look.text(Role::Muted)),
+                        Span::styled(text::first_line(&action.what), look.text(Role::Faint)),
+                    ]);
+                    rows.push(Row::new(detail).item(item));
                 }
                 item += 1;
             }
@@ -506,8 +553,29 @@ impl View for NowPage {
                     Span::styled(text::first_line(&job.command), look.text(Role::Text)),
                 ]);
                 let by = job.owner.resident().map(|owner| who::address_name(ctx, owner)).unwrap_or_default();
-                let right = format!("{by}   {} · {}", job.machine, words.since(job.started_at, ctx.now));
-                rows.push(Row::new(left).right(Line::from(Span::styled(right, look.text(Role::Faint)))).item(item));
+                let time = words.since(job.started_at, ctx.now);
+                rows.push(Row::new(left).right(quiet(ctx, time)).item(item));
+                let second = Line::from(vec![
+                    Span::styled(format!("   {}  ", job.job), look.text(Role::Link)),
+                    Span::styled(format!("{}   {by}", job.machine), look.text(Role::Faint)),
+                ]);
+                rows.push(Row::new(second).item(item));
+                item += 1;
+            }
+        }
+        let recent = Self::recent(ctx);
+        if !recent.is_empty() {
+            paint::open_section(&mut rows, paint::section(words.pick("最近对话", "Recent"), look));
+            for r in recent {
+                let when = words.ago(fastctx_client::town::latest(r), ctx.now);
+                let first = Line::from(vec![
+                    who::mark(ctx, r),
+                    Span::raw("  "),
+                    Span::styled(who::talk_name(r), look.text(Role::Text)),
+                ]);
+                rows.push(Row::new(first).right(quiet(ctx, when)).item(item));
+                let label = project(r).map_or_else(String::new, |p| format!("   {p}"));
+                rows.push(Row::new(quiet(ctx, format!("   {}{label}", who::resident_name(ctx, r)))).item(item));
                 item += 1;
             }
         }

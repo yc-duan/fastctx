@@ -29,14 +29,18 @@
 // quiet line on the left; what was done to a turn (copy, ask again, fork)
 // appears only once the turn is over.
 
+import { Terminal } from "../terminal/dialog";
+import { transcript } from "../terminal/transcript";
+import { firstVisible } from "../measurements";
 import { retainedRows, retainKeys } from "./view-retained";
 import { diffCard, unifiedDiff, type DiffCard, type DiffKind } from "./diff-card";
 import { handOnAtEdge } from "../scroll-handoff";
 import { noticeAnswer } from "./notice-answer";
+import { openingMessage } from "./opening";
 import { reducedMotion } from "../motion";
 import { ActsMenu } from "../app/acts-menu";
 import { onHeld } from "../app/press";
-import type { AgentActivity, Change, Content, Health, MachineName, Notice, Speaker, Tool, TurnEnd } from "../world/events";
+import type { AgentActivity, AgentWindow, Change, Content, Health, MachineName, Notice, Speaker, Tool, TurnEnd } from "../world/events";
 import type { Attachment } from "../world/attachments";
 import type { Decoding } from "../world/remote-lines";
 import type { RunFacts, WriteFact } from "../world/run-facts";
@@ -50,8 +54,11 @@ import { diffLines, figures, fileRow } from "../files/changed";
 import { commonFolder, tally, type ChangedFile, type FileChange } from "../files/model";
 import type { FilesWords } from "../files/words";
 import { controlName } from "./control-queue";
-import { saidHtml } from "./said";
+import { commandDetail, saidHtml } from "./said";
 import { effortLabel } from "./effort-slider";
+import { withBrief } from "../plan/brief/place";
+import { card as summaryCard } from "../plan/brief/card";
+import type { Publication } from "../world/background";
 import { isThinking, runsOf, startsAgent, type Activity, type Block, type Entry, type Gap, type Say, type SendState, type ShownAttachment } from "./model";
 import { AgentBox } from "./agent-box";
 import { toldSaid, type AgentRun } from "./agents";
@@ -90,6 +97,7 @@ import { StreamedProse } from "./stream-prose";
 import { TurnLine, time, type LineSays } from "./turn-line";
 import { fly, type Departure } from "./flight";
 import { estimate } from "./estimate";
+import { PageGaps, readGap } from "./page-gaps";
 import { Heights } from "./heights";
 import { RowsKept } from "./rows-kept";
 import { FindContent, displayedDiff, toolText } from "./find-content";
@@ -178,7 +186,7 @@ export interface Context {
   lines?: ((machine: MachineName, path: string, decoding: Decoding) => Promise<OpenedLines>) | undefined;
   /** One of the host's own agents' own record, read from its
    *  conversation's machine, as its box opens (`agent-box.ts`). */
-  agentRecord?: ((agent: string) => Promise<AgentActivity>) | undefined;
+  agentRecord?: ((agent: string, window?: AgentWindow) => Promise<AgentActivity>) | undefined;
   /** The view is one agent's own conversation, in its box under the call
    *  that started it: its stretches stand open, what it was asked is a
    *  quiet block, and nothing is done to its turns from here. */
@@ -301,6 +309,7 @@ function heldIcon(button: HTMLElement): GlyphName {
 export class ConversationView {
   private retainedWindow: readonly unknown[] | null = null;
   private openRows = new Set<string>();
+  private terminal: { dialog: Terminal; update(): void } | null = null;
   /** The events being read whole, by the entry each is shown as: the object
    *  asked for, and whether it came. */
   private readonly wholes = new Map<string, { object: string; read: Promise<boolean> }>();
@@ -367,10 +376,36 @@ export class ConversationView {
   private ticking = 0;
   /** The blocks laid out, their heights, and the ones on the page. */
   private blocks: Block[] = [];
+  private brief: Publication | null = null;
+
+  setBrief(item: Publication | null): boolean {
+    if (item === this.brief) return false;
+    this.brief = item;
+    const old = this.slots.get("plan-brief");
+    if (old) old.signature = null;
+    return true;
+  }
   private readonly heights = new Heights();
   private measured = new Map<string, number>();
   private guesses = new Map<string, { stamp: number; width: number; height: number }>();
   private shown: Slot[] = [];
+  private firstRow: IntersectionObserver | null = null;
+
+  watchOpening(again: boolean): void {
+    this.stopOpening();
+    this.firstRow = firstVisible(again, () => this.stopOpening());
+    if (!this.firstRow) return;
+    for (const slot of this.shown) if (slot.block.kind !== "gap") this.firstRow.observe(slot.element);
+    document.addEventListener("visibilitychange", this.stopOpening);
+  }
+
+  readonly stopOpening = (): void => {
+    if (!this.firstRow) return;
+    this.firstRow.takeRecords();
+    this.firstRow.disconnect();
+    this.firstRow = null;
+    document.removeEventListener("visibilitychange", this.stopOpening);
+  };
   /** Which view of the conversation is drawn (`world-voice.md`, 两种看法):
    *  only what was said, or every step. */
   private mode: "said" | "steps" = "steps";
@@ -424,6 +459,7 @@ export class ConversationView {
   private laying = 0;
   /** Gaps asked to be read, so a gap near the reader is asked once. */
   private asked = new Set<string>();
+  private readonly pageGaps = new PageGaps();
   /** Rows of calls that started one of the host's own agents, drawn in
    *  open stretches, brought up to date in place as their agents move; and
    *  the boxes open under them. */
@@ -539,7 +575,9 @@ export class ConversationView {
    *  what is new came as history rather than as it happened. */
   update(read = false): void {
     if (this.keptStill) return;
-    const blocks = this.mode === "said" ? this.conversation.chatBlocks() : this.conversation.blocks();
+    this.terminal?.update();
+    const source = this.mode === "said" ? this.conversation.chatBlocks() : this.conversation.blocks();
+    const blocks = withBrief(source, this.brief);
     this.reading = read;
     // Words already on their way when the page is first drawn (the first
     // words of a conversation just begun) rose where they were sent.
@@ -548,21 +586,14 @@ export class ConversationView {
     this.retainWindow();
     const drawn = this.lay(read);
     this.unfolding.clear();
-    const says = this.context.nested ? null : this.lineSays(blocks);
+    const says = this.context.nested ? null : this.lineSays(source);
     // Words rising this frame land before the line beneath them is drawn.
-    const flying = this.flights(blocks);
-    // The line stands before the first words waiting below it, else last;
-    // only while the foot is drawn.
+    const flying = this.root.isConnected && this.flights(source);
+    // Keep the working indicator after the last bubble through delivery.
     const end = this.shown[this.shown.length - 1];
     if (says && end && end.key === blocks[blocks.length - 1]?.key) {
-      let lineBefore: HTMLElement = this.below;
-      for (let index = this.shown.length - 1; index >= 0; index -= 1) {
-        const block = this.shown[index]!.block;
-        if (!(block.kind === "heard" && block.sending !== undefined && block.intoTurn)) break;
-        lineBefore = this.shown[index]!.element;
-      }
       this.line.say(says);
-      this.line.place(this.root, lineBefore, this.live && !read, flying ? time(getComputedStyle(this.root), "--send") * 0.6 : 0);
+      this.line.place(this.root, this.below, this.live && !read, flying ? time(getComputedStyle(this.root), "--send") * 0.6 : 0);
     } else this.line.remove();
     this.live = true;
     this.agentsMoved();
@@ -582,6 +613,7 @@ export class ConversationView {
     let same = old.length === blocks.length;
     for (let index = 0; same && index < blocks.length; index += 1) same = old[index]!.key === blocks[index]!.key;
     if (same) return;
+    this.pageGaps.measure(blocks, this.eachEvent, this.room().gap);
     const present = new Set<string>();
     for (const block of blocks) present.add(block.key);
     // What goes may be as tall as most of the conversation (a gap): until
@@ -608,7 +640,11 @@ export class ConversationView {
     for (const key of this.asked) if (!present.has(key)) this.asked.delete(key);
     this.heights.reset(
       blocks.map((block) => block.key),
-      (key, index) => this.measured.get(key) ?? this.guess(blocks[index]!, index),
+      (key, index) => {
+        const block = blocks[index]!;
+        if (block.kind === "gap" && block.paged) return this.pageGaps.height(block, this.room().gap);
+        return this.measured.get(key) ?? this.guess(block, index);
+      },
     );
   }
 
@@ -647,6 +683,12 @@ export class ConversationView {
     const scroller = this.context.scroller;
     const n = this.blocks.length;
     const following = this.context.following?.() ?? true;
+    const epoch = this.conversation.readEpoch;
+    if (this.gapEpoch !== epoch) {
+      this.gapEpoch = epoch;
+      this.asked.clear();
+      this.aheadAt.clear();
+    }
     // Where the reader is, before anything moves: across a change of
     // view, the block both views show that the reader was at.
     const pinned = this.pin;
@@ -699,6 +741,7 @@ export class ConversationView {
         fresh.push(slot);
         // Its whole box: the room above it, its padding, is its height too.
         this.sizes.observe(slot.element, { box: "border-box" });
+        if (slot.block.kind !== "gap") this.firstRow?.observe(slot.element);
       } else if (slot.signature !== this.signature(slot.block)) {
         this.draw(slot, read);
         fresh.push(slot);
@@ -738,12 +781,16 @@ export class ConversationView {
         // more than a screen from both ends, where the reader stands in it.
         const start = this.heights.top(index);
         const end = start + this.heights.height(index);
-        if (following || end < top - view || start > top + view * 2) continue;
+        if (!this.conversation.canReadPage || end < top - view || start > top + view * 2) continue;
+        if (following) {
+          if (end <= top || !scroller.clientHeight || !this.pageGaps.fill(`${this.conversation.readEpoch}/${this.mode}`, block.key)) continue;
+          this.asked.add(block.key);
+          this.context.near?.(block, "end");
+          continue;
+        }
         this.asked.add(block.key);
-        const deep = start < top - view && end > top + view * 2;
-        const into = deep ? { fraction: (top - start) / Math.max(1, end - start), above: top - start, height: end - start } : undefined;
-        const middle = top + view / 2;
-        this.context.near?.(block, Math.abs(end - middle) <= Math.abs(start - middle) ? "end" : "start", false, into);
+        const read = readGap(start, end, top, view);
+        this.context.near?.(block, read.side, false, read.into);
         continue;
       }
       this.asked.add(block.key);
@@ -780,6 +827,7 @@ export class ConversationView {
     this.readerLayout = true;
     this.scrolled();
   }
+  private gapEpoch = "";
   private readerLayout = false;
 
   retryGap(key: string): void { this.asked.delete(key); }
@@ -889,6 +937,8 @@ export class ConversationView {
    *  the reader moves the view by as much. */
   private resized(entries: ResizeObserverEntry[]): void {
     const scroller = this.context.scroller;
+    // A hidden pane reports zero sizes. They are not measurements of the text.
+    if (!scroller.clientHeight || !scroller.clientWidth) return;
     const following = this.context.following?.() ?? true;
     const reader = following ? Infinity : this.heights.find(Math.max(0, scroller.scrollTop - this.origin()));
     let moved = 0;
@@ -958,6 +1008,11 @@ export class ConversationView {
   private carry(by: number): void {
     this.trim = Math.max(0, Math.round((this.trim + this.whole(by) - by) * 64) / 64);
     this.root.style.marginTop = this.trim ? `${this.trim}px` : "";
+  }
+
+  /** Whether the viewport has real conversation rows to scroll away from. */
+  hasRows(): boolean {
+    return this.shown.some((slot) => slot.block.kind !== "gap" && slot.element.isConnected);
   }
 
   /** The first block drawn and in view whose foot is below the top of the
@@ -1143,6 +1198,7 @@ export class ConversationView {
 
   /** Lets a block go from the page, keeping its height. */
   private hide(slot: Slot): void {
+    this.firstRow?.unobserve(slot.element);
     this.sizes.unobserve(slot.element);
     this.forget(slot);
     slot.element.replaceChildren();
@@ -1154,14 +1210,13 @@ export class ConversationView {
    *  what it holds at the column's width, and the room its turn's actions
    *  take beneath it where it has them (`estimate.ts`). */
   private guess(block: Block, index: number): number {
+    if (block.kind === "gap" && block.paged) return this.pageGaps.height(block, this.room().gap);
     const { line, chars } = this.metrics();
     const known = this.guesses.get(block.key);
-    // A gap's height goes by how tall an event is taken to be: laid out
-    // again when that is taken otherwise by a fifth or more.
-    const stamp = block.kind === "gap" && block.paged ? block.stamp * 64 + this.eachStep : block.stamp;
+    const stamp = block.stamp;
     if (known && known.stamp === stamp && known.width === chars) return known.height;
     let height: number;
-    if (block.kind === "gap") height = block.paged ? this.gapHeight(block) : this.room().gap;
+    if (block.kind === "gap") height = this.room().gap;
     else if (block.kind === "ended" && !this.context.words.turn(block.end.how, block.end.reason) && !this.changedSign(block.turn)) height = 0;
     else {
       const conversation = this.conversation;
@@ -1183,12 +1238,6 @@ export class ConversationView {
     return height;
   }
 
-  /** How tall a gap of a conversation shown from its timeline stands: what
-   *  the page measured of it when it held it, and for the rest as tall as
-   *  so many events are in what is laid out now. */
-  private gapHeight(gap: Gap): number {
-    return Math.max(this.room().gap, Math.round((gap.measured ?? 0) + (gap.unmeasured ?? 0) * this.eachEvent));
-  }
 
   /** How tall an event is, taken over all that is laid out: the height of
    *  the blocks held over the events they are of. */
@@ -1212,7 +1261,7 @@ export class ConversationView {
     if (step === this.eachStep) return;
     this.eachStep = step;
     if (!gaps) return;
-    // What is not held is as tall as so many events are now taken to be.
+    this.pageGaps.measure(this.blocks, this.eachEvent, this.room().gap);
     for (let index = 0; index < this.blocks.length; index += 1) {
       const block = this.blocks[index]!;
       if (block.kind !== "gap" || !block.paged) continue;
@@ -1265,6 +1314,7 @@ export class ConversationView {
     const changed: FindChanges["changed"] = [];
     const order: string[] = [];
     for (const block of this.blocks) {
+      if (block.kind === "brief") continue;
       if (block.kind === "gap") {
         order.push(`${GAP}${block.start}:${block.end}`);
         continue;
@@ -1661,6 +1711,8 @@ export class ConversationView {
 
   /** Lets go of everything drawn, as the page is left for good. */
   destroy(): void {
+    this.terminal?.dialog.dismiss();
+    this.stopOpening();
     this.prefetching?.abort();
     for (const slot of this.slots.values()) this.forget(slot);
     this.slots.clear();
@@ -1689,6 +1741,8 @@ export class ConversationView {
   private signature(block: Block): string {
     const conversation = this.conversation;
     switch (block.kind) {
+      case "gap":
+        return `${block.stamp}|${this.pageGaps.height(block, 0)}|${conversation.canReadPage}`;
       case "activity-group":
         return `${block.stamp}|${block.partialBefore ? 1 : 0}${block.partialAfter ? 1 : 0}${block.going ? 1 : 0}|${block.members.length}|${this.openStretches.has(block.key) ? "o" : ""}${block.agents ? `|${conversation.agentStamp}` : ""}`;
       case "prose": {
@@ -1759,6 +1813,10 @@ export class ConversationView {
     this.reading = read;
     try {
       slot.signature = this.signature(block);
+      if (block.kind === "brief") {
+        element.innerHTML = summaryCard(block.brief, block.time, this.context.english);
+        return;
+      }
       if (block.kind === "say") {
         this.letGo(block.key);
         element.innerHTML = this.chatMoment(block.key) + this.said(block);
@@ -1766,11 +1824,14 @@ export class ConversationView {
       }
       if (block.kind === "gap") {
         if (block.paged) {
-          // What is not held stands as tall as it would be drawn, empty
-          // until the reader comes to it.
+          // Keep a readable control inside the viewport even in a very long gap.
           element.style.boxSizing = "border-box";
           element.style.height = `${this.guess(block, this.heights.index(block.key) ?? 0)}px`;
-          element.innerHTML = `<div class="gap-span${block.loading ? " loading" : ""}" aria-hidden="true"></div>`;
+          const waiting = block.loading || !this.conversation.canReadPage;
+          const label = waiting ? (this.context.english ? "Loading messages…" : "正在读取消息…")
+            : block.first ? (this.context.english ? "Show earlier messages" : "查看更早的消息")
+            : (this.context.english ? "Show more messages" : "查看更多消息");
+          element.innerHTML = `<div class="gap-span"><button class="gap-row${waiting ? " loading" : ""}" type="button" data-gap="${escape(block.key)}"${waiting ? " disabled" : ""}><span class="gap-line"></span><span class="gap-said">${label}</span><span class="gap-line"></span></button></div>`;
           return;
         }
         element.innerHTML = this.gapRow(block);
@@ -1916,11 +1977,7 @@ export class ConversationView {
       if (spoken) return { kind: "starting" };
     }
     if (!waiting && !busy) return null;
-    let last: Block | undefined;
-    for (let index = blocks.length - 1; index >= 0 && !last; index -= 1) {
-      const block = blocks[index]!;
-      if (!(block.kind === "heard" && block.sending !== undefined && block.intoTurn)) last = block;
-    }
+    const last = blocks.at(-1);
     // A card waiting at the end says what it waits for: the line does not
     // say it again.
     if (waiting) return { kind: "waiting", said: !(last?.kind === "ask" && last.state.state === "waiting") };
@@ -1986,11 +2043,23 @@ export class ConversationView {
       case "health":
         return `<div class="note caution" title="${escape(entry.health.text)}">${escape(healthSaid(entry.health, this.context.words))}</div>`;
       case "uncertain":
-        // Words that never began a conversation: it could not start, and
-        // why, as it was given, where the first words wait.
+        if (entry.opening) {
+          const message = openingMessage(entry.opening, words.english);
+          const more = entry.why && entry.why !== message
+            ? `<details><summary>${words.english ? "Details" : "详细原因"}</summary><p>${escape(entry.why)}</p></details>` : "";
+          return `<div class="start-failed" role="status"><p class="start-pending">${escape(message)}</p>${more}</div>`;
+        }
         if (!this.conversation.hasTurns()) {
           const why = words.startWhy(entry.why);
-          return `<div class="start-failed" title="${escape(entry.why)}"><p class="start-failed-said">${escape(words.startFailed)}</p>${why ? `<p class="start-failed-why">${escape(why)}</p>` : ""}</div>`;
+          const detail = entry.why.trim();
+          const more = detail && why !== detail && (why || detail.length > 180);
+          const summary = words.english ? "Details" : "详细原因";
+          const explanation = why ?? (more ? "" : detail);
+          return `<div class="start-failed" role="alert">
+            <p class="start-failed-said">${escape(words.startFailed)}</p>
+            ${explanation ? `<p class="start-failed-why">${escape(explanation)}</p>` : ""}
+            ${more ? `<details><summary>${summary}</summary><p>${escape(detail)}</p></details>` : ""}
+          </div>`;
         }
         return `<div class="note caution" title="${escape(entry.why)}">${escape(words.uncertain(entry.why))}</div>`;
       case "ask":
@@ -2023,12 +2092,18 @@ export class ConversationView {
     const { words } = this.context;
     const row = entry.row;
     const name = controlName(row);
-    const line = (said: string, mark: string, failed: boolean, title = "") =>
-      `<div class="notice-line command-line${failed ? " failed" : ""}"${title ? ` title="${escape(title)}"` : ""}><span class="notice-mark${failed ? " wrong" : ""}">${mark}</span><span class="notice-said">${escape(said)}</span></div>`;
+    const line = (said: string, mark: string, failed: boolean) => {
+      const detail = commandDetail(row);
+      const label = `<span class="notice-mark${failed ? " wrong" : ""}">${mark}</span><span class="notice-said">${escape(said)}</span>`;
+      const start = `<div class="notice-line command-line${failed ? " failed" : ""}">`;
+      if (!detail && row.state !== "running" && row.result?.kind !== "refused") return `${start}${label}</div>`;
+      const open = this.openRows.has(entry.key);
+      return `${start}<button class="notice-open" type="button" data-open="${escape(entry.key)}" aria-haspopup="dialog">${label}${glyph("chevron", 14)}</button></div><div class="fold-box notice-box"${open ? "" : ' style="height:0" inert'}><div class="fold-content"></div></div>`;
+    };
     const cross = glyph("cross", 14);
     if (row.state === "running") return line(words.commandRunning(name), `<span class="pulse"></span>`, false);
-    if (row.state === "failed") return line(words.commandFailed(name), cross, true, row.error ?? "");
-    if (row.state === "uncertain") return line(words.commandUnsure(name), glyph("minus", 14), false, row.error ?? "");
+    if (row.state === "failed") return line(words.commandFailed(name), cross, true);
+    if (row.state === "uncertain") return line(words.commandUnsure(name), glyph("minus", 14), false);
     if (row.state !== "completed") return "";
     const result = row.result;
     const control = row.control;
@@ -2039,7 +2114,7 @@ export class ConversationView {
       case "rewound":
         return line(words.rewound(result.files_restored), glyph("check", 14), false);
       case "fork_incomplete":
-        return line(words.forkPartial, cross, true, result.why);
+        return line(words.forkPartial, cross, true);
       case "side_answer": {
         const reply = result.reply !== null && typeof result.reply === "object" && !Array.isArray(result.reply) ? result.reply : {};
         const text = typeof reply.text === "string" ? reply.text : JSON.stringify(result.reply, null, 2);
@@ -2060,11 +2135,7 @@ export class ConversationView {
     // starts: each shows itself.
     const shows = ["compact", "fork", "rename", "model", "review"].includes(name) || (control.do === "command" && Boolean(control.path));
     if (shows) return "";
-    const said = (result?.kind === "done" || result?.kind === "reported" ? result.said : null)?.trim();
-    // A short word of the World's is in the hover; a host's output, opened.
-    if (!said || (said.length <= 80 && !said.includes("\n"))) return line(words.commandRan(name), glyph("check", 14), false, said ?? "");
-    const open = this.openRows.has(entry.key);
-    return `<div class="notice-line command-line"><button class="notice-open" type="button" data-open="${escape(entry.key)}" aria-expanded="${open}"><span class="notice-mark">${glyph("check", 14)}</span><span class="notice-said">${escape(words.commandRan(name))}</span>${glyph("chevron", 14)}</button></div><div class="fold-box notice-box"${open ? "" : ' style="height:0" inert'}><div class="fold-content"></div></div>`;
+    return line(words.commandRan(name), glyph("check", 14), false);
   }
 
   /** One of the host's own agents that went on in the background ended,
@@ -3761,8 +3832,7 @@ export class ConversationView {
       return;
     }
     if (entry.kind === "command") {
-      const result = entry.row.result;
-      const said = result?.kind === "done" || result?.kind === "reported" ? result.said : null;
+      const said = commandDetail(entry.row);
       if (said) content.innerHTML = saidHtml(said);
       return;
     }
@@ -3829,14 +3899,23 @@ export class ConversationView {
       return element;
     };
     const folded = only ? [] : (tool.run?.folded_steps ?? []);
-    const cards = drawDeeds(drawn, this.deedTools(tool), printed, ending, folded, tool.machine ?? this.context.residentMachine ?? null);
+    const cards = drawDeeds(drawn, this.deedTools(entry), printed, ending, folded, tool.machine ?? this.context.residentMachine ?? null);
     const raw = cards.element.querySelector<HTMLButtonElement>(".dd-raw");
+    // Search can still reveal a match inline without launching a modal.
+    if (raw && tool.does.as === "command") {
+      raw.setAttribute("aria-haspopup", "dialog");
+      raw.addEventListener("click", (event) => {
+        if (raw.hasAttribute("data-reveal") || raw.getAttribute("aria-expanded") === "true") return;
+        event.stopImmediatePropagation();
+        this.inspection(entry.key);
+      }, true);
+    }
     const opened = (side: number): OpenedText => ({
       get element() {
         return later[side]?.element ?? cards.element;
       },
       reveal: async (line) => {
-        if (raw && raw.getAttribute("aria-expanded") !== "true") raw.click();
+        if (raw && raw.getAttribute("aria-expanded") !== "true") revealRaw(raw);
         await later[side]?.reveal(line);
       },
       settle: () => later[side]?.settle(),
@@ -3962,10 +4041,12 @@ export class ConversationView {
   }
 
   /** How deeds are drawn with this view's own cards. */
-  private deedTools(tool: Tool): DeedTools {
+  private deedTools(entry: ToolEntry): DeedTools {
+    const { tool } = entry;
     const { words } = this.context;
     return {
       words: words.deeds,
+      inspect: (step) => this.inspection(entry.key, undefined, step),
       picture: (deed) => {
         // What the model saw, where its host's record kept every picture
         // the call gave, in their order. A host may keep only a preview in
@@ -4162,6 +4243,53 @@ export class ConversationView {
       });
   }
 
+  /** The key of the call survives regrouping, row recycling and new
+   * output. Only that entry can update the window while it is open. */
+  private inspection(owner: string, part?: Card, step?: string): boolean {
+    let previous: Entry | undefined;
+    let stamp = -1;
+    const snapshot = () => {
+      const entry = this.conversation.get(owner);
+      if (!entry || (entry.kind !== "command" && entry.kind !== "tool")) return null;
+      previous = entry;
+      stamp = entry.stamp;
+      const frame = transcript(entry, this.context, imagesOf, part, step);
+      if (frame && this.conversation.deferred(owner)) {
+        const more = this.coming(owner) ? this.wholeComing(owner) : this.wholeButton(owner);
+        frame.more = more;
+        if (more instanceof HTMLButtonElement) more.onclick = (event) => {
+          event.stopPropagation();
+          void read();
+        };
+      }
+      return frame;
+    };
+    const update = (force = false) => {
+      if (!dialog.open) return;
+      const now = this.conversation.get(owner);
+      if (!force && now === previous && now?.stamp === stamp) return;
+      const frame = snapshot();
+      if (frame) dialog.update(frame);
+      else if (step) dialog.noMoreSteps();
+    };
+    const read = async () => {
+      const ready = this.readWhole(owner);
+      update(true);
+      await ready;
+      update(true);
+    };
+    const frame = snapshot();
+    if (!frame) return false;
+    this.context.reading();
+    const dialog: Terminal = new Terminal(frame, {
+      host: this.root,
+      closed: () => { if (this.terminal?.dialog === dialog) this.terminal = null; },
+    });
+    this.terminal = { dialog, update };
+    if (this.readsUnasked(owner, owner)) void read();
+    return true;
+  }
+
   private click(event: Event): void {
     const unfold = (event.target as HTMLElement).closest<HTMLElement>("[data-unfold]");
     if (unfold) {
@@ -4272,8 +4400,10 @@ export class ConversationView {
       const gap = this.slots.get(target.dataset.gap)?.block;
       if (gap?.kind !== "gap" || gap.loading) return;
       const index = this.heights.index(gap.key) ?? 0;
-      const reader = this.heights.find(Math.max(0, this.context.scroller.scrollTop - this.origin()));
-      this.context.near?.(gap, index <= reader ? "end" : "start", true);
+      const { scrollTop, clientHeight } = this.context.scroller;
+      const start = this.heights.top(index);
+      const read = readGap(start, start + this.heights.height(index), scrollTop - this.origin(), clientHeight);
+      this.context.near?.(gap, read.side, true, gap.paged ? read.into : undefined);
       return;
     }
     if (target.dataset.turnCalls) {
@@ -4341,6 +4471,19 @@ export class ConversationView {
     }
     const key = target.dataset.open;
     if (!key) return;
+    const card = this.cards.get(key);
+    if (!this.openRows.has(key) && !this.bunches.has(key)) {
+      if (card?.kind === "command" || card?.kind === "job") {
+        const owner = card.sources[0]!.entry;
+        let step: string | undefined;
+        if (card.kind === "command" && card.on?.step) {
+          const entry = this.conversation.get(owner);
+          const scopes = new Set(entry && this.deedsOf(entry)?.flatMap((d) => d.kind === "plain" ? [d.scope] : []));
+          if (scopes.size > 1) step = card.on.step;
+        }
+        if (this.inspection(owner, card, step)) return;
+      } else if (!card && this.inspection(key)) return;
+    }
     const row = target.closest<HTMLElement>("[data-row], .block-heard, .block-agent-told, .block-command");
     const box = (target.closest(".notice-line")?.nextElementSibling as HTMLElement | null) ?? row?.querySelector<HTMLElement>(":scope > .fold-box") ?? null;
     if (!row || !box) return;
@@ -4411,6 +4554,9 @@ function imagesOf(output: Content[]): string {
   return output
     .map((content) => {
       if (content.type === "image") return `<img class="io-image" data-picture alt="" src="data:${escape(content.mime)};base64,${content.base64}">`;
+      if (content.type === "audio_url" && /^data:audio\/(wav|mpeg|ogg|webm|mp4);base64,/i.test(content.url)) {
+        return `<audio class="io-audio" controls preload="none" src="${escape(content.url)}"></audio>`;
+      }
       if (content.type === "image_url") return `<img class="io-image" data-picture alt="" src="${escape(content.url)}">`;
       // Drawn as it scrolls into view, from where the session keeps it.
       if (content.type === "image_ref") return `<img class="io-image" data-picture data-attachment="${escape(JSON.stringify(content.source))}" alt="">`;
@@ -4566,6 +4712,12 @@ function userWords(text: string): string {
   return rest.startsWith("<p>") ? `<p>${chip}${rest.slice(3)}` : `<p>${chip}</p>`;
 }
 
+function revealRaw(button: HTMLButtonElement): void {
+  button.dataset.reveal = "";
+  try { button.click(); }
+  finally { delete button.dataset.reveal; }
+}
+
 /** Which of a row's card feet stand open, in order (`deeds/draw.ts`). */
 function openFeet(row: HTMLElement): boolean[] {
   return [...row.querySelectorAll<HTMLElement>(".dd-foot > .dd-foot-line > .dd-raw")].map((button) => button.getAttribute("aria-expanded") === "true");
@@ -4583,7 +4735,7 @@ function reopenFeet(row: HTMLElement, open: boolean[]): void {
     if (!open[at] || !fold || button.getAttribute("aria-expanded") === "true") return;
     fold.style.transition = "none";
     folds.push(fold);
-    button.click();
+    revealRaw(button);
   });
   requestAnimationFrame(() => {
     for (const fold of folds) fold.style.transition = "";

@@ -7,8 +7,11 @@
 //! order, as a scan would give it.
 
 mod audience;
+mod ledger;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+pub use ledger::LedgerReader;
+
+use std::collections::{HashMap, HashSet};
 
 use fastctx_types::access::TownId;
 use fastctx_types::{AccountName, MachineName};
@@ -27,6 +30,7 @@ pub struct Index {
     formerly: HashMap<MachineName, Vec<usize>>,
     keys: HashMap<crate::sign::PublicKey, usize>,
     projects: HashMap<TownId, usize>,
+    ledger_readers: Vec<std::sync::OnceLock<Box<LedgerReader>>>,
     /// Members by the account whose machines they are, and by the accounts
     /// logged in on them.
     owned: HashMap<AccountName, Vec<usize>>,
@@ -50,7 +54,10 @@ pub struct Index {
 
 impl Index {
     pub fn new(all: &Directory) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            ledger_readers: (0..all.accounts.len()).map(|_| std::sync::OnceLock::new()).collect(),
+            ..Self::default()
+        };
         for (at, account) in all.accounts.iter().enumerate() {
             index.accounts.entry(account.name.clone()).or_default().push(at);
             if account.level == Level::Super {
@@ -76,32 +83,16 @@ impl Index {
                 index.logged.entry(login.clone()).or_default().push(at);
             }
         }
-        let mut holders: HashMap<MachineName, BTreeSet<AccountName>> = HashMap::new();
-        for member in &all.members {
-            if let Some(home) = &member.home {
-                holders.entry(member.name.clone()).or_default().insert(home.clone());
-            }
-        }
-        for share in &all.shares {
-            holders.entry(share.machine.clone()).or_default().insert(share.account.clone());
-        }
-        for (at, project) in all.projects.iter().enumerate() {
-            index.projects.entry(project.town.clone()).or_insert(at);
-            let mut accounts = project.granted.clone();
-            accounts.extend(project.frozen.iter().cloned());
-            accounts.insert(project.owner.clone());
-            if let Some(machine) = &project.shared_on
-                && let Some(shared) = holders.get(all.canonical(machine))
-            {
-                accounts.extend(shared.iter().filter(|account| all.holds(account, machine)).cloned());
-            }
-            for account in accounts {
-                index.projects_by_account.entry(account).or_default().push(at);
-            }
-        }
         for (at, share) in all.shares.iter().enumerate() {
             index.shares_by_account.entry(share.account.clone()).or_default().push(at);
             index.shares_by_machine.entry(share.machine.clone()).or_default().push(at);
+        }
+        for (at, project) in all.projects.iter().enumerate() {
+            index.projects.entry(project.town.clone()).or_insert(at);
+            let readers = Indexed::new(all, &index).project_accounts(&project.town);
+            for account in readers {
+                index.projects_by_account.entry(account).or_default().push(at);
+            }
         }
         for (at, assist) in all.assists.iter().enumerate() {
             index.assists_by_account.entry(assist.account.clone()).or_default().push(at);
@@ -226,8 +217,17 @@ impl<'a> Indexed<'a> {
         self.key_position(key).map(|at| &*self.all.members[at])
     }
 
+    pub fn project(&self, town: &TownId) -> Option<&'a Project> {
+        self.index.projects.get(town).map(|&at| &*self.all.projects[at])
+    }
+
     pub fn account(&self, name: &AccountName) -> Option<&'a Account> {
         self.accounts_named(name).first().map(|&at| &*self.all.accounts[at])
+    }
+
+    /// The same machine and account incarnation as `Directory::body_of`, through this index.
+    pub fn body_of(&self, machine: &MachineName) -> Option<String> {
+        crate::directory::body_key(self, machine)
     }
 
     pub fn canonical<'n>(&self, name: &'n MachineName) -> &'n MachineName
@@ -314,11 +314,17 @@ impl Lookup for Indexed<'_> {
     }
 
     fn find_project(&self, town: &TownId) -> Option<&Project> {
-        self.index.projects.get(town).map(|&at| &*self.all.projects[at])
+        self.project(town)
     }
 
     fn is_shared(&self, account: &AccountName, machine: &MachineName) -> bool {
-        self.shares_by_account(account).iter().any(|&at| self.all.shares[at].machine == *machine && self.all.shares[at].active())
+        let by_machine = self.shares_by_machine(machine);
+        let by_account = self.shares_by_account(account);
+        let candidates = if by_machine.len() < by_account.len() { by_machine } else { by_account };
+        candidates.iter().any(|&at| {
+            let share = &self.all.shares[at];
+            share.machine == *machine && share.account == *account && share.active()
+        })
     }
 
     fn assists(

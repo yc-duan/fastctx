@@ -189,6 +189,12 @@ impl Cache {
         true
     }
 
+    pub fn pending_changed(&mut self, id: &ResidentId) {
+        if self.contains_key(id) {
+            self.touched.insert(id.clone());
+        }
+    }
+
     /// The residents that may have changed since this was last asked.
     pub fn take_touched(&mut self) -> HashSet<ResidentId> {
         std::mem::take(&mut self.touched)

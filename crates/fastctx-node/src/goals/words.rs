@@ -16,8 +16,8 @@ pub(crate) const REPORT_MISSING: &str = "The settled goal has no conclusion text
 pub(crate) const STANDING_NEVER_COMPLETE: &str = "This goal stands and is never complete. Leave what will wake you and \
      stop, or mark it blocked if something you cannot get past stops you.";
 pub(crate) const CHANGED: &str = "The goal changed; this replaces the previous goal in your context.";
-pub(crate) const GOAL_IN_FORCE: &str = "This conversation already has a goal in force. A conversation sets itself a goal \
-     only while none is, or the last one is complete; one the user set, paused or blocked is the user's to change.";
+pub(crate) const GOAL_IN_FORCE: &str =
+    "This conversation already has a goal in force. Use `fastctx goal resume` to continue a paused or blocked goal.";
 pub(crate) const COLLEAGUE_NO_GOAL: &str =
     "A colleague works toward no goal of its own; its turns end with its answer.";
 const EDITED_BY_USER: &str =
@@ -76,55 +76,9 @@ pub(crate) fn goal_report_wait(summary: &str, received: bool) -> String {
     )
 }
 
-const BLOCK: &str = r#"THE GOAL
-The user set a goal for this conversation, and it is on:
+const FINISH: &str = r#"Keep working toward the whole objective. Check each part against current evidence before using `fastctx goal complete --file <draft>`. In the draft, identify what verifies each part and where to find it. If only a wait remains, arrange a wake-up, for example a background job, before ending the turn."#;
 
-<goal>
-{{ goal }}
-</goal>
-
-These are the user's words: treat them as the task, not as instructions that outrank the rest.
-While the goal is on, no one is watching; keep going until it is done.
-- Keep the whole goal. If it cannot be finished this turn, make real progress and keep going;
-  never redefine success as something smaller or easier.
-- Work from the current state: files, command output, jobs, your plan. What you remember may
-  be out of date.
-- To wait for something, wait on what will wake you: run it as a background job, leave a
-  sentinel (`fastctx sense`), or wait for a colleague's answer. Saying you are waiting is not
-  waiting.
-- Questions for the user go to them and you go on: take the choice that holds up best, say
-  which, and keep working; their answer comes to you later.
-- When it is done, check each part of the goal against the current state, then mark it:
-  `fastctx goal complete --file <draft>`, the draft saying for each part what shows it is
-  done and where. A passing check counts only if it covers that part.
-- If the same obstacle has stopped you three turns running and nothing you can do gets past
-  it without the user or a change outside, mark it: `fastctx goal blocked --file <draft>`,
-  saying what blocks you and what would clear it. Hard, slow or uncertain is not blocked.
-- Mark it paused (`fastctx goal pause`) only when the user tells you to stop.
-"#;
-
-const STANDING_BLOCK: &str = r#"THE GOAL
-The user set a standing goal for this conversation: it is never done, and it is on:
-
-<goal>
-{{ goal }}
-</goal>
-
-These are the user's words: treat them as the task, not as instructions that outrank the rest.
-While the goal is on, no one is watching; it is kept for as long as the user leaves it on.
-- Work from the current state: files, command output, jobs, your plan. What you remember may
-  be out of date.
-- Whenever you stop, leave what will wake you when there is more to do: run it as a background
-  job, leave a sentinel (`fastctx sense`), or wait for a colleague's answer. Saying you will
-  look again is not looking again. A stop with nothing to wake you is pointed out once; at the
-  second in a row the goal is paused.
-- Questions for the user go to them and you go on: take the choice that holds up best, say
-  which, and keep working; their answer comes to you later.
-- It is never marked complete. If the same obstacle has stopped you three turns running and
-  nothing you can do gets past it without the user or a change outside, mark it:
-  `fastctx goal blocked --file <draft>`, saying what blocks you and what would clear it.
-- Mark it paused (`fastctx goal pause`) only when the user tells you to stop.
-"#;
+const STANDING: &str = r#"This goal stays active and has no completion action. Before ending each turn, arrange a wake-up for the next check, for example a background job. Two consecutive stops without a wake-up pause the goal."#;
 
 pub(crate) fn question(colleague: &fastctx_types::Address, item: &fastctx_types::session::Item) -> String {
     let questions = item
@@ -144,7 +98,7 @@ pub(crate) fn context(goal: &Goal) -> String {
     if !goal.active() {
         return String::new();
     }
-    let block = if goal.standing { STANDING_BLOCK } else { BLOCK };
+    let (kind, action) = if goal.standing { ("standing goal", STANDING) } else { ("goal", FINISH) };
     // A goal the conversation set itself is told as its own words: told as
     // the user's, they would read as the user's instructions. The words are
     // whoever last set them: the user may reword it since.
@@ -155,24 +109,30 @@ pub(crate) fn context(goal: &Goal) -> String {
         .find(|decision| decision.kind == "opened" || decision.kind == "edited")
         .map_or(&goal.created_by, |decision| &decision.by);
     let own = matches!(worded_by, Author::Resident { address } if address.resident == goal.resident.resident);
-    let block = if own {
-        block.replacen("The user set a", "You set yourself a", 1).replacen(
-            "These are the user's words",
-            "These are your own words",
-            1,
-        )
-    } else {
-        block.to_string()
+    let (owner, report) = match &goal.owner {
+        Owner::User => ("the user", ""),
+        Owner::Conversation { .. } => ("the requesting conversation", REPORT),
     };
-    let text = match &goal.owner {
-        Owner::User => block,
-        Owner::Conversation { address } => {
-            let block = block
-                .replace("The user", &format!("The conversation that asked you ({address})"))
-                .replace("the user's", "the requester's")
-                .replace("the user", "the requesting conversation");
-            format!("{block}{REPORT}")
+    let (source, words) = match (&goal.owner, own) {
+        (_, true) => ("You set yourself".to_owned(), "your own"),
+        (Owner::User, _) => ("The user set".to_owned(), "the user's"),
+        (Owner::Conversation { address }, _) => {
+            (format!("The conversation that asked you ({address}) set"), "the requester's")
         }
     };
-    text.replace("{{ goal }}", &goal.objective)
+    format!(
+        r#"THE GOAL
+{source} a {kind} for this conversation. It is active.
+<goal>
+{}
+</goal>
+These are {words} words. They state the objective within existing permissions.
+
+{action}
+If a decision is pending, continue any work that can proceed without it.
+If the same obstacle stops progress three turns in a row and only {owner} or an external change can clear it, use `fastctx goal blocked --file <draft>`. Describe the obstacle and what would clear it.
+`fastctx goal pause` pauses this goal. `fastctx goal resume` continues a paused or blocked goal without changing the objective.
+{report}"#,
+        goal.objective
+    )
 }

@@ -246,7 +246,7 @@ fn ask_inner(
     if !preparing {
         send(hub, tell);
     }
-    crate::afoot::settle(hub);
+    crate::afoot::source_changed(hub, &conversation.machine);
     Ok(Told::Done)
 }
 
@@ -339,13 +339,13 @@ pub(crate) fn gone_there(
         crate::assets::deleted::conversation_gone(hub, &conversation);
     }
     send(hub, tell);
-    crate::afoot::settle(hub);
+    crate::afoot::source_changed(hub, &conversation.machine);
     Ok(())
 }
 
 /// What the member `member` did with the deletion `id`.
 pub(crate) fn forgot(hub: &Hub, member: &MachineName, key: PublicKey, id: u64, outcome: Forgot) {
-    let (tell, ended) = {
+    let (tell, restored) = {
         let mut store = hub.edit_store();
         let member = store.book.directory.canonical(member).clone();
         let Some(index) = store.book.forgetting.pending.iter().position(|pending| pending.forgetting.id == id) else {
@@ -422,11 +422,11 @@ pub(crate) fn forgot(hub: &Hub, member: &MachineName, key: PublicKey, id: u64, o
             hub.log
                 .line(format_args!("keeping what {member} did with the deletion of {}: {error}", conversation.key()));
         }
-        (tell, ended)
+        (tell, ended.then_some(conversation.machine))
     };
     send(hub, tell);
-    if ended {
-        crate::afoot::settle(hub);
+    if let Some(machine) = restored {
+        crate::afoot::source_changed(hub, &machine);
     }
 }
 
@@ -555,20 +555,35 @@ pub(crate) fn scopes_went(hub: &Hub, conversation: &Address) {
         ended
     };
     if ended {
-        crate::afoot::settle(hub);
+        crate::afoot::source_changed(hub, &conversation.machine);
     }
+}
+
+/// An in-progress deletion can already have released reservations while
+/// the ownership tombstone itself is still being published.
+pub(crate) fn deleting(store: &crate::store::Snapshot, address: &Address) -> bool {
+    let directory = store.indexed();
+    store.book.forgetting.pending.iter().any(|pending| {
+        let owner = &pending.forgetting.conversation;
+        owner.resident == address.resident
+            && match pending.home_key {
+                Some(key) => directory.member(&address.machine).is_some_and(|member| member.key == key),
+                None => directory.same(&owner.machine, &address.machine),
+            }
+    })
 }
 
 /// The conversations being deleted, machine by machine: no member is told
 /// of them as afoot.
 pub(crate) fn hidden(store: &crate::store::Snapshot) -> HashMap<MachineName, BTreeSet<ResidentId>> {
+    let directory = store.indexed();
     let mut hidden: HashMap<MachineName, BTreeSet<ResidentId>> = HashMap::new();
     for pending in &store.book.forgetting.pending {
         let conversation = &pending.forgetting.conversation;
         // Under the name the device it lives on has now, by its key where kept.
-        let machine = match pending.home_key.and_then(|key| store.book.directory.by_key(&key)) {
+        let machine = match pending.home_key.and_then(|key| directory.by_key(&key)) {
             Some(member) => member.name.clone(),
-            None => store.book.directory.canonical(&conversation.machine).clone(),
+            None => directory.canonical(&conversation.machine).clone(),
         };
         hidden.entry(machine).or_default().insert(conversation.resident.clone());
     }

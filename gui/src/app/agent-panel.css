@@ -1,0 +1,144 @@
+/* Only the results scroll. In particular, switching between a single
+   login and a whole fleet keeps the program and search field in place. */
+.talk-pop[data-pop="agent"] {
+  container: picker / inline-size;
+  overflow: hidden;
+  padding: 0;
+  height: min(58dvh, 29rem);
+  max-height: min(58dvh, 29rem);
+}
+
+.talk-pop > .agent-chooser {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(10.5em, 25%) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas: "rail search" "rail list";
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4) var(--space-2) var(--space-3) var(--space-3);
+  font-size: var(--body-size);
+}
+
+.agent-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-inline-end: var(--space-3);
+  border-right: 1px solid var(--rule);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.picker-head, .picker-kind, .picker-manage, .picker-search {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+.picker-head {
+  min-height: 38px;
+  justify-content: space-between;
+  padding: 0 var(--space-3);
+  color: var(--text-3);
+  font-size: var(--size-fine);
+}
+.agent-programs { display: grid; gap: var(--space-1); margin-top: var(--space-2); }
+.picker-kind, .picker-manage {
+  min-height: 44px;
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+  color: var(--text-2);
+  border-radius: var(--radius-m);
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
+}
+.picker-kind .glyph, .picker-manage .glyph, .picker-search .glyph { flex: none; }
+.picker-kind:hover, .picker-manage:hover { background: var(--fill); color: var(--text-strong); }
+.picker-kind[aria-checked="true"] { color: var(--text-strong); background: var(--fill-strong); }
+.picker-kind[aria-checked="true"] .glyph { color: var(--accent-bright); }
+.picker-count {
+  margin-inline-start: auto;
+  font-size: var(--size-fine);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.picker-manage {
+  margin-top: auto;
+  min-height: 36px;
+  font-size: var(--size-fine);
+  text-decoration: none;
+}
+.picker-search {
+  grid-area: search;
+  height: 38px;
+  padding-inline: var(--space-3) var(--space-1);
+  margin-right: var(--space-2);
+  border-radius: var(--radius-m);
+  background: var(--field);
+  color: var(--text-3);
+}
+.agent-filter {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+.agent-filter::placeholder { color: var(--text-3); }
+.agent-filter::-webkit-search-cancel-button { display: none; }
+.agent-list {
+  grid-area: list;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  container: logins / inline-size;
+  overscroll-behavior: contain;
+  padding-inline-end: var(--space-2);
+  scrollbar-width: thin;
+}
+.agent-list :focus-visible, .agent-rail :focus-visible { outline-offset: -2px; }
+
+@media (max-width: 760px) {
+  .talk-pop[data-pop="agent"] {
+    height: min(77dvh, 37rem);
+    max-height: calc(100dvh - var(--safe-top) - var(--space-2));
+  }
+}
+@container picker (max-width: 39em) {
+  .talk-pop > .agent-chooser {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "search" "list" "rail";
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-3) max(var(--space-2), var(--safe-bottom));
+  }
+  .agent-rail { border: 0; padding: 0; overflow: visible; }
+  .picker-head, .picker-manage { display: none; }
+  .no-logins .picker-manage { display: inline-flex; align-self: center; order: -1; }
+  .agent-programs {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.35fr;
+    margin: 0;
+    border-top: 1px solid var(--rule);
+    padding-top: var(--space-2);
+  }
+  .picker-kind { justify-content: center; padding-inline: var(--space-1); min-height: var(--touch-target); }
+  .picker-count { display: none; }
+  .agent-list { padding-right: 0; }
+  .picker-search { margin: 0; }
+}
+@container picker (max-width: 23em) {
+  .picker-kind { flex-direction: column; gap: 2px; line-height: var(--leading-ui); }
+}
+@container picker (max-width: 19em) {
+  .picker-kind { font-size: var(--size-fine); }
+}
+@media (max-height: 520px) and (max-width: 760px) {
+  .talk-pop[data-pop="agent"] { height: min(95dvh, 29rem); }
+  .picker-kind { flex-direction: row; }
+  .picker-kind .glyph { display: none; }
+}

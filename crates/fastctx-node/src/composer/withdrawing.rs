@@ -112,6 +112,7 @@ mod tests {
             error: None,
             submitted: None,
             command: false,
+            returned: None,
         });
         let receipt = Receipt {
             from: machine(),

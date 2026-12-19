@@ -24,17 +24,104 @@ use crate::view_delta::ViewDelta;
 /// changes meanwhile.
 const KEEPING: Duration = Duration::from_secs(5);
 
+/// A base revision belongs to just one connection. A cached view remains
+/// readable offline but must never become the base of a new hub's delta.
+#[derive(Default)]
+pub(super) struct Publication {
+    pub(super) generation: u64,
+    has_base: bool,
+}
+
+impl super::Link {
+    /// Wait for the repair already in flight, without starting another
+    /// directory read. The caller must still authorize the original action.
+    pub async fn await_publication(&self) {
+        if self.view_current() {
+            return;
+        }
+        let Some(connection) = self.inner.connection() else { return };
+        let mut state = self.subscribe();
+        let repaired = async {
+            loop {
+                let new_view = self.inner.view_updates.notified();
+                tokio::pin!(new_view);
+                new_view.as_mut().enable();
+                if self.view_current()
+                    || !matches!(&*state.borrow_and_update(), super::Status::Online { .. })
+                    || self.inner.connection().is_none_or(|c| c.generation != connection.generation)
+                {
+                    return;
+                }
+                tokio::select! {
+                    () = new_view => {},
+                    changed = state.changed() => if changed.is_err(){return}
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(3), repaired).await;
+    }
+}
+
 impl Inner {
+    pub(super) fn begin_view(&self, generation: u64) {
+        let mut publication = self.publishing_view.lock();
+        if generation > publication.generation {
+            *publication = Publication { generation, has_base: false };
+            self.presences.lock().clear();
+        }
+    }
+
+    pub(super) fn request_view(&self, generation: u64) {
+        let mut publication = self.publishing_view.lock();
+        if publication.generation == generation {
+            // Older hubs restart their numbering after a change too large
+            // for a delta. Only a complete view can establish the new base.
+            publication.has_base = false;
+            self.view_synced.store(0, Ordering::Release);
+            self.view_requested.notify_one();
+        }
+    }
+
+    /// Run once per connection, coalescing missed changes even while a
+    /// previous read is outstanding. A failed repair is retried on this line.
+    pub(super) async fn follow_directory(&self, generation: u64) {
+        loop {
+            self.view_requested.notified().await;
+            loop {
+                if self.connection.lock().as_ref().is_none_or(|current| current.generation != generation) {
+                    return;
+                }
+                match self.refresh().await {
+                    Ok(()) => {
+                        self.node.directory_changed();
+                        break;
+                    }
+                    Err(error) => {
+                        self.node.log(format!("asking the hub for the view: {error}; trying again"));
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        }
+    }
+
     /// The hub told what changed in this member's view: put in the view
     /// held when that is the one it starts from; else the whole view is
     /// asked for again.
-    pub(super) fn heard_view(&self, delta: ViewDelta) {
+    pub(super) fn heard_view(&self, generation: u64, delta: ViewDelta) {
         // The view the change starts from is read and replaced under one hold,
         // so a whole view taken meanwhile is never overwritten by a change made
         // to the view it replaced.
         let publishing = self.publishing_view.lock();
+        if publishing.generation != generation {
+            return;
+        }
         let current = self.view();
-        let applied = (current.revision == delta.base).then(|| crate::view_delta::apply(&current, &delta));
+        if publishing.has_base && delta.revision <= current.revision {
+            return;
+        }
+        let applied =
+            (publishing.has_base && current.revision == delta.base).then(|| crate::view_delta::apply(&current, &delta));
         let error = match applied {
             Some(Ok((mut view, members))) => {
                 // What came new from the hub, by this machine's clock.
@@ -66,24 +153,31 @@ impl Inner {
         if !error.is_empty() {
             self.node.log(format!("putting in what changed in the view: {error}; asking for it whole"));
         }
-        let Some(inner) = self.this.upgrade() else { return };
-        fastctx_platform::task::spawn(async move {
-            if let Err(error) = inner.refresh().await {
-                inner.node.log(format!("asking the hub for the view: {error}"));
-            }
-            inner.node.directory_changed();
-        });
+        self.request_view(generation);
     }
 
     /// Takes `view`, its times by this machine's clock, as this member's
     /// view now.
-    pub(super) fn adopt(&self, view: View) -> Result<(), String> {
-        let publishing = self.publishing_view.lock();
-        self.adopt_held(view, &publishing)
+    pub(super) fn adopt(&self, generation: u64, view: View) -> Result<(), String> {
+        let mut publishing = self.publishing_view.lock();
+        if publishing.generation != generation
+            || self.connection.lock().as_ref().is_none_or(|current| current.generation != generation)
+        {
+            return Err("the connection that supplied the directory ended".into());
+        }
+        if publishing.has_base && view.revision > 0 && view.revision < self.view().revision {
+            return Ok(());
+        }
+        self.adopt_held(view, &publishing)?;
+        publishing.has_base = true;
+        self.view_synced.store(generation, Ordering::Release);
+        // A requested snapshot can be identical to the last one on disk.
+        self.view_updates.notify_waiters();
+        Ok(())
     }
 
     /// `adopt`, by one who already holds the view's publishing.
-    fn adopt_held(&self, mut view: View, _publishing: &std::sync::MutexGuard<'_, ()>) -> Result<(), String> {
+    fn adopt_held(&self, mut view: View, _publishing: &std::sync::MutexGuard<'_, Publication>) -> Result<(), String> {
         // Who came or went since the hub made it.
         self.with_presences(&mut view);
         if view.hub != self.hub {
@@ -104,7 +198,6 @@ impl Inner {
         let changed = *current != view;
         view.revision = revision;
         if changed {
-            self.keep_view();
             self.follow_addresses(&view);
             let mut current = self.view.lock();
             // Who came or went while it was being taken goes in with it: a
@@ -112,9 +205,11 @@ impl Inner {
             self.with_presences(&mut view);
             let records_changed = view.records_changed(&current);
             let ways_changed = view.ways_changed(&current);
-            *current = Arc::from(view);
+            let previous = std::mem::replace(&mut *current, Arc::from(view));
             let catalog_view = current.clone();
             drop(current);
+            self.keep_view();
+            self.view_updates.notify_waiters();
             if records_changed {
                 self.history_catalogs.view(&catalog_view);
                 let _ = self.record_changes.send(None);
@@ -122,7 +217,7 @@ impl Inner {
             if let Some(this) = self.this.upgrade() {
                 this.follow_view();
             }
-            self.prune_afoot();
+            self.prune_afoot(&previous, &catalog_view);
             if ways_changed {
                 self.ways_changed();
             }

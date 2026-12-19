@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
+use super::heartbeat::{self, Check};
 use super::letters::{self, Outbox};
 use super::outgoing::{Outgoing, Writing};
 use super::{CallEvent, CallOn, Connection, Inner, Replier, Status};
@@ -30,12 +31,10 @@ use crate::again::{STABLE, backoff};
 use crate::dial::{self, HubSocket, Upstream};
 use crate::envelope::Envelope;
 use crate::sign::Domain;
-use crate::wire::{self, Down, HEARTBEAT, Intent, Letters, Refusal, SILENCE, Up};
+use crate::wire::{self, Down, Intent, Letters, Refusal, SILENCE, Up};
 
-/// How often a machine on a later way to the hub asks the earlier ones
-/// whether they take sessions again: the longest it stays on the later way
-/// after its own line is back (`world-network.md`).
-const RETURN: Duration = Duration::from_secs(60);
+mod preferred;
+use preferred::Prepared;
 
 /// Calls the hub passed on answered at once, as they came, and those that
 /// waited their turn behind a view not yet taken in; how long one answered
@@ -64,17 +63,20 @@ enum Ended {
     Retry(String),
     /// Connect again at once, by the first way.
     Reroute(String),
+    /// A preferred route connected before we let the existing one go.
+    Preferred(Box<Prepared>),
     /// The hub removed this machine.
     Stop(String),
 }
 
 pub(super) async fn run(inner: Arc<Inner>, mut changes: Option<super::changes::Changes>) {
     let mut failures: u32 = 0;
+    let mut prepared = None;
     'sessions: loop {
         let mut online_since = None;
         let started = Instant::now();
         let ended = {
-            let connecting = connect(&inner, &mut online_since);
+            let connecting = connect(&inner, &mut online_since, prepared.take());
             tokio::pin!(connecting);
             loop {
                 tokio::select! {
@@ -112,6 +114,13 @@ pub(super) async fn run(inner: Arc<Inner>, mut changes: Option<super::changes::C
                 inner.status.send_replace(Status::Stopped { reason });
                 inner.tell_node(move |node| node.place_ended(dissolved, then));
                 return;
+            }
+            Ended::Preferred(ready) => {
+                let reason = ready.reason();
+                inner.node.log(format!("connecting again: {reason}"));
+                inner.status.send_replace(Status::Connecting { since: Timestamp::now(), last_error: Some(reason) });
+                prepared = Some(ready);
+                failures = 0;
             }
             Ended::Reroute(reason) => {
                 inner.node.log(format!("connecting again: {reason}"));
@@ -193,7 +202,7 @@ fn reconnect(inner: &Inner, reason: &str) {
 
 /// The hub was heard: a check asked of it is answered, and counted, so
 /// whoever asked for it knows the session on is still heard (`Link::checks`).
-fn answered(inner: &Inner, checking: &mut Option<Instant>) {
+fn answered(inner: &Inner, checking: &mut Option<Check>) {
     if checking.take().is_some() {
         inner.checks.send_modify(|answered| *answered = answered.wrapping_add(1));
     }
@@ -227,9 +236,9 @@ const AGAIN: Duration = Duration::from_secs(2);
 /// being dialed; only the first dialed through says hello, the rest are let go
 /// before they do, for two sessions that said it would replace each other.
 /// The ways before the one it opens on, in their own order, are asked again
-/// while it is on (`ask_preferred`), so a machine on another machine's
+/// while it is on (`preferred::watch`), so a machine on another machine's
 /// forwarding goes back to its own line once that works.
-async fn connect(inner: &Arc<Inner>, online_since: &mut Option<Instant>) -> Ended {
+async fn connect(inner: &Arc<Inner>, online_since: &mut Option<Instant>, prepared: Option<Box<Prepared>>) -> Ended {
     let upstreams = inner.upstreams();
     let last = inner.last_way.lock().clone();
     let mut order: Vec<usize> = (0..upstreams.len()).collect();
@@ -238,8 +247,12 @@ async fn connect(inner: &Arc<Inner>, online_since: &mut Option<Instant>) -> Ende
         order.insert(0, first);
     }
     let mut failures = Vec::new();
-    let Some((index, dialed)) = dial_any(inner, &upstreams, &order, &mut failures).await else {
-        return Ended::Retry(failures.join("; "));
+    let (index, dialed) = match prepared.and_then(|ready| ready.take(&upstreams)) {
+        Some(ready) => ready,
+        None => match dial_any(inner, &upstreams, &order, &mut failures).await {
+            Some(pair) => pair,
+            None => return Ended::Retry(failures.join("; ")),
+        },
     };
     let upstream = &upstreams[index];
     match greet(inner, upstream, dialed).await {
@@ -325,6 +338,7 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
         version: env!("CARGO_PKG_VERSION").to_string(),
         intent: Intent::Session {
             replicated_records: true,
+            replica_births: computer,
             key: inner.key.public(),
             proof,
             letters: position,
@@ -348,6 +362,7 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
             profiles: true,
             machine_updates: true,
             history_switch: true,
+            separate_notes: true,
             account_records: true,
             record_keys: computer,
             skill_files: true,
@@ -356,6 +371,8 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
             left: None,
             cancels: true,
             presence: true,
+            number_updates: true,
+            packed_control: true,
             parts: true,
             call_details: true,
             view_deltas: true,
@@ -427,6 +444,7 @@ async fn connected(
     // The hub holds this machine's letters through `taken`; and it numbers
     // its letters afresh when it lost its records. Both are kept on disk,
     // off the lines' thread.
+    let generation = super::ways::connection_number();
     let keeping = inner.clone();
     let kept = inner
         .blocking(move || -> Result<(), String> {
@@ -449,6 +467,7 @@ async fn connected(
                     fresh
                 })
                 .map_err(|error| format!("recording the hub's letters: {error}"))?;
+            keeping.begin_view(generation);
             Ok(())
         })
         .await;
@@ -464,7 +483,6 @@ async fn connected(
     tokio::pin!(rerouted);
     rerouted.as_mut().enable();
 
-    let generation = super::ways::connection_number();
     inner.afoot_started(generation, afoot_pending);
     let (up, mut outgoing): (Outgoing, Writing) = Outgoing::channel();
     let (closed, closing) = tokio::sync::watch::channel(None);
@@ -491,18 +509,24 @@ async fn connected(
     // connection can be published.
     let mut guard = Connected { inner, generation, closed, reason: "the connection was interrupted".to_string() };
 
-    let pulse = crate::transport::pulse_of(&socket);
+    let pulse = crate::transport::control_pulse(&socket);
     let (mut sink, mut stream) = socket.split();
-    let (writer_done, mut writer_stopped) = oneshot::channel::<()>();
+    let (writer_done, mut writer_stopped) = oneshot::channel::<String>();
     // No frame goes on being written once nothing of it went, and the hub
     // said it took nothing more, for the silence: a hub that takes nothing
     // is as gone as one that says nothing (`crate::pulse`).
     let writing = pulse.clone();
     let writer = fastctx_platform::task::spawn(async move {
-        let _done = writer_done;
         while let Some(frame) = outgoing.recv().await {
+            let size = frame.bytes.len();
             let message = WsMessage::Binary(frame.bytes.into());
-            if !writing.writing(sink.send(message)).await.is_ok_and(|sent| sent.is_ok()) {
+            let why = match writing.writing(sink.send(message)).await {
+                Ok(Ok(())) => None,
+                Ok(Err(error)) => Some(dial::describe(&error)),
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(why) = why {
+                let _ = writer_done.send(format!("writing {size} bytes to the hub: {why}"));
                 return;
             }
             if let Some(written) = frame.written {
@@ -512,6 +536,7 @@ async fn connected(
         let _ = tokio::time::timeout(SILENCE, sink.close()).await;
     });
     let (letters_taking, mut letters_stopped) = oneshot::channel::<()>();
+    let (beating, mut heartbeat_stopped) = oneshot::channel::<()>();
     let (outbox_failed, mut outbox_failure) = oneshot::channel::<String>();
     let (frames_failed, mut frames_failure) = oneshot::channel::<String>();
     let (deliveries, delivered) = mpsc::channel(DELIVERIES);
@@ -522,12 +547,18 @@ async fn connected(
     let views_waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Set once this connection's view is current: letters are admitted by it.
     let (view_ready, view_current) = watch::channel(false);
-    let pinged: Arc<fastctx_platform::sync::Mutex<std::collections::HashMap<u64, Instant>>> = Arc::default();
+    let pinged: Arc<fastctx_platform::sync::Mutex<crate::beats::Probes>> = Arc::default();
     // The writer and the heartbeat keep the line, here; sending letters,
     // taking the hub's, and doing what its frames say are the node's work.
     let mut tasks = Tasks(vec![
         writer,
-        fastctx_platform::task::spawn(heartbeat(inner.clone(), up.clone(), pinged.clone(), pulse.clone())),
+        fastctx_platform::task::spawn(heartbeat::run(
+            inner.clone(),
+            up.clone(),
+            pinged.clone(),
+            pulse.clone(),
+            beating,
+        )),
         inner.on_node(flush(inner.clone(), up.clone(), taken, outbox_failed)),
         inner.on_node(take_letters(inner.clone(), up.clone(), hub_letters, delivered, view_current, letters_taking)),
         inner.on_node(handle_frames(
@@ -540,23 +571,10 @@ async fn connected(
             views_waiting.clone(),
         )),
     ]);
-    let (returned, mut preferred_back) = oneshot::channel::<Upstream>();
-    let mut preferred = tried[..tried.len() - 1].to_vec();
-    // On a later address of the hub's own, as one a moved hub's old place
-    // forwards from, the earlier ones are asked too.
-    if let Upstream::Hub(addresses) = upstream
-        && let Some(position) = addresses.iter().position(|dialed| *dialed == address)
-        && position > 0
-    {
-        preferred.push(Upstream::Hub(addresses[..position].to_vec()));
+    let (returned, mut preferred_back) = mpsc::channel(1);
+    if let Some(task) = preferred::watch(inner, generation, tried, address, returned) {
+        tasks.0.push(task);
     }
-    if !preferred.is_empty() {
-        let (hub, cert) = (inner.hub.clone(), inner.cert);
-        tasks.0.push(fastctx_platform::task::spawn(ask_preferred(preferred, hub, cert, returned)));
-    }
-    // What an earlier session was told of who is online is counted by that
-    // run of the hub: this session's view and tellings count afresh.
-    inner.presences.lock().clear();
     {
         let inner = inner.clone();
         tasks.0.push(inner.clone().on_node(async move {
@@ -573,7 +591,9 @@ async fn connected(
                     }
                 }
             }
-            inner.view_synced.store(generation, std::sync::atomic::Ordering::Release);
+            if inner.connection.lock().as_ref().is_none_or(|current| current.generation != generation) {
+                return;
+            }
             inner.node.directory_changed();
             let _ = view_ready.send(true);
             // Records may have changed while disconnected even when the directory
@@ -589,6 +609,7 @@ async fn connected(
             // Whatever the projects' ledgers gained while this machine was
             // away is taken now.
             inner.node.ledger_changed(None);
+            inner.follow_directory(generation).await;
         }));
     }
 
@@ -601,8 +622,7 @@ async fn connected(
     let mut pongs = crate::beats::Beats::new("link.pong", "link.pong.late");
     // A check asked since the hub was last heard, and how long it waits;
     // and when it was asked.
-    let mut checking: Option<Instant> = None;
-    let mut asked = Instant::now();
+    let mut checking: Option<Check> = None;
     // Questions going unanswered while the hub is heard: the session is
     // taken for stalled once two looks in a row find it so, and dialled
     // anew, a few times an hour at most (`Questions::stalled`,
@@ -625,28 +645,27 @@ async fn connected(
                 }
                 break Ended::Retry(format!("nothing came from the hub for {} s", SILENCE.as_secs()));
             },
-            _ = tokio::time::sleep_until(checking.unwrap_or(heard + SILENCE)), if checking.is_some() => {
-                if pulse.since(asked).is_some() {
-                    checking = None;
+            _ = tokio::time::sleep_until(checking.as_ref().map_or(heard + SILENCE, |check| check.deadline)), if checking.is_some() => {
+                let check = checking.as_mut().expect("a check is pending");
+                if pulse.since(check.started).is_some() {
+                    answered(inner, &mut checking);
                     continue;
                 }
-                // On another network the way that worked last means
-                // nothing: every way is tried again in its own order.
+                if check.waiting_for_write(&pulse) {
+                    continue;
+                }
                 *inner.last_way.lock() = None;
-                break Ended::Reroute("the hub did not answer a check after the network changed".to_string());
+                break Ended::Reroute(format!(
+                    "the hub did not answer a check after the network changed ({:.1?}, {} bytes unconfirmed)",
+                    check.started.elapsed(), pulse.unconfirmed()
+                ));
             },
             () = inner.check.notified() => {
                 if checking.is_none() {
-                    asked = Instant::now();
-                    checking = Some(asked + inner.check_within());
-                    // Numbered apart from the heartbeats, so its pong measures
-                    // nothing.
-                    let paths = inner.view().direct_links.then(|| inner.paths());
-                    let held = Some(inner.held_now.load(std::sync::atomic::Ordering::Acquire));
-                    let health = inner.view().health.then(fastctx_platform::health::summary);
-                    let (workbench, numbers) = (inner.node.workbench(), inner.node.numbers().map(Box::new));
-                    let _ =
-                        up.send_first(Up::Ping { n: 0, paths, took: Some(pulse.taken()), held, health, workbench, numbers });
+                    match Check::begin(inner, &up, &pulse) {
+                        Ok(check) => checking = Some(check),
+                        Err(error) => break Ended::Retry(error),
+                    }
                 }
                 continue;
             },
@@ -667,15 +686,16 @@ async fn connected(
                 stalled_before = stalled.is_some();
                 continue;
             },
-            _ = &mut writer_stopped => break Ended::Retry("writing to the hub failed".to_string()),
+            reason = &mut writer_stopped => break Ended::Retry(reason.unwrap_or_else(|_| "the hub writer ended".into())),
             () = up.overflowed() => break Ended::Retry("the hub took nothing while frames for it piled up".to_string()),
             () = &mut rerouted => break Ended::Reroute("the ways this machine connects to the hub by changed".to_string()),
-            Ok(upstream) = &mut preferred_back => {
-                // The next session opens on the way that is back, not again
-                // on the one it leaves.
-                *inner.last_way.lock() = Some(upstream.clone());
-                break Ended::Reroute(format!("{upstream} takes sessions again"));
+            Some(ready) = preferred_back.recv() => {
+                if preferred::idle(inner, generation) {
+                    break Ended::Preferred(ready);
+                }
+                continue;
             },
+            _ = &mut heartbeat_stopped => break Ended::Retry("the heartbeat to the hub stopped".into()),
             _ = &mut letters_stopped => break Ended::Retry("taking letters stopped".to_string()),
             failed = &mut outbox_failure => break Ended::Retry(failed.unwrap_or_else(|_| "sending letters stopped".to_string())),
             failed = &mut frames_failure => break Ended::Retry(failed.unwrap_or_else(|_| "doing what the hub's frames say stopped".to_string())),
@@ -686,22 +706,28 @@ async fn connected(
                 break Ended::Retry("the hub closed the connection".to_string());
             }
             Some(Err(error)) => break Ended::Retry(dial::describe(&error)),
-            Some(Ok(WsMessage::Binary(bytes))) => match serde_json::from_slice(&bytes) {
-                Ok(frame) => frame,
-                // A newer hub's frame this machine does not know is passed
-                // over: connecting again would hear it again.
-                Err(error) => {
-                    let kind = serde_json::from_slice::<serde_json::Value>(&bytes)
-                        .ok()
-                        .and_then(|frame| frame["f"].as_str().map(str::to_string))
-                        .unwrap_or_else(|| "?".into());
-                    inner
-                        .node
-                        .log(format!("passing over a frame from the hub this version cannot read ({kind}): {error}"));
-                    heard = Instant::now();
-                    continue;
+            Some(Ok(WsMessage::Binary(bytes))) => {
+                let bytes = match crate::wire::unpack_control(&bytes) {
+                    Ok(bytes) => bytes,
+                    Err(reason) => break Ended::Retry(reason),
+                };
+                match serde_json::from_slice(&bytes) {
+                    Ok(frame) => frame,
+                    // A newer hub's frame this machine does not know is passed
+                    // over: connecting again would hear it again.
+                    Err(error) => {
+                        let kind = serde_json::from_slice::<serde_json::Value>(&bytes)
+                            .ok()
+                            .and_then(|frame| frame["f"].as_str().map(str::to_string))
+                            .unwrap_or_else(|| "?".into());
+                        inner.node.log(format!(
+                            "passing over a frame from the hub this version cannot read ({kind}): {error}"
+                        ));
+                        heard = Instant::now();
+                        continue;
+                    }
                 }
-            },
+            }
             Some(Ok(message)) => {
                 // The hub's own ping, sent when it had nothing else to say,
                 // says how much it took of what this machine sent.
@@ -728,8 +754,7 @@ async fn connected(
                 if n > last_ping {
                     last_ping = n;
                     pongs.beat();
-                    let mut pinged = pinged.lock();
-                    if let Some(sent) = pinged.remove(&n) {
+                    if let Some(sent) = pinged.lock().answered(n) {
                         let ms = super::line::millis(sent.elapsed());
                         *inner.hub_ms.lock() = Some(ms);
                         inner.trip(ms);
@@ -737,7 +762,6 @@ async fn connected(
                             inner.heard_time(at, sent.elapsed());
                         }
                     }
-                    pinged.retain(|sent, _| *sent > n);
                 }
             }
             // Answers to this machine's own questions and calls go straight
@@ -806,6 +830,7 @@ async fn connected(
     drop(up);
     guard.reason = match &ended {
         Ended::Retry(reason) | Ended::Reroute(reason) | Ended::Stop(reason) => reason.clone(),
+        Ended::Preferred(ready) => ready.reason(),
     };
     if matches!(ended, Ended::Stop(_)) {
         // Publish the removal before dropping pending questions. When
@@ -877,7 +902,7 @@ fn queue_frame(
     views_waiting: &std::sync::atomic::AtomicUsize,
     frame: Down,
 ) -> Result<(), Unqueued> {
-    let view = matches!(frame, Down::View { .. });
+    let view = matches!(frame, Down::View { .. } | Down::DirectoryChanged);
     if view {
         views_waiting.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     }
@@ -924,7 +949,7 @@ async fn handle_frames(
                 None => break,
             },
         };
-        let view = matches!(frame, Down::View { .. });
+        let view = matches!(frame, Down::View { .. } | Down::DirectoryChanged);
         let handled = handle_frame(&inner, generation, &up, &deliveries, &acks, &mut version_parts, frame).await;
         if view {
             views_waiting.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
@@ -1009,17 +1034,14 @@ async fn handle_frame(
                 stop,
             ));
         }
-        Down::Presence { machine, presence, rev } => inner.heard_presence(machine, presence, rev),
-        Down::View { delta } => inner.heard_view(*delta),
-        Down::DirectoryChanged => {
-            let inner = inner.clone();
-            fastctx_platform::task::spawn(async move {
-                if let Err(error) = inner.refresh().await {
-                    inner.node.log(format!("asking the hub for the view: {error}"));
-                }
-                inner.node.directory_changed();
-            });
+        Down::Presence { machine, presence, rev } => {
+            inner.heard_presence(generation, machine, super::presence::Update::Full(presence), rev)
         }
+        Down::Numbers { machine, numbers, rev } => {
+            inner.heard_presence(generation, machine, super::presence::Update::Numbers(numbers), rev)
+        }
+        Down::View { delta } => inner.heard_view(generation, *delta),
+        Down::DirectoryChanged => inner.request_view(generation),
         Down::HistoryChanged { town, name, version } => {
             inner.history_catalogs.project(&town);
             inner.node.history_changed(town, name, version);
@@ -1106,66 +1128,6 @@ fn refused(inner: &Inner, reason: Refusal) -> Ended {
         // Connected again at once, under the name the hub gives.
         Refusal::Renamed { .. } => Ended::Reroute(reason.to_string()),
         other => Ended::Retry(other.to_string()),
-    }
-}
-
-/// Asks the ways before the one this machine is on, every `RETURN`, whether
-/// they take sessions; says the first that does.
-async fn ask_preferred(
-    preferred: Vec<Upstream>,
-    hub: crate::ids::HubId,
-    cert: crate::ids::CertPin,
-    returned: oneshot::Sender<Upstream>,
-) {
-    loop {
-        tokio::time::sleep(RETURN).await;
-        for upstream in &preferred {
-            if dial::probe(upstream, &hub, cert).await.is_ok() {
-                let _ = returned.send(upstream.clone());
-                return;
-            }
-        }
-    }
-}
-
-/// Sends a heartbeat every `HEARTBEAT`, noting when, and with it how this
-/// machine's lines go, to a hub that keeps that, how much this machine took
-/// of what the hub sent (`crate::pulse`), and how far the hub's receipts of
-/// its letters are taken in, so the hub tells no refusal again.
-async fn heartbeat(
-    inner: Arc<Inner>,
-    up: Outgoing,
-    pinged: Arc<fastctx_platform::sync::Mutex<std::collections::HashMap<u64, Instant>>>,
-    pulse: Arc<crate::pulse::Pulse>,
-) {
-    let mut n = 0;
-    let mut beats = crate::beats::Beats::from_now("link.heartbeat", "link.heartbeat.late");
-    loop {
-        tokio::select! {
-            () = tokio::time::sleep(HEARTBEAT) => {}
-            () = inner.tell.notified() => {
-                // Told at once, numbered apart from the heartbeats, so its
-                // pong measures nothing.
-                let held = Some(inner.held_now.load(std::sync::atomic::Ordering::Acquire));
-                let health = inner.view().health.then(fastctx_platform::health::summary);
-                let (workbench, numbers) = (inner.node.workbench(), inner.node.numbers().map(Box::new));
-                let ping = Up::Ping { n: 0, paths: None, took: Some(pulse.taken()), held, health, workbench, numbers };
-                if up.send_first(ping).is_err() {
-                    return;
-                }
-                continue;
-            }
-        }
-        beats.beat();
-        n += 1;
-        let paths = inner.view().direct_links.then(|| inner.paths());
-        pinged.lock().insert(n, Instant::now());
-        let held = Some(inner.held_now.load(std::sync::atomic::Ordering::Acquire));
-        let health = inner.view().health.then(fastctx_platform::health::summary);
-        let (workbench, numbers) = (inner.node.workbench(), inner.node.numbers().map(Box::new));
-        if up.send_first(Up::Ping { n, paths, took: Some(pulse.taken()), held, health, workbench, numbers }).is_err() {
-            return;
-        }
     }
 }
 

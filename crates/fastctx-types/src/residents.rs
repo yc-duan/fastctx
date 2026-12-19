@@ -169,7 +169,7 @@ pub struct LastLines {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Notice {
-    /// A requested observation, allowed to resume the owner's closed session.
+    /// A queued result from an older release. It can still reach its owner.
     Sentinel { observation: Box<crate::sentinel_notice::SentinelNotice> },
     /// A job the resident started, which went on in the background, ended.
     JobEnded {
@@ -278,13 +278,16 @@ impl Notice {
             )
     }
 
-    /// What the World tells when the user changes a conversation's machines
-    /// and folders, or its project: it starts no turn, but goes in with the
-    /// next one, or into the one running where it next can; told again
-    /// before it went in, only the latest goes (`world-colleagues.md`).
-    /// Notices of one kind replace one another.
+    /// A failed delivery says nothing about the exit status of a job.
+    pub fn delivery_failure(&self) -> bool {
+        matches!(self, Notice::World { fact: WorldFact::DeliveryFailed { .. }, .. })
+    }
+
+    /// A removal may retire jobs from many old conversations at once. Its
+    /// delivery failures are independent facts, not new work for each host.
     pub fn along(&self) -> Option<&str> {
         match self {
+            Notice::World { fact: WorldFact::DeliveryFailed { id, .. }, .. } => Some(id.as_str()),
             Notice::World { fact: WorldFact::Focus { .. }, .. } => Some("focus"),
             Notice::World { fact: WorldFact::Moved { .. }, .. } => Some("project"),
             Notice::Question { id, .. } => Some(id),
@@ -341,7 +344,12 @@ mod stopped_jobs {
 #[serde(rename_all = "snake_case", tag = "fact")]
 pub enum WorldFact {
     /// A durable delivery reached a terminal failure, with its explanation in the notice.
-    DeliveryFailed { id: NoticeId },
+    DeliveryFailed {
+        id: NoticeId,
+        /// Only for a remote job whose completion can no longer arrive.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        job: Option<Box<(MachineName, JobId)>>,
+    },
     /// Another session holds this machine's Computer Use in its turn.
     DeskTaken { by: Address },
     /// A session the World does not know holds this machine's Computer Use.
@@ -411,6 +419,18 @@ pub enum Landed {
     Handed { id: NoticeId },
 }
 
+/// The outcome paired with `Now::last_turn` and `Now::last_said`.
+/// It remains available while the next turn runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastEnd {
+    pub at: Timestamp,
+    pub how: crate::session::TurnHow,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compacted: bool,
+}
+
 /// What a resident is doing now, and what that commits the World to: its
 /// `now`, rewritten whenever it changes. Kept for residents whose host
 /// tells the World when they work: Codex threads the World holds, and
@@ -424,6 +444,9 @@ pub struct Now {
     /// The latest settled turn; late settlement of an older turn cannot replace it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_turn: Option<String>,
+    /// Absent on an older node or before the first settled turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_end: Option<Box<LastEnd>>,
     /// For each turn running, whose words went into it: each is owed its
     /// end. Once a turn ends, its answers wait in the `outbox` until each
     /// reader's machine has its own.
@@ -471,6 +494,10 @@ pub struct Now {
     /// that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_heard_user: Option<bool>,
+    /// Identifies a newly delivered user input, including a mid-turn steer.
+    /// The text itself remains in the conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_input: Option<(crate::NoticeId, Timestamp)>,
     /// What the agent asked the user and has not had answered: what a
     /// notification of it says.
     #[serde(default, skip_serializing_if = "Option::is_none")]

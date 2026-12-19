@@ -74,6 +74,11 @@ export class SubagentSheet {
     };
   }
 
+  dismiss(): void {
+    this.opening = null;
+    this.sheet.dismiss();
+  }
+
   open(opening: SubagentOpening): void {
     this.opening = opening;
     this.problem = null;
@@ -192,9 +197,11 @@ export class SubagentSheet {
     if (go) go.disabled = true;
     try {
       await opening.save(agent, opening.agent?.name ?? null);
+      if (opening !== this.opening) return;
       this.sheet.busy = false;
       this.sheet.close();
     } catch (error) {
+      if (opening !== this.opening) return;
       this.sheet.busy = false;
       const detail = detailOf(error);
       if (go) go.disabled = false;

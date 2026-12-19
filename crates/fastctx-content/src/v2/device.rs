@@ -6,8 +6,8 @@
 use super::Library;
 use super::frame::Header;
 use super::scopes::held;
-use crate::error::invalid;
 use crate::Result;
+use crate::error::invalid;
 use fastctx_storage::Priority;
 use fastctx_storage::rusqlite::{OptionalExtension, params};
 
@@ -37,7 +37,11 @@ pub(super) fn own(
 /// latest epoch known of it names, frames of it here or not (a successor
 /// known takes it over at once); else the one whose frame is its last; none
 /// for a stream with neither.
-pub(super) fn orderer(db: &fastctx_storage::rusqlite::Connection, stream: i64, holding: i64) -> fastctx_storage::Result<Option<[u8; 32]>> {
+pub(super) fn orderer(
+    db: &fastctx_storage::rusqlite::Connection,
+    stream: i64,
+    holding: i64,
+) -> fastctx_storage::Result<Option<[u8; 32]>> {
     if let Some(device) = described_orderer(db, stream)? {
         return Ok(Some(device));
     }
@@ -50,7 +54,10 @@ pub(super) fn orderer(db: &fastctx_storage::rusqlite::Connection, stream: i64, h
 
 /// The device the latest epoch descriptor known of `stream` names, opened
 /// here or not: the hub's word on who orders it.
-pub(super) fn described_orderer(db: &fastctx_storage::rusqlite::Connection, stream: i64) -> fastctx_storage::Result<Option<[u8; 32]>> {
+pub(super) fn described_orderer(
+    db: &fastctx_storage::rusqlite::Connection,
+    stream: i64,
+) -> fastctx_storage::Result<Option<[u8; 32]>> {
     let described: Option<Vec<u8>> = db
         .prepare_cached(
             "SELECT descriptor FROM (SELECT epoch, descriptor FROM epochs WHERE stream = ?1
@@ -81,7 +88,8 @@ impl Library {
     /// with what it proposed.
     pub fn provisionals(&self) -> Result<Vec<(String, Option<Vec<u8>>)>> {
         Ok(self.database().read_now(|db| {
-            let mut statement = db.prepare_cached("SELECT key, description FROM scopes WHERE state = 'provisional' ORDER BY key")?;
+            let mut statement =
+                db.prepare_cached("SELECT key, description FROM scopes WHERE state = 'provisional' ORDER BY key")?;
             let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
             Ok(rows.collect::<std::result::Result<_, _>>()?)
         })?)
@@ -104,7 +112,9 @@ impl Library {
         let key = key.to_string();
         Ok(self.database().read_now(move |db| {
             Ok(db
-                .prepare_cached("SELECT MIN(h.started) FROM holdings h JOIN scopes s ON s.id = h.scope WHERE s.key = ?1")?
+                .prepare_cached(
+                    "SELECT MIN(h.started) FROM holdings h JOIN scopes s ON s.id = h.scope WHERE s.key = ?1",
+                )?
                 .query_row([&key], |row| row.get::<_, Option<i64>>(0))?)
         })?)
     }
@@ -125,7 +135,12 @@ impl Library {
     /// period, first the most wanted, those in `skipped` passed over before
     /// any are counted. Which scope a wanted object was first met in does
     /// not matter: every scope that refers to it now lists it.
-    pub fn wanted_of(&self, scopes: &[String], limit: usize, skipped: &[[u8; 32]]) -> Result<Vec<(String, crate::record::ObjectRef)>> {
+    pub fn wanted_of(
+        &self,
+        scopes: &[String],
+        limit: usize,
+        skipped: &[[u8; 32]],
+    ) -> Result<Vec<(String, crate::record::ObjectRef)>> {
         let scopes = scopes.to_vec();
         let skipped: std::collections::HashSet<[u8; 32]> = skipped.iter().copied().collect();
         let enough = limit + skipped.len();
@@ -138,10 +153,14 @@ impl Library {
                  JOIN wanted_in i ON i.scope = s.id
                  JOIN wanted w ON w.hash = i.hash
                  WHERE s.key = ?1 AND s.holding IS NOT NULL
-                   AND (EXISTS (SELECT 1 FROM object_refs r
-                                WHERE r.hash = i.hash AND r.scope = s.id AND r.holding = s.holding AND r.count > 0)
+                   AND (EXISTS (SELECT 1 FROM object_refs r JOIN streams n ON n.id = r.stream
+                                WHERE r.hash = i.hash AND r.scope = s.id AND r.holding = s.holding AND r.count > 0
+                        AND n.name NOT IN ('attachments','output','artifacts')
+                        AND (n.name != 'timeline' OR w.role = 'reading'))
                         OR EXISTS (SELECT 1 FROM frame_objects f JOIN streams t ON t.id = f.stream
-                                   WHERE f.hash = i.hash AND t.scope = s.id AND f.holding = s.holding))
+                                   WHERE f.hash = i.hash AND t.scope = s.id AND f.holding = s.holding
+                        AND t.name NOT IN ('attachments','output','artifacts')
+                        AND (t.name != 'timeline' OR w.role = 'reading')))
                    AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.hash = i.hash AND +o.state = 1)
                  ORDER BY w.priority DESC, w.hash LIMIT ?2",
             )?;
@@ -171,7 +190,12 @@ impl Library {
     /// record or frame of a scope of `hub`'s network refers to in its
     /// current holding period, as `wanted_of` gives them for those scopes,
     /// in one look however many scopes there are.
-    pub fn wanted_of_hub(&self, hub: &str, limit: usize, skipped: &[[u8; 32]]) -> Result<Vec<(String, crate::record::ObjectRef)>> {
+    pub fn wanted_of_hub(
+        &self,
+        hub: &str,
+        limit: usize,
+        skipped: &[[u8; 32]],
+    ) -> Result<Vec<(String, crate::record::ObjectRef)>> {
         self.wanted_where(hub, limit, skipped, u64::MAX, &[])
     }
 
@@ -193,55 +217,14 @@ impl Library {
     /// `wanted_of_hub`, of those at most `at_most` bytes long alone: a light
     /// device lists what it fetches as records come, the longer ones not at
     /// all (they are fetched as they are read).
-    pub fn wanted_within(&self, hub: &str, limit: usize, skipped: &[[u8; 32]], at_most: u64) -> Result<Vec<(String, crate::record::ObjectRef)>> {
-        self.wanted_where(hub, limit, skipped, at_most, &[])
-    }
-
-    fn wanted_where(
+    pub fn wanted_within(
         &self,
         hub: &str,
         limit: usize,
         skipped: &[[u8; 32]],
         at_most: u64,
-        but: &[String],
     ) -> Result<Vec<(String, crate::record::ObjectRef)>> {
-        let hub = hub.to_string();
-        let but = serde_json::to_string(but).map_err(|error| invalid(error.to_string()))?;
-        let at_most = i64::try_from(at_most).unwrap_or(i64::MAX);
-        let skipped: std::collections::HashSet<[u8; 32]> = skipped.iter().copied().collect();
-        let enough = limit + skipped.len();
-        Ok(self.database().read_now(move |db| {
-            let mut statement = db.prepare_cached(
-                "SELECT w.hash, w.size, MIN(s.key) FROM scopes s
-                 JOIN wanted_in i ON i.scope = s.id
-                 JOIN wanted w ON w.hash = i.hash
-                 WHERE s.hub = ?1 AND s.holding IS NOT NULL
-                   AND (EXISTS (SELECT 1 FROM object_refs r
-                                WHERE r.hash = i.hash AND r.scope = s.id AND r.holding = s.holding AND r.count > 0)
-                        OR EXISTS (SELECT 1 FROM frame_objects f JOIN streams t ON t.id = f.stream
-                                   WHERE f.hash = i.hash AND t.scope = s.id AND f.holding = s.holding))
-                   AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.hash = i.hash AND +o.state = 1)
-                   AND w.size <= ?3
-                   AND s.key NOT IN (SELECT value FROM json_each(?4))
-                 GROUP BY w.hash ORDER BY MAX(w.priority) DESC, w.hash LIMIT ?2",
-            )?;
-            let rows = statement.query_map(params![hub, enough as i64, at_most, but], |row| {
-                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
-            })?;
-            let mut wanted = Vec::new();
-            for row in rows {
-                let (hash, size, scope) = row?;
-                let hash: [u8; 32] = hash.try_into().map_err(|_| invalid("a malformed hash"))?;
-                if skipped.contains(&hash) {
-                    continue;
-                }
-                wanted.push((scope, crate::record::ObjectRef { hash, size: size as u64 }));
-                if wanted.len() == limit {
-                    break;
-                }
-            }
-            Ok(wanted)
-        })?)
+        self.wanted_where(hub, limit, skipped, at_most, &[])
     }
 
     /// How many of the objects `wanted_within` lists for `hub` at
@@ -250,6 +233,12 @@ impl Library {
     /// One only the running logs refer to is not counted, as they are not in
     /// whether a device is caught up (§28.42): fetched all the same.
     pub fn lacking_within(&self, hub: &str, at_most: u64) -> Result<(u64, u64)> {
+        self.lacking_except(hub, at_most, &[])
+    }
+
+    /// Missing objects needed by active replicas and essential documents.
+    pub fn lacking_except(&self, hub: &str, at_most: u64, paused: &[String]) -> Result<(u64, u64)> {
+        let paused = serde_json::to_string(paused).map_err(|e| invalid(e.to_string()))?;
         let hub = hub.to_string();
         let at_most = i64::try_from(at_most).unwrap_or(i64::MAX);
         let [node, mcp, hub_log] = super::running_logs();
@@ -261,18 +250,26 @@ impl Library {
                 .prepare_cached(
                     "SELECT COUNT(*), COALESCE(SUM(w.size), 0) FROM wanted w
                      WHERE w.hash IN (
-                         SELECT i.hash FROM scopes s JOIN wanted_in i ON i.scope = s.id
+                         SELECT i.hash FROM scopes s JOIN wanted_in i ON i.scope = s.id JOIN wanted target ON target.hash = i.hash
                          WHERE s.hub = ?1 AND s.holding IS NOT NULL
                            AND (EXISTS (SELECT 1 FROM object_refs r JOIN streams n ON n.id = r.stream
                                         WHERE r.hash = i.hash AND r.scope = s.id AND r.holding = s.holding AND r.count > 0
+                        AND n.name NOT IN ('attachments','output','artifacts')
+                        AND (n.name != 'timeline' OR target.role = 'reading')
+                        AND (n.name IN ('plan','history','goals','sentinels','meta')
+                             OR s.key NOT IN (SELECT value FROM json_each(?6)))
                                           AND n.name NOT IN (?3, ?4, ?5))
                                 OR EXISTS (SELECT 1 FROM frame_objects f JOIN streams t ON t.id = f.stream
                                            WHERE f.hash = i.hash AND t.scope = s.id AND f.holding = s.holding
+                        AND t.name NOT IN ('attachments','output','artifacts')
+                        AND (t.name != 'timeline' OR target.role = 'reading')
+                        AND (t.name IN ('plan','history','goals','sentinels','meta')
+                             OR s.key NOT IN (SELECT value FROM json_each(?6)))
                                              AND t.name NOT IN (?3, ?4, ?5))))
                        AND w.size <= ?2
                        AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.hash = w.hash AND +o.state = 1)",
                 )?
-                .query_row(params![hub, at_most, node, mcp, hub_log], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                .query_row(params![hub, at_most, node, mcp, hub_log,paused], |row| Ok((row.get(0)?, row.get(1)?)))?;
             Ok((count.max(0) as u64, bytes.max(0) as u64))
         })?)
     }
@@ -281,7 +278,8 @@ impl Library {
     pub fn described_of(&self, hub: &str) -> Result<Vec<String>> {
         let hub = hub.to_string();
         Ok(self.database().read_now(move |db| {
-            let mut statement = db.prepare_cached("SELECT key FROM scopes WHERE hub = ?1 AND described = 1 ORDER BY key")?;
+            let mut statement =
+                db.prepare_cached("SELECT key FROM scopes WHERE hub = ?1 AND described = 1 ORDER BY key")?;
             let rows = statement.query_map([&hub], |row| row.get(0))?;
             Ok(rows.collect::<std::result::Result<_, _>>()?)
         })?)
@@ -322,7 +320,8 @@ impl Library {
             let snapshot = db.unchecked_transaction()?;
             let db: &fastctx_storage::rusqlite::Connection = &snapshot;
             let Some((scope_id, _, Some(holding))) = held(db, &scope)? else { return Ok(Vec::new()) };
-            let own: std::collections::BTreeSet<String> = own(db, scope_id, holding, &device)?.into_iter().map(|(_, name, _)| name).collect();
+            let own: std::collections::BTreeSet<String> =
+                own(db, scope_id, holding, &device)?.into_iter().map(|(_, name, _)| name).collect();
             let mut statement = db.prepare_cached(
                 "SELECT s.name, c.sequence, c.head FROM cursors c JOIN streams s ON s.id = c.stream
                  WHERE s.scope = ?1 AND c.holding = ?2 ORDER BY s.name",

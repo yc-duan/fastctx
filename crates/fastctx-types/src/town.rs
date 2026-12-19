@@ -280,6 +280,10 @@ impl ResidentNow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResidentNow {
+    /// Start of the current project membership, including a stay outside
+    /// all projects. Older senders cannot establish this boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entered_at: Option<Timestamp>,
     /// Present only when the recipient did not open this shared conversation.
     #[serde(default, rename = "openedBy", skip_serializing_if = "Option::is_none")]
     pub opened_by: Option<OpenedBy>,

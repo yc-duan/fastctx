@@ -18,7 +18,7 @@ impl World {
     /// is read now, `told` is given how the read goes.
     pub async fn kept_original(
         &self,
-        attachment: AttachmentSource,
+        mut attachment: AttachmentSource,
         told: impl FnOnce(tokio::sync::watch::Receiver<crate::file_read::Progress>),
     ) -> Result<Option<(PathBuf, AttachmentFile)>, Error> {
         let Some(cache) = self.cache().cloned() else { return Ok(None) };
@@ -35,6 +35,7 @@ impl World {
         })
         .await?;
         if let Some(found) = found {
+            self.file_holder(&mut attachment).await?;
             let fitting = match &attachment {
                 AttachmentSource::Upload(receipt) => {
                     let receipt = receipt.file.clone();
@@ -133,10 +134,6 @@ impl World {
     }
 }
 
-/// The longest kept original whose bytes are read again to prove them each
-/// time it is given: past this, its length alone is checked.
-const PROVED_UP_TO: u64 = 64 << 20;
-
 /// A kept original as the receipt asking for it names it: given only when
 /// the file given is the bytes that were sent. One changed on this device
 /// (a program saved into it, in place or by putting another file in its
@@ -184,15 +181,12 @@ fn as_sent(
     Ok(Some((named, file)))
 }
 
-/// Whether the file at `path` is the bytes `sent` describes: its length,
-/// and its digest up to `PROVED_UP_TO`.
+/// Account for edits by external viewers, including same-size changes
+/// to large recordings. Verification streams the file on a worker.
 fn is_sent(path: &std::path::Path, sent: &fastctx_types::attachments::UploadFile) -> std::io::Result<bool> {
     let length = std::fs::metadata(path)?.len();
     if length != sent.size {
         return Ok(false);
-    }
-    if length > PROVED_UP_TO {
-        return Ok(true);
     }
     let mut digest = Sha256::new();
     let mut file = std::fs::File::open(path)?;

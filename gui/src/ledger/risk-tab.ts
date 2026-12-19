@@ -4,6 +4,7 @@
 // what that holder reads of the pauses Claude's safety classifier set: each
 // event, the conversations sealed in it, and each one's archive.
 
+import { t } from "../labels";
 import { Sheet } from "../app/confirm";
 import { detailOf } from "../app/problem";
 import { waiting } from "../app/waiting";
@@ -60,22 +61,32 @@ export function pausedBeside(login: Login): string[] {
  *  login, with nothing to do about it but ask its machine's holder. */
 export function pausedSaid(pause: PauseState): string {
   const at = moment(new Date(pause.since), NOW);
-  return pause.cause.kind === "event" ? `因触发 Claude 的安全分类器，于 ${at} 暂停，待机器持有者解除` : `由机器持有者于 ${at} 暂停，待其解除`;
+  return pause.cause.kind === "event"
+    ? t(`Claude 的安全分类器触发后，已于 ${at} 暂停，待机器持有者解除`, `Paused at ${at} after a Claude safety event. The computer’s owner can restore access.`)
+    : t(`由机器持有者于 ${at} 暂停，待其解除`, `Paused by the computer’s owner at ${at}. Contact them to restore access.`);
 }
 
 /** The mark of a use paused: two strokes and the word. */
-export const pausedMark = (said = "已暂停", title = "") => `<span class="rk-mark"${title ? ` title="${escape(title)}"` : ""}>${glyph("pause", 16)}<span>${said}</span></span>`;
+export const pausedMark = (said = t("已暂停", "Paused"), title = "") => `<span class="rk-mark"${title ? ` title="${escape(title)}"` : ""}>${glyph("pause", 16)}<span>${said}</span></span>`;
 
 /** Who set a pause and when, as the line that lets it go says it. */
-const causeSaid = (login: Login, pause: PauseState) =>
-  `${pause.cause.kind === "event" ? "安全分类器触发" : `由${mine(login, { kind: "account", hub: pause.cause.hub, account: pause.cause.account }) ? "我" : ` ${pause.cause.account} `}暂停`}　${moment(new Date(pause.since), NOW)}`;
+function causeSaid(login: Login, pause: PauseState): string {
+  const at = moment(new Date(pause.since), NOW);
+  if (pause.cause.kind === "event") return `${t("安全分类器触发","Claude safety event")}　${at}`;
+  const by = mine(login, { kind:"account",hub: pause.cause.hub, account:pause.cause.account }) ? t("我", "you") : pause.cause.account;
+  return `${t(`由 ${by} 暂停`,`Paused by ${by}`)}　${at}`;
+}
 
 /** The line of 「协助」 by which one who holds the login's machine pauses the
  *  use `person` names, or lets its pause go: as it stands, and why. */
-export function useLine(login: Login, person: string | null, name = "使用", note = ""): string {
+export function useLine(login: Login, person: string | null, name = t("使用", "Access"), note = ""): string {
   const pause = pauseOn(login, person);
-  const said = pause ? causeSaid(login, pause) : note;
-  return `<div class="choice-row"><span class="choice-name">${name}</span><div>${choices("use-set", [["on", "正常"], ["off", "暂停"]], pause ? "off" : "on", `data-id="${escape(login.id)}" data-person="${person === null ? "" : escape(person)}"`)}${said ? `<p class="lg-edit-note${pause ? " lg-wrong" : ""}">${escape(said)}</p>` : ""}</div></div>`;
+  const en = document.documentElement.lang === "en";
+  const pending = deeds?.pending?.(login);
+  const writing = pending?.kind === "pause" && pending.person === person;
+  const said = writing ? (pending.paused ? (en ? "Pausing…" : "正在暂停…") : (en ? "Restoring access…" : "正在恢复…"))
+    : pause ? causeSaid(login, pause) : note;
+  return `<div class="choice-row"><span class="choice-name">${name}</span><div>${choices("use-set", [["on", en ? "Active" : "正常"], ["off", en ? "Pause" : "暂停"]], pause ? "off" : "on", `data-id="${escape(login.id)}" data-person="${person === null ? "" : escape(person)}"${pending ? " disabled" : ""}`)}${said ? `<p class="lg-edit-note${pause ? " lg-wrong" : ""}">${escape(said)}</p>` : ""}</div></div>`;
 }
 
 /** The row of a login's 「设置」 by which one who holds its machine turns
@@ -84,9 +95,9 @@ export function autoRow(login: Login, set: (name: string, said: string, control:
   if (!login.holds || login.family !== "claude") return "";
   const off = !!login.autoOff;
   return set(
-    "风控自动暂停",
-    off ? "已关闭：触发 Claude 的安全分类器时，不自动暂停账号，不封存对话" : "触发 Claude 的安全分类器时，自动暂停该账号在此登录上的使用，并封存触发的对话",
-    toggle("risk-auto", !off, "", `data-id="${escape(login.id)}" aria-label="风控自动暂停"`),
+    t("风控自动暂停", "Automatic pause"),
+    off ? t("已关闭：触发 Claude 的安全分类器时，不自动暂停账号，不封存对话", "Off. A safety event will not automatically pause access or seal a conversation.") : t("触发 Claude 的安全分类器时，自动暂停该账号在此登录上的使用，并封存触发的对话", "When Claude reports a safety event, pause that account’s access to this login and seal the conversation."),
+    toggle("risk-auto", !off, "", `data-id="${escape(login.id)}" aria-label="${t("风控自动暂停","Automatic pause")}"`),
   );
 }
 
@@ -99,14 +110,14 @@ const drawn = new Set<string>();
 const keyOf = (login: Login, event: PauseEvent) =>
   `${login.id}|${event.at}|${event.subject.kind === "here" ? "" : `${event.subject.hub}/${event.subject.account}/${event.subject.opened ?? ""}`}`;
 
-const whoSaid = (login: Login, subject: Subject) => (subject.kind === "here" ? "本机直接使用" : mine(login, subject) ? "我" : subject.account);
+const whoSaid = (login: Login, subject: Subject) => (subject.kind === "here" ? t("本机直接使用", "Local use") : mine(login, subject) ? t("我", "Me") : subject.account);
 
 export function riskView(login: Login): string {
   const events = eventsOf(login);
-  if (events === null) return `<div class="lg-body lg-sheet">${waiting({ label: "正在读取", shape: "rows", rows: 3 })}</div>`;
-  if (events instanceof Error) return `<div class="lg-body lg-empty"><p>读取失败</p><p class="lg-soft" title="${escape(events.message)}">${escape(events.message.slice(0, 120))}</p></div>`;
+  if (events === null) return `<div class="lg-body lg-sheet">${waiting({ label: t("正在读取", "Loading"), shape: "rows", rows: 3 })}</div>`;
+  if (events instanceof Error) return `<div class="lg-body lg-empty"><p>${t("读取失败","Could not load events")}</p><p class="lg-soft" title="${escape(events.message)}">${escape(events.message.slice(0, 120))}</p></div>`;
   if (!events.length)
-    return `<div class="lg-body lg-empty"><span class="lg-empty-marks">${glyph("pause", 34)}</span><p>暂无暂停事件</p><p class="lg-soft">${login.autoOff ? "风控自动暂停已关闭：触发 Claude 的安全分类器时，不暂停账号，不封存对话" : "触发 Claude 的安全分类器后，该账号在此登录上的使用即被暂停，触发的对话封存留档"}</p></div>`;
+    return `<div class="lg-body lg-empty"><span class="lg-empty-marks">${glyph("pause", 34)}</span><p>${t("暂无暂停事件","No pauses recorded")}</p><p class="lg-soft">${login.autoOff ? t("风控自动暂停已关闭：触发 Claude 的安全分类器时，不暂停账号，不封存对话", "Automatic pause is off. A safety event will not pause access or seal a conversation.") : t("触发 Claude 的安全分类器后，该账号在此登录上的使用即被暂停，触发的对话封存留档", "A safety event pauses that account’s access and seals the affected conversation.")}</p></div>`;
   const id = escape(login.id);
   const rows = events
     .map((event, at) => {
@@ -122,35 +133,35 @@ export function riskView(login: Login): string {
       const sealed = event.sealed
         .map(
           (seal, index) => `<div class="lg-row lg-cols rk-seal${seal.archived ? "" : " lg-still"}"${seal.archived ? ` role="button" tabindex="0" data-act="risk-archive" data-id="${id}" data-event="${at}" data-seal="${index}"` : ""}>
-            <span class="rk-name">${escape(seal.name ?? seal.resident)}${seal.gone ? `<small>原对话已删除</small>` : ""}</span>
+            <span class="rk-name">${escape(seal.name ?? seal.resident)}${seal.gone ? `<small>${t("原对话已删除","Original deleted")}</small>` : ""}</span>
             <span class="rk-when">${moment(new Date(seal.at), NOW)}</span>
             <span></span>
-            <span class="rk-see">${seal.archived ? "查看留档" : "留档制作中"}</span>
+            <span class="rk-see">${seal.archived ? t("查看留档", "View archive") : t("留档制作中", "Archiving")}</span>
             <span class="lg-mark-end">${seal.archived ? chevron() : ""}</span>
           </div>`,
         )
         .join("");
       const lifter = event.let_go?.by;
-      const by = lifter ? (mine(login, { kind: "account", ...lifter }) ? "我" : lifter.account) : "";
+      const by = lifter ? (mine(login, { kind: "account", ...lifter }) ? t("我", "Me") : lifter.account) : "";
       const state = stands
-        ? `<span class="rk-state">${pausedMark("暂停中")}<button type="button" class="lg-word" data-act="risk-let-go" data-id="${id}" data-event="${at}">解除</button></span>`
-        : `<span class="lg-soft rk-lifted"${by ? ` title="由${by === "我" ? "我" : ` ${escape(by)} `}解除"` : ""}><span>${moment(new Date(event.let_go!.at), NOW)} 解除</span><span>已解除</span></span>`;
+        ? `<span class="rk-state">${pausedMark(t("暂停中", "Paused"))}<button type="button" class="lg-word" data-act="risk-let-go" data-id="${id}" data-event="${at}">${t("解除","Restore")}</button></span>`
+        : `<span class="lg-soft rk-lifted"${by ? ` title="${t(`由 ${escape(by)} 解除`,`Restored by ${escape(by)}`)}"` : ""}><span>${moment(new Date(event.let_go!.at), NOW)} ${t("解除","Restored")}</span><span>${t("已解除","Restored")}</span></span>`;
       return `<div class="lg-item rk-event${opened.has(key) ? " open" : ""}">
         <div class="lg-row lg-cols" role="button" tabindex="0" data-act="risk-open" data-id="${id}" data-event="${at}">
           <span>${escape(whoSaid(login, event.subject))}</span>
           <span class="rk-when">${moment(new Date(event.at), NOW)}</span>
-          <span class="lg-soft">${event.sealed.length} 段对话</span>
+          <span class="lg-soft">${event.sealed.length} ${t("段对话",event.sealed.length === 1 ? "chat" : "chats")}</span>
           ${state}
           <span class="lg-mark-end">${chevron()}</span>
         </div>
         <div class="lg-fold"><div class="lg-fold-inner"><div class="rk-sealed">
-          ${sealed || `<p class="rk-nothing">未找到封存的对话</p>`}
+          ${sealed || `<p class="rk-nothing">${t("未找到封存的对话","No sealed conversations found")}</p>`}
         </div></div></div>
       </div>`;
     })
     .join("");
   return `<div class="lg-body lg-sheet"><div class="lg-list rk-events">
-    <div class="lg-heads lg-cols"><span>账号</span><span>触发时间</span><span>封存</span><span>状态</span><span></span></div>${rule(1)}
+    <div class="lg-heads lg-cols"><span>${t("账号","Account")}</span><span>${t("触发时间","Event time")}</span><span>${t("封存","Sealed")}</span><span>${t("状态","Status")}</span><span></span></div>${rule(1)}
     ${rows}
   </div></div>`;
 }
@@ -176,16 +187,16 @@ on("risk-archive", (row) => {
   const found = eventOf(row);
   const seal = found?.event.sealed[Number(row.dataset.seal)];
   if (!found || !seal) return;
-  if (!seal.archived) return say("留档制作中，完成后可查看");
+  if (!seal.archived) return say(t("留档制作中，完成后可查看", "Preparing the archive"));
   if (deeds?.openArchive) deeds.openArchive(found.login, seal);
-  else say("查看留档（样品未接入）");
+  else say(t("查看留档（样品未接入）", "Archives are unavailable in the preview"));
 });
 
 on("risk-let-go", (button) => {
   const found = eventOf(button);
   if (!found) return;
   const pause = standing(found.login).find((one) => same(one.subject, found.event.subject));
-  if (!pause) return say("该暂停已解除");
+  if (!pause) return say(t("该暂停已解除", "Access has already been restored"));
   letGo(found.login, pause, whoSaid(found.login, pause.subject));
 });
 
@@ -195,7 +206,7 @@ on("risk-let-go", (button) => {
  *  done, and closes once it was. */
 function ask(title: string, what: string, go: string, danger: boolean, act: () => Promise<void>): void {
   const sheet = new Sheet("device-sheet confirm-sheet");
-  sheet.body.innerHTML = `${sheet.head(title, "取消")}
+  sheet.body.innerHTML = `${sheet.head(title, t("取消", "Cancel"))}
     <p class="confirm-what">${escape(what)}</p>
     <p class="sheet-note" role="alert" hidden></p>
     <footer class="sheet-foot"><span></span><button class="sheet-go${danger ? " danger" : ""}" type="submit">${escape(go)}</button></footer>`;
@@ -206,7 +217,7 @@ function ask(title: string, what: string, go: string, danger: boolean, act: () =
     const note = sheet.body.querySelector<HTMLElement>(".sheet-note")!;
     sheet.busy = true;
     button.disabled = true;
-    button.textContent = "正在处理";
+    button.textContent = t("正在处理", "Working…");
     act().then(
       () => {
         sheet.busy = false;
@@ -217,7 +228,7 @@ function ask(title: string, what: string, go: string, danger: boolean, act: () =
         button.disabled = false;
         button.textContent = go;
         note.hidden = false;
-        note.textContent = `操作失败：${detailOf(error)}`;
+        note.textContent = `${t("操作失败。","Operation failed. ")}${detailOf(error)}`;
       },
     );
   };
@@ -237,7 +248,8 @@ function letGo(login: Login, pause: PauseState, whose: string): void {
         pause.since = NOW.toISOString();
         draw();
       };
-  ask("解除暂停", `${whose === "我" ? "你" : whose}在此登录上的使用将恢复，保留的消息随后发送；已封存的对话保持封存。`, "解除", false, act);
+  const name = whose === t("我","Me") ? t("你", "you") : whose;
+  ask(t("解除暂停","Restore access"),t(`${name}将恢复使用此登录，随后发送保留的消息。封存的对话保持封存。`,`Restore access for ${name} and deliver the waiting messages. Sealed conversations stay sealed.`),t("解除","Restore"),false,act);
 }
 
 on("risk-auto", (button) => {
@@ -251,8 +263,8 @@ on("risk-auto", (button) => {
         login.autoOff = off;
         draw();
       };
-  if (!off) return void act().catch((error: unknown) => say(`操作失败：${detailOf(error)}`));
-  ask("关闭风控自动暂停", "关闭后，此登录上触发 Claude 的安全分类器时，不再自动暂停账号，也不封存对话；已有的暂停与封存不受影响，仍可在协助页手动暂停。", "关闭", true, act);
+  if (!off) return void act().catch((error: unknown) => say(`${t("操作失败。","Operation failed. ")}${detailOf(error)}`));
+  ask(t("关闭风控自动暂停", "Turn off automatic pause"), t("关闭后，此登录上触发 Claude 的安全分类器时，不再自动暂停账号，也不封存对话；已有的暂停与封存不受影响，仍可在协助页手动暂停。", "New safety events will no longer pause access or seal conversations automatically. Existing pauses and archives stay in place. You can still pause access manually in Assistance."), t("关闭", "Turn off"), true, act);
 });
 
 on("use-set", (button) => {
@@ -260,7 +272,7 @@ on("use-set", (button) => {
   if (!login) return;
   const person = button.dataset.person === "" ? null : button.dataset.person!;
   const pause = pauseOn(login, person);
-  const whose = person === null ? "本机直接使用" : person === ME ? "我" : person;
+  const whose = person === null ? t("本机直接使用", "Local use") : person === ME ? t("我", "Me") : person;
   if (button.dataset.value === "on") {
     if (pause) letGo(login, pause, whose);
     return;
@@ -274,5 +286,6 @@ on("use-set", (button) => {
         (login.pauses ??= []).push({ subject, version: 1, paused: true, since: NOW.toISOString(), cause: { kind: "holder", ...own, op: "specimen" } });
         draw();
       };
-  ask("暂停使用", `${whose === "我" ? "你" : whose}在此登录上的对话将停止向模型发出请求，进行中的轮次随即停止；消息保留至解除暂停。`, "暂停", true, act);
+  const name = whose === t("我","Me") ? t("你", "you") : whose;
+  ask(t("暂停使用","Pause access"),t(`${name}在此登录上的对话将暂停。正在进行的轮次会停止，消息保留至解除暂停。`,`Stop active turns for ${name} on this login. Messages wait until you restore access.`), t("暂停","Pause"), true, act);
 });

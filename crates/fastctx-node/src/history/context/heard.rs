@@ -36,7 +36,7 @@ fn validate(cursor: &Cursor) -> io::Result<()> {
             "history receipt has invalid hashes or more than 16384 topics",
         ));
     }
-    if serde_json::to_vec(cursor)?.len() > BYTES {
+    if fastctx_types::json_size(cursor)? > BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "history receipt exceeds 4 MiB"));
     }
     Ok(())

@@ -23,6 +23,9 @@
 //! also told the tokens its accounts made that still let devices in, and
 //! the super administrator's devices those of every account.
 
+mod projection;
+pub(crate) use projection::Projection;
+
 use std::collections::{BTreeSet, HashMap};
 
 use fastctx_net::authorization::Lookup;
@@ -39,6 +42,7 @@ pub(crate) struct Presence {
     pub reach: Reach,
     pub paths: Option<Paths>,
     pub strain: Option<fastctx_types::health::Strain>,
+    pub numbers: Option<fastctx_types::numbers::Numbers>,
 }
 
 pub(crate) trait Online {
@@ -46,12 +50,6 @@ pub(crate) trait Online {
     /// Whether one of its logins has the workbench open, as it last told
     /// (`crate::workbench`).
     fn workbench(&self, name: &MachineName) -> Option<bool> {
-        let _ = name;
-        None
-    }
-    /// The numbers its answers to others stand at, as it last told
-    /// (`crate::workbench::numbers_heard`).
-    fn numbers(&self, name: &MachineName) -> Option<fastctx_types::numbers::Numbers> {
         let _ = name;
         None
     }
@@ -68,9 +66,6 @@ impl Online for crate::Hub {
     fn workbench(&self, name: &MachineName) -> Option<bool> {
         crate::workbench::of(self, name)
     }
-    fn numbers(&self, name: &MachineName) -> Option<fastctx_types::numbers::Numbers> {
-        crate::workbench::numbers_of(self, name)
-    }
 }
 
 /// `me`'s view of the directory; `trial`, the addresses the hub checks it
@@ -81,7 +76,7 @@ pub(crate) fn view_for(
     online: &impl Online,
     me: &MachineName,
     trial: Vec<std::net::SocketAddr>,
-) -> Result<View, String> {
+) -> Result<Projection, String> {
     view_for_in(hub, store, &store.indexed(), online, me, trial)
 }
 
@@ -94,7 +89,7 @@ pub(crate) fn view_for_in(
     online: &impl Online,
     me: &MachineName,
     trial: Vec<std::net::SocketAddr>,
-) -> Result<View, String> {
+) -> Result<Projection, String> {
     let _timing = hub.health.view.time();
     let all = &store.book.directory;
     let mine = x.acts_for(me);
@@ -102,6 +97,14 @@ pub(crate) fn view_for_in(
     let whole = mine.iter().any(|account| x.logged_in(me, account) && x.is_super(account));
     let mut directory = if whole { all.clone() } else { cut_in(x, me, &mine, &users) };
     directory.projects = projects_in(x, &mine, &users);
+    // Legacy hosts checked whether *any* local login allowed notes,
+    // then read them for the conversation owner. On a mixed computer
+    // suppress this projection only for that session. Other computers
+    // still see each account's choice, as do current hosts.
+    let ambiguous = x.member(me).filter(|m| m.logins.len() > 1).filter(|m| {
+        m.logins.iter().any(|name| x.account(name).is_some_and(|account| hub.account_records.classic_hidden(account)))
+            && hub.sessions().get(me).is_none_or(|session| !session.separate_notes)
+    });
     // An account's own configuration goes whole only to the machines that
     // work for it; another is given what of it runs there, the super
     // administrator's own included.
@@ -111,6 +114,11 @@ pub(crate) fn view_for_in(
             account.collab = None;
             account.history = false;
             account.profile = account.profile.as_ref().map(|profile| profile.located(|machine| x.same(machine, me)));
+        } else if account.history
+            && (ambiguous.is_some_and(|m| m.logins.contains(&account.name))
+                || hub.account_records.classic_hidden(account))
+        {
+            std::sync::Arc::make_mut(account).history = false;
         }
     }
     // Its assets sealed, the hub carries nothing between machines (design
@@ -125,6 +133,7 @@ pub(crate) fn view_for_in(
     // assists it (`Assist::direct`): neither is told where the other is
     // reached, nor goes to the hub through it.
     let apart = Apart::of(x, me);
+    let mut permissions = Vec::with_capacity(directory.members.len());
     for member in &mut directory.members {
         let others = member.name != *me && visitors_alone(x, &mine, member);
         let withheld = apart.is(member);
@@ -133,6 +142,7 @@ pub(crate) fn view_for_in(
         let reach = (whole && !others) || member.name == *me;
         let own = member.home.as_ref().is_some_and(|owner| mine.contains(owner));
         let rights = rights_of(x, &mine, &member.name);
+        permissions.push(projection::Fields { reach, own, others, withheld, counters: counters(own, rights) });
         let member = std::sync::Arc::make_mut(member);
         present(store, online, member, reach, own, rights);
         if others {
@@ -215,7 +225,7 @@ pub(crate) fn view_for_in(
             Some(fastctx_net::dial::Forwarder { name: member.name.clone(), at })
         })
         .collect();
-    Ok(View {
+    let view = View {
         shared_records: true,
         ledger_parts: true,
         named_asks: true,
@@ -242,6 +252,10 @@ pub(crate) fn view_for_in(
         synced: hub.assets.standing.summaries_for(x, me),
         direct_links: true,
         assist_direct: true,
+        assist_edits: true,
+        automatic_memory: true,
+        background_codex: true,
+        collect_output: true,
         // Its machines tell how their own work goes with each heartbeat
         // (`crate::strain`).
         health: true,
@@ -277,6 +291,8 @@ pub(crate) fn view_for_in(
         scratch_locations: true,
         goal_commands: true,
         goal_set: true,
+        project_edits: true,
+        storage: true,
         subagents: true,
         family_prompts: true,
         collab_presets: true,
@@ -291,7 +307,8 @@ pub(crate) fn view_for_in(
         presence: 0,
         revision: 0,
         directory,
-    })
+    };
+    Ok(Projection::new(view, permissions, apart))
 }
 
 /// How `machine` is connected now as `reader`'s view has it, when the view
@@ -330,7 +347,16 @@ pub(crate) fn presence_for(
     {
         paths.links.retain(|link| !x.member(&link.peer).is_some_and(|peer| apart.is(peer)));
     }
-    Some(fastctx_net::directory::Presence::of(&member))
+    Some(fastctx_net::directory::Presence {
+        online: member.online,
+        since: member.since,
+        through: member.through,
+        reach: member.reach,
+        paths: member.paths,
+        strain: member.strain,
+        workbench: member.workbench,
+        numbers: member.numbers,
+    })
 }
 
 /// The machines one machine is kept from linking with directly
@@ -338,6 +364,7 @@ pub(crate) fn presence_for(
 /// index: the machines whose logins assist an account of its own with their
 /// holder's word that the account's machines do not link with them, and the
 /// accounts its own logins assist so.
+#[derive(PartialEq, Eq)]
 struct Apart {
     me: MachineName,
     home: Option<AccountName>,
@@ -624,6 +651,31 @@ fn rights_of(x: &Indexed<'_>, mine: &BTreeSet<AccountName>, machine: &MachineNam
     rights
 }
 
+/// Determines which answer counters may reach the reader, even for zero
+/// or absent values. A removed counter must still invalidate a cached answer.
+pub(super) fn number_rights(x: &Indexed<'_>, reader: &MachineName, member: &Member) -> fastctx_types::access::Rights {
+    let mine = x.acts_for(reader);
+    let own = member.home.as_ref().is_some_and(|owner| mine.contains(owner));
+    counters(own, rights_of(x, &mine, &member.name))
+}
+
+fn counters(own: bool, mut rights: fastctx_types::access::Rights) -> fastctx_types::access::Rights {
+    rights.agents |= own;
+    rights.hands |= own;
+    rights
+}
+
+pub(super) fn visible_numbers(
+    rights: fastctx_types::access::Rights,
+    mut told: fastctx_types::numbers::Numbers,
+) -> Option<fastctx_types::numbers::Numbers> {
+    told.logins = told.logins.filter(|_| rights.agents);
+    told.book = told.book.filter(|_| rights.hands);
+    told.updates = told.updates.filter(|_| rights.hands);
+    told.sentinels = told.sentinels.filter(|_| rights.hands);
+    (!told.is_empty()).then_some(told)
+}
+
 /// `member` as it is connected now; `own`, whether the view is its owner's,
 /// who alone is told how its logins stand; `rights`, what the view's reader
 /// may do with it, which of its numbers it is told by (codex-8cc17361): how
@@ -647,15 +699,7 @@ fn present(
             member.reach = (reach && member.kind.is_computer()).then(|| presence.reach.clone());
             member.paths = presence.paths.clone();
             member.strain = presence.strain;
-            member.numbers = online
-                .numbers(&member.name)
-                .map(|told| fastctx_types::numbers::Numbers {
-                    logins: told.logins.filter(|_| own || rights.agents),
-                    book: told.book.filter(|_| own || rights.hands),
-                    updates: told.updates.filter(|_| own || rights.hands),
-                    sentinels: told.sentinels.filter(|_| own || rights.hands),
-                })
-                .filter(|numbers| !numbers.is_empty());
+            member.numbers = presence.numbers.and_then(|told| visible_numbers(counters(own, rights), told));
         }
         None => {
             member.online = false;

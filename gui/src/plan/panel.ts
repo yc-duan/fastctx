@@ -150,10 +150,8 @@ export class PlanPage implements SidePage {
     );
   }
 
-  /** Saves `source` over whatever version stands now: a save that meets a
-   *  newer version is made again over it, so what the user saves stands
-   *  (the user, 2026-11-18: "「已在别处修改」的规矩，推到计划、笔记、目标、
-   *  哨兵设置"). */
+  /** Retry the same draft against the latest version, with a bounded
+   *  number of attempts if another writer keeps editing. */
   private async saveOver(source: string, expected: number): Promise<PlanSaved> {
     let at = expected;
     for (let tries = 1; ; tries += 1) {

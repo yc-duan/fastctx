@@ -47,34 +47,30 @@ pub async fn run(mut request: Request, mut events: impl FnMut(Event)) -> anyhow:
     let lock = fastctx_platform::uninstall_gate::Gate::try_acquire(root)?
         .context("another uninstall is executing for this World")?;
     let progress_file = root.join("uninstall-progress.json");
-    // A complete removal that replaces one keeping the data starts its own
-    // checkpoint: the earlier one names the steps of another plan.
-    if crate::read::<Request>(&request.installation.marker())?
-        .is_some_and(|previous| previous.plan.everything != request.plan.everything)
-    {
-        uninstall::delete_file(&progress_file)?;
-    }
-    publish(&request.installation.marker(), &request)?;
-    let mut progress = crate::read::<Progress>(&progress_file)?.unwrap_or_default();
-    // Copies of the hosts' settings, which can carry a login's token, do not
-    // outlive a removal of either kind (`world-run.md`, apply).
-    progress.retained.retain(|left| left.kind != "settings-copies");
-    for problem in apply::settle(root) {
-        progress.retained.push(Left {
-            kind: "settings-copies".into(),
-            what: "Copies of host settings kept while an apply ran".into(),
-            location: Some(root.display().to_string()),
-            why: problem,
-        });
-    }
-    if !request.plan.everything {
-        let integrations = request
-            .steps
-            .iter()
-            .filter_map(|step| if let Action::Host(home) = &step.action { Some(home.clone()) } else { None })
-            .collect::<Vec<_>>();
-        apply::remember_withdrawn(&places, &integrations)?;
-    }
+    let mut progress = {
+        let (_apply, problems) = apply::prepare_uninstall(&places)?;
+        let previous = crate::read::<Request>(&request.installation.marker())?;
+        let resuming = previous.as_ref().is_some_and(|prior| prior.plan.everything == request.plan.everything);
+        crate::integrations::check(&request, &places, resuming)?;
+        // A different mode, or a reinstall that retired the old marker,
+        // cannot inherit completed steps from the previous removal.
+        if !resuming {
+            uninstall::delete_file(&progress_file)?;
+        }
+        publish(&request.installation.marker(), &request)?;
+        crate::integrations::remember(&request, &places)?;
+        let mut progress = crate::read::<Progress>(&progress_file)?.unwrap_or_default();
+        progress.retained.retain(|left| left.kind != "settings-copies");
+        for problem in problems {
+            progress.retained.push(Left {
+                kind: "settings-copies".into(),
+                what: "Copies of host settings kept while an apply ran".into(),
+                location: Some(root.display().to_string()),
+                why: problem,
+            });
+        }
+        progress
+    };
     let admin = request.steps.iter().filter(|step| step.item.admin).cloned().collect::<Vec<_>>();
     for event in request.system_results.clone() {
         record_event(event, &mut progress, &progress_file, &mut events)?;
@@ -164,6 +160,7 @@ pub async fn run(mut request: Request, mut events: impl FnMut(Event)) -> anyhow:
         crate::claude_work_cache::remember_sessions(&mut request.steps)?;
         publish(&request.installation.marker(), &request)?;
     }
+    let mut pending_hosts = request.steps.iter().filter(|step| integration(step) && !done(step, &progress)).count();
     for step in request.steps.iter().filter(|step| {
         !step.item.admin && !matches!(step.action, Action::Stop | Action::Logout { .. } | Action::Legacy(_))
     }) {
@@ -171,11 +168,6 @@ pub async fn run(mut request: Request, mut events: impl FnMut(Event)) -> anyhow:
             events(step_event(step, Ok(())));
             continue;
         }
-        let hosts_withdrawn = request
-            .steps
-            .iter()
-            .filter(|step| matches!(step.action, Action::Host(_)))
-            .all(|step| progress.outcomes.get(&step.item.id).is_some_and(|(outcome, _)| *outcome == Outcome::Done));
         let result = if !running_stopped || !system_removed {
             Err(anyhow::anyhow!("{}", blocked_by(&request, &progress)))
         } else if matches!(
@@ -186,7 +178,7 @@ pub async fn run(mut request: Request, mut events: impl FnMut(Event)) -> anyhow:
                 | Action::ApplicationData(_)
                 | Action::ClaudeWorkCache { .. }
                 | Action::ClaudeSessionCache { .. }
-        ) && !hosts_withdrawn
+        ) && pending_hosts != 0
             && !matches!(&step.action, Action::Delete(path) if path == &world.node_service())
         {
             Err(anyhow::anyhow!(
@@ -195,6 +187,9 @@ pub async fn run(mut request: Request, mut events: impl FnMut(Event)) -> anyhow:
         } else {
             perform(&request, step, &mut progress).await
         };
+        if integration(step) && result.is_ok() {
+            pending_hosts -= 1;
+        }
         record(step, result, &mut progress, &progress_file, &mut events)?;
     }
     if running_stopped {
@@ -219,12 +214,7 @@ pub async fn run(mut request: Request, mut events: impl FnMut(Event)) -> anyhow:
     });
     progress.retained.dedup();
     let mut left = remaining(&request, &progress, &places);
-    let hosts_withdrawn = request
-        .steps
-        .iter()
-        .filter(|step| matches!(step.action, Action::Host(_)))
-        .all(|step| progress.outcomes.get(&step.item.id).is_some_and(|(outcome, _)| *outcome == Outcome::Done));
-    if hosts_withdrawn {
+    if pending_hosts == 0 {
         for (object, error) in fastctx_install::transaction::prune_owned(root)? {
             left.push(Left {
                 kind: "runtime".into(),
@@ -319,6 +309,10 @@ pub async fn run(mut request: Request, mut events: impl FnMut(Event)) -> anyhow:
         "one or more uninstall steps failed; the final JSON line identifies what remains"
     );
     Ok(())
+}
+
+fn integration(step: &Step) -> bool {
+    matches!(step.action, Action::Host(_) | Action::Agent(_))
 }
 
 fn done(step: &Step, progress: &Progress) -> bool {
@@ -421,6 +415,7 @@ fn remaining(request: &Request, progress: &Progress, places: &apply::Places) -> 
             why: if item.what == "Old-version files with unproven or user-modified contents" { "The old version did not prove these contents were unchanged; user additions and edits must be preserved.".into() }
                 else if item.what == "Claude cache entry without exclusive World ownership" { "Claude's cache paths can be shared or collide; this entry could not be identified as belonging only to World.".into() }
                 else if item.kind == "user-files" { "These are original user file objects retained across publication. A later write through an old handle must not be discarded.".into() }
+                else if item.kind == "settings-backup" { "Backups made before replacing user-modified settings may contain private information. Review them separately.".into() }
                 else if item.kind == "other-program" { "This copy is owned by npm or a separate installation.".into() } else { "Data-preserving uninstall was selected.".into() } });
     }
     for step in &request.steps {
@@ -505,23 +500,28 @@ async fn mods_stood_aside(installation: &uninstall::Installation) -> anyhow::Res
     Ok(())
 }
 
+fn withdrawn(step: &Step, progress: &mut Progress, report: apply::Report) -> anyhow::Result<()> {
+    for notice in report.notices {
+        progress.retained.push(Left {
+            kind: step.item.kind.clone(),
+            what: "User-modified host configuration".into(),
+            location: Some(notice.location),
+            why: notice.reason,
+        });
+    }
+    anyhow::ensure!(report.leftovers.is_empty(), "{}", report.leftovers.join("; "));
+    Ok(())
+}
+
 async fn perform(request: &Request, step: &Step, progress: &mut Progress) -> anyhow::Result<()> {
     let installation = &request.installation;
     let places = installation.places(std::env::current_exe()?);
     match &step.action {
         Action::Host(home) => {
             let selected = places.at_home(home.host, &home.home)?;
-            let report = apply::unapply(&selected, home.host.only())?;
-            for notice in report.notices {
-                progress.retained.push(Left {
-                    kind: step.item.kind.clone(),
-                    what: "User-modified host configuration".into(),
-                    location: Some(notice.location),
-                    why: notice.reason,
-                });
-            }
-            anyhow::ensure!(report.leftovers.is_empty(), "{}", report.leftovers.join("; "));
+            withdrawn(step, progress, apply::unapply(&selected, home.host.only())?)?;
         }
+        Action::Agent(agent) => withdrawn(step, progress, agent.withdraw(&places)?)?,
         Action::ClaudeCache(home) => {
             let withdrawal = request
                 .steps

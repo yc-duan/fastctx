@@ -8,11 +8,21 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager as _};
 
 #[derive(Default)]
-pub(crate) struct State(fastctx_platform::sync::Mutex<Completed>);
+pub(crate) struct State {
+    completed: fastctx_platform::sync::Mutex<Completed>,
+    running: tokio::sync::Mutex<()>,
+}
+
+#[derive(serde::Serialize)]
+pub struct RemovalResult {
+    ready: bool,
+    error: Option<String>,
+}
 
 #[derive(Default)]
 struct Completed {
-    ready: bool,
+    /// The removal mode the local steps completed in.
+    ready: Option<bool>,
     /// Kept alive until World exits; the deb's removal is handed it on Linux.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     handoff: Option<tempfile::TempDir>,
@@ -86,23 +96,20 @@ pub async fn removal_plan(app: AppHandle, everything: bool) -> Result<Plan, Stri
 pub async fn removal_run(
     app: AppHandle,
     shell: tauri::State<'_, crate::Shell>,
-    everything: bool,
+    reviewed: Plan,
     events: Channel<Event>,
-) -> Result<(), String> {
-    // The page lets go of everything it follows, and of what it keeps,
-    // before anything is removed: nothing it does writes there again.
-    shell.close_page();
-    shell.connection.forget_kept();
-    if let Some(device) = shell.world().device() {
-        device.disconnect();
-    }
+) -> Result<RemovalResult, String> {
+    let state = app.state::<State>();
+    let _running = state.running.try_lock().map_err(|_| "an uninstall is already running")?;
+    let everything = reviewed.everything;
     let mut command = command(&app, "run", everything)?;
-    let mut plan_command = self::command(&app, "plan", everything)?;
-    let plan = plan_command.output().map_err(|error| error.to_string())?;
-    if !plan.status.success() {
-        return Err(String::from_utf8_lossy(&plan.stderr).into_owned());
+    // Check before closing the page. The kernel checks the very request it
+    // executes too: a different local hub needs its own confirmation.
+    let plan = removal_plan(app.clone(), everything).await?;
+    if plan != reviewed {
+        return Err("the removal list changed; review it again".into());
     }
-    let plan: Plan = serde_json::from_slice(&plan.stdout).map_err(|error| error.to_string())?;
+    command.arg("--reviewed").arg(plan.fingerprint().map_err(|error| error.to_string())?);
     let local = plan
         .steps
         .iter()
@@ -125,8 +132,12 @@ pub async fn removal_run(
         serde_json::to_string(&fastctx_platform::current_identity().map_err(|error| error.to_string())?)
             .map_err(|error| error.to_string())?,
     );
-    let state = app.state::<State>();
-    *state.0.lock() = Completed { ready: false, handoff };
+    shell.close_page();
+    shell.connection.forget_kept();
+    if let Some(device) = shell.world().device() {
+        device.disconnect();
+    }
+    *state.completed.lock() = Completed { ready: None, handoff };
     let result_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::{BufRead as _, Read as _};
@@ -172,20 +183,18 @@ pub async fn removal_run(
             .join()
             .map_err(|_| "reading uninstall diagnostics panicked".to_owned())?
             .map_err(|error| error.to_string())?;
-        result_app.state::<State>().0.lock().ready = finished && local.is_subset(&done) && stream_failure.is_none();
-        if let Some(error) = stream_failure {
-            return Err(error);
-        }
-        if !status.success() {
-            return Err(text);
-        }
-        if !finished {
-            return Err("the uninstall process ended without its final remaining-items report".into());
-        }
-        if let Some(error) = display_failure {
-            return Err(format!("uninstall completed, but displaying progress failed: {error}"));
-        }
-        Ok(())
+        let ready = finished && local.is_subset(&done) && stream_failure.is_none();
+        result_app.state::<State>().completed.lock().ready = ready.then_some(everything);
+        let error = if let Some(error) = stream_failure {
+            Some(error)
+        } else if !status.success() {
+            Some(if text.trim().is_empty() { format!("uninstall exited with {status}") } else { text })
+        } else if !finished {
+            Some("the uninstall process ended without its final remaining-items report".into())
+        } else {
+            display_failure.map(|error| format!("uninstall completed, but displaying progress failed: {error}"))
+        };
+        Ok(RemovalResult { ready, error })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -193,10 +202,13 @@ pub async fn removal_run(
 
 #[fastctx_gui_command::command]
 pub async fn removal_finish(app: AppHandle, everything: bool) -> Result<(), String> {
-    if !app.state::<State>().0.lock().ready {
+    let state = app.state::<State>();
+    let _running = state.running.try_lock().map_err(|_| "an uninstall is already running")?;
+    if state.completed.lock().ready != Some(everything) {
         return Err("the local kernel steps must finish before removing the application".into());
     }
     finish(&app, everything)?;
+    state.completed.lock().ready = None;
     app.exit(0);
     Ok(())
 }
@@ -242,10 +254,12 @@ fn finish(app: &AppHandle, everything: bool) -> Result<(), String> {
     let current = std::env::current_exe().map_err(|error| error.to_string())?;
     if current == std::path::Path::new("/usr/bin/fastctx-app") {
         let state = app.state::<State>();
-        let mut completed = state.0.lock();
-        let handoff = completed.handoff.take().ok_or("the Debian package handoff is absent")?;
+        let mut completed = state.completed.lock();
+        let handoff = completed.handoff.as_ref().ok_or("the Debian package handoff is absent")?;
         std::fs::write(handoff.path().join("finish"), b"finish\n").map_err(|error| error.to_string())?;
-        let _ = handoff.keep();
+        if let Some(handoff) = completed.handoff.take() {
+            let _ = handoff.keep();
+        }
         return Ok(());
     }
     let image = std::env::var_os("APPIMAGE")

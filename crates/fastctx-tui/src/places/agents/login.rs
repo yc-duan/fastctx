@@ -25,7 +25,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::change::{ChangePage, Intent};
-use super::{Came, Key, find, limits_line, whose};
+use super::{Key, find, limits_line, whose};
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::bar::bar;
@@ -42,6 +42,7 @@ use crate::words::clock;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setting {
     Tools,
+    Check,
     Workbench,
     Consent,
     /// The Google account an Antigravity login is signed in to.
@@ -73,6 +74,11 @@ enum Stand {
     Lent { to: HubAccount, manages: bool },
 }
 
+/// An observation cannot acknowledge a change, and one started before a
+/// write cannot take its place after the response arrives.
+struct Observed(u64, Result<Box<MachineLogins>, String>);
+struct Applied(Result<Box<MachineLogins>, String>);
+
 /// Leave for Claude was given or withdrawn, or not.
 struct Consented(Result<(), String>);
 
@@ -100,17 +106,28 @@ pub struct LoginPage {
     list: List,
     over: Option<Over>,
     working: bool,
+    revision: u64,
     said: Option<(String, bool)>,
 }
 
 impl LoginPage {
     pub fn new(key: Key) -> Self {
-        Self { key, logins: None, failed: None, list: List::default(), over: None, working: false, said: None }
+        Self {
+            key,
+            logins: None,
+            failed: None,
+            list: List::default(),
+            over: None,
+            working: false,
+            revision: 0,
+            said: None,
+        }
     }
 
     fn read(&self) -> Ask {
         let machine = self.key.written();
-        Ask::new(move |world| async move { Came::Machine(machine_logins(&world, machine).await) })
+        let revision = self.revision;
+        Ask::new(move |world| async move { Observed(revision, machine_logins(&world, machine).await) })
     }
 
     /// The login as its machine last told it, and whether it is among the
@@ -208,6 +225,9 @@ impl LoginPage {
         if inside && ["claude", "codex", "antigravity"].contains(&agent) {
             settings.push(Setting::Workbench);
         }
+        if inside {
+            settings.push(Setting::Check);
+        }
         if inside && agent == "claude" {
             settings.push(Setting::Consent);
         }
@@ -240,17 +260,22 @@ impl LoginPage {
         vec![ctx.words.agents().to_string(), format!("{} · {}", ctx.words.agent(self.agent()), self.key.machine)]
     }
 
+    fn begin(&mut self) {
+        self.revision += 1;
+        self.working = true;
+    }
+
     /// Asks the machine for something that answers with its logins.
     fn ask<F, Fut>(&mut self, ctx: &Ctx, work: F) -> Act
     where
         F: FnOnce(fastctx_client::World, Key) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<MachineLogins, fastctx_client::Error>> + Send + 'static,
     {
-        self.working = true;
+        self.begin();
         self.said = Some((ctx.words.kit_working().to_string(), false));
         let key = self.key.clone();
         Act::Ask(Ask::new(move |world| async move {
-            Came::Machine(work(world, key).await.map(Box::new).map_err(|error| error.to_string()))
+            Applied(work(world, key).await.map(Box::new).map_err(|error| error.to_string()))
         }))
     }
 
@@ -262,7 +287,12 @@ impl LoginPage {
         match setting {
             Setting::Tools => {
                 if !listed || login.integration != Integration::In {
-                    let page = ChangePage::new(self.crumbs(ctx), self.key.clone(), Intent::Apply);
+                    let intent = if login.integration == Integration::Old {
+                        Intent::Update { take_back: matches!(login.drift, Some(Drift::Changed { .. })) }
+                    } else {
+                        Intent::Apply
+                    };
+                    let page = ChangePage::new(self.crumbs(ctx), self.key.clone(), intent);
                     return Act::Push(Page::View(Box::new(page)));
                 }
                 // What the user changed of them is written as this release
@@ -273,6 +303,10 @@ impl LoginPage {
                     Item::new(words.change_go_remove(), Intent::Remove).grave(),
                 ];
                 self.over = Some(Over::Tools(Menu::new(words.login_tools_title(), items)));
+            }
+            Setting::Check => {
+                let page = super::check::Check::new(self.crumbs(ctx), self.key.machine.clone(), words.run_check());
+                return Act::Push(Page::View(Box::new(page)));
             }
             Setting::Workbench => {
                 let page = ChangePage::new(self.crumbs(ctx), self.key.clone(), Intent::Workbench(!login.workbench));
@@ -427,6 +461,7 @@ impl LoginPage {
                         plan: plan.map(|(plan, _)| plan),
                         ultra: plan.is_some_and(|(_, ultra)| ultra),
                     };
+                    self.begin();
                     self.said = Some((words.kit_working().to_string(), false));
                     return Act::Ask(Ask::new(move |world| async move {
                         let changed = world.account(Some(hub), by.account, change).await;
@@ -449,6 +484,7 @@ impl LoginPage {
                 Answer::Go => {
                     confirm.working();
                     let (machine, give) = (self.key.written(), *give);
+                    self.begin();
                     // The usual login is named by no folder.
                     let home = self.login().filter(|(login, _)| !login.default).map(|(login, _)| login.dir.clone());
                     return Act::Ask(Ask::new(move |world| async move {
@@ -559,7 +595,11 @@ impl LoginPage {
         let faint = |said: String| vec![Span::styled(said, look.text(Role::Faint))];
         match setting {
             Setting::Tools => {
-                let said = if !listed { words.agents_candidate() } else { words.login_tools(login.integration) };
+                let said = if listed || login.integration == Integration::Old {
+                    words.login_tools(login.integration)
+                } else {
+                    words.agents_candidate()
+                };
                 let more = match &login.drift {
                     Some(Drift::Changed { location, .. }) => words.login_changed(location),
                     Some(Drift::Asks { limit }) => words.login_asks(limit.current, limit.requested),
@@ -567,6 +607,7 @@ impl LoginPage {
                 };
                 (said.to_string(), faint(more))
             }
+            Setting::Check => (self.key.machine.to_string(), faint(words.check_details().to_string())),
             Setting::Workbench => (
                 (if login.workbench { words.kit_on() } else { words.kit_off() }).to_string(),
                 faint(words.login_bench_what().to_string()),
@@ -586,7 +627,7 @@ impl LoginPage {
                     Fact::Unavailable { .. } => words.login_limits_unread().to_string(),
                     Fact::Failed { reason } => text::first_line(reason),
                 };
-                (read, limits_line(ctx, &login.limits))
+                (read, limits_line(ctx, self.key.agent.as_str(), &login.limits))
             }
             Setting::Title => {
                 ((if login.auto_title { words.kit_on() } else { words.kit_off() }).to_string(), Vec::new())
@@ -654,6 +695,7 @@ impl LoginPage {
         match setting {
             Setting::Tools => words.login_tools_title(),
             Setting::Workbench => words.agents_workbench(),
+            Setting::Check => words.run_check(),
             Setting::Consent => words.login_consent(),
             Setting::Limits => words.usage_limits(),
             Setting::Title => words.login_title(),
@@ -696,14 +738,15 @@ impl View for LoginPage {
     }
 
     fn subs(&self, _ctx: &Ctx, top: bool) -> Vec<Sub> {
-        if !top {
+        if !top || self.working {
             return Vec::new();
         }
         let machine = self.key.written();
-        vec![Sub::new(format!("login:{machine}"), move |world, tell| async move {
+        let revision = self.revision;
+        vec![Sub::new(format!("login:{machine}:{revision}"), move |world, tell| async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(8)).await;
-                if !tell.tell(Came::Machine(machine_logins(&world, machine.clone()).await)) {
+                if !tell.tell(Observed(revision, machine_logins(&world, machine.clone()).await)) {
                     return;
                 }
             }
@@ -725,29 +768,39 @@ impl View for LoginPage {
 
     fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
         let words = &ctx.words;
-        let got = match got.downcast::<Came>() {
-            Ok(came) => {
-                match *came {
-                    Came::Machine(Ok(logins)) => {
+        let got = match got.downcast::<Observed>() {
+            Ok(observed) => {
+                if observed.0 == self.revision && !self.working {
+                    match observed.1 {
+                        Ok(logins) => {
+                            self.logins = Some(logins);
+                            self.failed = None;
+                        }
+                        Err(why) => self.failed = Some(crate::problem::said(words, &why)),
+                    }
+                }
+                return Act::Stay;
+            }
+            Err(got) => got,
+        };
+        let got = match got.downcast::<Applied>() {
+            Ok(applied) => {
+                self.working = false;
+                match applied.0 {
+                    Ok(logins) => {
                         self.logins = Some(logins);
                         self.failed = None;
-                        if std::mem::take(&mut self.working) {
-                            self.over = None;
-                            self.said = None;
+                        self.over = None;
+                        self.said = None;
+                    }
+                    Err(why) => {
+                        let why = crate::problem::said(words, &why);
+                        self.said = None;
+                        match &mut self.over {
+                            Some(Over::Idle(form) | Over::ModelAdd(form) | Over::Week(form)) => form.failed(why),
+                            _ => self.said = Some((why, true)),
                         }
                     }
-                    Came::Machine(Err(why)) => {
-                        let why = crate::problem::said(&ctx.words, &why);
-                        if std::mem::take(&mut self.working) {
-                            match &mut self.over {
-                                Some(Over::Idle(form) | Over::ModelAdd(form) | Over::Week(form)) => form.failed(why),
-                                _ => self.said = Some((why, true)),
-                            }
-                        } else if self.logins.is_none() {
-                            self.failed = Some(why);
-                        }
-                    }
-                    Came::Logins(_) => {}
                 }
                 return Act::Stay;
             }
@@ -755,6 +808,7 @@ impl View for LoginPage {
         };
         let got = match got.downcast::<Consented>() {
             Ok(consented) => {
+                self.working = false;
                 match consented.0 {
                     Ok(()) => {
                         self.over = None;
@@ -773,8 +827,9 @@ impl View for LoginPage {
         };
         // What the hub keeps of it is told again with the World.
         if let Ok(planned) = got.downcast::<Planned>() {
+            self.working = false;
             self.said = Some(match planned.0 {
-                Ok(()) => (words.usage_reset_done().to_string(), false),
+                Ok(()) => (words.login_plan_changed().to_string(), false),
                 Err(why) => (crate::problem::said(&ctx.words, &why), true),
             });
         }
@@ -782,6 +837,9 @@ impl View for LoginPage {
     }
 
     fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
+        if self.working {
+            return Act::Stay;
+        }
         if self.over.is_some() {
             return self.key_over(ctx, &key);
         }
@@ -789,7 +847,7 @@ impl View for LoginPage {
         if self.list.key(&key, settings.len()) {
             return Act::Stay;
         }
-        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) || self.working {
+        if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
             return Act::Stay;
         }
         self.said = None;
@@ -847,8 +905,10 @@ impl View for LoginPage {
                         rows.push(Row::blank());
                     }
                     for window in windows {
-                        let mut line =
-                            vec![Span::styled(format!("{:<8}", words.window(&window.name, window.minutes)), muted)];
+                        let mut line = vec![Span::styled(
+                            format!("{:<8}", words.model_window(self.key.agent.as_str(), &window.name, window.minutes)),
+                            muted,
+                        )];
                         let reset = window.resets_at.is_some_and(|at| at <= ctx.now);
                         if reset {
                             line.push(Span::styled(words.limit_reset(), look.text(Role::Faint)));
@@ -895,7 +955,8 @@ impl View for LoginPage {
         let note = self
             .said
             .as_ref()
-            .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
+            .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) })
+            .or_else(|| self.failed.as_ref().filter(|_| self.logins.is_some()).map(|why| wrong(ctx, why.clone())));
         let page = Sheet { place: None, crumbs: self.crumbs(ctx), right: Line::default(), rows, keys, note };
         sheet(ctx, frame, area, &page, &mut self.list);
         match &mut self.over {

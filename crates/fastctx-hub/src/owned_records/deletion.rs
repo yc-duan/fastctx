@@ -69,7 +69,14 @@ pub(super) async fn delete(
                 key: metadata.key.clone(),
                 expected: Some(metadata.version),
             };
-            match account_records::ask(hub, from.clone(), *member_key, account.clone(), opened, request).await? {
+            // The owning computer may have no right to read private
+            // summaries or reviews. The hub already holds the tombstone.
+            let answer = if fastctx_types::background::private_kind(&metadata.kind) {
+                account_records::erase(hub, (from.clone(), *member_key), account.clone(), opened, request).await?
+            } else {
+                account_records::ask(hub, from.clone(), *member_key, account.clone(), opened, request).await?
+            };
+            match answer {
                 Told::AccountRecords { response: RecordResponse::Written { .. } } => {}
                 _ => return Err("a record changed while its conversation was being deleted".into()),
             }

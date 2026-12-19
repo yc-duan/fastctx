@@ -22,6 +22,7 @@ pub struct Step {
 pub enum Action {
     Stop,
     Host(apply::Integration),
+    Agent(apply::AgentIntegration),
     ClaudeCache(PathBuf),
     ClaudeWorkCache {
         directory: PathBuf,
@@ -83,6 +84,7 @@ pub fn preview(mut installation: Installation, everything: bool) -> anyhow::Resu
         }
     }
     installation.application_dirs = present;
+    let places = installation.places(std::env::current_exe()?);
     if let Some(mut request) = crate::read::<Request>(&installation.marker())?
         // A removal that keeps the data, finished or cut short, gives way to
         // a complete one, planned afresh from what is on this computer now.
@@ -118,11 +120,11 @@ pub fn preview(mut installation: Installation, everything: bool) -> anyhow::Resu
             request.plan.steps.push(item.clone());
             request.steps.push(Step { item, action: Action::Delete(marker) });
         }
+        crate::integrations::include(&mut request, &places)?;
         return Ok(request);
     }
     let root = &installation.root;
     let world = fastctx_types::layout::WorldDir::under(root);
-    let places = installation.places(std::env::current_exe()?);
     let homes = apply::integrations(&places)?;
     let registrations = service::registrations(&installation)?;
     let managed = crate::managed(&world)?;
@@ -371,7 +373,13 @@ pub fn preview(mut installation: Installation, everything: bool) -> anyhow::Resu
     for entry in crate::entries(root)? {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("legacy-archive-") {
+        if name == "kept" {
+            plan.keeps.push(keep(
+                "settings-backup",
+                "Copies of user-modified agent settings, which can contain private information",
+                &entry.path().display().to_string(),
+            ));
+        } else if name.starts_with("legacy-archive-") {
             plan.keeps.push(keep(
                 "user-files",
                 "Old-version files with unproven or user-modified contents",
@@ -413,8 +421,8 @@ pub fn preview(mut installation: Installation, everything: bool) -> anyhow::Resu
                     | "applied.json"
                     | "applied-files-pending.json"
                     | "applied-operation.json"
-                    | "apply.lock"
                     | "uninstalled-hosts.json"
+                    | "uninstalled-agents.json"
                     | "upgrade-clean.json"
                     | "config.toml"
                     | "service-node.log"
@@ -442,6 +450,17 @@ pub fn preview(mut installation: Installation, everything: bool) -> anyhow::Resu
                 Action::Delete(entry.path()),
             );
         }
+    }
+    // Taking the configuration lock creates its file even on a machine
+    // that has never connected an agent. Its name belongs to this plan.
+    if everything && root.try_exists()? {
+        add(
+            "data",
+            "Remove the host configuration lock file",
+            root.join("apply.lock").display().to_string(),
+            false,
+            Action::Delete(root.join("apply.lock")),
+        );
     }
     if installation.application.is_some() {
         let deb = cfg!(target_os = "linux")
@@ -548,6 +567,7 @@ pub fn preview(mut installation: Installation, everything: bool) -> anyhow::Resu
     }
     plan.other = programs.first().cloned();
     let mut request = Request { installation, plan, steps, system_results: Vec::new() };
+    crate::integrations::include(&mut request, &places)?;
     crate::claude_cache::include_steps(&mut request);
     crate::claude_work_cache::include_steps(&mut request)?;
     crate::claude_session_cache::include_steps(&mut request)?;

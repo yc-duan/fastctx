@@ -1,0 +1,422 @@
+/* The left column follows the data. The right column follows a device.
+   Both use the same endpoints; a narrow page reads the two in order. */
+.stg-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(36px, 6cqw, 92px);
+  overflow: auto;
+  padding-top: var(--space-3);
+}
+.stg-map {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(20px, 4.6cqh, 48px);
+}
+.stg-map,
+.stg-devices {
+  min-width: 0;
+}
+.stg-page .stg-map-group > h2,
+.stg-page .stg-devices .stg-heading h2 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+  font-family: var(--font-emphasis);
+  font-size: var(--size-head);
+}
+.stg-page .stg-map-group > h2 {
+  margin-bottom: var(--space-3);
+  min-height: 32px;
+}
+
+.stg-paths,
+.stg-essentials {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  color: var(--text);
+  text-align: start;
+  text-decoration: none;
+  border-radius: var(--radius-m);
+}
+.stg-paths {
+  --pitch: clamp(54px, 8.2cqh, 72px);
+  grid-template-columns: minmax(0, 1fr) minmax(32px, 17%) minmax(0, 1.37fr);
+  grid-template-rows: repeat(2, var(--pitch));
+}
+.stg-source,
+.stg-place,
+.stg-essentials {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.stg-source {
+  grid-column: 1;
+  min-width: 0;
+  padding-right: 4px;
+}
+.stg-source .film-machine {
+  width: min(45%, 68px);
+}
+.stg-paths > .stg-route {
+  grid-column: 2;
+  height: 18px;
+  width: calc(100% - 6px);
+}
+.stg-fork {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  width: 100%;
+  height: calc(var(--pitch) + 1.5px);
+}
+.stg-together > .stg-fork {
+  transform: scaleX(-1);
+}
+.stg-place {
+  grid-column: 3;
+  min-width: 0;
+  color: var(--text);
+  border-radius: var(--radius-m);
+  min-height: 46px;
+  padding: 6px 8px 6px 12px;
+  text-align: start;
+  background: var(--fill);
+  transition: background var(--hover) var(--ease);
+}
+.stg-place > .glyph,
+.stg-device-row > .glyph {
+  rotate: -90deg;
+  margin-inline-start: auto;
+  color: var(--stg-hint);
+  transition: transform var(--hover) var(--ease);
+}
+.stg-place .film-machine {
+  width: 44px;
+}
+.stg-caption {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  padding: 1px 0;
+}
+.stg-caption > span,
+.stg-which > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stg-caption small {
+  line-height: 1.15;
+}
+.stg-together .stg-receiver {
+  grid-row: 1 / 3;
+  min-height: 72px;
+}
+.stg-together .film-machine {
+  width: min(42%, 64px);
+}
+.stg-chats {
+  display: grid;
+  grid-column: 1;
+  grid-row: 1 / 3;
+  place-items: center;
+  padding-inline-end: 8px;
+}
+.stg-chats .film-conversation {
+  width: min(95%, 118px);
+}
+.stg-branches .stg-place {
+  justify-content: space-between;
+  gap: 6px;
+}
+.stg-branches .stg-place small {
+  flex: none;
+}
+.stg-branches .stg-caption {
+  margin-inline-start: auto;
+  text-align: end;
+}
+.stg-branches .stg-place > .glyph {
+  margin-inline-start: 0;
+}
+.stg-essentials {
+  min-height: 60px;
+}
+.stg-essentials .film-pages {
+  width: min(18%, 70px);
+}
+.stg-essentials .film-join {
+  flex: 1;
+  min-width: 28px;
+}
+.stg-essentials .stg-place {
+  flex: none;
+}
+.stg-place:is(:hover, :focus-visible),
+.stg-essentials:is(:hover, :focus-visible) .stg-place,
+.stg-paths:is(button):is(:hover, :focus-visible) .stg-place {
+  background: var(--fill-strong);
+}
+.stg-page .stg-place.stg-related {
+  background: var(--accent-wash);
+}
+.stg-page .stg-place:is(:hover, :focus-visible) > .glyph,
+.stg-essentials:hover .stg-place > .glyph,
+.stg-device-row:hover > .glyph {
+  transform: translateY(2px);
+  color: var(--accent-bright);
+}
+.stg-devices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.stg-devices .stg-heading {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.stg-devices-table {
+  flex: 1;
+  min-height: 0;
+}
+.stg-device-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  width: 100%;
+  color: var(--text);
+  min-height: 76px;
+  padding: 10px var(--space-3);
+  text-align: left;
+  border-radius: var(--radius-m);
+  transition: background var(--hover) var(--ease);
+}
+.stg-device-row .film-machine {
+  width: 54px;
+}
+.stg-device-row:hover:not(:disabled, .stg-selected),
+.stg-device-row.stg-related:not(.stg-selected) {
+  background: var(--fill);
+}
+.stg-which {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.stg-which small {
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.stg-how {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+.stg-shelf {
+  width: 51px;
+}
+.stg-how > span {
+  color: var(--stg-hint);
+  width: 5.7em;
+  text-align: end;
+}
+.stg-offline .film-machine {
+  opacity: 0.58;
+}
+.stg-devices .stg-batch,
+.stg-devices .stg-heading {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg);
+}
+.stg-devices .stg-heading {
+  top: 0;
+}
+.stg-devices .stg-batch {
+  bottom: 0;
+  padding-bottom: var(--space-2);
+}
+.stg-device-row {
+  scroll-margin-block: 5rem;
+}
+
+@container storage (min-width: 940px) and (min-height: 660px) {
+  .stg-devices {
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden;
+    position: sticky;
+    top: 0;
+  }
+  .stg-devices-table {
+    overflow: auto;
+  }
+}
+@container storage (max-width: 939px) {
+  .stg-overview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+    padding-top: 0;
+    grid-auto-rows: max-content;
+    max-width: 37rem;
+    margin-inline: auto;
+    width: 100%;
+  }
+  .stg-map {
+    gap: var(--space-5);
+  }
+  .stg-page .stg-map-group > h2 {
+    margin-bottom: 4px;
+  }
+}
+@container storage (max-width: 595px) {
+  .stg-paths {
+    grid-template-columns: minmax(0, 0.85fr) minmax(32px, 13%) minmax(0, 1.25fr);
+    --pitch: 58px;
+  }
+  .stg-page .stg-map-group > h2,
+  .stg-page .stg-devices .stg-heading h2 {
+    font-size: var(--size-h1);
+  }
+  .stg-source,
+  .stg-essentials,
+  .stg-place {
+    gap: 6px;
+  }
+  .stg-source {
+    font-size: var(--size-under);
+    white-space: nowrap;
+  }
+  .stg-source .film-machine {
+    width: min(32%, 56px);
+  }
+  .stg-essentials .film-join {
+    width: auto;
+    flex: 1 1 0;
+    min-width: 15px;
+  }
+  .stg-place {
+    padding-inline: 8px 6px;
+  }
+  .stg-receiver .film-machine {
+    width: 36px;
+  }
+  .stg-branches .stg-place small {
+    font-size: var(--size-fine);
+  }
+  .stg-device-row {
+    padding-inline: 4px;
+    gap: var(--space-2);
+    min-height: 64px;
+  }
+  .stg-device-row .film-machine {
+    width: 42px;
+  }
+  .stg-how {
+    gap: var(--space-2);
+  }
+  .stg-how > span {
+    width: auto;
+  }
+  .stg-how .stg-shelf {
+    width: 38px;
+  }
+}
+@container storage (max-width:410px) {
+  .stg-how .stg-shelf {
+    display: none;
+  }
+  .stg-place .film-machine {
+    width: 28px;
+  }
+  .stg-source:lang(en) {
+    flex-direction: column;
+    padding: 0;
+    gap: 0;
+    font-size: var(--size-fine);
+  }
+  .stg-branches {
+    grid-template-columns: 25% 11% minmax(0, 1fr);
+  }
+  .stg-branches .stg-place:lang(en) {
+    padding-inline: 6px 3px;
+    gap: 3px;
+  }
+  .stg-branches .stg-place:lang(en) .stg-caption {
+    font-size: var(--size-under);
+  }
+  .stg-branches .stg-place:lang(en) small {
+    font-size: var(--size-fine);
+  }
+  .stg-essentials .film-pages {
+    width: 36px;
+  }
+  .stg-essentials .stg-place {
+    gap: 2px;
+    padding-inline: 6px;
+    font-size: var(--size-under);
+  }
+  .stg-essentials .film-join {
+    min-width: 8px;
+  }
+  .stg-essentials:lang(zh) > span:first-of-type {
+    white-space: nowrap;
+  }
+  .stg-essentials > span:first-of-type {
+    font-size: var(--size-under);
+  }
+}
+
+.stg-chats {
+  border-radius: var(--radius-m);
+  padding: 0;
+}
+.stg-chats .fm-question {
+  transform-origin: right;
+  transform-box: fill-box;
+}
+.stg-chats:is(:hover, :focus-visible) .fm-question {
+  animation: stg-write var(--glide) var(--ease-out);
+}
+.stg-chats:is(:hover, :focus-visible) .fw-raised,
+.stg-device-row.stg-related > .film-machine .fw-raised {
+  fill: var(--accent-wash);
+}
+@keyframes stg-write {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+.stg-legend {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  color: var(--stg-hint);
+  font-size: var(--size-fine);
+  padding: 2px 30px 2px 12px;
+}
+.stg-legend:has(+ .stg-find) {
+  display: none;
+}
+@container storage (max-width:939px) {
+  .stg-legend {
+    padding-inline: 4px 26px;
+  }
+}
+@container storage (max-width: 400px) {
+  .stg-device-row > .glyph {
+    margin-inline-start: 0;
+  }
+}

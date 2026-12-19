@@ -33,6 +33,8 @@ export interface Folders {
   parent: string | null;
   home: string;
   folders: Folder[];
+  /** Missing when the machine only supports choosing folders. */
+  files?: Folder[];
   /** Where reading on gives the folders after these, in a large folder. */
   next_cursor?: string | null;
   truncated?: boolean;
@@ -40,8 +42,8 @@ export interface Folders {
 
 /** The folders in a folder of `machine`; with no `path`, its home and
  *  disks; from `cursor`, those after a listing that said there are more. */
-export function folders(machine: MachineName, path: string | null, cursor: string | null = null): Promise<Folders> {
-  return invoke<Folders>("folders", { machineName: machine, path, cursor });
+export function folders(machine: MachineName | null, path: string | null, cursor: string | null = null, includeFiles = false): Promise<Folders> {
+  return invoke<Folders>("folders", { machineName: machine, path, cursor, includeFiles });
 }
 
 export const noFocus = (): Focus => ({ machines: [] });

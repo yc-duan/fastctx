@@ -25,8 +25,7 @@ pub fn record_with(town: &TownName, record: &Record, opened: &Stamp, description
     let instructions = record.what.trim();
     if !instructions.is_empty() {
         text.push_str(
-            "The user's instructions for all work in this project, its CLAUDE.md and AGENTS.md; follow them, and \
-             leave them to the user to change:\n",
+            "Project instructions (CLAUDE.md / AGENTS.md). They apply to all project work. Only the user edits them.\n",
         );
         text.push_str(instructions);
         text.push('\n');
@@ -34,7 +33,7 @@ pub fn record_with(town: &TownName, record: &Record, opened: &Stamp, description
     // What the agents working here keep of the project as it stands.
     let description = record.description.trim();
     if !description.is_empty() {
-        text.push_str("The project's description, as the agents working in it keep it:\n");
+        text.push_str("Shared project description\n");
         text.push_str(description);
         text.push('\n');
     } else if description_at.is_some() {
@@ -42,11 +41,7 @@ pub fn record_with(town: &TownName, record: &Record, opened: &Stamp, description
     }
     if let Some(at) = description_at {
         text.push_str(&format!(
-            "You keep the description with the others working here: one coherent account of the whole project as it \
-             stands now, what it is, how it is built and where its parts are, what is under way and the environment \
-             it runs in. It is {at}; change it with edit or write whenever what it says no longer holds or something \
-             the next one needs is missing, and take out what is no longer true. Every conversation here is given it \
-             whole, so keep it to what matters, and say where secrets are kept rather than writing them in it.\n"
+            "Project description file: {at}. Every project conversation receives the full text. When maintaining it, use `edit` or `write` to keep the purpose, structure, environment and current work up to date. Reference secret locations only.\n"
         ));
     }
     text.push_str(&format!("Machines: {}\n", names(&record.machines)));
@@ -62,7 +57,7 @@ pub fn record_with(town: &TownName, record: &Record, opened: &Stamp, description
     // (`world-projects.md`). The colleague tools are not every session's, so
     // only the command that every session has is named.
     text.push_str(
-        "Other conversations may work in this project too, each on its own line of work; `fastctx w` shows what each is doing. Where your work would change theirs, ask them first.\n",
+        "`fastctx w` shows concurrent work. Coordinate before changing files another conversation is working on.\n",
     );
     text.push_str(&format!("Opened by {}", placed(opened, &record.machines, day)));
     if record.version > 1 {

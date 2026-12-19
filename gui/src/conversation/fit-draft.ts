@@ -9,10 +9,10 @@
 export class DraftFit {
   private mirror: HTMLTextAreaElement | null = null;
   private frame = 0;
-  /** Asked for while the box was out of the page or not shown, where it
-   *  has no width to measure by: fitted as soon as it has one again. */
-  private pending = false;
-  private shown: ResizeObserver | null = null;
+  private width = 0;
+  private height = 0;
+  private watching = false;
+  private readonly size = new ResizeObserver(() => this.resized());
 
   constructor(private readonly input: HTMLTextAreaElement) {}
 
@@ -23,25 +23,46 @@ export class DraftFit {
    *  in a long conversation (codex-17110933: 1,413 layouts for 100 keys). */
   fit(): void {
     if (this.frame) return;
+    if (!this.watching) this.size.observe(this.input);
+    this.watching = true;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.measure();
     });
   }
 
+  stop(): void {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.size.disconnect();
+    this.watching = false;
+    this.width = this.height = 0;
+  }
+
+  private resized(): void {
+    const { input, height } = this;
+    const widthChanged = input.clientWidth !== this.width;
+    this.width = input.clientWidth;
+    this.height = input.clientHeight;
+    if (!this.width) return;
+    if (widthChanged) this.fit();
+    // A keyboard, a queue or a tray can shorten the field without a key
+    // press. Keep a visible insertion point in view across that change.
+    if (!input.matches(":focus") || this.height >= height || input.selectionStart !== input.selectionEnd) return;
+    if (input.selectionEnd === input.textLength) {
+      if (input.scrollHeight - input.scrollTop <= height + 2) input.scrollTop = input.scrollHeight;
+      return;
+    }
+    const copy = this.mirrorOf();
+    copy.value = input.value.slice(0, input.selectionEnd);
+    const bottom = copy.scrollHeight;
+    if (bottom > input.scrollTop + this.height && bottom <= input.scrollTop + height + 2) input.scrollTop = bottom - this.height;
+  }
+
   private measure(): void {
     const { input } = this;
     const width = input.isConnected ? input.getBoundingClientRect().width : 0;
-    if (width === 0) {
-      this.pending = true;
-      this.shown ??= new ResizeObserver(() => {
-        if (this.pending) this.fit();
-      });
-      this.shown.observe(input);
-      return;
-    }
-    this.pending = false;
-    this.shown?.disconnect();
+    if (width === 0) return;
     const mirror = this.mirrorOf();
     mirror.style.width = `${width}px`;
     // A chip over the head of the input indents its first line.
@@ -49,10 +70,6 @@ export class DraftFit {
     mirror.value = input.value;
     const height = `${mirror.scrollHeight}px`;
     if (input.style.height !== height) input.style.height = height;
-    // A scrollbar only once the words outgrow the box's tallest; below that
-    // a rounding of the line height would show one for nothing.
-    const overflow = mirror.scrollHeight > input.clientHeight + 1 ? "auto" : "hidden";
-    if (input.style.overflowY !== overflow) input.style.overflowY = overflow;
   }
 
   private mirrorOf(): HTMLTextAreaElement {

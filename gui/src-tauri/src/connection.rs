@@ -58,6 +58,10 @@ impl Connection {
         self.current.read().world.clone()
     }
 
+    pub fn mode(&self) -> Mode {
+        self.current.read().mode
+    }
+
     pub fn state(&self) -> State {
         let selected = self.current.read();
         State { mode: selected.mode, device: selected.world.device().map(|device| device.state()) }
@@ -102,6 +106,9 @@ impl Connection {
                     let open = if cfg!(mobile) { Device::open_managed } else { Device::open };
                     let cache = kept(directory)?;
                     let device = open(directory.join("device"), cache.clone()).map_err(|error| error.to_string())?;
+                    device
+                        .replicate(fastctx_client::device::replica::Tier::Light)
+                        .map_err(|error| error.to_string())?;
                     World::from_device(device).keeping(cache)
                 };
                 #[cfg(target_os = "android")]
@@ -120,9 +127,11 @@ impl Connection {
                 {
                     let root = fastctx_platform::fastctx_root().map_err(|error| error.to_string())?;
                     let program = root.join("bin").join(if cfg!(windows) { "fastctx.exe" } else { "fastctx" });
-                    // The node starts from the World program, which on a
-                    // computer in no network nothing else may have put there.
-                    if !program.is_file() && crate::setup::carried().is_some() {
+                    // A 0.x file tool at the stable path cannot host a node.
+                    // Finish that first placement before starting the client.
+                    if crate::setup::carried().is_some()
+                        && (!program.is_file() || fastctx_install::path_command::old_entry(&program))
+                    {
                         crate::setup::place_initial()
                             .map_err(|error| format!("placing initial program {}: {error}", program.display()))?;
                     }

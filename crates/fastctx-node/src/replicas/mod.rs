@@ -3,8 +3,12 @@
 pub(crate) mod backend;
 pub(crate) mod bodies;
 pub(crate) mod cleanup;
+pub(crate) mod commands;
 pub(crate) mod deleted;
+mod discovery;
+pub(crate) mod displaced;
 pub(crate) mod files;
+mod folders;
 pub(crate) mod intake;
 mod legacy;
 pub(crate) mod location;
@@ -13,6 +17,7 @@ pub(crate) mod publication;
 mod removal;
 pub(crate) mod state;
 mod storage;
+mod submissions;
 pub(crate) mod sync;
 pub(crate) mod told;
 mod unsaved;
@@ -24,6 +29,8 @@ pub(crate) struct Copies {
     pub state: state::State,
     pub updates: updates::Updates,
     pub repairs: Repairs,
+    pub commands: commands::Passes,
+    pub descriptions: crate::town::description_intake::Scans,
     pub cleanup: cleanup::Cleanup,
     /// What came of documents taken in, for their conversations (`intake`).
     pub told: told::Tellings,

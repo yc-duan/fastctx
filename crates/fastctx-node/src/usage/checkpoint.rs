@@ -113,7 +113,7 @@ fn state(book: &Book) -> State {
         resets: book.resets.iter().map(|(account, resets)| (account.clone(), resets.clone())).collect(),
         week_read: book.week_read.iter().map(|(account, read)| (account.clone(), read.clone())).collect(),
         accounts: book.accounts.clone(),
-        recent: book.recent.clone(),
+        recent: book.recent.iter().cloned().collect(),
     }
 }
 
@@ -141,6 +141,7 @@ pub(super) fn adopt(book: &mut Book, state: State, now: Timestamp) {
     book.week_read = state.week_read.into_iter().collect();
     book.accounts = state.accounts;
     book.recent = state.recent.into_iter().filter(|charge| charge.at >= recent).collect();
+    book.recent.make_contiguous().sort_by_key(|charge| charge.at);
     // As the rows make them: a session metered, or with a process whose
     // total is kept.
     book.modern = book
@@ -188,6 +189,7 @@ mod tests {
                     process: (day % 2 == 0).then(|| format!("process-{day}")),
                     total: Usd(1_000 * (61 - day as u64)),
                     uses: vec![Use {
+                        fast: None,
                         model: "model".into(),
                         usd: Some(Usd(1_000)),
                         tokens: Tokens::default(),

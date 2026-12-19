@@ -82,6 +82,7 @@ async fn cancelling_a_call_during_its_probe_keeps_the_original_arrival() {
                 collab: None,
                 speaks: false,
                 sentinels: false,
+                media: false,
                 asker: None,
             }),
         };
@@ -104,6 +105,7 @@ async fn cancelling_a_call_during_its_probe_keeps_the_original_arrival() {
                 collab: None,
                 speaks: false,
                 sentinels: false,
+                media: false,
                 asker: None,
             },
         )

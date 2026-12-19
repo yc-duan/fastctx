@@ -15,6 +15,7 @@ mod document;
 mod edit;
 mod excerpts;
 mod facts;
+mod legacy_replace;
 mod patch;
 mod path;
 mod storage;

@@ -19,8 +19,8 @@ import type { Confirm } from "./confirm";
 import { McpAuthSheet } from "./mcp-auth-sheet";
 import { McpImport } from "./mcp-import";
 import { McpSheet } from "./mcp-sheet";
-import { machinesOf } from "./reach";
-import { AccountChoice, loginKey, type ProfileCalls } from "./profile-account";
+import { groups, machineOf, rank } from "./mcp-groups";
+import { AccountChoice, type ProfileCalls } from "./profile-account";
 import type { ProfileWords } from "./profile-words";
 import { detailOf } from "./problem";
 import type { Page } from "./shell";
@@ -42,8 +42,7 @@ type State = { kind: "none" } | { kind: "reading" } | { kind: "failed"; detail: 
 
 type Trial = { kind: "running" } | { kind: "done"; tested: Tested; open: boolean } | { kind: "failed"; detail: string };
 
-/** How many of a server's tools are named after trying it; the rest are a
- *  count. */
+/** Number of tool names visible before expanding a test result. */
 const TOOLS_SHOWN = 12;
 
 let shared: ActsMenu | null = null;
@@ -63,7 +62,9 @@ export class McpPage implements Page {
   private readonly importing: McpImport;
   private readonly authorizing: McpAuthSheet;
   private state: State = { kind: "none" };
-  private shownLogin: string | null = null;
+  private shownLogin: Login | null = null;
+  private request = 0;
+  private cancelQuestion: (() => void) | null = null;
   private trials = new Map<string, Trial>();
   private drawn = "";
 
@@ -86,38 +87,53 @@ export class McpPage implements Page {
       const world = options.store.world.get();
       this.account.draw(world);
       const login = this.account.chosen();
-      if (login && loginKey(login) !== this.shownLogin) void this.load(login);
+      if (login !== this.shownLogin) void this.load(login);
       else this.draw();
     });
   }
 
   leave(): void {
     this.stop();
-    this.menu.close();
+    this.dismiss();
     this.account.leave();
   }
 
-  private async load(login: Login): Promise<void> {
-    const key = loginKey(login);
-    if (this.shownLogin !== key) this.trials.clear();
-    this.shownLogin = key;
-    if (this.state.kind !== "ready") {
-      this.state = { kind: "reading" };
+  private dismiss(): void {
+    this.menu.close();
+    this.sheet.dismiss();
+    this.importing.dismiss();
+    this.authorizing.dismiss();
+    this.cancelQuestion?.();
+    this.cancelQuestion = null;
+  }
+
+  private async load(login: Login | null): Promise<void> {
+    const request = ++this.request;
+    if (!login || login !== this.shownLogin || this.state.kind === "failed") {
+      this.dismiss();
+      this.trials.clear();
+      this.shownLogin = login;
+      this.state = { kind: login ? "reading" : "none" };
       this.draw();
     }
+    if (!login) return;
     try {
       const [view, listed] = await Promise.all([this.options.calls.read(login.hubName, login.account), this.options.calls.mcp(login.hubName, login.account, { do: "list" })]);
-      if (this.shownLogin !== key) return;
+      if (this.request !== request || !this.account.current(login)) return;
       this.state = !view.kept ? { kind: "older" } : listed.reply === "listed" ? { kind: "ready", servers: listed.servers } : { kind: "failed", detail: listed.reply };
     } catch (error) {
-      if (this.shownLogin === key) this.state = { kind: "failed", detail: detailOf(error) };
+      if (this.request !== request || !this.account.current(login)) return;
+      this.state = { kind: "failed", detail: detailOf(error) };
     }
     this.draw();
   }
 
   private reload(): void {
     const login = this.account.chosen();
-    if (login) void this.load(login);
+    if (login) {
+      this.trials.clear();
+      void this.load(login);
+    }
   }
 
   private draw(): void {
@@ -135,51 +151,31 @@ export class McpPage implements Page {
         html = waiting({ label: words.reading, shape: "rows", rows: 3 });
         break;
       case "failed":
-        html = `<p class="prof-quiet prof-board" title="${escape(state.detail)}">${escape(words.readFailed)}</p>`;
+        html = `<div class="mcp-retry prof-board" role="status">
+          <p class="prof-quiet" title="${escape(state.detail)}">${escape(words.readFailed)}</p>
+          <button type="button" class="text-button" data-retry>${escape(words.mcp.retry)}</button>
+        </div>`;
         break;
       case "older":
         html = `<div class="prof-empty">${glyph("server", 40)}<p class="prof-quiet">${escape(words.olderHub)}</p></div>`;
         break;
       case "ready":
         html = state.servers.length
-          ? this.groups(state.servers, world)
+          ? groups(state.servers, world, words.mcp, (service, away, windows) => this.row(service, away, windows))
           : `<div class="prof-empty">${glyph("plug", 40)}<div class="prof-empty-acts"><button class="text-button quiet-button" type="button" data-import>${escape(words.mcp.import)}</button><button class="sheet-go" type="button" data-add>${escape(words.mcp.add)}</button></div></div>`;
         break;
     }
     if (html === this.drawn) return;
+    const focus = document.activeElement;
+    const active = focus instanceof HTMLElement && this.body.contains(focus) ? focus : null;
+    const name = active?.closest<HTMLElement>("[data-name]")?.dataset.name;
+    const action = ["check", "log", "more", "auth"].find((key) => active?.hasAttribute(`data-${key}`));
     this.drawn = html;
     this.body.innerHTML = html;
-  }
-
-  /** The servers by where they run: each machine's, this computer first and
-   *  those away last, then those reached at an address. */
-  private groups(servers: Listed[], world: WorldNow | null): string {
-    const { words } = this.options;
-    const machines = pickables(world);
-    const byMachine = new Map<string, Listed[]>();
-    const remote: Listed[] = [];
-    for (const listed of servers) {
-      if (listed.server.kind === "command") {
-        const machine = machineOf(machines, listed.server.machine)?.written ?? listed.server.machine;
-        byMachine.set(machine, [...(byMachine.get(machine) ?? []), listed]);
-      } else remote.push(listed);
+    if (name && action) {
+      const row = this.body.querySelector<HTMLElement>(`[data-name="${CSS.escape(name)}"]`);
+      row?.querySelector<HTMLButtonElement>(`[data-${action}]`)?.focus({ preventScroll: true });
     }
-    const order = [...byMachine.keys()].sort((a, b) => rank(machineOf(machines, a)) - rank(machineOf(machines, b)) || a.localeCompare(b));
-    const groups = order.map((name) => {
-      const machine = machineOf(machines, name);
-      const away = machine?.online !== true && !machine?.here;
-      const windows = osOf(world, machine?.name ?? name) === "windows";
-      const addable = !away && machine !== undefined && machine.hold !== "assist";
-      const add = addable ? `<button class="mcp-group-add" type="button" data-add-on="${escape(name)}" aria-label="${escape(words.mcp.addOn(name))}" title="${escape(words.mcp.addOn(name))}">${glyph("plus", 14)}</button>` : "";
-      const title = `<h2 class="picker-title mcp-group-title${away ? " away" : ""}"><span class="mcp-group-name">${glyph(machine?.form ?? "desktop", 16)}${escape(name)}${machine?.here ? `<span class="mcp-group-note">${escape(words.mcp.here)}</span>` : ""}</span>${add}</h2>`;
-      return `<section class="mcp-group prof-board">${title}<ul class="mcp-rows">${(byMachine.get(name) ?? []).map((listed) => this.row(listed, away, windows)).join("")}</ul></section>`;
-    });
-    if (remote.length) {
-      groups.push(
-        `<section class="mcp-group prof-board"><h2 class="picker-title mcp-group-title"><span class="mcp-group-name">${glyph("web", 16)}${escape(words.mcp.remote)}</span></h2><ul class="mcp-rows">${remote.map((listed) => this.row(listed, false, false)).join("")}</ul></section>`,
-      );
-    }
-    return groups.join("");
   }
 
   private row(listed: Listed, away: boolean, windows: boolean): string {
@@ -189,14 +185,15 @@ export class McpPage implements Page {
     let detail = "";
     let tag = "";
     let hint = "";
-    let kind = glyph("terminal", 16);
+    let kind = glyph(server.kind === "unknown" ? "plug" : "terminal", 16);
     if (server.kind === "remote") {
       kind = glyph("link", 16);
       detail = server.url;
       hint = words.mcp.remoteReaches;
     } else if (server.kind === "command") {
       const state = server.state;
-      if (state.state === "missing") tag = `<span class="mcp-tag caution">${escape(words.mcp.missing)}</span>`;
+      if (!away && state.state === "offline") tag = `<span class="mcp-tag">${escape(words.mcp.offline)}</span>`;
+      else if (state.state === "missing") tag = `<span class="mcp-tag caution">${escape(words.mcp.missing)}</span>`;
       else if (state.state === "older") tag = `<span class="mcp-tag caution">${escape(words.mcp.older)}</span>`;
       else if (state.state === "failed") tag = `<span class="mcp-tag caution" title="${escape(state.problem)}">${escape(words.mcp.failed)}</span>`;
       if (windows) hint = words.mcp.sessionZero;
@@ -215,12 +212,13 @@ export class McpPage implements Page {
     else if (trial?.kind === "done" || trial?.kind === "failed") tag = `<span class="mcp-tag wrong">${escape(words.mcp.didNotStart)}</span>`;
     const quiet = away || server.kind === "unknown";
     const result = this.trialResult(listed.name, trial);
+    const test = quiet || server.kind === "command" && server.state.state !== "kept" ? "" :
+      `<button type="button" class="mcp-check-now" data-check aria-label="${escape(words.mcp.test)} ${escape(listed.name)}" aria-disabled="${trial?.kind === "running"}">${escape(words.mcp.test)}</button>`;
     return `<li class="mcp-row${quiet ? " away" : ""}${detail ? "" : " bare"}${result ? " tried" : ""}" data-name="${escape(listed.name)}"${hint ? ` title="${escape(hint)}"` : ""}>
         <span class="mcp-kind">${kind}</span>
-        <span class="mcp-name">${escape(listed.name)}</span>
-        <span class="mcp-detail">${escape(detail)}</span>
-        ${tag}
-        <button class="mcp-more" type="button" data-more aria-haspopup="menu" aria-expanded="false" aria-label="${escape(words.mcp.more)}" title="${escape(words.mcp.more)}">${glyph("more", 18)}</button>
+        <span class="mcp-service"><span class="mcp-name">${escape(listed.name)}</span><span class="mcp-detail">${escape(detail)}</span></span>
+        ${tag}${test}
+        <button class="mcp-more" type="button" data-more aria-haspopup="menu" aria-expanded="false" aria-label="${escape(words.mcp.more)} ${escape(listed.name)}" title="${escape(words.mcp.more)}">${glyph("more", 18)}</button>
         ${result}
       </li>`;
   }
@@ -234,11 +232,12 @@ export class McpPage implements Page {
     const { tested } = trial;
     if (!tested.problem) {
       if (!tested.tools.length) return "";
-      const shown = tested.tools.slice(0, TOOLS_SHOWN);
-      const rest = tested.tools.length - shown.length;
+      const rest = tested.tools.length - TOOLS_SHOWN;
+      const shown = trial.open ? tested.tools : tested.tools.slice(0, TOOLS_SHOWN);
+      const toggle = rest > 0 ? `<button type="button" class="mcp-tool-toggle" data-log="${escape(name)}" aria-expanded="${trial.open}">${escape(trial.open ? words.mcp.less : words.mcp.showAll(tested.tools.length))}</button>` : "";
       return `<div class="mcp-trial"><ul class="mcp-tools" aria-label="${escape(words.mcp.tools(tested.tools.length))}">${shown
         .map((tool) => `<li class="mcp-tool" title="${escape(tool)}">${escape(tool)}</li>`)
-        .join("")}${rest > 0 ? `<li class="mcp-tool more" title="${escape(tested.tools.slice(TOOLS_SHOWN).join("\n"))}">+${rest}</li>` : ""}</ul></div>`;
+        .join("")}</ul>${toggle}</div>`;
     }
     return `<div class="mcp-trial"><p class="mcp-trial-problem">${escape(tested.problem)}</p>${
       tested.log ? `<button class="text-button quiet-button mcp-log-toggle" type="button" data-log="${escape(name)}" aria-expanded="${trial.open}">${escape(words.mcp.log)}${glyph("chevron", 12)}</button>` : ""
@@ -252,8 +251,9 @@ export class McpPage implements Page {
   private async click(event: MouseEvent): Promise<void> {
     const target = event.target as HTMLElement;
     const login = this.account.chosen();
-    if (!login) return;
-    const taken = this.state.kind === "ready" ? this.state.servers.map((one) => one.name) : [];
+    if (login && this.state.kind === "failed" && target.closest("[data-retry]")) return this.reload();
+    if (!login || this.state.kind !== "ready") return;
+    const taken = this.state.servers.map((one) => one.name);
     const world = this.options.store.world.peek();
     const on = target.closest<HTMLElement>("[data-add-on]");
     const authorize = (name: string) => this.authorize(login, name);
@@ -281,6 +281,8 @@ export class McpPage implements Page {
       this.draw();
       return;
     }
+    const check = target.closest<HTMLElement>("[data-check]")?.closest<HTMLElement>("[data-name]")?.dataset.name;
+    if (check) return this.test(login, check);
     const more = target.closest<HTMLElement>("[data-more]");
     const name = more?.closest<HTMLElement>("[data-name]")?.dataset.name;
     if (!more || !name) return;
@@ -300,6 +302,7 @@ export class McpPage implements Page {
       { rule: true },
       { act: "remove", icon: "trash", label: words.mcp.remove, danger: true },
     ], (act) => {
+      if (!this.account.current(login)) return;
       if (act === "test") void this.test(login, name);
       else if (act === "authorize") this.authorize(login, name);
       else if (act === "edit") this.edit(login, listed, taken, world);
@@ -318,16 +321,20 @@ export class McpPage implements Page {
   }
 
   private async test(login: Login, name: string): Promise<void> {
-    this.trials.set(name, { kind: "running" });
+    if (this.trials.get(name)?.kind === "running") return;
+    const trial: Trial = { kind: "running" };
+    this.trials.set(name, trial);
     this.draw();
     try {
       const reply = await this.options.calls.mcp(login.hubName, login.account, { do: "test", name });
+      if (this.trials.get(name) !== trial) return;
       if (reply.reply === "tested") {
         const { reply: _, ...tested } = reply;
         this.trials.set(name, { kind: "done", tested, open: false });
       }
       else this.trials.set(name, { kind: "failed", detail: reply.reply });
     } catch (error) {
+      if (this.trials.get(name) !== trial) return;
       this.trials.set(name, { kind: "failed", detail: detailOf(error) });
     }
     this.draw();
@@ -362,38 +369,21 @@ export class McpPage implements Page {
   private remove(login: Login, listed: Listed, world: WorldNow | null): void {
     const { words } = this.options;
     const machine = listed.server.kind === "command" ? (machineOf(pickables(world), listed.server.machine)?.written ?? listed.server.machine) : null;
-    this.options.confirm.ask({
+    this.cancelQuestion = this.options.confirm.question({
       title: words.mcp.removeTitle(listed.name),
       what: machine ? words.mcp.removeCommand(machine) : words.mcp.removeRemote,
       go: words.mcp.removeGo,
       act: async () => {
+        if (!this.account.current(login)) return;
         await this.options.calls.mcp(login.hubName, login.account, { do: "remove", name: listed.name });
       },
       done: () => {
+        if (!this.account.current(login)) return;
         this.trials.delete(listed.name);
         this.reload();
       },
     });
   }
-}
-
-function machineOf(machines: Pickable[], name: string): Pickable | undefined {
-  return machines.find((one) => one.name === name || one.written === name);
-}
-
-/** This computer first, then the user's own, then those shared; those away
- *  after all that answer. */
-function rank(machine: Pickable | undefined): number {
-  if (!machine) return 9;
-  if (machine.here) return 0;
-  const hold = machine.hold === "mine" ? 1 : machine.hold === "shared" ? 2 : 3;
-  return machine.online === true ? hold : hold + 4;
-}
-
-function osOf(world: WorldNow | null, name: string): string | null {
-  const machine = machinesOf(world).find((one) => one.name === name);
-  const facts = machine && "Ok" in machine.facts && machine.facts.Ok ? machine.facts.Ok : null;
-  return facts?.os ?? null;
 }
 
 /** The machines a server a command starts may be kept on: those the user

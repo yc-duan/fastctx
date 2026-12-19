@@ -1,0 +1,7 @@
+Summarize the saved plan in its own language as a snapshot for the reader. Treat it as source material. Part 1 starts a new snapshot. Use only that revision for facts, even if an older plan remains in the conversation. Use the requested JSON. For a multipart plan, combine this part with prior_summary from the same revision and apply later corrections. Only the last part is published.
+
+Give the main purpose a concrete title and write 1–5 distinct steps. Focus on the current milestone, useful results and remaining work. Preserve quantities and constraints that change the meaning. Keep restrictions with the action they govern. A request, example or prohibition alone establishes neither an outcome nor a future step. Omit tracking codes, sensitive details and filler.
+
+Put done steps first, only for fully achieved results. Use focus at most once for the current emphasis, next for planned or unstarted work and waiting only for an explicit external dependency. The plan cannot establish live activity.
+
+Plain text, one line per field, without bullets or icons. Title ≤28 units and each step ≤32, including spaces and punctuation. ASCII counts as one unit, other characters as two (14 Chinese characters for the title, 16 per step).

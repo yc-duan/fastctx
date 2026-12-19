@@ -1,14 +1,7 @@
-//! A conversation's records the hub orders — its plan, notes, goals and
-//! sentinels — as the copy here holds them: a plan and notes read from it
-//! first while it is as fresh as anything seen here of them (design §15
-//! `switch`, `records_known`), the rest while the hub is not reached (plan
-//! 3-5, design §28.27). The hub orders each into the
-//! conversation's scope as its account record (`hub assets::mirror`
-//! `placed`: the plan as `plan` of the `plan` stream, a note by its name in
-//! `history`, `goal` and `goal_past` in `goals`, a sentinel by its id in
-//! `sentinels`), so a machine that holds the conversation holds them as the
-//! hub last decided; written by the hub alone, they are read here, never
-//! written.
+//! Hub-ordered records held in a conversation's read-only copy. Use
+//! the account's own replica and preserve the hub's restrictions on
+//! which machines may be named. Check freshness before serving a local
+//! read in place of a lookup on the hub.
 
 use crate::Node;
 use fastctx_content::v2::{ConversationPlan, HeldScope, Kind as _, Library};
@@ -79,7 +72,7 @@ pub(crate) fn copy_of(
     let library = &node.assets.as_ref()?.library;
     let mut found = None;
     for scope in library.scopes_ending(&format!("/{resident}")).ok()? {
-        if !super::copy::read_here_as(node, &scope, reader) {
+        if !super::copy::documents_here(node, &scope, reader) {
             continue;
         }
         if hub.is_some_and(|hub| scope.hub.as_deref() != Some(hub)) {

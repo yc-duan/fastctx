@@ -60,6 +60,9 @@ pub(crate) fn purge(database: &Database, conversation: &str) -> Result<u64> {
     // Children precede parents, so cascading deletes never turn a small batch
     // into an unbounded one, and every deleted value contributes to the count.
     let tables = ordered(database, tables)?;
+    if tables.iter().any(|t| t.name == "conversation_records") {
+        crate::attachments::releases::stage(database, conversation)?;
+    }
     for table in tables {
         let quoted = schema::quote(&table.name);
         let key = if table.primary.is_empty() {
@@ -128,7 +131,7 @@ pub(crate) fn purge(database: &Database, conversation: &str) -> Result<u64> {
     }
     super::transfer::discard_journal(database, conversation)?;
     let conversation = conversation.to_string();
-    database.write_now_at(Priority::Background, conversation.len(), move |db| {
+    let deleted = database.write_now_at(Priority::Background, conversation.len(), move |db| {
         db.execute("UPDATE node_conversation_deletions SET purged=1 WHERE name=?1", [&conversation])?;
         // An offer rejected while the deletion went on has nothing left to wait for.
         db.execute("DELETE FROM node_conversation_transfer_progress WHERE name=?1", [&conversation])?;
@@ -137,7 +140,9 @@ pub(crate) fn purge(database: &Database, conversation: &str) -> Result<u64> {
         Ok(db.query_row("SELECT bytes FROM node_conversation_deletions WHERE name=?1", [&conversation], |row| {
             row.get::<_, i64>(0)
         })? as u64)
-    })
+    })?;
+    crate::attachments::releases::wake();
+    Ok(deleted)
 }
 
 fn ordered(database: &Database, tables: Vec<schema::Table>) -> Result<Vec<schema::Table>> {

@@ -19,7 +19,7 @@ fn at(text: &str) -> Timestamp {
 }
 
 fn sum(tokens: u64, usd: Option<u64>) -> UsageSum {
-    UsageSum { tokens, usd: usd.map(Usd) }
+    UsageSum { tokens, usd: usd.map(Usd), credits: None }
 }
 
 pub fn fixtures() -> Fixtures {
@@ -27,6 +27,7 @@ pub fn fixtures() -> Fixtures {
     // Claude Code: the machine's own sessions and an account it assists,
     // in dollars too, its week the login's own seven-day window.
     let claude = UsageReport {
+        history: None,
         resets: Some(vec![UsageReset {
             window: "seven_day".into(),
             since: at("2026-10-08T18:00:00Z"),
@@ -91,11 +92,14 @@ pub fn fixtures() -> Fixtures {
         people: vec![
             UsagePerson {
                 account: None,
-                week: sum(61_200_000, Some(96_400_000)),
+                week: UsageSum { credits: Some(Usd(120_000)), ..sum(61_200_000, Some(96_400_000)) },
                 day: Some(sum(2_800_000, Some(4_390_000))),
                 fable: Some(sum(1_000_000, Some(3_000_000))),
                 went: Some(WeekUse {
-                    models: vec![ModelUse { model: "claude-opus-5-5".into(), sum: sum(57_300_000, Some(90_610_000)) }],
+                    models: vec![ModelUse {
+                        model: "claude-opus-5-5".into(),
+                        sum: UsageSum { credits: Some(Usd(120_000)), ..sum(57_300_000, Some(90_610_000)) },
+                    }],
                     tokens: Tokens {
                         input: 610_000,
                         cache_read: 55_300_000,
@@ -135,7 +139,7 @@ pub fn fixtures() -> Fixtures {
             UsageHour {
                 at: at("2026-10-12T09:00:00Z"),
                 person: 0,
-                sum: sum(1_840_000, Some(2_910_000)),
+                sum: UsageSum { credits: Some(Usd(120_000)), ..sum(1_840_000, Some(2_910_000)) },
                 fable: Some(Usd(1_200_000)),
             },
             UsageHour {
@@ -215,6 +219,7 @@ pub fn fixtures() -> Fixtures {
     // Codex: tokens alone, over the seven days up to now while no window
     // was read.
     let codex = UsageReport {
+        history: None,
         resets: None,
         reckoning: None,
         people: vec![UsagePerson {
@@ -251,13 +256,25 @@ pub fn fixtures() -> Fixtures {
     let dir: std::path::PathBuf = "C:\\Users\\me\\.claude".into();
     Fixtures {
         calls: vec![
-            Call::AgentUsage { machine: machine.clone().into(), agent: agent.clone(), dir: dir.clone(), lean: false },
-            Call::AgentUsage { machine: machine.clone().into(), agent: agent.clone(), dir: dir.clone(), lean: true },
+            Call::AgentUsage {
+                machine: machine.clone().into(),
+                agent: agent.clone(),
+                dir: dir.clone(),
+                lean: false,
+                history: None,
+            },
+            Call::AgentUsage {
+                machine: machine.clone().into(),
+                agent: agent.clone(),
+                dir: dir.clone(),
+                lean: true,
+                history: None,
+            },
         ],
         replies: vec![Reply::AgentUsage(Box::new(claude.clone())), Reply::AgentUsage(Box::new(codex))],
         remote_calls: vec![
-            RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean: false },
-            RemoteCall::AgentUsage { agent, dir, lean: true },
+            RemoteCall::AgentUsage { agent: agent.clone(), dir: dir.clone(), lean: false, history: None },
+            RemoteCall::AgentUsage { agent, dir, lean: true, history: None },
         ],
         remote_replies: vec![RemoteReply::AgentUsage(Box::new(claude))],
     }

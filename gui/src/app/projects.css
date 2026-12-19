@@ -1,112 +1,87 @@
-/* Every project (`projects-page.ts`): a solid row for each, its folder, its
-   name and the first line of what it is for, its conversations counted at
-   its end; the search above holds still while the rows scroll. */
-
+/* The account and the action belong on the same line. With one account
+   the search and the create action share that line instead. */
 .pjl-page {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  container: projects / inline-size;
 }
 
 .pjl-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
   flex: none;
-  width: min(100%, 760px);
-  margin: 0 auto;
-  padding: var(--space-2) var(--gutter) var(--space-1);
+  width: var(--page-width);
+  margin: var(--space-4) auto var(--space-5);
 }
 
+.pjl-create:empty { display: none; }
+.pjl-add {
+  min-height: 38px;
+  white-space: nowrap;
+  padding-inline: var(--space-2);
+  letter-spacing: 0;
+}
+.pjl-add .glyph { color: var(--accent); }
 .pjl-body {
   flex: 1;
   min-height: 0;
-  width: min(100%, 760px);
+  width: var(--page-width);
   margin: 0 auto;
-  padding: 0 var(--gutter) var(--space-10);
+  padding: 0 0 var(--space-10);
 }
-
-.pjl-title::after {
-  order: 1;
+.pjl-title::after { order: 1; }
+.pjl-title .pjl-add { order: 2; }
+.pjl-title > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
 }
-
-.pjl-title .pjl-add {
-  order: 2;
-  height: 28px;
-  margin-right: calc(-1 * var(--space-2));
-  padding: 0 var(--space-2);
-  letter-spacing: 0;
-}
-
-/* With one account the page's own name says what the rows are: the rule
-   starts them without saying it again, the name kept for a screen reader. */
-.pjl-said {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .pjl-rows {
   display: grid;
-  gap: 6px;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
 }
-
 .pjl-row {
   display: grid;
-  grid-template-columns: 18px 11em minmax(0, 1fr) auto;
+  grid-template-columns: 54px minmax(8em, 23%) minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: var(--space-3);
-  min-height: 52px;
-  padding: 6px var(--space-4);
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3);
   border-radius: var(--radius-m);
-  background: var(--fill);
   color: var(--text);
   text-decoration: none;
   transition: background-color var(--hover) var(--ease);
 }
-
-.pjl-row:hover,
-.pjl-row:focus-visible {
-  outline: 0;
-  background: var(--fill-strong);
+.pjl-row:is(:hover, :focus-visible) { background: var(--fill); }
+.pjl-row:focus-visible { outline-offset: -2px; }
+.pjl-mark { display: block; }
+.project-folder .pf-paper { transition: translate var(--enter) var(--ease); }
+@media (hover: hover) {
+  :root:not([data-reduced]) .pjl-row:is(:hover,:focus-visible) .pf-paper { translate: 0 -4px; }
 }
-
-.pjl-mark {
-  display: grid;
-  place-items: center;
-  color: var(--text-3);
-}
-
-.pjl-name {
+.pjl-name,
+.pjl-what {
   min-width: 0;
-  overflow: hidden;
   text-overflow: ellipsis;
+  overflow: hidden;
   white-space: nowrap;
+}
+.pjl-name {
   font-family: var(--font-emphasis);
   color: var(--text-strong);
 }
-
-.pjl-what {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-3);
-}
-
+.pjl-what { color: var(--text-2); }
 .pjl-row .count {
   justify-self: end;
-  color: var(--text-3);
+  color: var(--text-2);
+  font-size: var(--size-fine);
   font-variant-numeric: tabular-nums;
 }
-
-.pjl-row .count.waiting {
-  color: var(--accent);
-}
-
+.pjl-row .count.waiting { color: var(--accent); }
 .pjl-none {
   display: grid;
   justify-items: center;
@@ -114,21 +89,23 @@
   padding: var(--space-12) 0 var(--space-8);
   color: var(--text-3);
 }
+.pjl-none .project-folder { width: 72px; }
+.pjl-quiet { padding: var(--space-3) 0; }
 
-.pjl-quiet {
-  padding: var(--space-3) 0;
-}
-
-/* A phone: the name, then what it is for under it. */
-@media (max-width: 600px) {
+@container projects (max-width: 48em) {
   .pjl-row {
-    grid-template-columns: 18px minmax(0, 1fr) auto;
-    row-gap: 2px;
-    padding: var(--space-3) var(--space-4);
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    gap: 3px var(--space-2);
+    padding: var(--space-3) var(--space-1);
   }
-
-  .pjl-what {
-    grid-column: 2 / -1;
-    grid-row: 2;
-  }
+  .pjl-row .count { grid-area: 1 / 3; }
+  .pjl-mark { grid-area: 1 / 1 / span 2; }
+  .pjl-what { grid-column: 2 / -1; font-size: var(--size-under); }
+  .pjl-what:empty { display: none; }
+}
+@container projects (max-width: 29em) {
+  .pjl-find { gap: var(--space-2); margin-block: var(--space-2) var(--space-4); }
+  .pjl-row { grid-template-columns: 40px minmax(0, 1fr); }
+  .pjl-row .count { grid-area: 3 / 2; justify-self: start; }
+  .pjl-mark { grid-row: 1 / 3; }
 }

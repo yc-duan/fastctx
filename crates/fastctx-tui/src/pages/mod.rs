@@ -100,6 +100,7 @@ impl Page {
     /// What a page of the newer kind follows.
     pub fn subs(&self, ctx: &Ctx, top: bool) -> Vec<Sub> {
         match self {
+            Page::Project(page) => page.subs(ctx, top),
             Page::Talk(page) => page.subs(ctx, top),
             Page::View(page) => page.subs(ctx, top),
             _ => Vec::new(),
@@ -206,6 +207,12 @@ impl List {
             _ => return false,
         }
         true
+    }
+
+    /// A long list can materialize a window around the selected item.
+    /// Preserve the scroll position when its first visible candidate moves.
+    pub fn shift_window(&mut self, before: usize, now: usize) {
+        self.top = self.top.saturating_add(before).saturating_sub(now);
     }
 
     /// Keeps the selection within `count` items as they come and go.

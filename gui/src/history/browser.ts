@@ -10,7 +10,8 @@
 import { arrive } from "../app/arrive";
 import { layerOpened, layerStands, type Layer } from "../app/back";
 import type { Confirm } from "../app/confirm";
-import type { HistoryAuthor, HistoryCatalog, HistoryDocument, HistoryRevision } from "../world/history";
+import { exportNotes } from "./export";
+import type { HistoryScope, HistoryAuthor, HistoryCatalog, HistoryDocument, HistoryRevision } from "../world/history";
 import { draftsOf, keepDraft, takeDraft } from "./drafts";
 import { HistorySheet } from "./sheet";
 import { HistoryShelf, listed, type Chosen } from "./shelf";
@@ -19,6 +20,7 @@ import "./history.css";
 
 /** One history shown, and how it is read and written. */
 export interface HistorySource {
+  scope: HistoryScope;
   /** Which of the histories shown it is. */
   id: string;
   /** Which history it is, wherever it is shown: what was written and left
@@ -86,6 +88,7 @@ export class HistoryBrowser {
     const main = histories[0]!;
     const source = (chosen: Chosen) => histories.find((one) => one.id === chosen.history) ?? main;
     this.shelf = new HistoryShelf(words, {
+      download: () => exportNotes(histories, this.chosen?.history),
       choose: (chosen) => this.choose(chosen),
       begin: () => this.begin(),
       ago: options.ago,

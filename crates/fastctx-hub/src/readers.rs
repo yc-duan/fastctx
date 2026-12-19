@@ -1,7 +1,7 @@
 //! Read admission rotates accounts, then connections, before any result is built.
 
 mod work;
-pub(crate) use work::{blocking, run};
+pub(crate) use work::{blocking, finish, run};
 
 use crate::outq::Outq;
 use fastctx_platform::sync::Mutex;
@@ -13,9 +13,23 @@ use std::{
 };
 use tokio::{sync::oneshot, time::Instant};
 
-pub(crate) static DOCUMENTS: LazyLock<Arc<Readers>> = LazyLock::new(|| Readers::new(8));
-pub(crate) static PAGES: LazyLock<Arc<Readers>> = LazyLock::new(|| Readers::new(32));
+// A slow account must not occupy every place. Catalog reads also need a
+// listing permit, so a reconnect burst leaves room for individual records.
+static DOCUMENTS: LazyLock<Arc<Readers>> = LazyLock::new(|| Readers::new(8, 6));
+static CATALOGS: LazyLock<Arc<Readers>> = LazyLock::new(|| Readers::new(4, 2));
+pub(crate) static PAGES: LazyLock<Arc<Readers>> = LazyLock::new(|| Readers::new(32, 24));
 pub(crate) const WITHIN: std::time::Duration = std::time::Duration::from_secs(55);
+
+#[derive(Clone, Copy)]
+pub(crate) enum Kind {
+    Document,
+    Catalog,
+}
+
+pub(crate) struct Reading {
+    _document: Permit,
+    _catalog: Option<Permit>,
+}
 
 pub(crate) async fn account(
     hub: &crate::Hub,
@@ -23,30 +37,64 @@ pub(crate) async fn account(
     account: &AccountName,
     out: &Outq,
     deadline: Instant,
-) -> Result<Permit, String> {
+    kind: Kind,
+) -> Result<Arc<Reading>, String> {
     {
         let store = hub.store();
-        from.check(&store.book.directory)?;
+        from.check_indexed(&store.indexed())?;
         store
             .indexed()
             .authorize(account, fastctx_net::authorization::Action::ActFor(from))
             .map_err(|error| error.to_string())?;
     }
-    DOCUMENTS.enter(Some(account), out, deadline).await
+    let started = Instant::now();
+    let result = admit(account, out, deadline, kind).await;
+    fastctx_platform::readings::timing(match kind {
+        Kind::Document => "hub.read.document.wait",
+        Kind::Catalog => "hub.read.catalog.wait",
+    })
+    .record(started.elapsed());
+    if result.is_err() {
+        fastctx_platform::readings::counter("hub.read.not_admitted").add(1);
+    }
+    result.map(Arc::new)
 }
 
-pub(crate) fn owned(request: &fastctx_types::owned_records::Request) -> bool {
-    use fastctx_types::{account_records, owned_records::Request};
-    !matches!(
-        request,
-        Request::Register { .. }
-            | Request::Delete { .. }
-            | Request::PrepareDeletion { .. }
-            | Request::Record {
-                request: account_records::Request::Write { .. } | account_records::Request::Delete { .. },
-                ..
-            }
-    )
+async fn admit(account: &AccountName, out: &Outq, deadline: Instant, kind: Kind) -> Result<Reading, String> {
+    let catalog = match kind {
+        Kind::Catalog => Some(CATALOGS.enter(Some(account), out, deadline).await?),
+        Kind::Document => None,
+    };
+    let document = DOCUMENTS.enter(Some(account), out, deadline).await?;
+    Ok(Reading { _document: document, _catalog: catalog })
+}
+
+pub(crate) fn records(request: &fastctx_types::account_records::Request) -> Option<Kind> {
+    use fastctx_types::account_records::Request;
+    match request {
+        Request::SummaryWork { .. }
+        | Request::MemoryIntake { .. }
+        | Request::List { .. }
+        | Request::FilePage { .. } => Some(Kind::Catalog),
+        Request::MemoryPage { .. } | Request::ReadOnce { .. } | Request::Read { .. } => Some(Kind::Document),
+        Request::Write { .. } | Request::Delete { .. } | Request::ReleaseFile { .. } => None,
+    }
+}
+
+pub(crate) fn owned(request: &fastctx_types::owned_records::Request) -> Option<Kind> {
+    use fastctx_types::owned_records::Request;
+    match request {
+        Request::List | Request::Replicas | Request::Catalog { .. } | Request::Sentinels | Request::Versions { .. } => {
+            Some(Kind::Catalog)
+        }
+        Request::Record { request, .. } => records(request),
+        Request::Resolve { .. }
+        | Request::PlanHead { .. }
+        | Request::Authorize { .. }
+        | Request::Revision { .. }
+        | Request::Submitted { .. } => Some(Kind::Document),
+        Request::Register { .. } | Request::Delete { .. } | Request::PrepareDeletion { .. } => None,
+    }
 }
 
 #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
@@ -70,17 +118,19 @@ struct State {
     last: Option<Account>,
     next: u64,
     active: usize,
+    using: BTreeMap<Account, usize>,
     pending: usize,
 }
 
 pub(crate) struct Readers {
     limit: usize,
+    per_account: usize,
     state: Mutex<State>,
 }
 
 pub(crate) struct Permit {
     readers: Arc<Readers>,
-    active: bool,
+    account: Option<Account>,
 }
 
 struct Queued {
@@ -91,8 +141,8 @@ struct Queued {
 }
 
 impl Readers {
-    fn new(limit: usize) -> Arc<Self> {
-        Arc::new(Self { limit, state: Mutex::default() })
+    fn new(limit: usize, per_account: usize) -> Arc<Self> {
+        Arc::new(Self { limit, per_account, state: Mutex::default() })
     }
 
     pub async fn enter(
@@ -144,7 +194,15 @@ impl Readers {
 
     fn dispatch(self: &Arc<Self>, state: &mut State) {
         while state.active < self.limit {
-            let Some(account) = next(&state.accounts, state.last.as_ref()).cloned() else { break };
+            let available = |account: &&Account| state.using.get(*account).copied().unwrap_or(0) < self.per_account;
+            let next_account = state
+                .last
+                .as_ref()
+                .and_then(|last| {
+                    state.accounts.range((Excluded(last), Unbounded)).map(|(name, _)| name).find(available)
+                })
+                .or_else(|| state.accounts.keys().find(available));
+            let Some(account) = next_account.cloned() else { break };
             let connections = state.accounts.get_mut(&account).expect("queued account");
             let connection = *next(&connections.queues, connections.last.as_ref()).expect("queued connection");
             let waiting = connections.queues.get_mut(&connection).expect("queued connection");
@@ -158,10 +216,14 @@ impl Readers {
             if connections.queues.is_empty() {
                 state.accounts.remove(&account);
             }
-            state.last = Some(account);
-            match send.send(Permit { readers: self.clone(), active: true }) {
-                Ok(()) => state.active += 1,
-                Err(mut permit) => permit.active = false,
+            state.last = Some(account.clone());
+            match send.send(Permit { readers: self.clone(), account: Some(account.clone()) }) {
+                Ok(()) => {
+                    state.active += 1;
+                    *state.using.entry(account).or_default() += 1;
+                }
+                // The receiver left before being admitted. No place was charged.
+                Err(mut permit) => permit.account = None,
             }
         }
     }
@@ -175,9 +237,14 @@ fn next<'a, K: Ord, V>(entries: &'a BTreeMap<K, V>, last: Option<&K>) -> Option<
 
 impl Drop for Permit {
     fn drop(&mut self) {
-        if self.active {
+        if let Some(account) = self.account.take() {
             let mut state = self.readers.state.lock();
             state.active -= 1;
+            let active = state.using.get_mut(&account).expect("admitted reader");
+            *active -= 1;
+            if *active == 0 {
+                state.using.remove(&account);
+            }
             self.readers.dispatch(&mut state);
         }
     }

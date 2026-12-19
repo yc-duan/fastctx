@@ -108,7 +108,7 @@ export function fileRow(file: ChangedFile, words: FilesWords, options: RowOption
 
 /** A change's own line: when, by whom, how, how many lines. */
 export function changeLine(change: FileChange, words: FilesWords, named: Named | undefined, now: number): string {
-  const said = [change.how === "changed" ? "" : words.how[change.how], change.seen ? words.view.seenTag : ""].filter(Boolean).join(" · ");
+  const said = [change.how === "changed" ? "" : words.how[change.how], change.seen ? words.view.seenTag : ""].filter(Boolean).join("　");
   return `<time>${escape(words.stamp(change.at, now))}</time>${whoOf(change, words, named)}<span class="cf-how"${change.seen ? ` title="${escape(words.seen)}"` : ""}>${escape(said)}</span>${
     change.uncounted ? "" : figures(change.added, change.removed)
   }`;

@@ -34,26 +34,14 @@ pub(crate) fn numbers_heard(
     told: Option<fastctx_types::numbers::Numbers>,
 ) {
     let Some(told) = told else { return };
-    // A session replaced since does not tell for the one after it.
-    if hub.sessions().get(name).is_none_or(|session| session.generation != generation) {
-        return;
+    let previous = {
+        let mut sessions = hub.sessions();
+        let Some(session) = sessions.get_mut(name).filter(|session| session.generation == generation) else {
+            return;
+        };
+        session.numbers.replace(told)
+    };
+    if previous != Some(told) {
+        hub.present_numbers(name, previous.unwrap_or_default(), told);
     }
-    let before = hub.logins.lock().insert(name.clone(), (generation, told));
-    if before != Some((generation, told)) {
-        hub.present_numbers(name);
-    }
-}
-
-/// `name`'s session `generation` ended: what it told goes with it, so a
-/// session of a release that tells none is not taken for one that did.
-pub(crate) fn logins_gone(hub: &Hub, name: &MachineName, generation: u64) {
-    let mut logins = hub.logins.lock();
-    if logins.get(name).is_some_and(|(told_by, _)| *told_by == generation) {
-        logins.remove(name);
-    }
-}
-
-/// The numbers `name` last told its answers stand at.
-pub(crate) fn numbers_of(hub: &Hub, name: &MachineName) -> Option<fastctx_types::numbers::Numbers> {
-    hub.logins.lock().get(name).map(|(_, told)| *told)
 }

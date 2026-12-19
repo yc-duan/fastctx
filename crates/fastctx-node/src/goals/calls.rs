@@ -131,16 +131,13 @@ pub(super) async fn user_work(
     }
     let actor = account;
     let account = scope::resolve(node, &resident, Some(&actor)).await?;
-    if !matches!(request, Request::Read | Request::History { .. } | Request::Past) {
-        crate::account_features::require_goals(node, &account).await?;
-    }
     require(node, &request)?;
     let address = Address { machine: node.machine(), resident };
     let access = crate::record_access::Access { actor, owner: account.clone(), conversation: address.clone() };
     let modern = node.link_of(&account.hub).is_some_and(|link| link.view().shared_records);
     crate::record_access::within(
         modern.then_some(access),
-        operations::call(node, address, account, Author::User { machine }, None, request),
+        operations::call(node, address, account, Author::User { machine }, Default::default(), request),
     )
     .await
 }
@@ -187,7 +184,11 @@ pub(crate) async fn command(
             return Err(Failure::refused(words::ACCOUNT_MISSING));
         }
     }
-    let (target, scope) = if let AgentRequest::ControlColleague { colleague, .. } = &request {
+    // The existing addressed control also carries a resume addressed
+    // to the caller. Resolve it with the caller's own account and job.
+    let (target, scope) = if let AgentRequest::ControlColleague { colleague, .. } = &request
+        && *colleague != address.resident
+    {
         super::commands::target(node, &address, colleague, selected).await?
     } else {
         let scope = if node.is_me(&address.machine) {

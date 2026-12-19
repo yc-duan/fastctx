@@ -64,8 +64,17 @@ fn schedule(runtime: &tokio::runtime::Handle, node: &Arc<Node>, id: &ResidentId)
                         let Some(last) = turns.last() else { break };
                         after = Some(last.clone());
                         for turn in turns {
-                            let _speaking = speaking.lock().await;
-                            match crate::turns::settle_terminal_locked(&node, &id, &turn, false).await {
+                            let settled = {
+                                let _speaking = speaking.lock().await;
+                                crate::turns::settle_terminal_locked(&node, &id, &turn, false).await
+                            };
+                            // Reading the host must never hold up a stop, a
+                            // conversation change, or the next user's input.
+                            let settled = match settled {
+                                Ok(()) => crate::codex::steering::check(&node, &id, &turn).await,
+                                Err(error) => Err(error),
+                            };
+                            match settled {
                                 Ok(()) => {
                                     failed_turns.remove(&turn);
                                 }

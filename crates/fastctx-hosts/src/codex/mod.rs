@@ -20,6 +20,7 @@ mod requests;
 pub use accounting::recorded_turn_facts;
 mod answers;
 mod app_package;
+pub mod background;
 mod cache;
 mod children;
 mod commands;
@@ -32,6 +33,8 @@ mod controls;
 #[cfg(feature = "drill")]
 pub mod drill;
 pub mod follow;
+mod fork_inputs;
+pub use fork_inputs::ForkInputs;
 mod history;
 pub mod identify;
 mod image_position;
@@ -55,6 +58,8 @@ mod transport;
 mod user_config;
 mod user_images;
 mod user_picture;
+#[cfg(windows)]
+mod windows_socket;
 pub use management::Unconfirmed;
 pub use user_picture::UserPicture;
 
@@ -348,6 +353,7 @@ struct State {
     /// (`title`). Only their attributed usage deltas reach the node.
     title_waiters: HashMap<String, oneshot::Sender<Result<String, String>>>,
     title_usage: HashMap<String, title::Usage>,
+    background: HashMap<String, background::Pending>,
     /// Threads being made ready for words (`preparing`).
     preparing: HashMap<String, preparing::Making>,
 }
@@ -479,6 +485,7 @@ impl CodexHost {
                 catalog: None,
                 title_waiters: HashMap::new(),
                 title_usage: HashMap::new(),
+                background: HashMap::new(),
                 preparing: HashMap::new(),
             }),
             finished,
@@ -528,7 +535,7 @@ impl CodexHost {
         still: impl Fn() -> Result<(), String> + Send + Sync,
     ) -> Result<(String, Option<String>), String> {
         let server = self.server().await?;
-        let effective = user_config::effective(&server, &spec, self.assisted.is_some()).await?;
+        let (effective, base) = user_config::opening(&server, &spec, self.assisted.is_some()).await?;
         still()?;
         let answer = server
             .request(
@@ -537,6 +544,7 @@ impl CodexHost {
                     "cwd": spec.cwd,
                     "approvalPolicy": "never",
                     "sandbox": "danger-full-access",
+                    "baseInstructions": base,
                     "developerInstructions": effective.developer_instructions,
                     "config": effective.config,
                     "ephemeral": false,
@@ -585,16 +593,13 @@ impl CodexHost {
     /// settings, so the program joins it rather than loading it with its own.
     pub async fn attachable(self: &Arc<Self>, thread: &str) -> Result<(PathBuf, String, PathBuf), String> {
         self.prepare(thread).await?;
-        let program = self
+        let (program, address) = self
             .lock()
             .server
             .as_ref()
-            .map(|(_, launch)| launch.binary.clone())
+            .map(|(server, launch)| (launch.binary.clone(), server.address.clone()))
             .ok_or("the Codex app-server stopped before it could be joined")?;
-        let socket = std::path::absolute(&self.workdir)
-            .map_err(|error| format!("finding {}: {error}", self.workdir.display()))?
-            .join("app-server.sock");
-        Ok((program, format!("unix://{}", socket.display()), self.session_home().to_path_buf()))
+        Ok((program, address, self.session_home().to_path_buf()))
     }
 
     /// Makes a thread ready for words: loaded in the app-server, and its
@@ -828,6 +833,42 @@ impl CodexHost {
                 history::read(&server, thread, running.as_deref(), Some(owner)).await
             }
             read => read,
+        }
+    }
+
+    /// Read a current thread once for a viewer. A long-running thread
+    /// may advance on every page. The watch covers subsequent changes,
+    /// so this reader does not require an idle thread or retain a seam.
+    pub async fn visit(
+        self: &Arc<Self>,
+        thread: &str,
+        owner: &fastctx_types::Address,
+        keeping: &mut dyn follow::Keeping,
+    ) -> Result<bool, String> {
+        let server = self.server().await?;
+        let running = self.running_turn(thread);
+        let mut loaded = false;
+        loop {
+            match follow::once(
+                &server,
+                thread,
+                running.as_deref(),
+                Some(owner),
+                &follow::Seam::default(),
+                &|_| true,
+                Some(keeping),
+            )
+            .await
+            {
+                Err(error) if !loaded && error == not_loaded(thread) => {
+                    self.ensure_loaded(&server, thread).await?;
+                    loaded = true;
+                }
+                Ok(Ok(tail)) => return Ok(tail.kept && tail.whole),
+                Ok(Err(follow::Restart::Legacy)) => return Ok(false),
+                Ok(Err(error)) => return Err(error.to_string()),
+                Err(error) => return Err(error),
+            }
         }
     }
 
@@ -1209,6 +1250,9 @@ impl CodexHost {
             state.server = Some((server.clone(), launch.clone()));
             state.version = None;
             state.catalog = None;
+            state.background.clear();
+            state.title_waiters.clear();
+            state.title_usage.clear();
             state.threads.restarted();
         }
         tokio::spawn(pump(server.clone(), inbound, Arc::downgrade(self)));
@@ -1325,7 +1369,14 @@ impl CodexHost {
         if let Some(thread) =
             params.get("threadId").or_else(|| params.pointer("/thread/id")).and_then(Value::as_str).map(str::to_string)
         {
-            let waiting = self.lock().title_waiters.contains_key(&thread);
+            let waiting = {
+                let mut state = self.lock();
+                if let Some(pending) = state.background.get_mut(&thread) {
+                    pending.observe(method, params, at);
+                    return;
+                }
+                state.title_waiters.contains_key(&thread)
+            };
             if waiting {
                 self.title_usage(&thread, method, params, at);
                 if method == "turn/completed" {
@@ -1764,6 +1815,9 @@ impl CodexHost {
                 return;
             }
             self.resolve_requests(&mut state, "the app-server stopped; its requests are no longer answerable");
+            // End outstanding background turns now. A login need not
+            // start another server for their accounting to settle.
+            state.background.clear();
             state.server = None;
             let mut turns = Vec::new();
             let mut facts = Vec::new();
@@ -1841,6 +1895,15 @@ async fn pump(server: Arc<AppServer>, mut inbound: mpsc::UnboundedReceiver<Inbou
                             }
                         }
                     });
+                    continue;
+                }
+                if params
+                    .get("threadId")
+                    .or_else(|| params.get("conversationId"))
+                    .and_then(Value::as_str)
+                    .is_some_and(|thread| host.lock().background.contains_key(thread))
+                {
+                    let _ = server.refuse(id, -32601, "Background threads cannot request interactive approval.");
                     continue;
                 }
                 if matches!(
@@ -2002,6 +2065,11 @@ pub fn world_tools(binary: &Path, env: &[(String, String)], tools: &[&str], budg
         // A session asks the user in its answer, a colleague with
         // `message_user`; neither stops its turn for a question.
         "tools": { "update_plan": { "enabled": false }, "experimental_request_user_input": { "enabled": false } },
+        "apps": { "connector_openai_video_tool": { "enabled": false } },
+        "plugins": {
+            "video-tool@openai-curated-remote": { "enabled": false },
+            "video-tool@openai-curated": { "enabled": false },
+        },
         "tool_output_token_limit": limit,
         "mcp_servers": { SERVER_NAME: {
             "command": binary,
@@ -2023,5 +2091,9 @@ pub fn world_tools(binary: &Path, env: &[(String, String)], tools: &[&str], budg
 /// instructions, environment selection or built-in tools.
 pub fn native_tools(binary: &Path, env: &[(String, String)], tools: &[&str], budget: usize) -> Value {
     let mut config = world_tools(binary, env, tools, budget);
-    json!({"mcp_servers":config["mcp_servers"].take()})
+    json!({
+        "mcp_servers":config["mcp_servers"].take(),
+        "apps":config["apps"].take(),
+        "plugins":config["plugins"].take(),
+    })
 }

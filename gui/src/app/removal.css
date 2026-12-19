@@ -8,7 +8,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  height: min(460px, 64vh);
+  height: min(490px, 67dvh);
   overflow-y: auto;
 }
 
@@ -20,7 +20,7 @@
 }
 
 .removal-stage.choosing {
-  justify-content: center;
+  justify-content: safe center;
   padding-bottom: var(--space-8);
 }
 
@@ -116,7 +116,8 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-3);
-  min-height: 0;
+  min-height: 128px;
+  overflow-y: auto;
   opacity: var(--shown);
   translate: var(--slide) var(--lift);
   animation: removal-rise var(--settle) var(--ease-out);
@@ -252,24 +253,33 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-code);
   font-size: var(--size-text);
   color: var(--text-3);
 }
 
-/* What was left behind keeps its name and why on one line each, the path
-   between them giving way: a narrow screen shortens the path, never the
-   words. */
-.removal-left li > span:first-child {
-  flex: none;
-  white-space: nowrap;
+/* A retained item often has a long path and a reason. Let the reader
+   copy both, including on a narrow screen without hover. */
+.removal-left li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--rule);
+}
+
+.removal-left code, .removal-why {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .removal-why {
-  flex: none;
-  margin-left: auto;
-  white-space: nowrap;
-  color: var(--wrong);
+  grid-column: 1 / -1;
+  color: inherit;
+}
+
+.removal-left li:not(.removal-wrong) .removal-why {
+  color: var(--text-2);
 }
 
 .removal-go {
@@ -293,6 +303,7 @@
    pointed at or typed into. */
 .removal-name {
   flex: 1 1 220px;
+  min-width: 0;
   height: 34px;
   padding: 0 var(--space-3);
   border: 0;
@@ -306,6 +317,7 @@
 
 .removal-button {
   flex: none;
+  text-align: center;
   height: 34px;
   padding: 0 var(--space-5);
   border-radius: var(--radius-full);
@@ -321,13 +333,11 @@
 }
 
 .removal-button.armed {
-  translate: 0 var(--lift);
   animation: removal-armed var(--armed) var(--ease-in-out) infinite;
 }
 
 @keyframes removal-armed {
   50% {
-    --lift: -1px;
     box-shadow: 0 4px 14px color-mix(in srgb, var(--wrong) 40%, transparent);
   }
 }
@@ -360,16 +370,60 @@
 }
 
 /* The uninstall dialog: wide enough for its two slips side by side. */
-.removal-sheet {
-  margin-top: 8vh;
+@media (min-width: 761px) {
+  .sheet.removal-sheet { margin-block: auto; }
 }
 
 .removal-sheet .sheet-body {
   width: min(760px, 100vw - 32px);
-  max-height: 84vh;
-  overflow-y: auto;
+  max-height: calc(100dvh - var(--space-8) - var(--safe-top));
+  display: flex;
+  flex-direction: column;
+}
+
+.removal-sheet .removal {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.removal-sheet :is(.progress-steps, .sheet-head, .removal-chosen, .removal-go) {
+  flex: none;
 }
 
 .settings-uninstall {
   margin-left: calc(-1 * var(--space-2));
+}
+
+.removal-go .removal-button {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 5px;
+  line-height: var(--leading-ui);
+  overflow-wrap: anywhere;
+}
+
+.removal-said, .removal-warn {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .removal-left li { grid-template-columns: minmax(0, 1fr); }
+  .removal-list li { flex-wrap: wrap; }
+  .removal-list .removal-where {
+    flex: 1 0 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .removal-what { max-width: 100%; }
+}
+
+@media (max-height: 590px) {
+  .removal-sheet .progress-steps { margin-block: var(--space-1) var(--space-2); }
+  .removal-sheet .sheet-head { margin-bottom: var(--space-1); }
+  .removal-stage { gap: var(--space-2); }
+  .removal-chosen .welcome-way-mark { width: 44px; }
+  .removal-go { padding-top: 0; }
 }

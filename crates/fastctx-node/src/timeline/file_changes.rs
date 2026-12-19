@@ -132,22 +132,6 @@ fn event_in(library: &Library, entry: &Entry) -> Result<Told, Failure> {
     }
 }
 
-/// How many lines a host's diff adds and removes.
-fn counted(diff: &str) -> (u64, u64) {
-    let (mut added, mut removed) = (0, 0);
-    for line in diff.lines() {
-        if line.starts_with("+++ ") || line.starts_with("--- ") {
-            continue;
-        }
-        if line.starts_with('+') {
-            added += 1;
-        } else if line.starts_with('-') {
-            removed += 1;
-        }
-    }
-    (added, removed)
-}
-
 /// `body` as it is written, where it fits a record.
 fn fitted(body: &serde_json::Value) -> Option<Vec<u8>> {
     serde_json::to_vec(body).ok().filter(|bytes| bytes.len() <= BODY_BYTES)
@@ -184,7 +168,7 @@ fn changes_of(event: &SessionEvent, into: &mut BTreeMap<String, Option<Vec<u8>>>
                 ChangeHow::Deleted => "removed",
                 _ => "changed",
             };
-            let (added, removed) = counted(&change.diff);
+            let (added, removed) = change.line_counts();
             let body = serde_json::json!({
                 "source": "edit",
                 "at": at,

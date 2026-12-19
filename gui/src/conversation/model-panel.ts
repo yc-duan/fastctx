@@ -195,14 +195,24 @@ export class ModelPanel {
               .join("")}</div></div>`
           : "";
     const effort = model && model.efforts.length > 1 ? `<div class="model-effort"><span class="model-label">${escape(words.effort)}</span><div class="model-slider"></div></div>` : "";
-    const controls = effort || speed ? `<div class="model-controls">${effort}${speed}</div>` : "";
+    const engine = offered?.compaction_model?.replace(/\[1m\]$/, "");
+    const native = engine && engine !== offered?.model?.replace(/\[1m\]$/, "")
+      ? models.find((option) => option.id === engine)?.name ?? engine : null;
+    const summary = native
+      ? `<p class="model-compaction">${escape(this.english
+          ? `Manual compaction uses ${native}. Idle compaction waits until the models match.`
+          : `手动压缩使用 ${native}。模型不一致时，跳过闲置压缩。`)}</p>`
+      : "";
+    const controls = effort || speed || summary ? `<div class="model-controls">${effort}${speed}${summary}</div>` : "";
     // The model's name at the foot; above it, past a ruled line, the
     // controls or, the name pressed, the models.
     const head = `<button class="model-head" type="button" data-list aria-expanded="${this.listing}"><span class="model-label">${escape(words.model)}</span><span class="model-value">${escape(model?.name ?? offered?.model ?? "")}</span>${glyph("chevron", 14)}</button>`;
-    const above = this.listing ? list : controls;
+    const above = this.listing ? list + summary : controls;
     const html = `${above}${above ? `<div class="model-rule" aria-hidden="true"></div>` : ""}${head}`;
     if (html !== this.drawn || !this.element.firstElementChild) {
+      const focused = this.element.contains(document.activeElement);
       this.element.innerHTML = html;
+      if (focused) this.element.focus({ preventScroll: true });
       this.drawn = html;
       const models = this.element.querySelector<HTMLElement>(".model-list");
       if (models) handOnAtEdge(models);

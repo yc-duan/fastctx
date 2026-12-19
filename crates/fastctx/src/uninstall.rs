@@ -6,10 +6,15 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct Options {
+    /// Include local data, logins and any hub hosted on this computer.
     #[arg(long)]
     everything: bool,
+    /// Print the plan as JSON or stream one JSON object for each result.
     #[arg(long)]
     json: bool,
+    /// The list of local changes approved by the application.
+    #[arg(long, hide = true)]
+    reviewed: Option<String>,
     /// Package-owned data directories, passed only by the graphical shell.
     #[arg(long, hide = true)]
     application_dir: Vec<PathBuf>,
@@ -128,6 +133,9 @@ pub fn run(command: Uninstall) -> anyhow::Result<()> {
         }
         Uninstall::Run(options) => {
             let request = request(&options)?;
+            if let Some(reviewed) = &options.reviewed {
+                anyhow::ensure!(request.plan.fingerprint()? == *reviewed, "the removal list changed; review it again");
+            }
             match &options.after_removal {
                 Some(membership) => fastctx_uninstall::after_removal(&request, membership),
                 None if options.json => fastctx_uninstall::run_outside(&request),
@@ -149,9 +157,10 @@ pub fn run(command: Uninstall) -> anyhow::Result<()> {
 /// Takes Fastctx off this computer once its terminal interface closed for
 /// it (`fastctx ui`, 卸载), as `fastctx uninstall run` does: the removal ends
 /// every Fastctx program here, the interface among them.
-pub fn after_interface(everything: bool) -> anyhow::Result<()> {
+pub fn after_interface(reviewed: &fastctx_types::uninstall::Plan) -> anyhow::Result<()> {
     let options = Options {
-        everything,
+        everything: reviewed.everything,
+        reviewed: None,
         json: false,
         application_dir: Vec::new(),
         application: None,
@@ -161,7 +170,9 @@ pub fn after_interface(everything: bool) -> anyhow::Result<()> {
         graphical: false,
         after_removal: None,
     };
-    run_told(&request(&options)?)
+    let current = request(&options)?;
+    anyhow::ensure!(&current.plan == reviewed, "the removal list changed; review it again");
+    run_told(&current)
 }
 
 /// Runs the removal outside the installation, saying each step as it goes.

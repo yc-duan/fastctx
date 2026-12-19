@@ -19,6 +19,7 @@ export interface MenuAct {
   icon?: GlyphName;
   label: string;
   danger?: boolean;
+  disabled?: boolean;
   /** One of a set to choose from: marked when it is the one chosen. */
   checked?: boolean;
   /** A setting turned on or off by the press: a switch at the row's end. */
@@ -42,6 +43,8 @@ export class ActsMenu {
   private readonly element: HTMLElement;
   private readonly shade: HTMLElement;
   private anchor: HTMLElement | null = null;
+  private host: HTMLDialogElement | null = null;
+  private anchorBox: DOMRect | null = null;
   private chosen: ((act: string, on?: boolean) => void) | null = null;
   /** Told once it closes, however that comes. */
   private closed: (() => void) | null = null;
@@ -58,7 +61,6 @@ export class ActsMenu {
     this.element.className = "talk-menu";
     this.element.setAttribute("role", "menu");
     this.element.hidden = true;
-    document.body.append(this.shade, this.element);
     this.shade.addEventListener("click", () => this.close());
     this.element.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-act]");
@@ -73,7 +75,12 @@ export class ActsMenu {
       chosen?.(button.dataset.act!, act?.on === undefined ? undefined : !act.on);
     });
     this.element.addEventListener("keydown", (event) => {
+      if (event.key === "Tab") {
+        this.close();
+        return;
+      }
       if (event.key === "Escape") {
+        event.preventDefault();
         event.stopPropagation();
         this.close();
         return;
@@ -83,31 +90,35 @@ export class ActsMenu {
       if (next === null) return;
       event.preventDefault();
       items[next]?.focus({ preventScroll: true });
+      items[next]?.scrollIntoView({ block: "nearest" });
     });
     this.element.addEventListener("animationend", (event) => {
       if (event.target === this.element && !this.shown) this.settle();
     });
-    document.addEventListener(
-      "pointerdown",
-      (event) => {
-        if (!this.shown) return;
-        const path = event.composedPath();
-        // Its own button is left to the press's click, which closes it.
-        if (path.includes(this.element) || path.some((node) => node instanceof HTMLElement && this.isAnchor(node))) return;
-        this.close();
-      },
-      true,
-    );
-    // Beside a button that moved, it would point at nothing.
-    addEventListener("resize", () => this.close());
-    document.addEventListener(
-      "scroll",
-      (event) => {
-        if (this.shown && !this.element.contains(event.target as Node)) this.close();
-      },
-      true,
-    );
   }
+
+  private readonly outside = (event: PointerEvent): void => {
+    const path = event.composedPath();
+    if (path.includes(this.element) || path.some((node) => node instanceof HTMLElement && this.isAnchor(node))) return;
+    this.close();
+  };
+
+  private readonly hostClosed = (): void => {
+    if (!this.host?.open) this.close();
+  };
+
+  private readonly resized = (): void => this.close();
+
+  private readonly scrolled = (event: Event): void => {
+    if (this.element.contains(event.target as Node)) return;
+    // Focusing a row may scroll before the click yet dispatch the scroll
+    // event after it (2026-12-13). The menu is already in that position.
+    if (this.anchor?.isConnected && this.anchorBox && event.target instanceof Node && event.target.contains(this.anchor)) {
+      const box = this.anchor.getBoundingClientRect();
+      if (box.left === this.anchorBox.left && box.top === this.anchorBox.top) return;
+    }
+    this.close();
+  };
 
   /** Opens beside `anchor` with `entries`, headed by `title` on a narrow
    *  screen; pressed again, it closes. A button the page draws anew while
@@ -123,10 +134,11 @@ export class ActsMenu {
     const sheet = narrow.matches && !beside;
     this.show(title, entries, chosen, sheet);
     anchor.setAttribute("aria-expanded", "true");
+    this.anchorBox = anchor.getBoundingClientRect();
     if (!sheet) {
-      const box = anchor.getBoundingClientRect();
+      const box = this.anchorBox;
       const field = anchor.dataset.menuAlign === "start";
-      if (field) this.element.style.minWidth = `${Math.round(box.width)}px`;
+      if (field) this.element.style.minWidth = `${Math.min(innerWidth - 16, Math.round(box.width))}px`;
       this.place(box, field);
     }
     this.toChosen();
@@ -142,7 +154,8 @@ export class ActsMenu {
     const sheet = narrow.matches;
     this.show(title, [], null, sheet, content);
     anchor.setAttribute("aria-expanded", "true");
-    if (!sheet) this.place(anchor.getBoundingClientRect());
+    this.anchorBox = anchor.getBoundingClientRect();
+    if (!sheet) this.place(this.anchorBox, anchor.dataset.menuAlign === "start");
     this.toChosen();
   }
 
@@ -158,6 +171,15 @@ export class ActsMenu {
   }
 
   private show(title: string, entries: MenuEntry[], chosen: ((act: string, on?: boolean) => void) | null, sheet: boolean, content?: HTMLElement): void {
+    document.addEventListener("pointerdown", this.outside, true);
+    document.addEventListener("scroll", this.scrolled, true);
+    addEventListener("resize", this.resized);
+    // A modal makes its siblings inert. Keep menus outside the animated
+    // form but in the same top layer as the field that opened them.
+    this.host = this.anchor?.closest<HTMLDialogElement>("dialog[open]") ?? null;
+    this.host?.addEventListener("close", this.hostClosed);
+    (this.host ?? document.body).append(this.shade, this.element);
+    this.element.setAttribute("aria-label", title);
     this.chosen = chosen;
     this.acts = new Map(entries.flatMap((entry) => "act" in entry ? [[entry.act, entry] as const] : []));
     // A sheet stands where its style puts it, not where a menu last stood.
@@ -174,7 +196,10 @@ export class ActsMenu {
     this.element.hidden = false;
     this.shown = true;
     layerOpened(this.layer);
-    (content?.querySelector<HTMLElement>('[tabindex="0"]') ?? this.element.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
+    const first = content?.querySelector<HTMLElement>('[tabindex="0"]')
+      ?? this.element.querySelector<HTMLButtonElement>('button[aria-checked="true"]:not(:disabled)')
+      ?? this.element.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    first?.focus({ preventScroll: true });
   }
 
   /** A list longer than its room opens at the one chosen of it. */
@@ -224,9 +249,16 @@ export class ActsMenu {
   close(): void {
     if (!this.shown) return;
     this.shown = false;
+    document.removeEventListener("pointerdown", this.outside, true);
+    document.removeEventListener("scroll", this.scrolled, true);
+    removeEventListener("resize", this.resized);
+    this.host?.removeEventListener("close", this.hostClosed);
+    this.host = null;
+    this.acts.clear();
     this.anchor?.setAttribute("aria-expanded", "false");
     if (this.element.contains(document.activeElement)) this.anchor?.focus({ preventScroll: true });
     this.anchor = null;
+    this.anchorBox = null;
     this.chosen = null;
     const closed = this.closed;
     this.closed = null;
@@ -249,6 +281,9 @@ export class ActsMenu {
   }
 
   private settle(): void {
+    this.element.replaceChildren();
+    this.element.remove();
+    this.shade.remove();
     this.element.hidden = true;
     this.shade.hidden = true;
     this.element.classList.remove("leaving");
@@ -302,5 +337,5 @@ function entry(item: MenuEntry): string {
   const tail = toggle ? `<span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>` : "";
   const hint = item.hint ? ` title="${escape(item.hint)}"` : "";
   const kinds = `${item.danger ? " danger" : ""}${choice ? " talk-menu-choice" : ""}${toggle ? " talk-menu-toggle" : ""}`;
-  return `<button class="talk-menu-item${kinds}" type="button" ${role} data-act="${escape(item.act)}"${hint}>${lead}<span class="talk-menu-label">${escape(item.label)}</span>${tail}</button>`;
+  return `<button class="talk-menu-item${kinds}" type="button" ${role}${item.disabled ? " disabled" : ""} data-act="${escape(item.act)}"${hint}>${lead}<span class="talk-menu-label">${escape(item.label)}</span>${tail}</button>`;
 }

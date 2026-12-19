@@ -205,7 +205,9 @@ export class Changes {
     let moved = false;
     for (const change of changes) {
       const kept = this.held.get(change.id);
-      if (kept && kept.at === change.at && kept.added === change.added && kept.removed === change.removed && kept.how === change.how) continue;
+      if (kept && kept.at === change.at && kept.added === change.added && kept.removed === change.removed && kept.how === change.how &&
+          kept.session === change.session && kept.agent === change.agent && kept.seen === change.seen &&
+          kept.uncounted === change.uncounted && kept.from === change.from && kept.turn === change.turn) continue;
       this.held.set(change.id, change);
       moved = true;
     }

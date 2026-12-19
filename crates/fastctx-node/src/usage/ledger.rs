@@ -20,6 +20,8 @@ pub(super) const RECENT: SignedDuration = SignedDuration::from_hours(8 * 24);
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Use {
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast: Option<fastctx_types::usage_calls::FastBilling>,
     pub usd: Option<Usd>,
     pub tokens: Tokens,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -29,6 +31,10 @@ pub(super) struct Use {
 }
 
 impl Use {
+    pub fn credits(&self) -> bool {
+        self.fast == Some(fastctx_types::usage_calls::FastBilling::Credits)
+    }
+
     /// The `index`th of `count` even shares of it, what does not divide
     /// going to the first ones.
     fn share(&self, index: u64, count: u64) -> Use {
@@ -36,6 +42,7 @@ impl Use {
         let usd = |usd: Usd| Usd(part(usd.0));
         Use {
             model: self.model.clone(),
+            fast: self.fast,
             usd: self.usd.map(usd),
             tokens: Tokens {
                 input: part(self.tokens.input),
@@ -167,12 +174,26 @@ impl Entry {
         let mut uses: Vec<_> = match self {
             Self::Cost { who, model, usd, .. } => vec![(
                 who.clone(),
-                Use { model: model.clone(), usd: Some(*usd), tokens: Tokens::default(), kinds: None, call: None },
+                Use {
+                    model: model.clone(),
+                    fast: None,
+                    usd: Some(*usd),
+                    tokens: Tokens::default(),
+                    kinds: None,
+                    call: None,
+                },
             )],
             Self::Tokens { who, model, tokens, call, .. } => {
                 vec![(
                     who.clone(),
-                    Use { model: model.clone(), usd: None, tokens: *tokens, kinds: None, call: call.clone() },
+                    Use {
+                        model: model.clone(),
+                        fast: None,
+                        usd: None,
+                        tokens: *tokens,
+                        kinds: None,
+                        call: call.clone(),
+                    },
                 )]
             }
             Self::Spent { who, uses, .. } => uses.iter().map(|usage| (who.clone(), usage.clone())).collect(),
@@ -215,7 +236,7 @@ impl Entry {
 
 #[derive(Default)]
 pub(super) struct Book {
-    valid: bool,
+    pub(super) valid: bool,
     /// Where each call of the days a page may show lies (`super::calls`).
     pub calls: super::calls::Index,
     pub totals: HashMap<Identity, (Timestamp, Usd)>,
@@ -235,7 +256,7 @@ pub(super) struct Book {
     /// Each account's 7-day readings of the latest week read (`week_read`).
     pub week_read: HashMap<Option<String>, super::week_read::WeekRead>,
     pub accounts: Vec<(Timestamp, String)>,
-    pub recent: Vec<Charge>,
+    pub recent: std::collections::VecDeque<Charge>,
     pub history: super::history::History,
     /// The last day file the ledger's checkpoint holds (`super::checkpoint`).
     sealed: Option<PathBuf>,
@@ -269,9 +290,7 @@ impl Book {
             self.sealed = Some(through);
         }
         for (index, file) in files.iter().enumerate().skip(from) {
-            for row in &read(file)? {
-                self.apply_at(row, now);
-            }
+            super::quarantine::each(file, |row| self.apply_at(&row, now))?;
             if *file < open && files.get(index + 1).is_none_or(|next| *next >= open) {
                 // A checkpoint is a cache of the day files: one that cannot
                 // be kept leaves the next load reading them all, as it did.
@@ -319,7 +338,7 @@ impl Book {
                     self.booked(key, None);
                 }
                 self.modern.insert(meter.session.clone());
-                if self.meters.get(&identity).is_none_or(|old| old.at <= meter.at) {
+                if self.meters.get(&identity).is_none_or(|old| meter.succeeds(old)) {
                     self.meters.insert(identity, *meter.clone());
                 }
             }
@@ -387,17 +406,26 @@ impl Book {
         if row.usage_at() >= recent {
             for (who, usage) in row.uses() {
                 if let Some(usd) = usage.usd {
-                    self.recent.push(Charge {
+                    let charge = Charge {
                         at: row.usage_at(),
                         who,
+                        credits: usage.credits(),
                         fable: fastctx_hosts::claude::pricing::is_fable(&usage.model)
                             && usage.call.as_ref().is_none_or(|call| call.observed),
                         usd,
-                    });
+                    };
+                    if self.recent.back().is_none_or(|last| last.at <= charge.at) {
+                        self.recent.push_back(charge);
+                    } else {
+                        let index = self.recent.partition_point(|old| old.at <= charge.at);
+                        self.recent.insert(index, charge);
+                    }
                 }
             }
         }
-        self.recent.retain(|charge| charge.at >= recent);
+        while self.recent.front().is_some_and(|charge| charge.at < recent) {
+            self.recent.pop_front();
+        }
     }
     pub fn reset_history(&self) -> Vec<(Option<String>, UsageReset)> {
         let mut resets: Vec<_> = self
@@ -451,21 +479,47 @@ impl Book {
 /// The last mark in the day's file `file`; none when it holds none, or is
 /// not there.
 fn last_mark(file: &Path) -> io::Result<Option<std::collections::BTreeMap<String, Option<String>>>> {
-    let bytes = match fastctx_platform::disk::read(file) {
-        Ok(bytes) => bytes,
+    let mut file = match fastctx_platform::disk::open(file) {
+        Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    // Whole lines alone: a last line its newline did not reach was never
-    // written, as the ledger reads it (codex-847f57fd #18).
-    Ok(bytes
-        .split_inclusive(|byte| *byte == b'\n')
-        .filter(|line| line.ends_with(b"\n") && line.windows(8).any(|window| window == b"\"shared\""))
-        .filter_map(|line| match serde_json::from_slice::<Entry>(line) {
-            Ok(Entry::Shared { hubs, .. }) => Some(hubs),
-            _ => None,
-        })
-        .next_back())
+    // The last sharing marker may be near the end of a large day file.
+    // Scan backwards, ignoring the unfinished tail above the final newline.
+    let mut end = file.metadata()?.len();
+    let mut buffer = [0; 64 * 1024];
+    let mut reverse = Vec::new();
+    let mut committed = false;
+    while end > 0 {
+        let start = end.saturating_sub(buffer.len() as u64);
+        file.seek(SeekFrom::Start(start))?;
+        let bytes = &mut buffer[..(end - start) as usize];
+        file.read_exact(bytes)?;
+        for &byte in bytes.iter().rev() {
+            if byte == b'\n' {
+                if committed && let Some(mark) = read_mark(&mut reverse) {
+                    return Ok(Some(mark));
+                }
+                committed = true;
+                reverse.clear();
+            } else if committed {
+                reverse.push(byte);
+            }
+        }
+        end = start;
+    }
+    Ok(read_mark(&mut reverse))
+}
+
+fn read_mark(reverse: &mut [u8]) -> Option<std::collections::BTreeMap<String, Option<String>>> {
+    reverse.reverse();
+    if !reverse.windows(8).any(|part| part == b"\"shared\"") {
+        return None;
+    }
+    match serde_json::from_slice::<Entry>(reverse).ok()? {
+        Entry::Shared { hubs, .. } => Some(hubs),
+        _ => None,
+    }
 }
 
 pub(super) fn day_file(path: &Path, at: Timestamp) -> PathBuf {
@@ -526,8 +580,11 @@ pub(super) fn days(path: &Path, since: Timestamp) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+#[cfg(feature = "storage-drill")]
 pub(super) fn read(path: &Path) -> io::Result<Vec<Entry>> {
-    super::quarantine::read(path)
+    let mut rows = Vec::new();
+    super::quarantine::each(path, |row| rows.push(row))?;
+    Ok(rows)
 }
 
 /// The vendor's account a login was in at `at`, of the accounts it was in

@@ -48,7 +48,7 @@ pub(crate) async fn call(node: &Arc<Node>, peer: &fastctx_types::ipc::Peer, call
     }
     let resident = match &call {
         TimerCall::Set { action: Action::Sentinel { .. }, .. } => {
-            return Err(Failure::refused("sentinel timers are managed by their sentinel"));
+            return Err(Failure::refused(crate::retired::CLOSED));
         }
         TimerCall::Set { action: Action::Goal { .. }, .. } => {
             return Err(Failure::refused("goal timers are managed by the goal runtime"));
@@ -67,7 +67,7 @@ pub(crate) async fn call(node: &Arc<Node>, peer: &fastctx_types::ipc::Peer, call
                 Some(header) => match header.routing {
                     headers::Routing::Tell(resident) => resident,
                     headers::Routing::Sentinel => {
-                        return Err(Failure::refused("sentinel timers are managed by their sentinel"));
+                        return Err(Failure::refused(crate::retired::CLOSED));
                     }
                     headers::Routing::Goal => {
                         return Err(Failure::refused("goal timers are managed by the goal runtime"));
@@ -120,7 +120,7 @@ pub(crate) async fn call(node: &Arc<Node>, peer: &fastctx_types::ipc::Peer, call
                         return Err(Failure::not_run("the timer's conversation changed; try again"));
                     }
                     headers::Routing::Sentinel => {
-                        return Err(Failure::refused("sentinel timers are managed by their sentinel"));
+                        return Err(Failure::refused(crate::retired::CLOSED));
                     }
                     headers::Routing::Goal => {
                         return Err(Failure::refused("goal timers are managed by the goal runtime"));
@@ -242,7 +242,7 @@ pub(crate) fn start(node: &Arc<Node>) {
 
 async fn execute(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) -> Result<(), String> {
     match &timer.action {
-        Action::Sentinel { .. } => crate::sentinels::timers::fire(node, store, timer).await,
+        Action::Sentinel { .. } => store.complete(timer).await.map(|_| ()).map_err(|e| e.to_string()),
         Action::Goal { .. } => crate::goals::engine::fire(node, store, timer).await.map_err(|error| error.message),
         Action::Tell { resident, .. } => {
             let gate = crate::control_queue::gate(node, resident);

@@ -15,7 +15,6 @@ use fastctx_client::Conversation;
 use fastctx_types::Address;
 use fastctx_types::collab::{AgentLogin, Callee, Collab};
 use fastctx_types::history::{HistoryCall, Scope};
-use fastctx_types::sentinel_settings::{Settings, SettingsReply, WriteSettings};
 
 const A: &str = "matrix-a";
 const B: &str = "matrix-b";
@@ -103,7 +102,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     }
     let agent: AgentName = "codex".parse()?;
     for (world, on, login) in [(&owner, A, &home), (&bob, B, &bob_home), (&owner, C, &c_home)] {
-        world.add_agent_login(on.parse()?, agent.clone(), login.clone()).await.context("adding the mock login")?;
+        registration::add_login(world, on, &agent, login).await?;
         world
             .change_agent_login(on.parse()?, agent.clone(), login.clone(), true, true, true, None, Some(true))
             .await
@@ -136,16 +135,6 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         let (ok, text) = said(root, None, &["profile", "notes", "on"], None).await;
         anyhow::ensure!(ok, "{account}'s notes did not switch on: {text}");
     }
-    let SettingsReply::View { view } = owner.sentinel_settings(None, Some(name("owner")), None).await? else {
-        anyhow::bail!("the owner's settings read conflicted")
-    };
-    owner
-        .sentinel_settings(
-            None,
-            Some(name("owner")),
-            Some(WriteSettings { expected: view.version, settings: Settings { goals: true, ..view.settings } }),
-        )
-        .await?;
     for (root, project, title) in
         [(&a, "pr-owner", "Owner project"), (&a, "pr-team", "Team project"), (&b, "pr-bob", "Bob project")]
     {
@@ -311,16 +300,33 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         cell("A10", w_cb, &["history", "restore", "marker", "--version", "1", "--project", "pr-bob"], true, None).await;
     let read = said(&b, None, &["history", "read", "marker", "--project", "pr-bob"], None).await.1;
     record("A10 read back: the first version is the newest again", ok && read.contains("MATRIX_NOTE_ONE"), json!(read));
-    // Told to bob with none of its machines (only those an account may work
-    // on are named to it), the shared project cannot be edited by him: kept
-    // as it is found, not judged (beta.31 the same).
-    let (ok, text) = said(&b, Some(&cb), &["project", "edit", "pr-team", "--name", "Team project by bob"], None).await;
+    let (ok, text) =
+        cell("A32", w_cb, &["project", "edit", "pr-team", "--name", "Team project by bob"], true, None).await;
+    let owner_copy = said(&a, None, &["project", "show", "pr-team"], None).await.1;
     record(
-        "A32 (as found): a project shared with bob, on machines he may not work on, edited by him",
-        true,
-        json!({"ok": ok, "text": text}),
+        "A32 an edit preserves machines only the project owner can see",
+        ok && !text.contains(A) && owner_copy.contains("Team project by bob") && owner_copy.contains(A),
+        json!({"editor":text, "owner":owner_copy}),
     );
 
+    let team: fastctx_types::TownName = "pr-team".parse()?;
+    let updated = bob
+        .edit_town(
+            Some(team.clone()),
+            fastctx_types::project::RecordFields {
+                name: Some("Team project from phone".into()),
+                machines: Some(Vec::new()),
+                places: Some(Vec::new()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let owner_copy = said(&a, None, &["project", "show", "pr-team"], None).await.1;
+    record(
+        "A32 the device sends an empty projection and the original machine remains",
+        updated.record.machines.is_empty() && owner_copy.contains("Team project from phone") && owner_copy.contains(A),
+        json!({"editor": updated.record.machines, "owner": owner_copy}),
+    );
     // Machines, before bob shares his.
     cell("M01", w_ca, &["machine", "stats", A], true, None).await;
     // How a machine is doing is told to those who may work on it, as the
@@ -510,6 +516,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 manages: None,
                 direct: None,
                 purge: false,
+                all_assists: false,
                 shown: Vec::new(),
             },
         )
@@ -520,16 +527,12 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     anyhow::ensure!(idle_after(&a, ba.resident.as_str(), None).await, "the assisted conversation did not settle");
     let ba_tag = tag(&ba);
     let w_ba = Who::Talk(&a, &ba, "C-b-assisted");
-    // The hub tells an account's notes switch to a machine logged in to it:
-    // the assisted conversation, on the owner's machine, is told none of
-    // bob's (kept as found; it reaches its account's settings through bob's
-    // own machines, `net-sharing-and-assist`).
-    let (ok, text) = said(&a, Some(&ba), &["profile", "notes"], None).await;
-    record(
-        "A08 (as found): the assisted conversation asks for its account's notes switch",
-        !text.contains("notes are off") || !ok,
-        json!({"ok": ok, "text": text}),
-    );
+    cell("A08 setup", p_owner, &["profile", "notes", "off"], true, None).await;
+    let (ok, text) = cell("A08", w_ba, &["profile", "notes"], true, None).await;
+    record("A08 reads bob's setting, not the host's", ok && text.contains("notes are on"), json!(text));
+    cell("A08 other", w_ba, &["profile", "notes", "--as", "owner"], false, None).await;
+    cell("A08 collab", w_ba, &["profile", "collab"], true, None).await;
+    cell("A08 restore", p_owner, &["profile", "notes", "on"], true, None).await;
     cell("A19", w_ba, &["mcp", "list", "--as", "owner"], false, None).await;
     cell("A30", w_ba, &["project", "show", "pr-owner"], false, None).await;
     cell("M03", w_ba, &["machine", "stats", A], false, None).await;

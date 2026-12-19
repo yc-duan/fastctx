@@ -4,11 +4,12 @@
 //! it; and the ones it asks this machine to fetch for others, delivered.
 
 use fastctx_platform::sync::Mutex;
-use std::io::{Read as _, Seek as _, Write as _};
+use tokio::io::AsyncReadExt as _;
+mod receiving;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fastctx_types::update::{FailureReason, Fetch, Network, PackageProgress, Problem, Report};
+use fastctx_types::update::{Fetch, Network, PackageProgress, Problem, Report};
 use serde::{Deserialize, Serialize};
 
 use super::{Inner, Link};
@@ -34,6 +35,10 @@ impl Versions {
         Self { policy: Mutex::new(policy), ..Self::default() }
     }
 }
+
+/// A temporary refusal while the hub's replacement owns the transfer gate.
+/// Package requests on older links return their failure as text.
+pub const PACKAGE_RESTARTING: &str = "the hub is restarting for an update";
 
 /// What each end of a package's data connection says before its bytes.
 #[derive(Serialize, Deserialize)]
@@ -174,6 +179,10 @@ impl Inner {
         });
     }
 
+    pub(super) fn fetching_on(&self, generation: u64) -> bool {
+        self.versions.fetching.lock().keys().any(|(session, _)| *session == generation)
+    }
+
     pub(super) fn cancel_fetches(&self, generation: u64) {
         for ((session, _), stop) in self.versions.fetching.lock().iter() {
             if *session == generation {
@@ -189,8 +198,15 @@ impl Inner {
     }
 
     async fn deliver(&self, id: u64, path: &Path) -> Result<(), String> {
-        let mut file = fastctx_platform::disk::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let size = file.metadata().map_err(|error| error.to_string())?.len();
+        let at = path.to_path_buf();
+        let (file, size) = fastctx_platform::task::blocking(move || {
+            let file = fastctx_platform::disk::open(&at)?;
+            let size = file.metadata()?.len();
+            Ok::<_, std::io::Error>((file, size))
+        })
+        .await
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+        let mut file = tokio::fs::File::from_std(file);
         let Endpoint::Hub { upstreams, hub, cert } = self.data_endpoint() else {
             return Err("packages go to the hub itself".to_string());
         };
@@ -200,7 +216,7 @@ impl Inner {
         stream.say(&Sized { size }).await?;
         let mut buffer = vec![0; CHUNK];
         loop {
-            let read = file.read(&mut buffer).map_err(|error| format!("{}: {error}", path.display()))?;
+            let read = file.read(&mut buffer).await.map_err(|error| format!("{}: {error}", path.display()))?;
             if read == 0 {
                 break;
             }
@@ -357,55 +373,7 @@ impl Link {
         file: &Path,
         progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
     ) -> Result<(), Problem> {
-        // Written at the end it reaches, and cut back when it is longer than
-        // the package: a file opened only to append cannot be cut on Windows.
-        let mut out = fastctx_platform::disk::open_with(
-            std::fs::OpenOptions::new().create(true).truncate(false).write(true),
-            file,
-        )
-        .map_err(|error| Problem::new(FailureReason::Disk, format!("{}: {error}", file.display())))?;
-        let mut have = out
-            .seek(std::io::SeekFrom::End(0))
-            .map_err(|error| Problem::new(FailureReason::Disk, error.to_string()))?;
-        if have > size {
-            out.set_len(0).map_err(|error| Problem::new(FailureReason::Disk, error.to_string()))?;
-            out.seek(std::io::SeekFrom::Start(0))
-                .map_err(|error| Problem::new(FailureReason::Disk, error.to_string()))?;
-            have = 0;
-        }
-        progress(have, Some(size));
-        if have < size {
-            let Endpoint::Hub { upstreams, hub, cert } = self.inner.data_endpoint() else {
-                return Err("packages come from the hub itself".into());
-            };
-            let (version, target) = (version.to_string(), target.to_string());
-            let mut stream = Stream::to_hub(&upstreams, &hub, cert, &self.inner.key, move |key, proof| {
-                Intent::Package { key, proof, version, target, from: have }
-            })
-            .await?;
-            let said: Sized = stream.hear().await?;
-            if said.size != size {
-                return Err(format!("the hub holds {} bytes of the package now, not {size}", said.size).into());
-            }
-            let mut written = have;
-            let mut disk_error = None;
-            let received = stream
-                .take(size - have, |piece| {
-                    if let Err(error) = out.write_all(piece) {
-                        let why = format!("{}: {error}", file.display());
-                        disk_error = Some(Problem::new(FailureReason::Disk, why.clone()));
-                        return Err(why);
-                    }
-                    written += piece.len() as u64;
-                    progress(written, Some(size));
-                    Ok(())
-                })
-                .await;
-            received.map_err(|why| disk_error.unwrap_or_else(|| Problem::from(why)))?;
-            out.sync_all().map_err(|error| Problem::new(FailureReason::Disk, error.to_string()))?;
-            stream.done().await?;
-        }
-        Ok(())
+        receiving::download(self, version, target, size, file, progress).await
     }
 }
 

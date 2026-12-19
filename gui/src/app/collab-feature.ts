@@ -14,7 +14,10 @@ import { modelName } from "../conversation/view";
 import { collaboration } from "../film/collaboration";
 import type { Built, Shape } from "../film/reel";
 import type { Login } from "../world/accounts";
-import { loginsOf } from "../world/accounts";
+import { actsFor } from "../world/accounts";
+import { AccountChoice } from "./profile-account";
+import { ProfileText } from "./profile-text";
+import { enProfile, zhProfile } from "./profile-words";
 import type { AgentModel, WorldAgents } from "../world/agents";
 import { kindOf, readCollab, sameAgentLogin, writeCollab, type Collab, type CollabView } from "../world/collab";
 import { agentName, titleOf } from "../world/names";
@@ -26,12 +29,13 @@ import type { FeatureFrame } from "./history-feature";
 import { link } from "./places";
 import { PresetSheet } from "./preset-sheet";
 import { detailOf } from "./problem";
-import { inNoNetwork } from "./reach";
+import { assistantsOf, inNoNetwork, machineNamed, openersOn, sameHome, sameLogin } from "./reach";
 import { effect } from "./signals";
 import { residentsOf, type Store } from "./store";
 import { waiting } from "./waiting";
 
 export interface CollabOptions {
+  account: HTMLElement;
   store: Store;
   english: boolean;
   homeWords: HomeWords;
@@ -54,6 +58,9 @@ export class CollabFeature {
   private readonly make: (shape: Shape) => Built;
   private readonly presetSheet: PresetSheet;
   private readonly callersSheet: CallersSheet;
+  private readonly choice: AccountChoice;
+  private cancelQuestion: (() => void) | null = null;
+  private draft: ProfileText | null = null;
   private account: Login | null = null;
   /** Whether this computer is in no network: it asks no colleagues, and
    *  its page offers the ways into one instead of settings. */
@@ -72,7 +79,7 @@ export class CollabFeature {
   private said = false;
   private saidTimer = 0;
   /** Done once the machines have told of their logins, or failed to. */
-  private readonly asked: Promise<void>;
+  private asked: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly frame: FeatureFrame,
@@ -82,9 +89,11 @@ export class CollabFeature {
     this.make = (shape) => collaboration(words.collaboration.film, shape);
     this.presetSheet = new PresetSheet(words, options.english);
     this.callersSheet = new CallersSheet(words);
-    this.place();
+    this.choice = new AccountChoice(options.english ? enProfile : zhProfile, () => {
+      if (this.place()) this.draw();
+    });
+    options.account.replaceWith(this.choice.element);
     this.draw();
-    this.asked = this.ask();
     const unfollow = effect(() => {
       options.store.world.get();
       if (this.place()) this.draw();
@@ -92,13 +101,16 @@ export class CollabFeature {
     });
     this.stop = () => {
       unfollow();
-      clearTimeout(this.saidTimer);
+      this.dismiss();
+      this.choice.leave();
+      this.account = null;
     };
     frame.body.addEventListener("click", (event) => this.click(event));
     frame.body.addEventListener("input", (event) => {
       const field = event.target as HTMLTextAreaElement;
       if (!field.matches(".cp-rules")) return;
       this.typed = field.value === this.view?.collab.rules ? null : field.value;
+      this.draft?.keep(field.value, this.view?.collab.rules ?? "");
       this.drawFoot();
     });
     frame.body.addEventListener("keydown", (event) => {
@@ -114,22 +126,37 @@ export class CollabFeature {
     return this.make;
   }
 
-  /** Where the settings are kept, as the World now says: the first
-   *  account's, read again when that changes; none in no network. Whether
-   *  it changed. */
+  private dismiss(): void {
+    this.cancelQuestion?.();
+    this.cancelQuestion = null;
+    this.presetSheet.dismiss();
+    this.callersSheet.dismiss();
+    clearTimeout(this.saidTimer);
+    this.said = false;
+    this.busy = false;
+    this.rows = [];
+    this.known = [];
+  }
+
   private place(): boolean {
     const world = this.options.store.world.peek();
     if (!world) return false;
     const alone = inNoNetwork(world);
-    const account = alone ? null : (loginsOf(world.accounts)[0] ?? null);
-    if (this.placed && alone === this.alone && account?.hub === this.account?.hub && account?.account === this.account?.account) return false;
+    this.choice.draw(world);
+    const account = alone ? null : this.choice.chosen();
+    if (this.placed && alone === this.alone && account === this.account) return false;
+    this.dismiss();
     this.placed = true;
     this.alone = alone;
     this.account = account;
     this.view = null;
     this.problem = null;
-    this.typed = null;
-    if (!alone && account) void this.load();
+    this.draft = account ? new ProfileText(this.choice, "collaboration") : null;
+    this.typed = this.draft?.read() ?? null;
+    if (account) {
+      void this.load();
+      this.asked = this.ask(account);
+    }
     return true;
   }
 
@@ -152,14 +179,20 @@ export class CollabFeature {
 
   /** The logins of every agent the account may use, from what their
    *  machines say. */
-  private async ask(): Promise<void> {
+  private async ask(account: Login): Promise<void> {
     try {
       const answer = await this.options.agents();
+      if (account !== this.account) return;
       const known: Known[] = [];
+      const world = this.options.store.world.peek();
+      const assists = assistantsOf(world).filter((one) => sameLogin(one.login, account));
       for (const machine of answer.machines) {
         if (machine.kind !== "answered") continue;
+        const computer = machineNamed(world, machine.reply.machine);
+        const local = computer && openersOn(world, computer).some((login) => sameLogin(login, account));
         for (const agent of ["claude", "codex", "antigravity"] as const) {
           for (const home of homesOf(machine.reply.agents, agent).filter((home) => usableHome(home) && listed(home))) {
+            if (!local && !assists.some((one) => one.machine === machine.reply.machine && one.agent === agent && sameHome(one.home, homeChoice(home)))) continue;
             known.push({
               login: { machine: machine.reply.machine, agent, home: homeChoice(home) },
               who: accountOf(home).email ?? homeLabel(home, this.options.homeWords),
@@ -170,6 +203,7 @@ export class CollabFeature {
       }
       this.known = known;
     } catch {
+      if (account !== this.account) return;
       this.known = [];
     }
     this.draw();
@@ -197,11 +231,12 @@ export class CollabFeature {
    *  Written elsewhere since they were read, they are read again and the
    *  change made over the version standing now; what the World refuses is
    *  the caller's to say. */
-  private async commit(change: (collab: Collab) => Collab): Promise<void> {
-    const account = this.account;
+  private async commit(change: (collab: Collab) => Collab, account = this.account): Promise<void> {
+    if (!account || account !== this.account) return;
     this.busy = true;
     try {
       for (let tries = 1; ; tries += 1) {
+        if (account !== this.account) return;
         const view = this.view;
         if (!view) throw new Error(this.frame.words.unavailable);
         const next = change(structuredClone(view.collab));
@@ -213,19 +248,23 @@ export class CollabFeature {
         }
         try {
           const version = await writeCollab(account?.hubName ?? null, account?.account ?? null, next);
-          if (account === this.account) this.view = { ...view, collab: { ...next, version } };
+          if (account !== this.account) return;
+          this.view = { ...view, collab: { ...next, version } };
           this.problem = null;
           return;
         } catch (error) {
           const elsewhere = /model collaboration changed/.test(detailOf(error));
-          if (account === this.account) this.view = view;
+          if (account !== this.account) return;
+          this.view = view;
           await this.reread();
           if (!elsewhere || tries >= SAVE_TRIES) throw error;
         }
       }
     } finally {
-      this.busy = false;
-      this.draw();
+      if (this.account === account) {
+        this.busy = false;
+        this.draw();
+      }
     }
   }
 
@@ -243,7 +282,9 @@ export class CollabFeature {
   /** A change made from the page itself: what the World refuses is said on
    *  the page. */
   private change(change: (collab: Collab) => Collab): Promise<void> {
+    const account = this.account;
     return this.commit(change).catch((error: unknown) => {
+      if (account !== this.account) return;
       this.problem = { text: this.frame.words.failed(detailOf(error)), detail: detailOf(error) };
       this.draw();
     });
@@ -253,6 +294,7 @@ export class CollabFeature {
     const button = (event.target as HTMLElement).closest<HTMLElement>("[data-act]");
     if (!button || (button as HTMLButtonElement).disabled || this.busy) return;
     const { words } = this.frame;
+    const account = this.account;
     const view = this.view;
     switch (button.dataset.act) {
       case "retry":
@@ -272,18 +314,20 @@ export class CollabFeature {
               const login = defaultLogin(this.logins());
               const none = !collab.callees.length && !collab.shelved?.length;
               return none && login?.login.agent === "codex" && !this.legacy() ? withSaved(on, null, fresh(collab, "review", login), true, false) : on;
-            }),
+            }, account),
           )
           .then(
-            () => this.frame.celebrate(words.collaboration.name, words.collaboration.after, this.make),
+            () => { if (account === this.account) this.frame.celebrate(words.collaboration.name, words.collaboration.after, this.make); },
             (error: unknown) => {
+              if (account !== this.account) return;
               this.problem = { text: words.failed(detailOf(error)), detail: detailOf(error) };
               this.draw();
             },
           );
         return;
       case "turn-off":
-        this.frame.askOff(words.collaboration.name, words.collaboration.offWhat, () => this.commit((collab) => ({ ...collab, on: false })), () => this.draw());
+        this.cancelQuestion = this.frame.askOff(words.collaboration.name, words.collaboration.offWhat,
+          () => this.commit((collab) => ({ ...collab, on: false }), account), () => this.draw());
         return;
       case "toggle": {
         const shown = this.rows[Number(button.dataset.at)];
@@ -309,7 +353,7 @@ export class CollabFeature {
         this.callersSheet.open({
           known: this.known,
           chosen: view.collab.callers,
-          save: (callers) => this.commit((collab) => ({ ...collab, callers })),
+          save: (callers) => this.commit((collab) => ({ ...collab, callers }), account),
         });
         return;
       case "save-rules":
@@ -322,6 +366,7 @@ export class CollabFeature {
   private open(shown: Shown | null): void {
     const view = this.view;
     if (!view) return;
+    const account = this.account;
     const { words, confirm } = { words: this.frame.words, confirm: this.options.confirm };
     const logins = this.logins();
     const legacy = this.legacy();
@@ -334,14 +379,14 @@ export class CollabFeature {
       legacy,
       fresh: (kind) => fresh(view.collab, kind, defaultLogin(logins)),
       // A new one is turned on; one rewritten stays as its switch stands.
-      save: (callee, previous) => this.commit((collab) => withSaved(collab, previous, callee, shown ? shown.on : true, legacy)),
+      save: (callee, previous) => this.commit((collab) => withSaved(collab, previous, callee, shown ? shown.on : true, legacy), account),
       remove: () => {
         if (!kept) return;
-        confirm.ask({
+        this.cancelQuestion = confirm.question({
           title: words.presets.removeTitle(kept),
           what: words.presets.removeWhat,
           go: words.removeCallee,
-          act: () => this.commit((collab) => withRemoved(collab, kept, legacy)),
+          act: () => this.commit((collab) => withRemoved(collab, kept, legacy), account),
           done: () => {},
         });
       },
@@ -349,11 +394,14 @@ export class CollabFeature {
   }
 
   private async saveRules(): Promise<void> {
+    const account = this.account;
     const rules = this.typed;
     if (rules === null || this.busy) return;
     try {
       await this.commit((collab) => ({ ...collab, rules }));
-      this.typed = null;
+      if (account !== this.account) return;
+      if (this.typed === rules) this.typed = null;
+      this.draft?.clear(rules);
       this.said = true;
       clearTimeout(this.saidTimer);
       this.saidTimer = window.setTimeout(() => {
@@ -361,6 +409,7 @@ export class CollabFeature {
         this.drawFoot();
       }, SAID_MS);
     } catch (error) {
+      if (account !== this.account) return;
       this.problem = { text: this.frame.words.failed(detailOf(error)), detail: detailOf(error) };
     }
     this.draw();
@@ -478,7 +527,8 @@ export class CollabFeature {
     if (!list) return;
     const { words } = this.frame;
     const residents = residentsOf(this.options.store.world.peek());
-    const working = residents.filter((r) => r.about.origin.kind === "colleague" && r.now?.activity === "busy");
+    const working = residents.filter((r) => this.account && actsFor(r.about.acting, this.account)
+      && r.about.origin.kind === "colleague" && r.now?.activity === "busy");
     const html = working.length
       ? working
           .map((r) => {

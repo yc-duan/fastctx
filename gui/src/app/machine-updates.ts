@@ -13,6 +13,7 @@ import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { Login } from "../world/accounts";
 import { loginsOf } from "../world/accounts";
+import { UpdateReads, type Reading, updateScope } from "./update-read";
 import type { WorldNow } from "../world/bridge";
 import { compareVersions, type MachineUpdate, type UpdateCall, type UpdatesView, type UpdatesViewCall, type UpdatesViewReply, type UpdateState } from "../world/updates";
 import type { AccessWords } from "./account-words";
@@ -109,6 +110,8 @@ export class MachineUpdates {
    *  latest, so an earlier answer coming later is dropped. */
   private failure: string | null = null;
   private asked = 0;
+  private audience = "";
+  private readonly reads = new UpdateReads();
   private following: Following | null = null;
   private readonly switches = new SwitchChanges();
   private readonly writingWays = new Set<string>();
@@ -152,7 +155,28 @@ export class MachineUpdates {
     this.following = followAll(this.host.worlds, "updates", UPDATE, () => this.ask(), () => (this.moving() ? MOVING_MS : UNTOLD_MS));
   }
 
+  /** A machine name can be reused, as can an account name. An old answer
+   *  must not restore actions for a new owner of either. */
+  changed(world: WorldNow | null): void {
+    const scope = updateScope(world);
+    if (scope === this.audience) return;
+    this.audience = scope;
+    this.asked++;
+    this.reads.reset();
+    this.acknowledgedWays.clear();
+    this.views.clear();
+    this.loginOf.clear();
+    this.byName.clear();
+    this.bare.clear();
+    this.said.clear();
+    this.failure = null;
+    this.old = false;
+    this.following?.refresh();
+  }
+
   stop(): void {
+    this.asked++;
+    this.reads.reset();
     this.following?.();
     this.following = null;
   }
@@ -177,8 +201,24 @@ export class MachineUpdates {
     if (!world) return;
     const logins = loginsOf(world.accounts);
     const asked = ++this.asked;
-    const answers = await Promise.allSettled(logins.map((login) => updates.ask(login.hubName, login.account, { do: "view" })));
-    if (asked !== this.asked) return;
+    const answers: (Reading | undefined)[] = Array.from({ length: logins.length });
+    let scheduled = false;
+    const paint = () => {
+      scheduled = false;
+      if (asked !== this.asked) return;
+      const current = this.host.world();
+      if (current) this.received(current, logins, answers);
+    };
+    if (!logins.length) return paint();
+    await Promise.all(logins.map(async (login, index) => {
+      answers[index] = await this.reads.obtain(login, (one) => updates.ask(one.hubName, one.account, { do: "view" }));
+      if (scheduled || asked !== this.asked) return;
+      scheduled = true;
+      queueMicrotask(paint);
+    }));
+  }
+
+  private received(world: WorldNow, logins: Login[], answers: (Reading | undefined)[]): void {
     const views = new Map<string, UpdatesView>();
     const byName = new Map<string, MachineUpdate>();
     const from = new Map<string, Login>();
@@ -197,7 +237,8 @@ export class MachineUpdates {
       const login = logins[index]!;
       const key = `${login.hub}\n${login.account}`;
       let view: UpdatesView | undefined;
-      if (answer.status === "rejected") {
+      if (!answer) view = this.views.get(key);
+      else if (answer.status === "rejected") {
         const why = detailOf(answer.reason);
         // Only a hub before the view says so; anything else passes, and
         // what was read last stands meanwhile.
@@ -244,7 +285,13 @@ export class MachineUpdates {
   now(narrow: boolean): UpdatesNow {
     const words = this.host.updates.view;
     const { newest, hub, line } = this.versionsNow();
-    const policies = [...this.views.entries()].filter(([, view]) => view.policy);
+    const shown = new Set<string>();
+    const policies = [...this.views.entries()].filter(([key, view]) => {
+      const network = key.split("\n", 1)[0]!;
+      if (!view.policy || shown.has(network)) return false;
+      shown.add(network);
+      return true;
+    });
     const policy = policies[0]?.[1].policy ?? null;
     const machines = [...this.byName.values()];
     let head = "";
@@ -276,6 +323,9 @@ export class MachineUpdates {
         const rows = policies
           .map(([key, view]) => {
             const one = view.policy!;
+            const floor = view.minimum_client
+              ? `<span class="uv-policy-item"><span>${escape(words.connectionMinimum)}</span><strong class="ml-num">${escape(view.minimum_client)}</strong></span>`
+              : "";
             const minimum = one.minimum ?? null;
             const setting = this.switches.state(`policy:${key}`, one.managed_auto !== false);
             const managed = setting.on;
@@ -286,7 +336,7 @@ export class MachineUpdates {
             const rolling = view.rollouts
               ? `<span class="uv-policy-item"><span>${escape(words.rollout)}</span><button class="uv-chip${going?.stopped ? " caution" : ""}" type="button" data-uv-rollout="${escape(key)}"><span class="ml-num">${escape(goingSaid)}</span>${glyph("chevron", 12)}</button></span>`
               : "";
-            return `<div class="uv-policy">${hubName ? `<span class="uv-policy-hub">${escape(hubName)}</span>` : ""}<span class="uv-policy-item"><span>${escape(words.minimum)}</span><button class="uv-chip" type="button" data-uv-minimum="${escape(key)}"><span class="ml-num">${escape(minimum ?? words.noMinimum)}</span>${glyph("chevron", 12)}</button></span>${rolling}<span class="uv-policy-item"><span>${escape(words.managedAuto)}</span><span class="uv-auto${managed ? " on" : ""}" role="switch" tabindex="0" aria-checked="${managed}" aria-busy="${setting.busy}" aria-disabled="${setting.busy}" aria-label="${escape(words.managedAuto)}" data-uv-managed="${escape(key)}"><span class="switch-track"><span class="switch-knob"></span></span></span></span></div>`;
+            return `<div class="uv-policy">${hubName ? `<span class="uv-policy-hub">${escape(hubName)}</span>` : ""}${floor}<span class="uv-policy-item"><span>${escape(words.minimum)}</span><button class="uv-chip" type="button" data-uv-minimum="${escape(key)}"><span class="ml-num">${escape(minimum ?? words.noMinimum)}</span>${glyph("chevron", 12)}</button></span>${rolling}<span class="uv-policy-item"><span>${escape(words.managedAuto)}</span><span class="uv-auto${managed ? " on" : ""}" role="switch" tabindex="0" aria-checked="${managed}" aria-busy="${setting.busy}" aria-disabled="${setting.busy}" aria-label="${escape(words.managedAuto)}" data-uv-managed="${escape(key)}"><span class="switch-track"><span class="switch-knob"></span></span></span></span></div>`;
           })
           .join("");
         // On a phone the policy is folded into one line until it is opened.
@@ -419,12 +469,14 @@ export class MachineUpdates {
     if (this.writingWays.has(machine.machine)) return false;
     this.writingWays.add(machine.machine);
     const { updates } = this.host;
+    const scope = this.audience;
     const call: UpdateCall =
       machine.kernel && compareVersions(machine.kernel, PREFERENCES_SINCE) >= 0
         ? { do: "preferences", auto, relays }
         : { do: "set", settings: { auto: auto ?? !!machine.auto, chosen: auto !== null || machine.auto_chosen, relays: relays ?? machine.relays ?? true } };
     try {
       const saved = await updates.remote(machine.machine, call);
+      if (this.audience !== scope) return false;
       this.asked += 1;
       const settings = { reported: machine.reported, auto: saved.auto_enabled ?? saved.auto ?? saved.settings.auto, auto_chosen: saved.settings.chosen ?? machine.auto_chosen, relays: saved.settings.relays };
       this.acknowledgedWays.set(machine.machine, settings);
@@ -432,7 +484,7 @@ export class MachineUpdates {
       this.said.delete(machine.machine);
       return true;
     } catch (error) {
-      this.sayOnRow(machine.machine, plainly(error, updates.view, (why) => why));
+      if (this.audience === scope) this.sayOnRow(machine.machine, plainly(error, updates.view, (why) => why));
       return false;
     } finally {
       this.writingWays.delete(machine.machine);
@@ -446,8 +498,10 @@ export class MachineUpdates {
     const login = loginsOf(this.host.world()?.accounts).find((one) => `${one.hub}\n${one.account}` === key);
     if (!login || this.writingPolicy.has(key)) return false;
     this.writingPolicy.add(key);
+    const scope = this.audience;
     try {
       await updates.ask(login.hubName, login.account, { do: "policy", minimum, managed_auto: managedAuto });
+      if (this.audience !== scope) return false;
       this.asked += 1;
       const view = this.views.get(key);
       if (view?.policy) {
@@ -458,7 +512,7 @@ export class MachineUpdates {
       this.host.failed(null);
       return true;
     } catch (error) {
-      this.host.failed(this.host.access.failed(detailOf(error)));
+      if (this.audience === scope) this.host.failed(this.host.access.failed(detailOf(error)));
       return false;
     } finally {
       this.writingPolicy.delete(key);

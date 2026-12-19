@@ -1,7 +1,5 @@
-//! What the World keeps on one machine, and deleting it (`fastctx data`, the
-//! settings page 本机数据). Each machine manages only its own: these requests
-//! are answered by the node of the machine they are made on, and never go to
-//! another.
+//! Management of an account's storage and of this device's local files.
+//! Clearing a cache or a work directory never deletes a conversation.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -11,6 +9,12 @@ use crate::{AgentName, MachineName, TownName};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "do")]
 pub enum DataCall {
+    /// Revalidate a cached original or resolve its current holder.
+    LocateFile { original: Box<crate::storage::Original>, file: crate::attachments::UploadFile },
+    /// Read the conversation directory on this device, without touching a host.
+    Histories { hub: Option<crate::HubName>, account: Option<crate::AccountName>, after: Option<String> },
+    /// The signed-in account's settings, available on computers and phones.
+    Storage { hub: Option<crate::HubName>, account: Option<crate::AccountName>, request: Box<crate::storage::Request> },
     /// What the World keeps here, by kind and by conversation. With `kept`,
     /// answered at once with what was last measured here (`Unmeasured`
     /// while nothing was), so a page shows it while a measure goes on:
@@ -27,8 +31,13 @@ pub enum DataCall {
     /// How many days full command output stays after the model got its
     /// answer; sets it first when `days` is given.
     OutputDays { days: Option<u32> },
+    /// Days after the last command run for a conversation hosted elsewhere.
+    /// Zero keeps temporary files until explicitly cleared.
+    GuestDays { days: u32 },
     /// Empties this machine's viewing cache, coordinating with its viewers.
     ClearCache,
+    /// Empty only the working files the user reviewed on this device.
+    ClearScratch { rooms: Vec<ScratchKey> },
     /// Whether each account logged in here goes on taking in its copies of
     /// the conversations living on other machines, and how many of those it
     /// holds here taken in no more (`fastctx data copies`).
@@ -75,6 +84,15 @@ pub enum DataCall {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "data")]
 pub enum DataReply {
+    Located {
+        machine: MachineName,
+    },
+    Histories {
+        page: crate::storage::HistoryPage,
+    },
+    Storage {
+        answer: Box<crate::storage::Answer>,
+    },
     Listed(Box<Space>),
     /// Nothing measured here yet since this node started (`List` with `kept`).
     Unmeasured,
@@ -85,6 +103,12 @@ pub enum DataReply {
         days: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_retention: Option<String>,
+    },
+    ScratchCleared {
+        results: Vec<Deletion>,
+    },
+    GuestDays {
+        days: u32,
     },
     CacheCleared {
         bytes: u64,
@@ -184,7 +208,10 @@ pub struct CopiesOf {
     pub account: String,
     /// When the account was opened, in milliseconds.
     pub opened: i64,
-    /// All its copies taken in here; else only those used.
+    /// Present when account settings can be managed from the storage page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<CopySelection>,
+    /// Compatibility summary for older two-position controls.
     pub on: bool,
     /// What set it so: `owner` (pinned by the machine's owner), `app` (the
     /// application came to the front here within thirty days), `used`
@@ -201,6 +228,15 @@ pub struct CopiesOf {
     pub paused_bytes: u64,
 }
 
+/// What this particular device currently follows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopySelection {
+    pub device: String,
+    pub history: crate::storage::History,
+    pub pinned: usize,
+    pub archive: bool,
+}
+
 /// The days full command output may be kept for: what the user chooses from.
 pub const OUTPUT_DAYS: [u32; 5] = [1, 3, 7, 14, 30];
 
@@ -214,6 +250,8 @@ pub struct Space {
     /// what `du` counts there.
     pub root: String,
     pub root_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<LocalSpace>,
     pub kinds: Kinds,
     pub conversations: Vec<ConversationSpace>,
     /// How many days full command output stays after the model got its
@@ -394,4 +432,37 @@ pub enum DeletionOutcome {
     /// Deleting began and stopped before anything that cannot be undone;
     /// what is left is still listed and can be deleted again.
     Failed { why: String },
+}
+
+/// More specific local totals in addition to the top-level categories.
+/// `originals` and `library` are part of `kinds.conversations`, and
+/// `scratch` is part of `kinds.command_output`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalSpace {
+    pub available: Option<u64>,
+    pub originals: u64,
+    pub library: u64,
+    pub scratch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_days: Option<u32>,
+    pub rooms: Vec<Temporary>,
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Temporary {
+    pub key: ScratchKey,
+    pub bytes: u64,
+    pub changed: Option<Timestamp>,
+    pub title: String,
+    pub guest: bool,
+    pub busy: bool,
+}
+
+/// Bound to the directory listing seen in the confirmation. The node
+/// resolves the room under its own root and rechecks its contents.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScratchKey {
+    pub room: String,
+    pub stamp: String,
 }

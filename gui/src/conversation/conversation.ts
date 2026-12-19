@@ -27,7 +27,7 @@ import { Fold, sayOf, type Block, type Entry, type Gap, type KeptWords, type Sen
 import type { AgentRun } from "./agents";
 import { machineNamed } from "./acted-on";
 import type { PendingControl } from "../world/control";
-import { Measured, before, begins, held, insert, member, ordinal, placeAt, removeAt, spanOf, type Place, type ReadFrom, type ReplicaPart, type ReplicaRecord, type Span } from "./replica";
+import { Measured, before, beginning, begins, held, insert, member, ordinal, placeAt, removeAt, spanOf, type Place, type ReadFrom, type ReplicaPart, type ReplicaRecord, type Span } from "./replica";
 import { firstDifference, rowsOf, type Row } from "./rows";
 import { RecordedCompactions, compactionAt, itemOf, orphansOf } from "./claims";
 
@@ -172,7 +172,15 @@ export class Conversation {
   get searchIdentity(): string { return this.source?.identity?.() ?? String(this.searchSource); }
   /** What a read is a read of: its source and the generation of its
    *  timeline, which a read finished under another no longer speaks to. */
-  get readEpoch(): string { return `${this.searchIdentity}#${this.generation}`; }
+  get readEpoch(): string { return `${this.searchIdentity}#${this.generation}/${this.opened}`; }
+  private opened = 0;
+
+  private replaceReading(): void {
+    this.opened += 1;
+    this.reading = new Set();
+    this.meanwhile.clear();
+    this.readingFailure = null;
+  }
   search(request: import("./timeline-find").SearchRequest): Promise<import("./timeline-find").SearchReply> {
     if (!this.source?.search) return Promise.reject(new Error("this source cannot search the complete history"));
     return this.source.search(request);
@@ -185,6 +193,12 @@ export class Conversation {
   /** The parts held, in order; the last is the latest, and live. */
   private parts: Held[];
   private generation = 0;
+  private receivedPage = false;
+
+  /** An empty conversation and a pending first page need different presentations. */
+  get openingPage(): boolean {
+    return !this.receivedPage || this.preparing;
+  }
   /** What each part read from the timeline holds besides its fold; none
    *  of a conversation watched whole. */
   private spans = new Map<Held, Span>();
@@ -329,6 +343,7 @@ export class Conversation {
 
   /** Whether it is shown from its timeline, each event at a place. */
   get paged(): boolean { return this.replica; }
+  get canReadPage(): boolean { return !!this.source?.page; }
 
   // Watched whole: reading it from the shell.
 
@@ -336,6 +351,7 @@ export class Conversation {
   open(window: Window, source: PartSource | null): void {
     this.searchVersion += 1;
     if (source !== this.source) this.searchSource += 1;
+    this.receivedPage = true;
     this.generation = window.generation;
     this.replica = false;
     this.making = false;
@@ -346,7 +362,7 @@ export class Conversation {
     const tail = this.live;
     tail.history([...window.events], window.carry);
     this.parts = [{ start: window.start, end: window.start + window.events.length, turnsBefore: window.turns_before, turns: 0, fold: tail }];
-    this.reading.clear();
+    this.replaceReading();
     this.structure += 1;
   }
 
@@ -376,6 +392,7 @@ export class Conversation {
   openReplica(part: ReplicaPart, source: PartSource | null): void {
     this.searchVersion += 1;
     if (source !== this.source) this.searchSource += 1;
+    this.receivedPage = true;
     this.generation = part.generation;
     this.replica = true;
     this.making = part.preparing;
@@ -385,6 +402,7 @@ export class Conversation {
     const span = spanOf(part);
     span.last = true;
     const tail = this.live;
+    const previousEntries = tail.entries;
     tail.history([...span.events], [], span.keys, false, this.asks);
     // What the part read holds stands for what was shown of it ahead: only
     // items it has not, of turns it has not seen end, are shown again over
@@ -412,7 +430,7 @@ export class Conversation {
       return now - Date.parse(event.at) < AHEAD_FOR_MS && !!item && !inPart.has(item) && !claimed.has(item) && this.stillAhead(event);
     });
     this.claimOrphans(span.events);
-    tail.lateAll(this.aheadEvents);
+    tail.lateAll(this.aheadEvents, previousEntries);
     // What its machine last said holds now goes on holding over the part
     // read anew, which has only its records to go by (codex-fb2e1cc5).
     const told = this.toldNow();
@@ -420,7 +438,7 @@ export class Conversation {
     const held = this.placed({ start: 0, end: 0, turnsBefore: 0, turns: 0, fold: tail }, span);
     this.spans = new Map([[held, span]]);
     this.parts = [held];
-    this.reading.clear();
+    this.replaceReading();
     this.structure += 1;
   }
 
@@ -590,6 +608,7 @@ export class Conversation {
   private refold(part: Held, previous: { events: readonly SessionEvent[]; keys: readonly string[] }): void {
     const span = this.spans.get(part);
     if (!span) return;
+    const previousEntries = part.fold.entries;
     part.fold = part.fold.revised(previous.events, previous.keys, this.shown(span), span.keys, part === this.tail ? this.asks : []);
     this.placed(part, span);
     this.relate(part);
@@ -597,7 +616,7 @@ export class Conversation {
     // ahead of them, whatever folded it, and then told what its machine holds
     // of it now, which ends what that shows still under way while no turn
     // runs (as a watch opened anew reads it, `openReplica`).
-    if (part === this.tail) this.reahead();
+    if (part === this.tail) this.reahead(previousEntries);
     const now = this.toldNow();
     if (part === this.tail && now) part.fold.now(now.busy, now.turn, now.kept, now.halted);
   }
@@ -632,8 +651,9 @@ export class Conversation {
     const span = this.spans.get(this.tail);
     if (!this.replica || !span) return;
     const events_now = this.shown(span);
+    const previousEntries = this.tail.fold.entries;
     this.tail.fold = this.tail.fold.revised(events_now, span.keys, events_now, span.keys, this.asks);
-    this.reahead();
+    this.reahead(previousEntries);
     const told = this.toldNow();
     if (told) this.tail.fold.now(told.busy, told.turn, told.kept, told.halted);
     this.parts = [...this.parts];
@@ -723,8 +743,8 @@ export class Conversation {
 
   /** The latest part was folded anew from its records: what was shown
    *  ahead of them is shown again over it, each where it happened. */
-  private reahead(): void {
-    this.live.lateAll(this.aheadEvents);
+  private reahead(previous: readonly Entry[]): void {
+    this.live.lateAll(this.aheadEvents, previous);
   }
 
   /** What its page shows of its latest part, checked against the same
@@ -957,6 +977,7 @@ export class Conversation {
   rebased(generation: number, offset: number, turnsAdded: number): void {
     if (this.replica) return;
     this.generation = generation;
+    this.replaceReading();
     for (const part of this.parts) {
       part.start += offset;
       part.end += offset;
@@ -1046,13 +1067,15 @@ export class Conversation {
   private async read(gap: Gap, edge: Edge): Promise<boolean> {
     const source = this.source;
     if (!source || this.reading.has(gap.key)) return false;
-    this.reading.add(gap.key);
+    const reading = this.reading;
+    const epoch = this.readEpoch;
+    reading.add(gap.key);
     this.structure += 1;
     this.changed();
     const generation = this.generation;
     try {
       const part = await source.part(generation, edge);
-      if (!part || part.generation !== this.generation || generation !== this.generation) return false;
+      if (!part || epoch !== this.readEpoch || part.generation !== this.generation) return false;
       // Another reading may have filled some of it meanwhile.
       if (this.parts.some((held) => held.start < part.end && part.start < held.end)) return false;
       const fold = new Fold(`p${++this.folds}`);
@@ -1063,12 +1086,13 @@ export class Conversation {
       this.parts.splice(at < 0 ? this.parts.length - 1 : at, 0, { start: part.start, end: part.end, turnsBefore: part.turns_before, turns: part.turns, fold });
       return true;
     } catch (error) {
-      this.readingFailure = String(error);
+      if (epoch === this.readEpoch) this.readingFailure = String(error);
       return false;
     } finally {
-      this.reading.delete(gap.key);
-      this.structure += 1;
-      this.changed();
+      if (reading === this.reading && reading.delete(gap.key)) {
+        this.structure += 1;
+        this.changed();
+      }
     }
   }
 
@@ -1093,15 +1117,17 @@ export class Conversation {
     // Where the page read begins: where the reader stands in the gap, when
     // that is away from both its ends; else at the end it came from.
     const span = gap.end - gap.start;
-    const lands = exact ?? (into && into.fraction > 0.02 && into.fraction < 0.98 && span > 8 ? placeAt(gap.start + into.fraction * span) : null);
+    // The viewport has already checked the distance to either edge in
+    // pixels. A percentage would exclude thousands of rows of a long run.
+    const lands = exact ?? (into && into.fraction > 0 && into.fraction < 1 && span > 8 ? placeAt(gap.start + into.fraction * span) : null);
     const earlierLast = earlierSpan?.places[earlierSpan.places.length - 1] ?? null;
     let from: ReadFrom;
     let how: "end" | "start" | "into";
     if (lands) {
       from = { from: "after", place: lands };
       how = "into";
-    } else if (side === "start" && earlierLast) {
-      from = { from: "after", place: earlierLast };
+    } else if (side === "start" && (earlierLast || gap.first)) {
+      from = { from: "after", place: earlierLast ?? beginning };
       how = "start";
     } else {
       const edge = laterSpan.places[0] ?? laterSpan.older;
@@ -1109,7 +1135,9 @@ export class Conversation {
       from = { from: "before", place: edge };
       how = "end";
     }
-    this.reading.add(gap.key);
+    const reading = this.reading;
+    const epoch = this.readEpoch;
+    reading.add(gap.key);
     this.structure += 1;
     this.changed();
     const generation = this.generation;
@@ -1117,7 +1145,7 @@ export class Conversation {
     this.meanwhile.add(since);
     try {
       const read = await source.page(generation, from);
-      if (!read || read.generation !== this.generation || generation !== this.generation) return;
+      if (!read || epoch !== this.readEpoch || read.generation !== this.generation) return;
       if (!this.parts.includes(later) || (earlier && !this.parts.includes(earlier))) return;
       // What another reading, or the timeline's records, brought meanwhile
       // is held already; what stands at or past the part after it is that
@@ -1155,7 +1183,9 @@ export class Conversation {
       // on into it; the part before it, read on from there or back into it.
       fresh.joined = how === "end" || reachedLater;
       if (earlierSpan && (how === "start" || reachedEarlier)) earlierSpan.joined = true;
-      if (!earlierSpan && how !== "into" && read.older === null) fresh.older = null;
+      // A forward read can return the first item as its backward cursor
+      // even when we started at the very beginning.
+      if (!earlierSpan && (how === "start" || (how === "end" && read.older === null))) fresh.older = null;
       const fold = new Fold(`p${++this.folds}`);
       fold.thoughtWords = this.thoughts;
       fold.history(this.shown(fresh), [], fresh.keys, false, []);
@@ -1182,12 +1212,13 @@ export class Conversation {
         if (gap.end > made.end) this.measured.set(made.end, gap.end, Math.max(0, into.height - into.above - each * taken));
       } else this.measured.forget(made.start, made.end);
     } catch (error) {
-      this.readingFailure = String(error);
+      if (epoch === this.readEpoch) this.readingFailure = String(error);
     } finally {
       this.meanwhile.delete(since);
-      this.reading.delete(gap.key);
-      this.structure += 1;
-      this.changed();
+      if (reading === this.reading && reading.delete(gap.key)) {
+        this.structure += 1;
+        this.changed();
+      }
     }
   }
 
@@ -1274,41 +1305,95 @@ export class Conversation {
    *  held as it is, the rest read from the shell and let go once passed;
    *  ends early if the conversation is read again meanwhile. */
   async *everything(): AsyncGenerator<ExportReading> {
+    const identity = this.searchIdentity;
     const source = this.source;
+    const changed = () => identity !== this.searchIdentity || generation !== this.generation || source !== this.source;
     const generation = this.generation;
     if (this.replica) {
       if (!source?.page) throw new Error("this source cannot export the complete conversation");
-      // From its first event on, a page after another, none of it held;
-      // the next page is asked for while this one is put together.
+      // Pin the last visible position. New activity cannot keep an export
+      // running forever. A replaced timeline starts a new reading.
       const page = source.page.bind(source);
-      let next = page(generation, { from: "after", place: { order: "", item: "00" } });
+      const last = await page(generation, { from: "latest" });
+      if (!last || last.preparing) {
+        yield { restart: true };
+        return;
+      }
+      const stop = last.events.at(-1)?.place;
+      if (!stop || changed()) {
+        yield { restart: true };
+        return;
+      }
+      let place: Place = beginning;
       for (;;) {
-        const read = await next;
-        if (!read) {
+        const read = await page(generation, { from: "after", place });
+        if (!read || read.preparing || changed() || read.revision !== last.revision) {
           yield { restart: true };
           return;
         }
-        const more = !!read.newer && read.events.length > 0;
-        if (more) next = page(generation, { from: "after", place: read.newer! });
-        const fold = new Fold("export");
-        fold.thoughtWords = this.thoughts;
-        fold.history(read.events.map((shown) => shown.event), [], read.events.map((shown) => shown.key), false, []);
-        yield fold.entries;
-        for (const shown of read.events) if (shown.deferred) yield { previewBytes: shown.deferred.bytes };
-        if (!more) return;
+        let expandedBytes = 0;
+        const slice: typeof read.events = [];
+        const previews: number[] = [];
+        const fold = () => {
+          const folded = new Fold("export");
+          folded.thoughtWords = this.thoughts;
+          folded.history(slice.map((shown) => shown.event), [], slice.map((shown) => shown.key), false, []);
+          slice.length = 0;
+          expandedBytes = 0;
+          return folded.entries;
+        };
+        let done = false;
+        for (const shown of read.events) {
+          if (before(stop, shown.place)) {
+            yield { restart: true };
+            return;
+          }
+          const deferred = shown.deferred;
+          if (deferred && deferred.bytes <= 8 * 1024 * 1024 && source.object) {
+            if (expandedBytes + deferred.bytes > 8 * 1024 * 1024 && slice.length) yield fold();
+            const full = await source.object(deferred.object, deferred.bytes);
+            if (full.object !== deferred.object) throw new Error("the export received a different event");
+            slice.push({ ...shown, event: full.event });
+            expandedBytes += deferred.bytes;
+          } else {
+            slice.push(shown);
+            if (deferred) previews.push(deferred.bytes);
+          }
+          if (shown.place.item === stop.item && shown.place.order === stop.order) { done = true; break; }
+        }
+        if (slice.length) yield fold();
+        for (const previewBytes of previews) yield { previewBytes };
+        if (changed()) {
+          yield { restart: true };
+          return;
+        }
+        if (done) return;
+        if (!read.newer || !before(place, read.newer)) {
+          yield { restart: true };
+          return;
+        }
+        place = read.newer;
       }
+    }
+    if (!this.parts.some((part) => part.end > part.start || part.fold.entries.length)) {
+      yield { restart: true };
+      return;
     }
     let at = 0;
     for (const part of [...this.parts]) {
       while (source && at < part.start) {
         const read = await source.part(generation, { edge: "after", at, ceiling: part.start });
-        if (!read || read.end <= at) return;
+        if (!read || read.end <= at) { yield { restart: true }; return; }
         const fold = new Fold("x");
         fold.thoughtWords = this.thoughts;
         fold.history(read.events);
         for (const event of read.late) fold.late(event);
         yield fold.entries;
         at = read.end;
+      }
+      if (changed() || at < part.start) {
+        yield { restart: true };
+        return;
       }
       yield part.fold.entries;
       at = part.end;
@@ -1641,6 +1726,10 @@ export class Conversation {
     return told && (told.busy || !this.nowBroken) ? told : null;
   }
 
+  pendingFailures(): KeptWords[] {
+    return this.nowBroken ? [] : this.nowTold?.kept.filter(entry => entry.undelivered) ?? [];
+  }
+
   lastMessageOf(turn: string): string | null {
     return this.foldOf(turn)?.lastMessageOf(turn) ?? null;
   }
@@ -1821,8 +1910,8 @@ export class Conversation {
   heardAlready(text: string, mark: number | null): boolean {
     return this.live.heardAlready(text, mark);
   }
-  failedToStart(why: string): void {
-    this.live.failedToStart(why);
+  openingStatus(why: string, opening?: import("./opening").Opening): void {
+    this.live.openingStatus(why, opening);
   }
   settle(ask: Extract<Entry, { kind: "ask" }>, state: AskState): void {
     (this.parts.find((part) => part.fold.get(ask.key) === ask)?.fold ?? this.live).settle(ask, state);

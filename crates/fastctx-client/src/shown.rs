@@ -17,8 +17,7 @@ pub fn tool_detail(tool: &Tool) -> String {
                         ChangeHow::Moved { to } => format!("{} → {}", short_path(&change.path), short_path(to)),
                         _ => short_path(&change.path),
                     };
-                    let added = change.diff.lines().filter(|line| line.starts_with('+')).count();
-                    let removed = change.diff.lines().filter(|line| line.starts_with('-')).count();
+                    let (added, removed) = change.line_counts();
                     match (added, removed, &change.how) {
                         (_, _, ChangeHow::Deleted) => format!("{path} −"),
                         (0, 0, _) => path,

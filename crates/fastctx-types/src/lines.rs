@@ -3,6 +3,14 @@
 use crate::{JobId, MachineName};
 use serde::{Deserialize, Serialize};
 
+/// A closed output can be read at the conversation after its executor
+/// retires the local journal. Both identities are required for that read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutputArchive {
+    pub owner: crate::Address,
+    pub executor: MachineName,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Decoding {
@@ -11,6 +19,8 @@ pub enum Decoding {
     },
     Output {
         job: JobId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archive: Option<Box<OutputArchive>>,
     },
     /// A history's immutable artifact; reject a changed file before serving it.
     Immutable {
@@ -21,6 +31,16 @@ pub enum Decoding {
         annotation: Option<String>,
         decoding: Box<Decoding>,
     },
+}
+
+impl Decoding {
+    pub fn output(&self) -> Option<(&JobId, Option<&OutputArchive>)> {
+        let actual = if let Self::Immutable { decoding, .. } = self { decoding.as_ref() } else { self };
+        match actual {
+            Self::Output { job, archive } => Some((job, archive.as_deref())),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

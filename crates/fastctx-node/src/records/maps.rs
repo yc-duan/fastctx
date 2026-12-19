@@ -235,6 +235,18 @@ fn referenced(db: &Connection, scope: &str, name: &str, revision: i64, next: Opt
     }
     Ok(false)
 }
+fn discardable(db: &Connection, scope: &str, name: &str, key: &str, revision: i64) -> Result<bool> {
+    let row:Option<(bool,i64)>=db.prepare_cached("SELECT e.body IS NULL,r.state FROM record_map_entries e JOIN record_map_revisions r ON r.conversation=e.conversation AND r.name=e.name AND r.revision=e.revision WHERE e.conversation=?1 AND e.name=?2 AND e.identity=?3 AND e.revision=?4")?.query_row((scope,name,key,revision),|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
+    let Some((tombstone, state)) = row else { return Ok(false) };
+    if state != 2 {
+        return Ok(false);
+    }
+    let next=db.prepare_cached("SELECT e.revision FROM record_map_entries e JOIN record_map_revisions r ON r.conversation=e.conversation AND r.name=e.name AND r.revision=e.revision WHERE e.conversation=?1 AND e.name=?2 AND e.identity=?3 AND e.revision>?4 AND r.state=2 ORDER BY e.revision LIMIT 1")?.query_row((scope,name,key,revision),|row|row.get::<_,i64>(0)).optional()?;
+    let discard=!referenced(db,scope,name,revision,next)?
+                    || (tombstone && !db.prepare_cached("SELECT EXISTS(SELECT 1 FROM record_map_entries WHERE conversation=?1 AND name=?2 AND identity=?3 AND body IS NOT NULL)")?.query_row((scope,name,key),|row|row.get::<_,bool>(0))?);
+    Ok(discard)
+}
+
 /// The exclusive node owner collects only unreferenced intervals. Every deletion
 /// rechecks references in its own write transaction, so publication can continue
 /// between batches without invalidating a distant marking pass.
@@ -246,7 +258,7 @@ pub(crate) fn collect(database: &Database, scope: &str, name: &str) -> Result<()
     let _collecting = Collecting(key);
     let mut after = String::new();
     loop {
-        let pins=database.read_now(|db|{
+        let pins=database.read_background_now(|db|{
             let mut query=db.prepare_cached("SELECT identity FROM record_map_pins WHERE conversation=?1 AND name=?2 AND identity>?3 ORDER BY identity LIMIT 64")?;
             Ok(query.query_map((scope,name,&after),|row|row.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)
         })?;
@@ -256,6 +268,9 @@ pub(crate) fn collect(database: &Database, scope: &str, name: &str) -> Result<()
             let live = LIVE.lock();
             pins.into_iter().filter(|token| live.get(token).is_none_or(|pin| pin.strong_count() == 0)).collect()
         };
+        if abandoned.is_empty() {
+            continue;
+        }
         let (scope, name) = (scope.to_string(), name.to_string());
         database.write_now_at(Priority::Background, 4096, move |db| {
             for token in abandoned {
@@ -267,7 +282,7 @@ pub(crate) fn collect(database: &Database, scope: &str, name: &str) -> Result<()
     }
     let mut after = 0;
     loop {
-        let revisions=database.read_now(|db|{
+        let revisions=database.read_background_now(|db|{
             let mut query=db.prepare_cached("SELECT revision FROM record_map_revisions WHERE conversation=?1 AND name=?2 AND revision>?3 AND state IN (0,1) ORDER BY revision LIMIT 16")?;
             Ok(query.query_map((scope,name,after),|row|row.get::<_,i64>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)
         })?;
@@ -279,27 +294,32 @@ pub(crate) fn collect(database: &Database, scope: &str, name: &str) -> Result<()
     }
     let mut cursor = (String::new(), 0);
     loop {
-        let candidates=database.read_now(|db|{
+        let (next, candidates)=database.read_background_now(|db|{
             let mut query=db.prepare_cached("SELECT identity,revision,coalesce(length(body),0) FROM record_map_entries WHERE conversation=?1 AND name=?2 AND (identity,revision)>(?3,?4) ORDER BY identity,revision LIMIT 16")?;
-            let mut result=Vec::new();let mut bytes=0;
+            let mut result=Vec::new();
+            let mut bytes=0;
+            let mut next=None;
             for row in query.query_map((scope,name,&cursor.0,cursor.1),|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?)))?{
-                let (key,revision,size)=row?;if size>VALUE_BYTES as i64{return Err(corrupt("map value exceeds its row bound"));}
+                let (key,revision,size)=row?;
+                if size>VALUE_BYTES as i64{return Err(corrupt("map value exceeds its row bound"));}
                 if !result.is_empty()&&bytes+size as usize+key.len()+128>BATCH_BYTES{break;}
-                bytes+=size as usize+key.len()+128;result.push((key,revision));
-            }Ok(result)
+                if discardable(db,scope,name,&key,revision)? {
+                    bytes+=size as usize+key.len()+128;
+                    result.push((key.clone(),revision));
+                }
+                next=Some((key, revision));
+            }
+            Ok((next,result))
         })?;
-        let Some(last) = candidates.last() else { break };
-        cursor = last.clone();
+        let Some(last) = next else { break };
+        cursor = last;
+        if candidates.is_empty() {
+            continue;
+        }
         let (scope, name) = (scope.to_string(), name.to_string());
         database.write_now_at(Priority::Background,BATCH_BYTES,move|db|{
             for (key,revision) in candidates{
-                let row:Option<(bool,i64)>=db.prepare_cached("SELECT e.body IS NULL,r.state FROM record_map_entries e JOIN record_map_revisions r ON r.conversation=e.conversation AND r.name=e.name AND r.revision=e.revision WHERE e.conversation=?1 AND e.name=?2 AND e.identity=?3 AND e.revision=?4")?.query_row((&scope,&name,&key,revision),|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
-                let Some((tombstone,state))=row else{continue};
-                if state!=2{continue;}
-                let next=db.prepare_cached("SELECT e.revision FROM record_map_entries e JOIN record_map_revisions r ON r.conversation=e.conversation AND r.name=e.name AND r.revision=e.revision WHERE e.conversation=?1 AND e.name=?2 AND e.identity=?3 AND e.revision>?4 AND r.state=2 ORDER BY e.revision LIMIT 1")?.query_row((&scope,&name,&key,revision),|row|row.get::<_,i64>(0)).optional()?;
-                let discard=!referenced(db,&scope,&name,revision,next)?
-                    || (tombstone && !db.prepare_cached("SELECT EXISTS(SELECT 1 FROM record_map_entries WHERE conversation=?1 AND name=?2 AND identity=?3 AND body IS NOT NULL)")?.query_row((&scope,&name,&key),|row|row.get::<_,bool>(0))?);
-                if discard{
+                if discardable(db, &scope, &name, &key, revision)? {
                     db.prepare_cached("DELETE FROM record_map_entries WHERE conversation=?1 AND name=?2 AND identity=?3 AND revision=?4")?.execute((&scope,&name,&key,revision))?;
                     db.prepare_cached("DELETE FROM record_map_keys WHERE conversation=?1 AND name=?2 AND identity=?3 AND NOT EXISTS(SELECT 1 FROM record_map_entries WHERE conversation=?1 AND name=?2 AND identity=?3)")?.execute((&scope,&name,&key))?;
                 }
@@ -320,7 +340,7 @@ fn collect_abandoned(database: &Database, scope: &str, name: &str, revision: i64
         return Ok(());
     }
     loop {
-        let keys=database.read_now(|db|{
+        let keys=database.read_background_now(|db|{
             let mut query=db.prepare_cached("SELECT identity,coalesce(length(body),0) FROM record_map_entries WHERE conversation=?1 AND name=?2 AND revision=?3 ORDER BY identity LIMIT 64")?;
             let mut keys=Vec::new();let mut bytes=0;
             for row in query.query_map((scope,name,revision),|row|Ok((row.get::<_,String>(0)?,row.get::<_,i64>(1)?)))?{
@@ -348,19 +368,39 @@ fn collect_abandoned(database: &Database, scope: &str, name: &str, revision: i64
     })
 }
 fn collect_revisions(database: &Database, scope: &str, name: &str) -> Result<()> {
+    const FREE: &str = "state=2
+        AND NOT EXISTS(SELECT 1 FROM record_map_entries WHERE conversation=?1 AND name=?2 AND revision=record_map_revisions.revision)
+        AND NOT EXISTS(SELECT 1 FROM record_map_roots WHERE conversation=?1 AND name=?2 AND revision=record_map_revisions.revision)
+        AND NOT EXISTS(SELECT 1 FROM record_map_pins WHERE conversation=?1 AND name=?2 AND revision=record_map_revisions.revision)
+        AND NOT EXISTS(SELECT 1 FROM record_map_heads WHERE conversation=?1 AND name=?2 AND published=record_map_revisions.revision)";
     let mut after = 0;
     loop {
-        let revisions=database.read_now(|db|{
-            let mut query=db.prepare_cached("SELECT revision FROM record_map_revisions WHERE conversation=?1 AND name=?2 AND revision>?3 ORDER BY revision LIMIT 64")?;
-            Ok(query.query_map((scope,name,after),|row|row.get::<_,i64>(0))?.collect::<std::result::Result<Vec<_>,_>>()?)
+        let revisions = database.read_background_now(|db| {
+            let mut query = db.prepare_cached(&format!(
+                "SELECT revision,({FREE}) FROM record_map_revisions
+                WHERE conversation=?1 AND name=?2 AND revision>?3 ORDER BY revision LIMIT 64"
+            ))?;
+            Ok(query
+                .query_map((scope, name, after), |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)))?
+                .collect::<std::result::Result<Vec<_>, _>>()?)
         })?;
         let Some(last) = revisions.last() else { return Ok(()) };
-        after = *last;
+        after = last.0;
+        let candidates: Vec<_> =
+            revisions.into_iter().filter_map(|(revision, free)| free.then_some(revision)).collect();
+        if candidates.is_empty() {
+            continue;
+        }
         let (scope, name) = (scope.to_string(), name.to_string());
-        database.write_now_at(Priority::Background,8192,move|db|{
-            for revision in revisions{
-                db.prepare_cached("DELETE FROM record_map_revisions WHERE conversation=?1 AND name=?2 AND revision=?3 AND state=2 AND NOT EXISTS(SELECT 1 FROM record_map_entries WHERE conversation=?1 AND name=?2 AND revision=?3) AND NOT EXISTS(SELECT 1 FROM record_map_roots WHERE conversation=?1 AND name=?2 AND revision=?3) AND NOT EXISTS(SELECT 1 FROM record_map_pins WHERE conversation=?1 AND name=?2 AND revision=?3) AND NOT EXISTS(SELECT 1 FROM record_map_heads WHERE conversation=?1 AND name=?2 AND published=?3)")?.execute((&scope,&name,revision))?;
-            }Ok(())
+        database.write_now_at(Priority::Background, 8192, move |db| {
+            let mut delete = db.prepare_cached(&format!(
+                "DELETE FROM record_map_revisions
+                WHERE conversation=?1 AND name=?2 AND revision=?3 AND {FREE}"
+            ))?;
+            for revision in candidates {
+                delete.execute((&scope, &name, revision))?;
+            }
+            Ok(())
         })?;
     }
 }
@@ -379,7 +419,7 @@ pub(crate) fn exists(rows: &Rows<'_>, name: &str, owner: &str) -> Result<bool> {
 pub(crate) fn maintain(database: &Database, mut report: impl FnMut(&str, &Error)) -> Result<()> {
     let mut after = (String::new(), String::new());
     loop {
-        let maps = database.read_now(|db| {
+        let maps = database.read_background_now(|db| {
             let mut query = db.prepare_cached("SELECT conversation,name FROM record_map_heads WHERE (conversation,name)>(?1,?2) ORDER BY conversation,name LIMIT 32")?;
             Ok(query.query_map((&after.0,&after.1), |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<std::result::Result<Vec<_>,_>>()?)
         })?;

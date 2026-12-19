@@ -44,7 +44,7 @@ pub(super) async fn exercise(
     let home = base.join("release-two-codex");
     std::fs::create_dir_all(&home)?;
     std::fs::write(home.join("config.toml"), mock_configuration)?;
-    owner.add_agent_login(second.clone().into(), agent.clone(), home.clone()).await?;
+    registration::add_login(owner, second.as_str(), agent, &home).await?;
     let installed = owner
         .change_agent_login(second.clone().into(), agent.clone(), home.clone(), true, true, true, None, Some(true))
         .await?;

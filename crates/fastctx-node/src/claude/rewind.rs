@@ -130,6 +130,7 @@ pub(super) async fn finish(
         });
         node.residents
             .change_now(&node.world, resident, |now| {
+                now.last_end = None;
                 now.last_said = last.map(|text| crate::turns::opening(text, fastctx_types::residents::LAST_SAID_CHARS));
             })
             .map_err(failure)?;

@@ -155,13 +155,7 @@ pub async fn query(
         None if machine.is_none() => reachable,
         None => Vec::new(),
     };
-    let reading = crate::elsewhere::Reading::of(machine.as_ref(), at_once);
-    let (heard, asking) = crate::elsewhere::ask(node, crate::elsewhere::Kind::Agents, reachable, reading).await;
-    machines.extend(crate::elsewhere::listed(
-        heard,
-        asking,
-        |answers| answers.agents(),
-        |machine, observation| MachineAgents::Asking { observation, machine },
-    ));
+    let reading = fastctx_net::around::inventory::Reading::of(machine.as_ref(), at_once);
+    machines.extend(node.elsewhere.inventory.agents(reachable, reading).await);
     Ok(WorldAgents { machine: here, machines })
 }

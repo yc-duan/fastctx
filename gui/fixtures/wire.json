@@ -1,11 +1,209 @@
 {
   "data": [
     {
+      "data": "copies",
+      "accounts": [
+        {
+          "hub": "w-0123456789abcdef",
+          "account": "sam",
+          "opened": 123,
+          "selection": {
+            "device": "pc",
+            "history": {
+              "mode": "recent",
+              "days": 7
+            },
+            "pinned": 1,
+            "archive": false
+          },
+          "on": false,
+          "source": "owner",
+          "at": "2026-01-01T00:00:00Z",
+          "paused_scopes": 0,
+          "paused_bytes": 0
+        }
+      ]
+    },
+    {
+      "data": "storage",
+      "answer": {
+        "result": "settings",
+        "view": {
+          "hub": "home",
+          "network": "w-0123456789abcdef",
+          "account": "sam",
+          "version": 4,
+          "policy": {
+            "files": "sender",
+            "computer": null,
+            "archive": null,
+            "history": {
+              "mode": "on_demand"
+            },
+            "devices": {
+              "pc": {
+                "mode": "recent",
+                "days": 7
+              }
+            },
+            "pinned": {
+              "pc": [
+                "2xdF2b5GLXTjyHhO04VzHA"
+              ]
+            },
+            "cache_days": null,
+            "cache_mib": null
+          },
+          "devices": [
+            {
+              "id": "pc",
+              "name": "desktop",
+              "online": true,
+              "here": true,
+              "computer": true,
+              "direct": true
+            }
+          ],
+          "default_computer": "pc",
+          "supported": true
+        }
+      }
+    },
+    {
+      "data": "storage",
+      "answer": {
+        "result": "attached",
+        "attachment": {
+          "original": {
+            "account": {
+              "hub": "w-0123456789abcdef",
+              "account": "sam"
+            },
+            "opened": 123,
+            "id": "file-ab12"
+          },
+          "id": "attachment-ab12",
+          "owner": {
+            "machine": "desktop",
+            "resident": "codex-ab12"
+          },
+          "conversation": {
+            "machine": "laptop",
+            "resident": "codex-ab12"
+          },
+          "town": null,
+          "path": "",
+          "name": "song.wav",
+          "media_type": "audio/wav",
+          "size": 21,
+          "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+        },
+        "composer": null
+      }
+    },
+    {
+      "data": "storage",
+      "answer": {
+        "result": "files",
+        "page": {
+          "entries": [
+            {
+              "version": 5,
+              "file": {
+                "original": {
+                  "account": {
+                    "hub": "w-0123456789abcdef",
+                    "account": "sam"
+                  },
+                  "opened": 123,
+                  "id": "file-ab12"
+                },
+                "file": {
+                  "name": "song.wav",
+                  "media_type": "audio/wav",
+                  "size": 21,
+                  "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+                },
+                "computer": "pc",
+                "name": "desktop",
+                "created": "2026-01-01T00:00:00Z",
+                "kept": true,
+                "received": "direct",
+                "first": {
+                  "conversation": {
+                    "machine": "laptop",
+                    "resident": "codex-ab12"
+                  },
+                  "attachment": "attachment-ab12"
+                },
+                "uses": [
+                  {
+                    "conversation": {
+                      "machine": "laptop",
+                      "resident": "codex-ab12"
+                    },
+                    "attachment": "attachment-ab12"
+                  }
+                ]
+              }
+            }
+          ],
+          "after": null
+        }
+      }
+    },
+    {
+      "data": "histories",
+      "page": {
+        "entries": [
+          {
+            "key": "2xdF2b5GLXTjyHhO04VzHA",
+            "resident": "codex-ab12",
+            "machine": "laptop",
+            "agent": "codex",
+            "title": "A conversation",
+            "project": null,
+            "archived": false,
+            "active_ms": 123,
+            "local": false,
+            "readable": true,
+            "bytes": 41,
+            "cached": {
+              "scope": "c/w-0123456789abcdef/laptop/codex-ab12",
+              "holding": 1
+            }
+          }
+        ],
+        "after": null
+      }
+    },
+    {
       "data": "listed",
       "machine": "local",
       "at": "2026-01-01T00:00:00Z",
       "root": "/world",
       "root_bytes": 0,
+      "local": {
+        "available": null,
+        "originals": 0,
+        "library": 0,
+        "scratch": 0,
+        "guest_days": 14,
+        "rooms": [
+          {
+            "key": {
+              "room": "codex-abc",
+              "stamp": "123"
+            },
+            "bytes": 0,
+            "changed": null,
+            "title": "A conversation",
+            "guest": false,
+            "busy": false
+          }
+        ],
+        "issues": []
+      },
       "kinds": {
         "conversations": 0,
         "host_records": 0,
@@ -1111,6 +1309,7 @@
         "kind": "view",
         "view": {
           "hub": "1.0.1",
+          "minimum_client": "1.0.1-beta.31",
           "stable": {
             "version": "1.0.2",
             "notes": "An update.",
@@ -4707,6 +4906,9 @@
         "machine": "desktop",
         "hubs": [
           {
+            "assist_edits": true,
+            "automatic_memory": true,
+            "background_codex": true,
             "hub": "w-0123456789abcdef",
             "name": "home",
             "addresses": [
@@ -4977,6 +5179,7 @@
             ],
             "projects": [
               {
+                "id": "t-0303030303030303",
                 "name": "mark50",
                 "owner": "ada",
                 "granted": [
@@ -5072,8 +5275,10 @@
         "until": "2026-10-20T10:00:00Z",
         "five_hour": 90,
         "turns": 3,
-        "manages": true,
-        "direct": false
+        "shown": [
+          "g-00000000000000bb"
+        ],
+        "all_assists": true
       },
       {
         "change": "assist",
@@ -5083,6 +5288,18 @@
         "assisting": true,
         "weekly": 50000000,
         "daily": 10000000,
+        "manages": true,
+        "direct": false,
+        "shown": [
+          "g-00000000000000aa"
+        ]
+      },
+      {
+        "change": "assist",
+        "machine": "desktop",
+        "to": "cy",
+        "agent": "claude",
+        "assisting": false,
         "purge": true,
         "shown": [
           "g-00000000000000aa"
@@ -12359,6 +12576,7 @@
               "machine": "desktop",
               "residents": [
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -12445,6 +12663,7 @@
                   }
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab11",
                     "host": {
@@ -12496,6 +12715,11 @@
                     "activity": "idle",
                     "since": "2026-10-04T12:06:07Z",
                     "turn": null,
+                    "last_turn": "turn-finished",
+                    "last_end": {
+                      "at": "2026-10-04T12:06:07Z",
+                      "how": "completed"
+                    },
                     "owed": {},
                     "answering": [],
                     "trouble": null,
@@ -12550,6 +12774,7 @@
                   }
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab12",
                     "host": {
@@ -12590,6 +12815,13 @@
                     "activity": "asleep",
                     "since": "2026-10-04T12:06:07Z",
                     "turn": null,
+                    "last_turn": "turn-finished",
+                    "last_end": {
+                      "at": "2026-10-04T12:06:07Z",
+                      "how": "interrupted",
+                      "reason": "host disconnected",
+                      "compacted": true
+                    },
                     "owed": {},
                     "answering": [],
                     "trouble": {
@@ -12690,6 +12922,7 @@
                   "removed": null
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -12819,6 +13052,7 @@
               "machine": "laptop",
               "residents": [
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -13948,6 +14182,7 @@
               "machine": "desktop",
               "residents": [
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -14034,6 +14269,7 @@
                   }
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab11",
                     "host": {
@@ -14085,6 +14321,11 @@
                     "activity": "idle",
                     "since": "2026-10-04T12:06:07Z",
                     "turn": null,
+                    "last_turn": "turn-finished",
+                    "last_end": {
+                      "at": "2026-10-04T12:06:07Z",
+                      "how": "completed"
+                    },
                     "owed": {},
                     "answering": [],
                     "trouble": null,
@@ -14139,6 +14380,7 @@
                   }
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab12",
                     "host": {
@@ -14179,6 +14421,13 @@
                     "activity": "asleep",
                     "since": "2026-10-04T12:06:07Z",
                     "turn": null,
+                    "last_turn": "turn-finished",
+                    "last_end": {
+                      "at": "2026-10-04T12:06:07Z",
+                      "how": "interrupted",
+                      "reason": "host disconnected",
+                      "compacted": true
+                    },
                     "owed": {},
                     "answering": [],
                     "trouble": {
@@ -14279,6 +14528,7 @@
                   "removed": null
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -14408,6 +14658,7 @@
               "machine": "laptop",
               "residents": [
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -14536,6 +14787,7 @@
               "machine": "desktop",
               "residents": [
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -14622,6 +14874,7 @@
                   }
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab11",
                     "host": {
@@ -14673,6 +14926,11 @@
                     "activity": "idle",
                     "since": "2026-10-04T12:06:07Z",
                     "turn": null,
+                    "last_turn": "turn-finished",
+                    "last_end": {
+                      "at": "2026-10-04T12:06:07Z",
+                      "how": "completed"
+                    },
                     "owed": {},
                     "answering": [],
                     "trouble": null,
@@ -14727,6 +14985,7 @@
                   }
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab12",
                     "host": {
@@ -14767,6 +15026,13 @@
                     "activity": "asleep",
                     "since": "2026-10-04T12:06:07Z",
                     "turn": null,
+                    "last_turn": "turn-finished",
+                    "last_end": {
+                      "at": "2026-10-04T12:06:07Z",
+                      "how": "interrupted",
+                      "reason": "host disconnected",
+                      "compacted": true
+                    },
                     "owed": {},
                     "answering": [],
                     "trouble": {
@@ -14867,6 +15133,7 @@
                   "removed": null
                 },
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -14996,6 +15263,7 @@
               "machine": "laptop",
               "residents": [
                 {
+                  "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "id": "codex-ab10",
                     "host": {
@@ -15130,11 +15398,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -15211,10 +15483,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15271,10 +15547,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15323,11 +15603,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -15406,10 +15690,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15466,10 +15754,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15518,11 +15810,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -15601,10 +15897,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15661,10 +15961,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15713,11 +16017,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -15795,10 +16103,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15855,10 +16167,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -15907,11 +16223,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -15990,10 +16310,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16050,10 +16374,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16102,11 +16430,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -16188,10 +16520,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16248,10 +16584,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16300,11 +16640,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -16387,10 +16731,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16447,10 +16795,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16499,11 +16851,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -16586,10 +16942,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16646,10 +17006,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16698,11 +17062,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -16784,10 +17152,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16844,10 +17216,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -16896,11 +17272,15 @@
           "control_letters": true,
           "source_stops": true,
           "run_stops": true,
+          "collect_output": true,
           "stats": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": "",
           "node_lifetime": {
@@ -16984,10 +17364,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -17044,10 +17428,14 @@
                     "path_separator": "/",
                     "case_sensitive": true,
                     "version": "fixture-version",
+                    "collect_output": true,
                     "mcp": true,
                     "mcp_import": true,
                     "mcp_bridge": true,
                     "attachment_places": true,
+                    "managed_files": true,
+                    "device_history": true,
+                    "read_media": true,
                     "attachment_runs": true,
                     "shell": ""
                   }
@@ -17085,10 +17473,14 @@
           "path_separator": "\\",
           "case_sensitive": false,
           "version": "fixture-version",
+          "collect_output": true,
           "mcp": true,
           "mcp_import": true,
           "mcp_bridge": true,
           "attachment_places": true,
+          "managed_files": true,
+          "device_history": true,
+          "read_media": true,
           "attachment_runs": true,
           "shell": ""
         },
@@ -17725,6 +18117,18 @@
         "call": "since",
         "since": "2026-10-04T12:06:07.123456Z",
         "town": null
+      },
+      {
+        "call": "since",
+        "since": "2026-10-04T12:06:07.123456Z",
+        "town": null,
+        "recent": {
+          "hub": "w-0c0c0c0c0c0c0c0c",
+          "machines": [
+            "desktop",
+            "laptop.lab"
+          ]
+        }
       }
     ],
     "replies": [
@@ -20815,6 +21219,10 @@
                       "end": {
                         "end": "done",
                         "at": "2026-10-11T12:00:00Z",
+                        "workbench": true,
+                        "leftovers": [
+                          "AGENTS.md.old is still in use"
+                        ],
                         "kept": [
                           {
                             "location": "AGENTS.md",
@@ -21009,6 +21417,10 @@
                       ]
                     },
                     "ledger": {
+                      "total": {
+                        "figure": 3000000000,
+                        "spent": 1960000000
+                      },
                       "fable": 101,
                       "fable_held": true,
                       "shares": [
@@ -21052,7 +21464,8 @@
                         "reason": "only the workbench reads limits"
                       },
                       "programs": [],
-                      "integration": "in"
+                      "integration": "in",
+                      "refresh_pending": "inventory"
                     }
                   ],
                   "candidates": [],
@@ -21293,6 +21706,10 @@
                 "end": {
                   "end": "done",
                   "at": "2026-10-11T12:00:00Z",
+                  "workbench": true,
+                  "leftovers": [
+                    "AGENTS.md.old is still in use"
+                  ],
                   "kept": [
                     {
                       "location": "AGENTS.md",
@@ -21487,6 +21904,10 @@
                 ]
               },
               "ledger": {
+                "total": {
+                  "figure": 3000000000,
+                  "spent": 1960000000
+                },
                 "fable": 101,
                 "fable_held": true,
                 "shares": [
@@ -21530,7 +21951,8 @@
                   "reason": "only the workbench reads limits"
                 },
                 "programs": [],
-                "integration": "in"
+                "integration": "in",
+                "refresh_pending": "inventory"
               }
             ],
             "candidates": [],
@@ -21940,6 +22362,10 @@
                 "end": {
                   "end": "done",
                   "at": "2026-10-11T12:00:00Z",
+                  "workbench": true,
+                  "leftovers": [
+                    "AGENTS.md.old is still in use"
+                  ],
                   "kept": [
                     {
                       "location": "AGENTS.md",
@@ -22134,6 +22560,10 @@
                 ]
               },
               "ledger": {
+                "total": {
+                  "figure": 3000000000,
+                  "spent": 1960000000
+                },
                 "fable": 101,
                 "fable_held": true,
                 "shares": [
@@ -22177,7 +22607,8 @@
                   "reason": "only the workbench reads limits"
                 },
                 "programs": [],
-                "integration": "in"
+                "integration": "in",
+                "refresh_pending": "inventory"
               }
             ],
             "candidates": [],
@@ -22568,6 +22999,7 @@
         ],
         "model": "model",
         "effort": "custom-effort",
+        "compaction_model": "original-model",
         "service_tier": "priority",
         "usage": {
           "context": {
@@ -23376,7 +23808,9 @@
       {
         "call": "folders",
         "machine": "desktop",
-        "path": "C:/work"
+        "path": "C:/work",
+        "include_files": true,
+        "cursor": "34a27d1a1a756602ad5f74ab80379fd7"
       }
     ],
     "replies": [
@@ -23413,13 +23847,20 @@
             "name": "中文 项目",
             "path": "C:/work/中文 项目"
           }
+        ],
+        "files": [
+          {
+            "name": "hello.txt",
+            "path": "C:/work/hello.txt"
+          }
         ]
       }
     ],
     "remote_calls": [
       {
         "call": "folders",
-        "path": "/home/ada"
+        "path": "/home/ada",
+        "include_files": true
       },
       {
         "call": "outline",
@@ -23446,6 +23887,12 @@
             {
               "name": "中文 项目",
               "path": "C:/work/中文 项目"
+            }
+          ],
+          "files": [
+            {
+              "name": "hello.txt",
+              "path": "C:/work/hello.txt"
             }
           ]
         }
@@ -24014,7 +24461,7 @@
         }
       }
     ],
-    "host_text": "=== from fastctx (user attachments, v3) ===\nThe user attached these files; sizes are in bytes. A script finds each at $FASTCTX_SCRATCH/<path> on whichever machine it runs; `fastctx view` on an image shows it to you.\n{\"delivery\":\"talk-ab12\",\"from\":\"phone\",\"files\":[{\"id\":\"attachment-ab12\",\"name\":\"截图.png\",\"media_type\":\"image/png\",\"size\":3145728,\"path\":\"attachments/attachment-ab12/截图.png\"}]}\n=== user's words (verbatim) ===\n看这张图。\nKeep my words verbatim."
+    "host_text": "=== from fastctx (user attachments, v3) ===\nThe user attached files (sizes in bytes). In a script use `fastctx view --attachment ID` to read one, or `fastctx attachment fetch ID` for its working path on that machine. Files are fetched only when requested.\n{\"delivery\":\"talk-ab12\",\"from\":\"phone\",\"files\":[{\"id\":\"attachment-ab12\",\"name\":\"截图.png\",\"media_type\":\"image/png\",\"size\":3145728,\"path\":\"attachments/attachment-ab12/截图.png\"}]}\n=== user's words (verbatim) ===\n看这张图。\nKeep my words verbatim."
   },
   "collaboration": [
     {
@@ -24126,6 +24573,48 @@
             "editing": true,
             "sending": false,
             "error": null
+          }
+        ],
+        "commands": [
+          {
+            "id": "control-1792585279907-0-ab12",
+            "after": null
+          },
+          {
+            "id": "control-1792585279908-1-cd34",
+            "after": "queued-ab12"
+          }
+        ],
+        "unobserved": [],
+        "held": null,
+        "awaiting_turn": null
+      },
+      {
+        "revision": 0,
+        "draft": {
+          "epoch": 0,
+          "text": "",
+          "characters": [],
+          "attachments": [],
+          "uploads": [],
+          "files_on": "target.lab"
+        },
+        "queue": [
+          {
+            "id": "queued-ab12",
+            "from": "phone",
+            "draft": {
+              "epoch": 0,
+              "text": "",
+              "characters": [],
+              "attachments": [],
+              "uploads": [],
+              "files_on": "target.lab"
+            },
+            "editing": false,
+            "sending": false,
+            "error": "Input was not confirmed",
+            "returned": "unconfirmed"
           }
         ],
         "commands": [
@@ -25814,6 +26303,7 @@
             "account": null,
             "week": {
               "tokens": 61200000,
+              "credits": 120000,
               "usd": 96400000
             },
             "day": {
@@ -25829,6 +26319,7 @@
                 {
                   "model": "claude-opus-5-5",
                   "tokens": 57300000,
+                  "credits": 120000,
                   "usd": 90610000
                 }
               ],
@@ -25893,6 +26384,7 @@
             "at": "2026-10-12T09:00:00Z",
             "person": 0,
             "tokens": 1840000,
+            "credits": 120000,
             "usd": 2910000,
             "fable": 1200000
           },
@@ -26108,6 +26600,7 @@
             "account": null,
             "week": {
               "tokens": 61200000,
+              "credits": 120000,
               "usd": 96400000
             },
             "day": {
@@ -26123,6 +26616,7 @@
                 {
                   "model": "claude-opus-5-5",
                   "tokens": 57300000,
+                  "credits": 120000,
                   "usd": 90610000
                 }
               ],
@@ -26187,6 +26681,7 @@
             "at": "2026-10-12T09:00:00Z",
             "person": 0,
             "tokens": 1840000,
+            "credits": 120000,
             "usd": 2910000,
             "fable": 1200000
           },
@@ -26429,12 +26924,13 @@
             "purpose": "agent:worker"
           },
           {
+            "fast": "credits",
             "cursor": {
               "at": "2026-10-20T12:00:00Z",
               "key": "example-compaction"
             },
             "who": null,
-            "model": "claude-sonnet-5-5",
+            "model": "claude-opus-5-5",
             "effort": "medium",
             "tokens": {
               "input": 100,
@@ -26460,7 +26956,14 @@
           "at": "2026-10-20T12:00:00Z",
           "key": "next-page"
         },
-        "total": 240
+        "total": 240,
+        "sum": {
+          "usd": 105,
+          "credits": 35,
+          "fable_usd": 0,
+          "input": 300,
+          "output": 150
+        }
       }
     ],
     "remote_calls": [
@@ -26544,12 +27047,13 @@
             "purpose": "agent:worker"
           },
           {
+            "fast": "credits",
             "cursor": {
               "at": "2026-10-20T12:00:00Z",
               "key": "example-compaction"
             },
             "who": null,
-            "model": "claude-sonnet-5-5",
+            "model": "claude-opus-5-5",
             "effort": "medium",
             "tokens": {
               "input": 100,
@@ -26575,7 +27079,14 @@
           "at": "2026-10-20T12:00:00Z",
           "key": "next-page"
         },
-        "total": 240
+        "total": 240,
+        "sum": {
+          "usd": 105,
+          "credits": 35,
+          "fable_usd": 0,
+          "input": 300,
+          "output": 150
+        }
       }
     ]
   }

@@ -250,7 +250,7 @@ pub(super) async fn register(
         match account_records::ask(hub, from.clone(), *key, account.clone(), opened, request).await? {
             Told::AccountRecords { response: RecordResponse::Written { .. } } => {
                 if !quiet {
-                    super::notify(hub, &conversation);
+                    super::invalidate_catalogs(hub, &conversation, expected.is_none());
                 }
                 return Ok(conversation);
             }

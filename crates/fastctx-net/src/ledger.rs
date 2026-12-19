@@ -11,6 +11,9 @@
 //! keeps a copy and checks each entry's signature itself, which is how a
 //! copy changed on some machine's disk is told.
 
+mod submission;
+pub use submission::Submission;
+
 use fastctx_types::MachineName;
 use fastctx_types::access::TownId;
 use jiff::Timestamp;
@@ -18,6 +21,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::HubId;
 use crate::sign::{Bytes, Domain, PublicKey, SecretKey, Signed};
+
+/// Which part of the editor's view was explicitly replaced. The hub alone
+/// has all locations, including those this account may not see.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProjectEdit {
+    pub account: fastctx_types::AccountName,
+    pub machines: bool,
+    pub places: bool,
+}
 
 /// One entry: the files it adds to a project's ledger.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +45,9 @@ pub struct Entry {
     /// machines the project spans from this entry on.
     pub machines: Option<Vec<MachineName>>,
     pub files: Vec<File>,
+    /// Original signature when the hub supplied locations hidden from the editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submission: Option<Box<Submission>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,26 +75,6 @@ pub struct Projection {
     pub files: Vec<File>,
 }
 
-/// The machines `account` may work on, by every name each had, and the
-/// machine `from` that asks, if any: what a projection of a project's
-/// ledger for that account is made by (§29, 2.4). The hub and each machine
-/// work it out alike from the directory they hold.
-pub fn reader_machines(
-    directory: &crate::directory::Directory,
-    account: &fastctx_types::AccountName,
-    from: Option<&MachineName>,
-) -> std::collections::BTreeSet<MachineName> {
-    directory
-        .members
-        .iter()
-        .filter(|member| {
-            from.is_some_and(|from| directory.same(&member.name, from))
-                || directory.authorize(account, crate::authorization::Action::Work(&member.name)).is_ok()
-        })
-        .flat_map(|member| std::iter::once(member.name.clone()).chain(member.was.iter().cloned()))
-        .collect()
-}
-
 /// What a projection was made by: the digest of the machines it took as
 /// usable.
 pub fn reader_digest(usable: &std::collections::BTreeSet<MachineName>) -> Vec<u8> {
@@ -92,11 +87,18 @@ pub fn reader_digest(usable: &std::collections::BTreeSet<MachineName>) -> Vec<u8
     hasher.finalize().to_vec()
 }
 
-/// The stream of `town`'s ledger in a reader's records, for the machines
-/// whose digest is `machines`: `ledger/<town>/<its first sixteen hex digits>`.
+/// The stream of `town`'s ledger in a reader's records.
 pub fn reader_stream(town: &TownId, machines: &[u8]) -> String {
-    let named: String = machines.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-    format!("ledger/{town}/{named}")
+    format!("ledger/{town}/{}", reader_suffix(machines))
+}
+
+pub(crate) fn reader_suffix(digest: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut suffix = String::with_capacity(16);
+    for byte in digest.iter().take(8) {
+        write!(&mut suffix, "{byte:02x}").expect("writing to a string");
+    }
+    suffix
 }
 
 /// The entry `signed` holds, if the key it names signed it, for `town` of
@@ -107,6 +109,9 @@ pub fn open(signed: &Signed, hub: &HubId, town: &TownId) -> Result<Entry, String
         return Err(format!("a ledger entry for the project {} of the hub {}", claimed.town, claimed.hub));
     }
     let entry: Entry = signed.open(&claimed.key, Domain::Ledger).map_err(|error| format!("a ledger entry: {error}"))?;
+    if let Some(submission) = &entry.submission {
+        submission.verify(&entry)?;
+    }
     for file in &entry.files {
         check_path(&file.path)?;
     }
@@ -168,7 +173,7 @@ pub fn fits(entry: &Entry) -> Result<usize, usize> {
     let signed = sign(&SecretKey::from_seed(&[0; 32]), entry);
     let sent = crate::wire::encode(&crate::wire::Up::Ask {
         id: u64::MAX,
-        question: crate::wire::Question::LedgerWrite { town: entry.town.clone(), entry: signed.clone() },
+        question: crate::wire::Question::LedgerWrite { town: entry.town.clone(), entry: signed.clone(), edit: None },
         submission: None,
     })
     .len();

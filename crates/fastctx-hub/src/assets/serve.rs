@@ -106,7 +106,7 @@ fn first_epoch_gate(
     let of_its_body = |member: &fastctx_net::directory::Member| match (&of_body, &kept.bodies) {
         (None, _) => true,
         (Some(body), Some(bodies)) => bodies.is_of(directory.all, body, &member.name).unwrap_or(false),
-        (Some(body), None) => directory.all.body_of(&member.name).as_ref() == Some(body),
+        (Some(body), None) => directory.body_of(&member.name).as_ref() == Some(body),
     };
     // The machine it was born on by any name it had; one gone from the
     // network begins nothing, and another reader does not begin it in its
@@ -373,26 +373,27 @@ pub(crate) fn recheck(
     {
         return Ok(assets.sealed_reply(why));
     }
-    let Some(scope) = scopes::scope(assets, key)? else { return Ok(reply) };
-    if !scopes::readable(directory, machine, &scope)
-        || super::retired::whole(&scope)
-        || stream.is_some_and(|stream| !scopes::holds(directory, machine, &scope, stream))
-    {
+    let Some(scope) = scopes::scope(assets, key)? else {
+        if assets.was_deleted(key) {
+            assets.gone(key, machine);
+            return Ok(Reply::Revoked { scope: key.to_owned() });
+        }
+        return Ok(reply);
+    };
+    let access = scopes::Streams::known(directory, machine, &scope).map_err(|error| error.to_string())?;
+    if !access.readable() || super::retired::whole(&scope) || stream.is_some_and(|stream| !access.holds(stream)) {
         assets.gone(key, machine);
         return Ok(Reply::Revoked { scope: key.to_string() });
     }
     // An answer about several streams, each judged again.
     Ok(match reply {
         Reply::Streams { streams, mut withheld } => {
-            let (held, gone): (Vec<_>, Vec<_>) =
-                streams.into_iter().partition(|at| scopes::holds(directory, machine, &scope, &at.stream));
+            let (held, gone): (Vec<_>, Vec<_>) = streams.into_iter().partition(|at| access.serves(&at.stream));
             withheld.extend(gone.into_iter().map(|at| at.stream));
             Reply::Streams { streams: held, withheld }
         }
         Reply::Standing { streams } => {
-            if let Some(gone) =
-                streams.iter().find(|standing| !scopes::holds(directory, machine, &scope, &standing.stream))
-            {
+            if let Some(gone) = streams.iter().find(|standing| !access.holds(&standing.stream)) {
                 return Err(format!("this machine does not hold {} of the scope {key}", gone.stream));
             }
             Reply::Standing { streams }
@@ -885,12 +886,7 @@ pub(crate) fn ask_in(
             }
             if matches!(word, Received::Applied { .. }) {
                 let stream = Header::decode(&frame_header).map_err(|error| error.to_string())?.stream;
-                let next = library
-                    .streams(&scope)
-                    .map_err(|error| error.to_string())?
-                    .into_iter()
-                    .find(|(name, _)| name == &stream)
-                    .map_or(0, |(_, next)| next);
+                let next = library.stream_next(&scope, &stream).map_err(|error| error.to_string())?.unwrap_or(0);
                 assets.moved(&kept.owner, &scope, &stream, next, machine);
             }
             Ok(Reply::Received { received: received(word) })
@@ -1018,15 +1014,10 @@ pub(crate) fn ask_in(
             assets.follows(&owned, machine);
             // Each row through the read gate: one this machine may not hold
             // is stepped past, the page's place going on all the same.
-            let mut streams = Vec::new();
-            for row in page.rows {
-                let Some(scope) = scopes::scope(assets, &row.scope)? else { continue };
-                if !scopes::readable(directory, machine, &scope)
-                    || !scopes::serves(directory, machine, &scope, &row.stream)
-                {
-                    continue;
-                }
-                streams.push(wire::ChangedStream {
+            let mut streams = page
+                .rows
+                .into_iter()
+                .map(|row| wire::ChangedStream {
                     scope: row.scope,
                     stream: row.stream,
                     next: row.next,
@@ -1035,8 +1026,9 @@ pub(crate) fn ask_in(
                     remade: row.remade,
                     at: row.at,
                     epoch: row.epoch,
-                });
-            }
+                })
+                .collect();
+            super::changes::filter(assets, directory, machine, &mut streams)?;
             Ok(Reply::Changes {
                 generation: page.generation,
                 streams,
@@ -1046,30 +1038,7 @@ pub(crate) fn ask_in(
                 more: page.more,
             })
         }
-        Request::Tops { owners } => {
-            if owners.len() > wire::TOPS_A_TIME {
-                return Err(format!("at most {} owner libraries are asked after at once", wire::TOPS_A_TIME));
-            }
-            // Where each stands, as the first page of its changes says it; a
-            // library shut is answered without opening it, and asking never
-            // makes one (`Request::Changes`). One that cannot be read is left
-            // out, for the device to ask a page of its changes as before and
-            // be told why there.
-            let top = |owner: String| -> std::io::Result<Option<wire::Top>> {
-                let Some(owned) = super::owners::Owner::from_key(&owner) else { return Ok(None) };
-                let top = if !assets.has_library(&owned) {
-                    wire::Top { owner, generation: String::new(), top: 0, top_at: 0 }
-                } else if let Some(latest) = assets.shut_at(&owned)? {
-                    wire::Top { owner, generation: latest.generation, top: latest.change, top_at: latest.at }
-                } else {
-                    let page = assets.library(&owned)?.changes(None, 0, None, 1).map_err(std::io::Error::other)?;
-                    wire::Top { owner, generation: page.generation, top: page.top, top_at: page.top_at }
-                };
-                assets.follows(&owned, machine);
-                Ok(Some(top))
-            };
-            Ok(Reply::Tops { tops: owners.into_iter().filter_map(|owner| top(owner).ok().flatten()).collect() })
-        }
+        Request::Tops { owners, known } => super::tops::answer(assets, machine, owners, known),
         Request::Report { report } => super::standing::keep(assets, directory, machine, key.as_bytes(), report),
         // Answered beside the hub's sessions, where who is online is known.
         Request::SyncStatus { .. } => Err("a sync status is asked of the hub itself".into()),
@@ -1078,22 +1047,21 @@ pub(crate) fn ask_in(
         Request::Streams { scope } => {
             let kept = gated(assets, directory, machine, &scope)?;
             let library = scopes::library(assets, &kept)?;
-            let (held, withheld): (Vec<_>, Vec<_>) = library
-                .streams(&scope)
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .partition(|(stream, _)| scopes::serves(directory, machine, &kept, stream));
-            let mut streams = Vec::with_capacity(held.len());
-            let remade = library.remade_of(&scope).map_err(|error| error.to_string())?;
-            for (stream, next) in held {
-                let epoch = library
-                    .last_epoch(&scope, &stream)
-                    .map_err(|error| error.to_string())?
-                    .map_or(0, |(epoch, _)| epoch);
-                let remade = remade.get(&stream).copied().unwrap_or(0);
-                streams.push(wire::StreamAt { stream, next, epoch, remade });
+            let access = scopes::Streams::known(directory, machine, &kept).map_err(|error| error.to_string())?;
+            let mut streams = Vec::new();
+            let mut withheld = Vec::new();
+            for info in library.stream_directory(&scope).map_err(|error| error.to_string())? {
+                if access.serves(&info.name) {
+                    streams.push(wire::StreamAt {
+                        stream: info.name,
+                        next: info.next,
+                        epoch: info.epoch,
+                        remade: info.remade,
+                    });
+                } else {
+                    withheld.push(info.name);
+                }
             }
-            let withheld = withheld.into_iter().map(|(stream, _)| stream).collect();
             Ok(Reply::Streams { streams, withheld })
         }
         Request::Epoch { scope, stream, next, head } => {
@@ -1775,12 +1743,7 @@ fn take_many(
         assets.receipted(&scope, machine);
     }
     if words.iter().any(|word| matches!(word, Received::Applied { .. })) {
-        let next = library
-            .streams(&scope)
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .find(|(name, _)| *name == stream)
-            .map_or(0, |(_, next)| next);
+        let next = library.stream_next(&scope, &stream).map_err(|error| error.to_string())?.unwrap_or(0);
         assets.moved(&kept.owner, &scope, &stream, next, machine);
     }
     Ok(Reply::ReceivedMany { received: words.into_iter().map(received).collect() })

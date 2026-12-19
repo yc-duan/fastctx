@@ -36,6 +36,7 @@ mod order;
 mod preview;
 pub(crate) mod reads;
 mod serial;
+pub(crate) mod source;
 pub(crate) mod spill;
 pub(crate) mod stored;
 mod tail;

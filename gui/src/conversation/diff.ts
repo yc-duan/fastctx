@@ -28,8 +28,10 @@ export function parse(diff: string): DiffRow[] {
   let old: number | null = null;
   let next: number | null = null;
   let lastOldEnd: number | null = null;
+  let inHunk = false;
   for (const line of lines) {
     if (line.startsWith("@@")) {
+      inHunk = true;
       const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
       if (hunk) {
         const oldStart = Number(hunk[1]);
@@ -45,7 +47,8 @@ export function parse(diff: string): DiffRow[] {
       }
       continue;
     }
-    if (/^(---|\+\+\+|diff |index |\\)/.test(line)) continue;
+    // Inside a hunk, --- and +++ can be source text preceded by its mark.
+    if (line.startsWith("\\") || (!inHunk && /^(--- |\+\+\+ |diff |index )/.test(line))) continue;
     const mark = line[0];
     const text = line.slice(1);
     if (mark === "+") rows.push({ kind: "add", old: null, new: next === null ? null : next++, text });

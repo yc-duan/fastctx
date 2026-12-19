@@ -122,7 +122,7 @@ impl Submission {
                 }
             }
         }
-        if serde_json::to_vec(self).map_err(|error| error.to_string())?.len() > MAX_ATOMIC_BYTES {
+        if crate::json_size(self).map_err(|error| error.to_string())? > MAX_ATOMIC_BYTES {
             return Err("an atomic submission exceeds its metadata budget".into());
         }
         Ok(())

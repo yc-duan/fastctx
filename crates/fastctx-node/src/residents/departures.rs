@@ -105,7 +105,7 @@ impl Departures {
     ) -> io::Result<bool> {
         let path = self.path(asker);
         let writing = self.writing.get_or_insert_with(&path, || Mutex::new(()));
-        let _written = writing.lock();
+        let _written = writing.lock_for_io();
         let mut record = self.records.lock().get(&path).cloned().unwrap_or_default();
         let repeated =
             letter.is_some_and(|(_, identity)| record.letters.values().any(|last| identity.recognizes(last)));

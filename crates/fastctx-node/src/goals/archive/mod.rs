@@ -64,7 +64,7 @@ async fn read(node: &Node, account: &HubAccount, kind: &str, key: &str) -> Resul
 }
 
 async fn immutable(node: &Node, account: &HubAccount, kind: &str, key: &str, body: Value) -> Result<(), Failure> {
-    if serde_json::to_vec(&body).map_err(failure)?.len() > RECORD_BYTES {
+    if fastctx_types::json_size(&body).map_err(failure)? > RECORD_BYTES {
         return Err(Failure::new("the encoded goal archive record exceeds 64 KiB"));
     }
     match operations::bounded(node.goals.records.exchange(account, kind, key, None, Some(body.clone()))).await? {
@@ -117,16 +117,16 @@ pub(crate) async fn encode(
         texts: previous.texts,
     };
     let mut goal = goal.clone();
-    if serde_json::to_vec(&goal.decisions).map_err(failure)?.len() > INLINE_HISTORY && goal.decisions.len() > 1 {
+    if fastctx_types::json_size(&goal.decisions).map_err(failure)? > INLINE_HISTORY && goal.decisions.len() > 1 {
         let mut keep = goal.decisions.len() - 1;
-        while keep > 0 && serde_json::to_vec(&goal.decisions[keep - 1..]).map_err(failure)?.len() <= INLINE_HISTORY {
+        while keep > 0 && fastctx_types::json_size(&goal.decisions[keep - 1..]).map_err(failure)? <= INLINE_HISTORY {
             keep -= 1;
         }
         let older: Vec<_> = goal.decisions.drain(..keep).collect();
         let mut batch = Vec::new();
         let mut bytes = 0;
         for decision in older {
-            let size = serde_json::to_vec(&decision).map_err(failure)?.len();
+            let size = fastctx_types::json_size(&decision).map_err(failure)?;
             if !batch.is_empty() && bytes + size > PAGE_BYTES {
                 goal.history = Some(page(&mut writer, goal.history.take(), std::mem::take(&mut batch)).await?);
                 bytes = 0;
@@ -139,7 +139,7 @@ pub(crate) async fn encode(
         }
     }
     let body = codec::encode(&mut writer, serde_json::to_value(goal).map_err(failure)?).await?;
-    if serde_json::to_vec(&body).map_err(failure)?.len() > RECORD_BYTES {
+    if fastctx_types::json_size(&body).map_err(failure)? > RECORD_BYTES {
         return Err(Failure::new(
             "the goal's structured record exceeds 64 KiB after archiving its history and long text",
         ));

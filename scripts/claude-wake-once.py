@@ -31,12 +31,15 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from claude_delivery import user_words
+
 
 class Model(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     directory = None
     lock = threading.Lock()
     sequence = 0
+    received = {}
 
     def log_message(self, *_):
         pass
@@ -62,6 +65,10 @@ class Model(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         request = json.loads(raw)
+        markers = re.findall(r"WAKE_[\w-]+_END", "\n".join(user_words(request)))
+        with self.lock:
+            for marker in set(markers):
+                self.received[marker] = max(self.received.get(marker, 0), markers.count(marker))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
@@ -274,12 +281,16 @@ class Lab:
             lines = lines[:-1]
         for line in lines:
             row = json.loads(line)
-            if row.get("type") != "user":
+            attachment = row.get("attachment", {})
+            if row.get("type") == "user":
+                content = row.get("message", {}).get("content", "")
+            elif row.get("type") == "attachment" and attachment.get("type") == "queued_command":
+                content = attachment.get("prompt", "")
+            else:
                 continue
-            text = json.dumps(row.get("message", {}).get("content", ""), ensure_ascii=False)
+            text = json.dumps(content, ensure_ascii=False)
             for marker in markers:
-                if marker in text:
-                    counts[marker] += 1
+                counts[marker] += text.count(marker)
         return counts
 
     def scenario(self, kind, number):
@@ -321,11 +332,12 @@ class Lab:
         rows = [row for row in self.agents() if row.get("kind") == "background"]
         counts = self.transcript_counts(markers)
         deadline = time.monotonic() + (330 if kind == "restart-before" else 90)
-        while any(value == 0 for value in counts.values()) and time.monotonic() < deadline:
+        while time.monotonic() < deadline and any(not counts[m] or not Model.received.get(m) for m in markers):
             time.sleep(.5)
             counts = self.transcript_counts(markers)
         rows = [row for row in self.agents() if row.get("kind") == "background"]
         result = {"scenario": kind, "round": number, "seconds": time.time() - began, "sessions": [{"id": row["id"], "pid": row.get("pid"), "state": row.get("state")} for row in rows], "counts": counts, "outcomes": outcomes, "control_code": result.returncode}
+        result["model_counts"] = {marker: Model.received.get(marker, 0) for marker in markers}
         events = [json.loads(line) for line in (self.root / "cli.jsonl").read_text().splitlines()]
         copies = [event for event in events if event["at"] >= began and "started a copy" in event.get("err", "")]
         result["copies_created"] = len(copies)
@@ -349,7 +361,9 @@ class Lab:
         copies_ok = len(copies) == 1 if kind == "copy-cleanup" else not copies
         workers_ok = (self.maximum <= 2 and self.maximum_processes <= 2) if kind == "copy-cleanup" else (self.maximum == 1 and self.maximum_processes <= 1)
         result["sessions"] = [{"id": row["id"], "pid": row.get("pid"), "state": row.get("state")} for row in rows]
-        result["passed"] = copies_ok and workers_ok and cleanup_ok and len(rows) == 1 and all(value == 1 for value in counts.values()) and all(outcome["ok"] for outcome in outcomes)
+        result["passed"] = copies_ok and workers_ok and cleanup_ok and len(rows) == 1 and (
+            all(counts[m] == result["model_counts"][m] == 1 for m in markers)
+            and all(outcome["ok"] for outcome in outcomes))
         result["seconds"] = time.time() - began
         self.samples.append(result)
         (self.root / "results.json").write_text(json.dumps(self.samples, indent=2))

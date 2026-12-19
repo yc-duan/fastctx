@@ -7,9 +7,15 @@ use std::collections::BTreeSet;
 use clap::Command;
 
 const GROUPS: &[(&str, &[&str])] = &[
-    ("Files and commands on any machine", &["view", "edit", "write", "copy", "on", "w", "stop", "wait", "nodes"]),
-    ("Conversations", &["talk", "conversation", "goal", "sense", "plan", "attach"]),
-    ("Projects, notes, skills and the account's settings", &["project", "history", "skill", "profile", "mcp"]),
+    (
+        "Files and commands on any machine",
+        &["view", "attachment", "edit", "write", "copy", "on", "w", "output", "stop", "wait", "nodes"],
+    ),
+    ("Conversations", &["talk", "conversation", "goal", "plan", "attach"]),
+    (
+        "Projects, notes, skills and the account's settings",
+        &["project", "history", "memory", "skill", "profile", "mcp"],
+    ),
     ("Agents and their logins", &["agent", "logins", "week", "pause", "unpause", "apply", "unapply", "move-login"]),
     (
         "Machines, networks and accounts",
@@ -18,7 +24,10 @@ const GROUPS: &[(&str, &[&str])] = &[
             "accounts", "login", "logout", "token", "account", "hub", "dissolve",
         ],
     ),
-    ("This computer", &["data", "update", "settings", "service", "renew", "server", "uninstall", "doctor", "ui"]),
+    (
+        "This computer",
+        &["data", "update", "settings", "service", "renew", "server", "uninstall", "doctor", "ui", "node", "serve"],
+    ),
 ];
 
 const FILES: &str = "\

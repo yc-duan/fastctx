@@ -13,6 +13,33 @@ use crate::guidance::{self, BEGIN, END, OLD_BEGIN, OLD_END, marker_range};
 use crate::source::{Source, comma_in, edit, splice};
 use crate::{Error, File, Notice, check_path};
 
+/// A 0.x file-only registration starts plain `serve` with the old budget.
+/// Its child may outlive a config change. Never exchange that registration
+/// for command execution just because the stable executable was replaced.
+pub fn file_session(root: &std::path::Path) -> bool {
+    let present = |name| std::env::var_os(name).is_some();
+    if present("FASTCTX_RESIDENT") || present("FASTCTX_CONVERSATION") || present("FASTCTX_LOGIN_IDENTITY") {
+        return false;
+    }
+    if present("FASTCTX_TOKEN_BUDGET") {
+        return true;
+    }
+    // Other adapters identify their own login even when it is the default.
+    if present("FASTCTX_AGENT_HOME") {
+        return false;
+    }
+    // A few clients start the configured command without forwarding its
+    // environment. A surviving receipt identifies this case too.
+    let settings = root.join("config.toml");
+    if !settings.is_file() {
+        return false;
+    }
+    std::fs::read(settings)
+        .ok()
+        .and_then(|data| Receipt::from_bytes(&data).ok().flatten())
+        .is_some_and(|receipt| !receipt.shell_enabled())
+}
+
 /// A released installer's `[applied]` record, bound to both original paths.
 /// Parsing the settings bytes does not access the named files.
 #[derive(Clone, Debug)]
@@ -85,6 +112,17 @@ impl Receipt {
         let receipt = Self { record };
         receipt.expected_server()?;
         Ok(Some(receipt))
+    }
+
+    /// Whether the previous installation included command execution.
+    pub fn shell_enabled(&self) -> bool {
+        self.record.fastshell_enabled
+    }
+
+    pub(crate) fn registered(&self, config: &[u8]) -> Result<bool, Error> {
+        let source = Source::parse(config, self.config_path())?;
+        let Some(server) = source.item(&["mcp_servers", "fastctx"]) else { return Ok(false) };
+        Ok(matches_value(server, &self.expected_server()?))
     }
 
     pub fn config_path(&self) -> &str {
@@ -173,6 +211,7 @@ fn percent(value: &toml::Value) -> Result<u64, Error> {
 }
 
 pub(crate) struct TakenOver {
+    pub portable: bool,
     pub config: Vec<u8>,
     pub agents: Option<Vec<u8>>,
     pub config_existed: bool,
@@ -182,7 +221,12 @@ pub(crate) struct TakenOver {
     pub notices: Vec<Notice>,
 }
 
-pub(crate) fn take_over(config: File<'_>, agents: File<'_>, receipt: &Receipt) -> Result<TakenOver, Error> {
+pub(crate) fn take_over(
+    config: File<'_>,
+    agents: File<'_>,
+    receipt: &Receipt,
+    reviewed: bool,
+) -> Result<TakenOver, Error> {
     check_path(config.path, receipt.config_path())?;
     check_path(agents.path, receipt.agents_path())?;
     let record = &receipt.record;
@@ -200,13 +244,29 @@ pub(crate) fn take_over(config: File<'_>, agents: File<'_>, receipt: &Receipt) -
     }
     let original = config.bytes.unwrap_or_default();
     let source = Source::parse(original, config.path)?;
+    let portable = crate::codex::portable_server(&source);
     let mut owned_servers = vec![];
     if let Some(server) = source.item(&["mcp_servers", "fastctx"]) {
         let expected = receipt.expected_server()?;
-        if !matches_value(server, &expected) {
+        // A reviewed recovery can restore edited options of the recorded
+        // installation. A different program using the same name is not ours.
+        let same_command = server.as_table_like().and_then(|table| table.get("command")).and_then(Item::as_str)
+            == Some(record.command.as_str());
+        // A shared configuration may deliberately name the PATH entry.
+        // Recognize it on review only, and only with the recorded arguments.
+        let shared = portable
+            && server
+                .as_table_like()
+                .and_then(|table| table.get("args"))
+                .is_some_and(|args| matches_value(args, &expected["args"]));
+        if !(matches_value(server, &expected) || reviewed && (same_command || shared)) {
             return Err(Error::at(
                 format!("{}: mcp_servers.fastctx", config.path),
-                "the legacy server differs from its applied record",
+                if same_command || shared {
+                    "the legacy server was edited; review it and use --take-back to preserve a copy and restore the Fastctx entry"
+                } else {
+                    "another program has replaced the legacy server; it was left unchanged"
+                },
             ));
         }
         owned_servers.push("fastctx");
@@ -275,10 +335,10 @@ pub(crate) fn take_over(config: File<'_>, agents: File<'_>, receipt: &Receipt) -
             }
         }
         if let Some(range) = marker_range(bytes, BEGIN, END, agents.path)? {
-            if !known_guidance(&bytes[range.clone()], record) {
+            if !reviewed && !known_guidance(&bytes[range.clone()], record) {
                 return Err(Error::at(
                     format!("{}: fastctx block", agents.path),
-                    "the legacy guidance differs from its released body",
+                    "the legacy guidance was edited; review it and use --take-back to preserve a copy and restore the Fastctx block",
                 ));
             }
             let whole_matches = hash(agents.bytes.unwrap_or_default()) == record.codex_agents.applied_sha256;
@@ -301,6 +361,7 @@ pub(crate) fn take_over(config: File<'_>, agents: File<'_>, receipt: &Receipt) -
         }
     }
     Ok(TakenOver {
+        portable,
         config: config_bytes,
         agents: agents_bytes,
         config_existed: record.codex_config.original_existed.unwrap_or(true),

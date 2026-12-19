@@ -13,6 +13,15 @@ pub(crate) struct Measured {
     notes: Vec<OutputNoteMatch>,
 }
 
+/// Only a measurement of this incarnation can be used in the receiver's
+/// collection handshake. Reuse the hash already made at output close.
+pub(crate) fn fingerprint(path: &Path, job: &JobRecord) -> io::Result<Option<fastctx_types::session::Fingerprint>> {
+    Ok(crate::job_metadata::Job::of(path, job)?
+        .get::<Measured>("facts-output")?
+        .filter(|m| m.started == job.started_at && m.output.path == job.output)
+        .and_then(|m| m.output.content))
+}
+
 pub(super) fn ended(
     node: &Node,
     record_path: &Path,

@@ -52,6 +52,10 @@ pub struct Observation {
     pub source: MachineSource,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unanswered: Vec<AccountFailure>,
+    /// Oldest last-known answer included while an inventory is incomplete.
+    /// Its current permissions were checked, but its content may have changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_at: Option<Timestamp>,
 }
 
 pub fn written(machine: &MachineName, source: Option<&MachineSource>) -> Written {

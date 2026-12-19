@@ -48,7 +48,7 @@ mod tools;
 mod withdrawn;
 pub use agents::{
     agent_apply_expecting, agent_connected, agent_fingerprint, agent_integrations, agent_preview, agent_refresh,
-    agent_unapply_expecting,
+    agent_unapply_expecting, uninstall_agents,
 };
 pub use homes::Host;
 pub use identity::forward_login_identity;
@@ -56,9 +56,11 @@ pub use preview::{fingerprint, preview};
 pub use progress::Progress;
 use progress::tell;
 pub use refresh::{Refresh, refresh};
-pub use settle::settle;
+pub use settle::{prepare_uninstall, settle};
 pub use tools::ToolCheck;
-pub use withdrawn::{Integration, integrations, read_withdrawn, remember_withdrawn, restore_withdrawn};
+pub use withdrawn::{
+    AgentIntegration, Integration, integrations, read_withdrawn, remember_agents, remember_withdrawn, restore_withdrawn,
+};
 
 /// Where the things an apply touches are, for this user on this machine.
 #[derive(Clone, Debug)]
@@ -207,7 +209,8 @@ pub fn status(places: &Places) -> Result<Status, Error> {
     let plugin = load_plugin_record(&homes::plugin_record(places)?)?.is_some_and(|plugin| plugin.receipt.has_work());
     let entry = state::receipt(places)?.1.is_some();
     // The old fastctx kept its record in its settings, only for Codex.
-    let old = record.codex.is_none() && homes::legacy(places)?.is_some();
+    let old = record.codex.as_ref().is_some_and(codex::Receipt::files_only)
+        || (record.codex.is_none() && homes::legacy(places)?.is_some());
     Ok(Status {
         codex: if old {
             Standing::Old
@@ -237,6 +240,7 @@ pub fn status_at(places: &Places, host: Host, home: &Path) -> Result<Standing, E
     let records = homes::Records::read(&Snapshot::read(places.record())?, &places)?;
     let record = records.selected(&places, host.only())?;
     Ok(match host {
+        Host::Codex if record.codex.as_ref().is_some_and(codex::Receipt::files_only) => Standing::Old,
         Host::Codex if record.codex.as_ref().is_some_and(codex::Receipt::has_work) => Standing::In,
         Host::Codex if homes::legacy(&places)?.is_some() => Standing::Old,
         Host::Codex if places.codex_home.is_dir() => Standing::Out,
@@ -464,7 +468,7 @@ pub fn apply_reporting(
     edits: Edits,
     progress: Option<Progress>,
 ) -> Result<Report, Error> {
-    apply_made(places, hosts, approval, edits, progress, None)
+    apply_made(places, hosts, approval, edits, progress, None, Purpose::Connect)
 }
 
 /// `apply_reporting` for `host` alone, made only while the files it is worked
@@ -480,7 +484,7 @@ pub fn apply_expecting(
     expected: &str,
 ) -> Result<Report, Error> {
     unmoved(places, host, expected)?;
-    apply_made(places, host.only(), approval, edits, progress, Some((host, expected)))
+    apply_made(places, host.only(), approval, edits, progress, Some((host, expected)), Purpose::Connect)
 }
 
 /// Refuses a change whose files moved on since `expected` was taken.
@@ -501,6 +505,13 @@ fn still(places: &Places, host: Host, expected: Option<(Host, &str)>) -> Result<
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Connect,
+    Migrate,
+    RestoreFiles,
+}
+
 fn apply_made(
     places: &Places,
     hosts: Hosts,
@@ -508,6 +519,7 @@ fn apply_made(
     edits: Edits,
     progress: Option<Progress>,
     expected: Option<(Host, &str)>,
+    purpose: Purpose,
 ) -> Result<Report, Error> {
     if places.root.join("uninstalled.json").try_exists().map_err(io("checking uninstall state"))? {
         return Err(Error::Io("this World was uninstalled; reinstall it before reconnecting hosts".into()));
@@ -515,7 +527,10 @@ fn apply_made(
     tell(&progress, progress::Step::Program, progress::StepState::Running);
     crate::placement::ensure(&places.root, &places.fastctx).map_err(placing)?;
     tell(&progress, progress::Step::Program, progress::StepState::Done);
-    if let Some(report) = progress::delegated(&progress, || kernel::delegate(places, hosts, approval, edits, true))? {
+    // The old host-change request has no way to express file-only access.
+    if purpose == Purpose::Connect
+        && let Some(report) = progress::delegated(&progress, || kernel::delegate(places, hosts, approval, edits, true))?
+    {
         return Ok(report);
     }
     crate::disk::ensure_private_dir(&places.root).map_err(io("making fastctx's directory"))?;
@@ -544,9 +559,32 @@ fn apply_made(
         if let Some(old) = &mut old {
             bind_legacy(old, &config, &agents)?;
         }
+        // Recheck the original grant inside the same lock and file
+        // transaction as the replacement. An already removed or modified
+        // registration is not consent to create another one.
+        let files_only = match purpose {
+            Purpose::Connect => false,
+            Purpose::Migrate => {
+                let Some(previous) = old.as_ref() else { return Ok(report) };
+                if !previous.registered(config.bytes().unwrap_or_default())? {
+                    return Err(Error::Io(
+                        "the 0.x Codex registration was edited or removed; review the connection before replacing it"
+                            .into(),
+                    ));
+                }
+                !previous.shell_enabled()
+            }
+            Purpose::RestoreFiles => {
+                if record.codex.is_some() || old.is_some() {
+                    return Ok(report);
+                }
+                true
+            }
+        };
         let ownership = match (&record.codex, &old) {
             (Some(receipt), _) if edits == Edits::TakeBack => Ownership::TakeBack(receipt),
             (Some(receipt), _) => Ownership::Current(receipt),
+            (None, Some(receipt)) if edits == Edits::TakeBack => Ownership::ReviewedLegacy(receipt),
             (None, Some(receipt)) => Ownership::Legacy(receipt),
             (None, None) => Ownership::None,
         };
@@ -555,14 +593,35 @@ fn apply_made(
             File { path: &config_path, bytes: config.bytes() },
             File { path: &agents_path, bytes: agents.bytes() },
             &{
-                let plan = codex_plan(places, &installed, record.codex.as_ref());
+                let mut plan = codex_plan(places, &installed, record.codex.as_ref());
+                if purpose != Purpose::Connect {
+                    plan.workbench = false;
+                }
+                if files_only {
+                    plan.args.push("--files-only".into());
+                }
                 codex_workbench = plan.workbench;
                 plan
             },
-            &briefing::guidance(true),
+            &if files_only {
+                String::from(
+                    "Use inspect_local_file with file_path or a batch of files. Use path for glob, grep, and replace. These Fastctx tools work on local files only.",
+                )
+            } else {
+                briefing::guidance(true)
+            },
             ownership,
             approval,
         )?;
+        if matches!(ownership, Ownership::ReviewedLegacy(_))
+            && let Some(old_file) = old_file.as_ref()
+        {
+            let folder = refresh::keep_legacy(places, &operation, &config, &agents, old_file)?;
+            report.notices.push(Notice {
+                location: text(&folder),
+                reason: "the earlier Codex configuration and its 0.x registration were preserved here".into(),
+            });
+        }
         change(&mut changes, config, Some(applied.config));
         change(&mut changes, agents, Some(applied.agents));
         record.codex = Some(applied.receipt);

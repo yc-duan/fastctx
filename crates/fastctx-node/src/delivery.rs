@@ -15,7 +15,7 @@ pub(crate) mod work;
 use storage::{change, read_rows};
 
 use fastctx_types::layout::ConversationDir;
-use fastctx_types::residents::Pending;
+use fastctx_types::residents::{Notice, Pending};
 use fastctx_types::session::{SessionEvent, TurnEnd};
 use fastctx_types::{Address, NoticeId};
 use jiff::Timestamp;
@@ -60,16 +60,26 @@ fn legacy_queue() -> bool {
 }
 
 pub fn begin(directory: &ConversationDir, inputs: Vec<Pending>) -> io::Result<Handover> {
-    begin_with_context(directory, inputs, None, None)
+    begin_with_context(directory, inputs, None, None, handovers::Publication::Record)
 }
 
-pub fn begin_with_context(
+pub fn sending(
     directory: &ConversationDir,
     inputs: Vec<Pending>,
     context: Option<crate::context::Receipt>,
     context_input: Option<crate::context::input::Stamp>,
 ) -> io::Result<Handover> {
-    crate::attachments::delivered::prepare(directory)?;
+    crate::inbox::storage::initialize(directory)?;
+    begin_with_context(directory, inputs, context, context_input, handovers::Publication::Sending)
+}
+
+fn begin_with_context(
+    directory: &ConversationDir,
+    inputs: Vec<Pending>,
+    context: Option<crate::context::Receipt>,
+    context_input: Option<crate::context::input::Stamp>,
+    purpose: handovers::Publication,
+) -> io::Result<Handover> {
     let ids: Vec<&str> = inputs.iter().map(|input| input.delivery.id.as_str()).collect();
     let id = crate::speech::fixed_id("handover", &ids);
     storage::initialize(directory)?;
@@ -83,11 +93,16 @@ pub fn begin_with_context(
         attempting: true,
         revision: String::new(),
     };
-    let inputs = handover.inputs.clone();
-    change(directory, serde_json::to_vec(&inputs)?.len(), move |rows| {
-        crate::attachments::delivered::record_in(rows, &inputs)
-    })?;
-    handovers::put(directory, handover, None)
+    if handover.inputs.iter().any(
+        |input| matches!(&input.delivery.notice, Notice::Attached { message, .. } if !message.attachments.is_empty()),
+    ) {
+        crate::attachments::delivered::prepare(directory)?;
+        let inputs = handover.inputs.clone();
+        change(directory, fastctx_types::json_size(&inputs)?, move |rows| {
+            crate::attachments::delivered::record_in(rows, &inputs)
+        })?;
+    }
+    handovers::put(directory, handover, purpose)
 }
 
 fn attempting() -> bool {
@@ -97,8 +112,18 @@ fn attempting() -> bool {
 pub fn refused(directory: &ConversationDir, handover: &mut Handover) -> io::Result<()> {
     handovers::update(directory, handover, handovers::Change::Refused)
 }
+#[cfg(feature = "storage-drill")]
 pub fn accept(directory: &ConversationDir, handover: &mut Handover, turn: &str) -> io::Result<()> {
-    handovers::update(directory, handover, handovers::Change::Accepted(turn.to_string()))
+    accepted(directory, handover, turn, None)
+}
+
+pub(crate) fn accepted(
+    directory: &ConversationDir,
+    handover: &mut Handover,
+    turn: &str,
+    joined: Option<String>,
+) -> io::Result<()> {
+    handovers::update(directory, handover, handovers::Change::Accepted(turn.to_string(), joined))
 }
 pub fn unresolved(directory: &ConversationDir, handover: &mut Handover, end: TurnEnd) -> io::Result<()> {
     handovers::update(directory, handover, handovers::Change::Unresolved(end))
@@ -127,7 +152,7 @@ pub fn finish_at(
     let result = terminals::publish_blocking(
         directory,
         turn,
-        terminals::Initial { end, ended_at, settles_queue, imported: None, usage: None },
+        terminals::Initial { end, ended_at, settles_queue, idle_compaction: false, imported: None, usage: None },
         readers.to_vec(),
     )?;
     let finished =

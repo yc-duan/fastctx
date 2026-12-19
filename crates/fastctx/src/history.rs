@@ -21,6 +21,14 @@ enum HistoryCommand {
         #[command(flatten)]
         project: Project,
     },
+    /// Export the current, visible notes, with their original Markdown headers.
+    Export {
+        #[command(flatten)]
+        project: Project,
+        /// A new ZIP file.
+        #[arg(long, value_parser = crate::paths::parser())]
+        out: PathBuf,
+    },
     /// One document, or the version of it named.
     Read {
         name: String,
@@ -78,6 +86,9 @@ pub fn run(args: HistoryArgs) -> anyhow::Result<()> {
         HistoryCommand::List { project } => {
             crate::targets::ask_and_print(Call::History(HistoryCall::List { scope: project.scope()? }))
         }
+        HistoryCommand::Export { project, out } => {
+            export(fastctx_client::archive::Source::Notes { scope: project.scope()? }, out)
+        }
         HistoryCommand::Read { name, version, project } => {
             crate::targets::ask_and_print(Call::History(HistoryCall::Read { scope: project.scope()?, name, version }))
         }
@@ -96,4 +107,14 @@ pub fn run(args: HistoryArgs) -> anyhow::Result<()> {
             _ => anyhow::bail!("the World did not confirm the deletion"),
         },
     }
+}
+
+pub(crate) fn export(source: fastctx_client::archive::Source, out: PathBuf) -> anyhow::Result<()> {
+    let world = fastctx_client::World::here()?;
+    let count = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(fastctx_client::archive::save(&world, source, &out))?;
+    println!("wrote {} ({count} notes)", out.display());
+    Ok(())
 }

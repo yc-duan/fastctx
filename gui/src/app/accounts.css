@@ -234,8 +234,6 @@ a.text-button {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
   font-size: var(--size-text);
   color: var(--text);
 }
@@ -357,8 +355,6 @@ a.text-button {
   padding: 0 4px 0 9px;
   border-radius: var(--radius-full);
   background: var(--fill-strong);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
   font-size: var(--size-fine);
   color: var(--text-2);
 }

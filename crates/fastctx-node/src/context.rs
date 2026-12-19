@@ -5,6 +5,7 @@ pub(crate) mod blocking;
 pub(crate) mod dependencies;
 pub(crate) mod input;
 pub(crate) mod invalidations;
+mod directories;
 pub(crate) mod memory;
 #[cfg(feature = "storage-drill")]
 pub(crate) mod migration_drill;
@@ -103,7 +104,7 @@ pub(crate) fn set(node: &Node, id: &ResidentId, name: &str, text: &str, change: 
 /// whose things never land on the owner's disk (`world-placement.md`, 一条规则).
 /// While the account's view has not come it is held in memory.
 pub(crate) fn set_account(node: &Node, id: &ResidentId, name: &str, text: &str, change: Change<'_>) -> io::Result<()> {
-    if name == "history" || crate::assists::host::kept(node, id).ok().flatten() == Some(true) {
+    if matches!(name, "history" | "memory") || crate::assists::host::kept(node, id).ok().flatten() == Some(true) {
         return storage::set_memory(node, id, name, text, change);
     }
     let Some((about, _)) = node.residents.about(id) else {
@@ -169,7 +170,12 @@ pub(crate) async fn current(
     node: &std::sync::Arc<Node>,
     id: &ResidentId,
 ) -> Result<(String, Receipt), fastctx_types::ipc::Failure> {
-    blocking::with(node, id, |node, id| storage::opening(&node.world, id, &node.context_bodies))
+    blocking::with(node, id, |node, id| {
+        if let Some((about, town)) = node.residents.about(id) {
+            crate::memories::project(node, id, town.as_ref(), &about.acting)?;
+        }
+        storage::opening(&node.world, id, &node.context_bodies)
+    })
         .await
         .map_err(crate::record_migration::failure)
 }

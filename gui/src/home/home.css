@@ -280,9 +280,7 @@
 }
 
 .job-id {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   color: var(--text);
 }
 
@@ -294,9 +292,7 @@
 
 .job-command {
   grid-column: 1 / -1;
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;

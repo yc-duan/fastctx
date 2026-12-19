@@ -12,8 +12,11 @@ mod features;
 pub(crate) mod file_read;
 mod file_search;
 mod history;
+mod inventory;
 mod lines;
 mod mcp;
+#[cfg(feature = "replica")]
+mod preview;
 mod project_memory;
 #[cfg(feature = "replica")]
 pub mod replica;
@@ -23,6 +26,7 @@ mod sync_status;
 mod thumbnail;
 mod updates;
 mod upload;
+mod usage;
 pub(crate) mod watch;
 mod world_now;
 
@@ -66,10 +70,7 @@ pub struct Device {
     shown_changes: Arc<tokio::sync::watch::Sender<u64>>,
     /// New versions of Fastctx here (`updates`).
     updates: updates::Updates,
-    /// What each machine last answered of its agents and of its logins, as
-    /// it is written, with its logins number then (`around::Kept`).
-    agents_kept: around::Kept<fastctx_types::agents::MachineAgents>,
-    logins_kept: around::Kept<fastctx_types::logins::MachineLoginsHeard>,
+    inventory: inventory::Subscriptions,
     /// Its copy of what it may hold, once asked for (`replicate`).
     #[cfg(feature = "replica")]
     replica: std::sync::OnceLock<Arc<replica::Replica>>,
@@ -139,8 +140,7 @@ impl Device {
             shown: world_now::Shown::default(),
             shown_changes: Arc::new(tokio::sync::watch::channel(0).0),
             updates: updates::Updates::default(),
-            agents_kept: Default::default(),
-            logins_kept: Default::default(),
+            inventory: inventory::Subscriptions::new(),
             #[cfg(feature = "replica")]
             replica: std::sync::OnceLock::new(),
         });
@@ -164,7 +164,9 @@ impl Device {
             return Ok(replica.clone());
         }
         let device = *self.store.key()?.public().as_bytes();
-        let opened = Arc::new(replica::Replica::open(&self.store.root().join("replica"), device, tier)?);
+        let mut opened = replica::Replica::open(&self.store.root().join("replica"), device, tier)?;
+        opened.previews = Arc::downgrade(&self.cache);
+        let opened = Arc::new(opened);
         // A network the device left while no copy was kept, or as it
         // stopped, is let go of now.
         let on: std::collections::BTreeSet<String> =
@@ -283,6 +285,7 @@ impl Device {
         let _changing = self.lifecycle.lock().await;
         self.store.note_dissolved(name)?;
         let Some(session) = self.sessions.write().remove(hub) else { return Ok(()) };
+        self.inventory.cache.forget(hub);
         drop(session);
         #[cfg(feature = "replica")]
         if let Some(replica) = self.replica.get() {
@@ -303,7 +306,14 @@ impl Device {
             let last = session.link.view().me().is_none_or(|me| me.logins.iter().all(|login| *login == account));
             let answer = session.link.account_change(&account, fastctx_types::accounts::AccountChange::Logout).await;
             if !last {
-                return answer.map(|_| ()).map_err(failed);
+                answer.map_err(failed)?;
+                let cache = device.cache.clone();
+                let hub = session.link.membership().id.clone();
+                device.inventory.cache.forget(&hub);
+                fastctx_platform::task::blocking(move || cache.withdraw_last_pages(&hub, |key| key.account != account))
+                    .await
+                    .map_err(failed)?;
+                return Ok(());
             }
             // Stopped, the hub ended the session first; unreachable, it is
             // not told, and the device leaves it all the same.
@@ -312,6 +322,7 @@ impl Device {
             }
             let id = session.link.membership().id.clone();
             device.sessions.write().remove(&id);
+            device.inventory.cache.forget(&id);
             drop(session);
             // What it held of the network goes with it.
             #[cfg(feature = "replica")]
@@ -346,6 +357,7 @@ impl Device {
         });
         let link = Arc::new(start(self.store.net(&id), membership, key, handler.clone())?);
         let _ = handler.link.set(Arc::downgrade(&link));
+        self.inventory.cache.forget(&id);
         self.sessions.write().insert(id, Arc::new(Session { link: link.clone(), skill_sources: Default::default() }));
         // Among the sessions first: a copy kept from now on follows it either
         // here or as it is asked for (`replicate`), never not at all.
@@ -486,6 +498,13 @@ struct Handler {
 }
 
 impl Handler {
+    fn inventory_changed(&self, directory: bool) {
+        if let (Some(device), Some(link)) = (self.device.upgrade(), self.link.get().and_then(std::sync::Weak::upgrade))
+        {
+            device.inventory.cache.observe(&link, directory);
+        }
+    }
+
     /// The projects are to be listed again.
     fn towns_changed(&self) {
         self.towns_stale.store(true, std::sync::atomic::Ordering::Release);
@@ -541,6 +560,14 @@ impl fastctx_net::link::Node for Handler {
     /// A conversation's history changed on some machine: the history the
     /// device follows is read again.
     fn account_record_changed(&self, change: &fastctx_types::account_records::Changed) {
+        #[cfg(feature = "replica")]
+        if change.metadata.kind == fastctx_types::storage::KIND
+            && let (Some(device), Some(link)) =
+                (self.device.upgrade(), self.link.get().and_then(std::sync::Weak::upgrade))
+            && let Some(replica) = device.replica.get()
+        {
+            replica.directory_changed(link.hub());
+        }
         if change.metadata.kind == fastctx_types::history::RECORD_KIND {
             changed(&self.shown);
         }
@@ -549,10 +576,17 @@ impl fastctx_net::link::Node for Handler {
     /// A machine's numbers alone moved: what the device shows is told
     /// again, and nothing of its accounts or projects is looked at.
     fn numbers_changed(&self) {
+        self.inventory_changed(false);
+        changed(&self.shown);
+    }
+
+    fn presence_changed(&self) {
+        self.inventory_changed(false);
         changed(&self.shown);
     }
 
     fn directory_changed(&self) {
+        self.inventory_changed(true);
         let Some(link) = self.link.get().and_then(std::sync::Weak::upgrade) else { return };
         let view = link.view();
         if let Err(error) = fastctx_net::arrivals::notice(&self.arrivals, &view) {
@@ -575,6 +609,7 @@ impl fastctx_net::link::Node for Handler {
     }
 
     fn connected(&self) {
+        self.inventory_changed(true);
         self.towns_changed();
     }
 

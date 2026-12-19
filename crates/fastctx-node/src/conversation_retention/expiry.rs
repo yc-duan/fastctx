@@ -3,7 +3,7 @@
 //! go, never one the user opened in their own window or brought in; one with
 //! anything on its way (a turn, words or controls waiting, a command running
 //! here or elsewhere, an answer or an end still owed, a goal going on or to
-//! go on, a colleague's answer, a sentinel or a timer it waits on) counts as
+//! go on, a colleague's answer or a timer it waits on) counts as
 //! busy, and so does one whose state cannot be read. A pass every ten minutes
 //! deletes a few, a minute apart, the longest idle first: here first, then
 //! the hubs are asked to have the rest let go. Each is looked at once more

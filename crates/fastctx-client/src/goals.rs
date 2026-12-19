@@ -29,7 +29,19 @@ impl World {
         let Updated::Goal { view } = self.goal(resident.clone(), machine.clone(), account, Request::Read).await? else {
             return Err(Error::Unexpected("a goal read returned a mutation conflict".into()));
         };
-        let account = view.account;
+        // The scoped watch starts with another snapshot, so a change
+        // between this read and subscription is observed on the first next().
+        let watch =
+            GoalWatch { opening: Some((self.clone(), resident, machine)), watching: None, last: (*view).clone() };
+        Ok((watch, *view))
+    }
+
+    async fn subscribe_goal(
+        &self,
+        resident: ResidentId,
+        machine: Option<Written>,
+        account: &HubAccount,
+    ) -> Result<Watching, Error> {
         let watching = if let Some(device) = self.device() {
             Watching::device(device.watch(resident, machine, None, None, false, false, Some(account.clone())).await?)
         } else {
@@ -50,24 +62,24 @@ impl World {
                 )
                 .await?
         };
-        let mut watching = GoalWatch { watching, account, last: None };
-        let initial = watching
-            .next()
-            .await?
-            .ok_or_else(|| Error::Unexpected("the goal watch ended before its snapshot".into()))?;
-        Ok((watching, initial))
+        Ok(watching)
     }
 }
 
 pub struct GoalWatch {
-    watching: Watching,
-    account: HubAccount,
-    last: Option<View>,
+    opening: Option<(World, ResidentId, Option<Written>)>,
+    watching: Option<Watching>,
+    last: View,
 }
 
 impl GoalWatch {
     pub async fn next(&mut self) -> Result<Option<View>, Error> {
-        while let Some(piece) = self.watching.next().await? {
+        if let Some((world, resident, machine)) = &self.opening {
+            self.watching = Some(world.subscribe_goal(resident.clone(), machine.clone(), &self.last.account).await?);
+            self.opening = None;
+        }
+        let watching = self.watching.as_mut().expect("a goal watch is open");
+        while let Some(piece) = watching.next().await? {
             let Watched::Live { event, .. } = piece else { continue };
             let Happened::Changed { change: SessionChange::Goal { goal }, .. } = event.happened else { continue };
             if goal["world"] != true {
@@ -75,13 +87,13 @@ impl GoalWatch {
             }
             let view: View =
                 serde_json::from_value(goal["view"].clone()).map_err(|error| Error::Unexpected(error.to_string()))?;
-            if view.account != self.account {
+            if view.account != self.last.account {
                 return Err(Error::Unexpected("the goal watch returned another account's record".into()));
             }
-            if self.last.as_ref().is_some_and(|last| view.version < last.version || &view == last) {
+            if view.version < self.last.version || view == self.last {
                 continue;
             }
-            self.last = Some(view.clone());
+            self.last = view.clone();
             return Ok(Some(view));
         }
         Ok(None)

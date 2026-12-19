@@ -1,25 +1,17 @@
-// The user's own things in the network shown (`world-gui.md`, 账号、机器、
-// 共享与协助: 「我」): who they are there and their password, at the top with
-// what waits for their word — a visitor asked to become a member, a device
-// that came into the account lately, with "that wasn't me", managed
-// machines that came in by one code said together. Under it three tabs that
-// stay at the top as what is under them scrolls: what of theirs
-// others may use (the machines shared and the logins assisting, each taken
-// back with its cross and for a moment given back, and the machines of
-// others whose agents may reach theirs); the devices logged in to the
-// account and leaving the network; the codes that let devices in. A tab with
-// nothing in it is not drawn. Other people are the boxes on the machines
-// page's drawing.
+// The signed-in account, devices that joined it, and access it gives.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { circle, seeded } from "../pen/shapes";
-import { loginsOf, type AccountChange, type Arrival, type AssistSeen, type HubAccounts, type Login, type MemberSeen } from "../world/accounts";
+import { loginsOf, type Arrival, type HubAccounts, type Login, type MemberSeen } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
-import { wholeDollars } from "../world/money";
-import { agentName } from "../world/names";
-import type { MachinesWords } from "./account-words";
-import { assistChange, endAssist } from "./assist-sheet";
+import { AccountActions } from "./account-actions";
+import { assistKey, grantsOf } from "./account-grants";
+import type { ChangeAccount } from "./account-writes";
+import type { MachinesWords, AccessWords } from "./account-words";
+import { AssistSheet, assistChange, endAssist } from "./assist-sheet";
+import { GiveSheet } from "./machine-sheets";
+import { editAssistance, editShares } from "./machine-access";
 import { codeName, codeRow, codesOf } from "./code-rows";
 import { Confirm, Sheet } from "./confirm";
 import { redrawKeepingFocus } from "./focus";
@@ -39,19 +31,17 @@ export interface MeOptions {
   store: Store;
   words: MeWords;
   machines: MachinesWords;
+  access: AccessWords;
   head(title: string, actions?: string): string;
   /** When, as the front page says it. */
   when(at: Date, now: Date): string;
   /** How long until a moment, short, as the assistance tags say it. */
   short(until: Date, now: Date): string;
-  change(login: Login, change: AccountChange): Promise<void>;
+  change: ChangeAccount;
   confirm: Confirm;
   /** Says a line for a moment, with the way back where there is one. */
   say(text: string, options?: { undo?: () => void; detail?: string }): void;
 }
-
-/** One thing taken back, until the server has done it. */
-type Taking = { hub: string; key: string };
 
 /** The page's tabs, in their order, and where this device keeps the one
  *  last open. */
@@ -80,15 +70,21 @@ export class MePage implements Page {
   private drawn = "";
   private tab: Tab = keptTab();
   private readonly password = new Sheet("device-sheet password-sheet");
-  /** Chips taken back here, gone from the page before the server answers. */
-  private readonly taking: Taking[] = [];
+  private readonly actions: AccountActions;
+  private assist?: AssistSheet;
+  private give?: GiveSheet;
+  private cancelEnd?: () => void;
+  private rendered: WorldNow | null = null;
+  private minute = -1;
+  private left = false;
 
   constructor(private readonly options: MeOptions) {
     const { words } = options;
+    this.actions = new AccountActions(options, () => this.redraw());
     this.title = words.title;
     this.element = document.createElement("div");
     this.element.className = "settings-page me-page";
-    this.element.innerHTML = `${options.head(`<h1 class="page-title">${escape(words.title)}</h1>`)}<div class="me st-room"><div class="me-top"></div><div class="st-tabs me-tabs" role="tablist" aria-label="${escape(words.title)}"></div><div class="st-sheet scroller" role="tabpanel"></div></div>`;
+    this.element.innerHTML = `${options.head(`<h1 class="page-title">${escape(words.title)}</h1>`)}<div class="me st-room"><div class="me-top"></div><div class="st-tabs me-tabs page-choices segmented" role="tablist" aria-label="${escape(words.title)}"></div><div class="st-sheet scroller" role="tabpanel"></div></div>`;
     this.top = this.element.querySelector<HTMLElement>(".me-top")!;
     this.tabs = this.element.querySelector<HTMLElement>(".me-tabs")!;
     this.sheet = this.element.querySelector<HTMLElement>(".me .st-sheet")!;
@@ -112,7 +108,12 @@ export class MePage implements Page {
   }
 
   leave(): void {
+    this.left = true;
     this.stop();
+    this.password.dismiss();
+    this.cancelEnd?.();
+    this.assist?.dismiss();
+    this.give?.dismiss();
   }
 
   private loginAt(element: HTMLElement): Login | undefined {
@@ -136,62 +137,55 @@ export class MePage implements Page {
       case "password":
         return this.changePassword(login);
       case "seen":
-        return void this.quietly(button, login, { change: "seen", name });
-      case "not-me":
-        return confirm.ask({
-          title: words.removeTitle(name),
-          what: words.notMeWhat(name),
-          go: words.removeGo,
-          act: async () => {
-            await change(login, { change: "remove", name, reason: "not me" });
-            await change(login, { change: "seen", name });
-          },
-          done: refresh,
-        });
+        return this.actions.seen(login, [name], `device:${name}`);
+      case "not-me": {
+        const arrival = this.hubOf(login)?.arrivals.find((one) => one.account === login.account && one.name === name);
+        if (arrival) this.actions.remove(login, [arrival]);
+        return;
+      }
       case "remove-device":
-        return confirm.ask({ title: words.removeTitle(name), what: words.removeDeviceWhat(name), go: words.removeGo, act: () => change(login, { change: "remove", name, reason: "removed" }), done: refresh });
+        return confirm.ask({ title: words.removeTitle(name), what: words.removeDeviceWhat(name), go: words.removeGo, act: () => change(login, { change: "remove", name, reason: "removed" }, false), done: refresh });
       case "stop-reaching":
         return confirm.ask({
           title: words.stopReachingTitle(name),
           what: words.stopReachingWhat(name),
           go: words.stopReaching,
-          act: () => change(login, { change: "stop_acting", machine: name }),
+          act: () => change(login, { change: "stop_acting", machine: name }, false),
           done: refresh,
         });
-      case "unshare": {
-        const machine = button.dataset.machine!;
-        const give: AccountChange = { change: "share", machine, to: name, shared: true };
-        return void this.takeBack(login, [`share\n${machine}\n${name}`], words.sharedLabel(machine, name), [{ ...give, shared: false }], [give]);
-      }
+      case "edit-share":
+      case "unshare":
       case "unshare-group": {
-        const group = button.dataset.group!;
         const hub = this.hubOf(login);
-        const ours = new Set(hub?.members.filter((member) => member.home === login.account && member.group === group).map((member) => member.name));
-        const machines = (hub?.shares ?? []).filter((share) => share.account === name && ours.has(share.machine)).map((share) => share.machine);
-        const gives: AccountChange[] = machines.map((machine) => ({ change: "share", machine, to: name, shared: true }));
-        return void this.takeBack(
-          login,
-          machines.map((machine) => `share\n${machine}\n${name}`),
-          words.sharedLabel(words.groupOf(group, machines.length), name),
-          gives.map((give) => ({ ...give, shared: false })),
-          gives,
-        );
+        if (!hub) return;
+        const { machine, group } = button.dataset;
+        const mine = new Set(hub.members.filter((member) => member.home === login.account
+          && (group ? member.group === group : member.name === machine)).map((member) => member.name));
+        const shares = hub.shares.filter((share) => share.account === name && mine.has(share.machine));
+        const label = group ? words.groupOf(group, shares.length) : machine!;
+        if (button.dataset.act === "edit-share" && shares.length) {
+          this.give ??= new GiveSheet(this.options.access);
+          return editShares(this.give, this.options, login, shares.map((one) => one.machine), this.options.access.shareTitle(label));
+        }
+        return this.actions.takeBack(login, shares, words.sharedLabel(label, name));
       }
+      case "edit-assist":
       case "unassist": {
         const assist = this.hubOf(login)?.assists.find((one) => assistKey(one) === button.dataset.assist);
         if (!assist) return;
-        // Ended for good, once asked: what was born under it is deleted, and
-        // there is nothing to undo.
+        if (button.dataset.act === "edit-assist") {
+          this.assist ??= new AssistSheet(this.options.access);
+          return editAssistance(this.assist, this.options, login, assist.machine, assist.machine, assist.agent, assist.home, assist.account);
+        }
         const take = assistChange(assist.machine, assist.agent, assist.home, assist.account, null, assist.grants ?? []);
-        return endAssist(confirm, this.options.machines, assist.account, assist.grants ?? [], () => change(login, take), refresh);
+        this.cancelEnd = endAssist(confirm, this.options.machines, assist.account, assist.grants ?? [], () => change(login, take, false), refresh);
+        return;
       }
       case "leave":
         return this.leaveNetwork(login);
       case "accept":
-      case "decline": {
-        const accept = button.dataset.act === "accept";
-        return void this.quietly(button, login, { change: "accept_role", accept }).then(() => this.options.say(accept ? words.accepted : words.declined));
-      }
+      case "decline":
+        return this.actions.respond(login, button.dataset.act === "accept");
       case "revoke": {
         const token = this.hubOf(login)?.tokens?.find((one) => one.key === button.dataset.key);
         if (!token) return;
@@ -200,34 +194,17 @@ export class MePage implements Page {
           title: codes.revokeTitle(codeName(token, codes)),
           what: codes.revokeWhat,
           go: codes.revokeGo,
-          act: () => change(login, { change: "revoke_token", token: token.key }),
+          act: () => change(login, { change: "revoke_token", token: token.key }, false),
           done: refresh,
         });
       }
       case "seen-code":
-        return void this.byCode(login, button.dataset.code ?? "").reduce(
-          (done, arrival) => done.then(() => change(login, { change: "seen", name: arrival.name })),
-          Promise.resolve(),
-        ).then(refresh, (error: unknown) => this.options.say(words.failed(error instanceof Error ? error.message : String(error))));
       case "not-me-code": {
         const code = button.dataset.code ?? "";
         const came = this.byCode(login, code);
+        if (button.dataset.act === "seen-code") return this.actions.seen(login, came.map((one) => one.name), `code:${code}`);
         const token = this.hubOf(login)?.tokens?.find((one) => one.key === code);
-        const named = token ? codeName(token, words.codeRows) : words.someCode;
-        return confirm.ask({
-          title: words.notMeCodeTitle(named, came.length),
-          what: words.notMeCodeWhat(came.length),
-          go: words.notMeCodeGo,
-          act: async () => {
-            // A code already closed has nothing left to revoke.
-            if (token) await change(login, { change: "revoke_token", token: token.key });
-            for (const arrival of came) {
-              await change(login, { change: "remove", name: arrival.name, reason: "not me" });
-              await change(login, { change: "seen", name: arrival.name });
-            }
-          },
-          done: refresh,
-        });
+        return this.actions.remove(login, came, token ? { label: codeName(token, words.codeRows), revoke: token.key } : { label: words.someCode });
       }
     }
   }
@@ -236,55 +213,6 @@ export class MePage implements Page {
    *  yet shown. */
   private byCode(login: Login, code: string): Arrival[] {
     return (this.hubOf(login)?.arrivals ?? []).filter((arrival) => arrival.account === login.account && arrival.code === code);
-  }
-
-  /** Takes back a share or an assistance: gone from the page at once, and
-   *  for a moment given back from the line that says so. */
-  /** Takes back what `takes` say, each shown gone by its key while it
-   *  goes; what went can be given again from the word that says so. */
-  private async takeBack(login: Login, keys: string[], label: string, takes: AccountChange[], gives: AccountChange[]): Promise<void> {
-    const { words, change, store, say } = this.options;
-    const taking = keys.map((key) => ({ hub: login.hub, key }));
-    this.taking.push(...taking);
-    this.redraw();
-    const went: AccountChange[] = [];
-    try {
-      for (const [index, take] of takes.entries()) {
-        await change(login, take);
-        went.push(gives[index]!);
-      }
-    } catch (error) {
-      const said = error instanceof Error ? error.message : String(error);
-      say(words.failed(said), { detail: said });
-      await store.refresh();
-      return;
-    } finally {
-      for (const one of taking) this.taking.splice(this.taking.indexOf(one), 1);
-    }
-    say(words.tookBack(label), {
-      undo: () => {
-        void (async () => {
-          for (const give of went) await change(login, give);
-        })().then(
-          () => store.refresh(),
-          (error: unknown) => say(words.failed(String(error instanceof Error ? error.message : error))),
-        );
-      },
-    });
-    await store.refresh();
-    this.redraw();
-  }
-
-  private async quietly(button: HTMLButtonElement, login: Login, change: AccountChange): Promise<void> {
-    button.disabled = true;
-    try {
-      await this.options.change(login, change);
-    } catch (error) {
-      const said = error instanceof Error ? error.message : String(error);
-      this.options.say(this.options.words.failed(said), { detail: said });
-    }
-    await this.options.store.refresh();
-    this.redraw();
   }
 
   private changePassword(login: Login): void {
@@ -355,7 +283,7 @@ export class MePage implements Page {
   }
 
   private redraw(): void {
-    this.drawn = "";
+    this.rendered = null;
     this.draw(this.options.store.world.peek(), this.options.store.clock.peek());
   }
 
@@ -369,50 +297,62 @@ export class MePage implements Page {
     }
     this.redraw();
     this.sheet.scrollTo({ top: 0 });
+    const room = this.tabs.parentElement!;
+    if (room.scrollTop) room.scrollTop = this.tabs.offsetTop;
   }
 
   private draw(world: WorldNow | null, now: Date): void {
-    if (!world) return;
+    if (this.left) return;
+    if (!world) {
+      this.rendered = null;
+      this.drawn = "";
+      for (const box of [this.top, this.tabs, this.sheet]) box.replaceChildren();
+      return;
+    }
+    const minute = Math.floor(now.getTime() / 60000);
+    if (world === this.rendered && minute === this.minute) return;
+    this.rendered = world;
+    this.minute = minute;
     const { words } = this.options;
     const logins = loginsOf(world.accounts);
     const hubOf = (login: Login) => world.accounts.hubs.find((one) => one.hub === login.hub);
     const signed = logins.filter((login) => hubOf(login));
-    // Each tab's sheet, a part for each login of this device where it holds
-    // something, headed by the login's name where there are several.
-    const sheets = new Map<Tab, string>(
-      TABS.map((tab) => [
-        tab,
-        signed
-          .map((login) => {
-            const inside = this.pane(tab, login, hubOf(login)!, world, now);
-            if (!inside) return "";
-            const named = signed.length > 1 ? `<h3 class="me-login-name">${escape(login.account)}</h3>` : "";
-            return `<section class="me-login" data-hub="${escape(login.hub)}" data-account="${escape(login.account)}">${named}${inside}</section>`;
-          })
-          .join(""),
-      ]),
-    );
-    const shown = TABS.filter((tab) => sheets.get(tab));
-    const tab = shown.includes(this.tab) ? this.tab : (shown[0] ?? "devices");
+    const offered = new Set<Tab>();
+    for (const login of signed) {
+      const hub = hubOf(login)!;
+      offered.add("devices");
+      if (hub.tokens?.some((token) => new Date(token.expires) > now)) offered.add("codes");
+      const own = new Set(hub.members.filter((member) => member.home === login.account).map((member) => member.name));
+      if (hub.shares.some((share) => own.has(share.machine)) || hub.assists.some((assist) => own.has(assist.machine))
+        || hub.acting.some((acting) => acting.account === login.account)) offered.add("given");
+    }
+    const shown = TABS.filter((one) => offered.has(one));
+    const tab = offered.has(this.tab) ? this.tab : (shown[0] ?? "devices");
     const top = signed.length
       ? signed.map((login) => this.head(login, hubOf(login)!, world, now)).join("")
       : `<p class="me-none">${escape(words.none)} <a class="text-link" href="${link({ kind: "login" })}">${escape(words.logIn)}</a></p>`;
     // A row of tabs only where there is more than one.
     const tabs =
       shown.length > 1
-        ? shown.map((one) => `<button class="st-tab" type="button" role="tab" data-tab="${one}" aria-selected="${one === tab}" tabindex="${one === tab ? 0 : -1}">${escape(words.tabs[one])}</button>`).join("")
+        ? shown.map((one) => `<button class="st-tab segment${one === tab ? " chosen" : ""}" type="button" role="tab" data-tab="${one}" aria-selected="${one === tab}" tabindex="${one === tab ? 0 : -1}">${escape(words.tabs[one])}</button>`).join("")
         : "";
-    const sheet = sheets.get(tab) ?? "";
+    const sheet = signed.map((login) => {
+      const inside = this.pane(tab, login, hubOf(login)!, world, now);
+      if (!inside) return "";
+      const named = signed.length > 1 ? `<h3 class="me-login-name">${escape(login.account)}</h3>` : "";
+      return `<section class="me-login" data-hub="${escape(login.hub)}" data-account="${escape(login.account)}">${named}${inside}</section>`;
+    }).join("");
     const html = `${top}\n${tabs}\n${sheet}`;
     if (html === this.drawn) return;
     this.drawn = html;
     redrawKeepingFocus(this.top, () => {
       this.top.innerHTML = top;
     });
-    this.tabs.innerHTML = tabs;
+    redrawKeepingFocus(this.tabs, () => {
+      this.tabs.innerHTML = tabs;
+    });
     this.tabs.hidden = !tabs;
     this.sheet.hidden = !sheet;
-    this.sheet.classList.toggle("first", !!tabs && tab === shown[0]);
     redrawKeepingFocus(this.sheet, () => {
       this.sheet.innerHTML = sheet;
     });
@@ -427,7 +367,7 @@ export class MePage implements Page {
       ${me?.promotion ? this.promotion(login, world) : ""}
       ${this.card(login, hub, world)}
       ${me?.level === "visitor" ? `<p class="me-note">${escape(words.visitorGives)}</p>` : ""}
-      ${this.arrivals(hub.arrivals.filter((arrival) => arrival.account === login.account), hub, world, now)}
+      ${this.arrivals(login, hub.arrivals.filter((arrival) => arrival.account === login.account), hub, world, now)}
     </section>`;
   }
 
@@ -481,9 +421,10 @@ export class MePage implements Page {
   private promotion(login: Login, world: WorldNow): string {
     const { words } = this.options;
     const admin = superOf(world, login) ?? "";
+    const pending = this.actions.busy(login, "role") ? ' disabled aria-busy="true"' : "";
     return `<div class="me-promotion" role="alert">
       <div class="me-promotion-text"><b>${escape(words.promotionTitle(admin))}</b><span>${escape(words.promotionWhat)}</span></div>
-      <div class="me-promotion-acts"><button class="text-button quiet-button" type="button" data-act="decline">${escape(words.decline)}</button><button class="sheet-go" type="button" data-act="accept">${escape(words.accept)}</button></div>
+      <div class="me-promotion-acts"><button class="text-button quiet-button" type="button" data-act="decline"${pending}>${escape(words.decline)}</button><button class="sheet-go" type="button" data-act="accept"${pending}>${escape(words.accept)}</button></div>
     </div>`;
   }
 
@@ -498,92 +439,40 @@ export class MePage implements Page {
     return `<ul class="me-rows">${rows.join("")}</ul>`;
   }
 
-  private arrivals(all: Arrival[], hub: HubAccounts, world: WorldNow, now: Date): string {
+  private arrivals(login: Login, all: Arrival[], hub: HubAccounts, world: WorldNow, now: Date): string {
     if (!all.length) return "";
     const { words, when } = this.options;
     const facts = factsByMachine(world);
     // Managed machines that came in by one code are one line: a code given
     // out lets a batch in.
-    const codes = [...new Set(all.flatMap((arrival) => (arrival.code ? [arrival.code] : [])))];
-    const batches = codes.map((code) => {
-      const came = all.filter((arrival) => arrival.code === code);
+    const codes = new Map<string, Arrival[]>();
+    for (const arrival of all) {
+      if (!arrival.code) continue;
+      if (!codes.has(arrival.code)) codes.set(arrival.code, []);
+      codes.get(arrival.code)!.push(arrival);
+    }
+    const batches = [...codes].map(([code, came]) => {
+      const attrs = this.actions.busy(login, `code:${code}`) ? ' disabled aria-busy="true"' : "";
       const last = came.reduce((late, arrival) => (arrival.noticed_at > late ? arrival.noticed_at : late), came[0]!.noticed_at);
       const token = hub.tokens?.find((one) => one.key === code);
       const named = token ? codeName(token, words.codeRows) : words.someCode;
-      return `<li class="me-arrival">${glyph("machine", 16)}<span class="me-arrival-text" title="${escape(came.map((arrival) => arrival.name).join(words.separator))}">${escape(words.arrivedByCode(named, came.length, when(new Date(last), now)))}</span><span class="me-arrival-acts"><button class="text-button quiet-button" type="button" data-act="seen-code" data-code="${escape(code)}">${escape(words.me)}</button><button class="text-button quiet-button danger" type="button" data-act="not-me-code" data-code="${escape(code)}">${escape(words.notMe)}</button></span></li>`;
+      return `<li class="me-arrival">${glyph("machine", 16)}<span class="me-arrival-text" title="${escape(came.map((arrival) => arrival.name).join(words.separator))}">${escape(words.arrivedByCode(named, came.length, when(new Date(last), now)))}</span><span class="me-arrival-acts"><button class="text-button quiet-button" type="button" data-act="seen-code" data-code="${escape(code)}"${attrs}>${escape(words.me)}</button><button class="text-button quiet-button danger" type="button" data-act="not-me-code" data-code="${escape(code)}"${attrs}>${escape(words.notMe)}</button></span></li>`;
     });
     const arrivals = all.filter((arrival) => !arrival.code);
     return `<ul class="me-arrivals" aria-live="polite">${batches.join("")}${arrivals
       .map((arrival) => {
+        const attrs = this.actions.busy(login, `device:${arrival.name}`) ? ' disabled aria-busy="true"' : "";
         const form = arrival.device ? undefined : facts.get(arrival.name)?.form;
         const kind = form ? words.forms[form] : words.kinds[arrival.device ? "phone" : "computer"];
-        return `<li class="me-arrival">${glyph(arrival.device ? "phone" : "machine", 16)}<span class="me-arrival-text">${escape(words.arrived(kind, arrival.name, when(new Date(arrival.noticed_at), now)))}</span><span class="me-arrival-acts"><button class="text-button quiet-button" type="button" data-act="seen" data-name="${escape(arrival.name)}">${escape(words.me)}</button><button class="text-button quiet-button danger" type="button" data-act="not-me" data-name="${escape(arrival.name)}">${escape(words.notMe)}</button></span></li>`;
+        return `<li class="me-arrival">${glyph(arrival.device ? "phone" : "machine", 16)}<span class="me-arrival-text">${escape(words.arrived(kind, arrival.name, when(new Date(arrival.noticed_at), now)))}</span><span class="me-arrival-acts"><button class="text-button quiet-button" type="button" data-act="seen" data-name="${escape(arrival.name)}"${attrs}>${escape(words.me)}</button><button class="text-button quiet-button danger" type="button" data-act="not-me" data-name="${escape(arrival.name)}"${attrs}>${escape(words.notMe)}</button></span></li>`;
       })
       .join("")}</ul>`;
   }
 
-  /** The user's machines shared with others and their logins assisting
-   *  others: a row for each account given anything, what it was given as
-   *  chips to take back. Machines of one group given to it are one chip, as
-   *  a room of machines shared one by one would otherwise run on and on. */
   private given(login: Login, hub: HubAccounts, now: Date): string {
     const { words, short } = this.options;
-    const mine = new Map(hub.members.filter((member) => member.home === login.account).map((member) => [member.name, member]));
-    const taken = (key: string) => this.taking.some((one) => one.hub === hub.hub && one.key === key);
-    const shares = hub.shares.filter((share) => mine.has(share.machine) && !taken(`share\n${share.machine}\n${share.account}`));
-    const assists = hub.assists.filter((assist) => mine.has(assist.machine) && !taken(`assist\n${assistKey(assist)}`));
-    if (!shares.length && !assists.length) return "";
-    const chip = (label: string, take: string, title: string, more = "", tip = "", mark = "") =>
-      `<span class="chip"${tip ? ` title="${escape(tip)}"` : ""}>${mark}<span class="me-chip-label">${escape(label)}</span>${more}<button class="chip-x" type="button" ${take} aria-label="${escape(title)}" title="${escape(title)}">${glyph("close", 12)}</button></span>`;
-    const accounts = [...new Set([...shares.map((share) => share.account), ...assists.map((assist) => assist.account)])].sort((a, b) => a.localeCompare(b));
-    const rows = accounts.map((account) => {
-      const machines = shares.filter((share) => share.account === account).map((share) => share.machine);
-      const grouped = new Map<string, string[]>();
-      const alone: string[] = [];
-      for (const machine of machines) {
-        const group = mine.get(machine)?.group;
-        if (group) grouped.set(group, [...(grouped.get(group) ?? []), machine]);
-        else alone.push(machine);
-      }
-      for (const [group, members] of grouped) {
-        if (members.length > 1) continue;
-        grouped.delete(group);
-        alone.push(...members);
-      }
-      const groupChips = [...grouped].map(([group, members]) =>
-        chip(
-          group,
-          `data-act="unshare-group" data-group="${escape(group)}" data-name="${escape(account)}"`,
-          words.takeBack(words.sharedLabel(words.groupOf(group, members.length), account)),
-          `<span class="chip-more">${members.length}</span>`,
-          members.join(words.separator),
-        ),
-      );
-      const machineChips = alone.map((machine) =>
-        chip(machine, `data-act="unshare" data-machine="${escape(machine)}" data-name="${escape(account)}"`, words.takeBack(words.sharedLabel(machine, account))),
-      );
-      const loginChips = assists
-        .filter((assist) => assist.account === account)
-        .map((assist) => {
-          const home = assist.home ? (assist.home.split(/[\\/]/).filter(Boolean).pop() ?? assist.home) : "";
-          // Whose login it is, by its mark: the machine and the folder are
-          // what tell one from another. One that ends has a small clock;
-          // until when, and how much a day and a week, are said when it is
-          // pointed at.
-          const label = [assist.machine, home].filter(Boolean).join(" ");
-          const whose = agentName(assist.agent);
-          const ends = assist.until ? `<span class="chip-more">${glyph("history", 12)}</span>` : "";
-          const said = [
-            `${whose} ${label}`,
-            assist.until ? words.untilShort(short(new Date(assist.until), now)) : "",
-            assist.daily ? words.dailyShort(wholeDollars(assist.daily / 1_000_000)) : "",
-            assist.weekly ? words.weeklyShort(wholeDollars(assist.weekly / 1_000_000)) : "",
-          ].filter(Boolean);
-          return chip(label, `data-act="unassist" data-assist="${escape(assistKey(assist))}"`, words.takeBack(words.assistLabel(`${whose} ${assist.machine}`, account)), ends, said.join(" "), glyph(assist.agent === "codex" ? "codex" : "claude", 14));
-        });
-      return row(glyph("person", 16), escape(account), "", "", [...groupChips, ...machineChips, ...loginChips].join(""));
-    });
-    return part(words.given, "", `<ul class="me-rows">${rows.join("")}</ul>`);
+    const rows = grantsOf(hub, login.account, words, (until) => short(until, now), (key) => this.actions.busy(login, key));
+    return rows ? part(words.given, "", rows) : "";
   }
 
   private reaching(login: Login, hub: HubAccounts, now: Date): string {
@@ -630,12 +519,6 @@ export class MePage implements Page {
 /** A part of the page: a quiet head ruled across, and what it holds. */
 function part(title: string, what: string, body: string): string {
   return `<section class="me-part"><h3 class="picker-title"${what ? ` title="${escape(what)}"` : ""}>${escape(title)}</h3>${body}</section>`;
-}
-
-/** A row: its mark, its name with a quieter line beside it, what is said
- *  of the things at its end, and those things. */
-function assistKey(assist: AssistSeen): string {
-  return [assist.machine, assist.agent, assist.home ?? "", assist.account].join("\n");
 }
 
 /** A seal for the user: a ring drawn by hand round the first letter of

@@ -5,6 +5,8 @@
 
 mod changes;
 mod copied;
+mod file_index;
+mod files;
 mod incremental;
 mod legacy;
 mod migrate;
@@ -12,7 +14,7 @@ mod migrate;
 pub(crate) mod migration_drill;
 mod query;
 mod query_details;
-pub(crate) use incremental::{Cursor, consumed, observe};
+pub(crate) use incremental::{Cursor, consumed, observe, release};
 mod sealing;
 pub(crate) use sealing::{ACCOUNTS as SEALED_ACCOUNTS, SCHEMA as SEALS, seal, seal_account, seal_elsewhere};
 mod seen;
@@ -374,7 +376,8 @@ pub(crate) fn open(world: &fastctx_types::layout::WorldDir) -> fastctx_storage::
                 fastctx_storage::versions::Migration { version: 4, sql: SHARING },
                 fastctx_storage::versions::Migration { version: 5, sql: FORGOTTEN },
             ],
-        )
+        )?;
+        file_index::ensure(db)
     })
 }
 

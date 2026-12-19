@@ -20,7 +20,7 @@ pub(super) fn check(
             super::unit(&("conversation", &address.resident))
         }
         ProjectCall::New { town, fields, .. } => {
-            fields_check(node, caller, fields)?;
+            fields_check(node, caller, fields, true)?;
             if fields.name.is_none() {
                 return Err(Failure::new("a new project needs its name (--name)"));
             }
@@ -31,7 +31,7 @@ pub(super) fn check(
             super::unit(&("project", town))
         }
         ProjectCall::Edit { fields, .. } => {
-            fields_check(node, caller, fields)?;
+            fields_check(node, caller, fields, false)?;
             if fields == &RecordFields::default() {
                 return Err(Failure::new("nothing to change: give what the next version says"));
             }
@@ -46,7 +46,7 @@ pub(super) fn check(
 pub(super) fn parameters(node: &Node, caller: &Caller, call: &ProjectCall) -> Result<(), Failure> {
     match call {
         ProjectCall::New { fields, .. } => {
-            fields_check(node, caller, fields)?;
+            fields_check(node, caller, fields, true)?;
             if fields.name.is_none() {
                 return Err(Failure::new("a new project needs its name (--name)"));
             }
@@ -55,7 +55,7 @@ pub(super) fn parameters(node: &Node, caller: &Caller, call: &ProjectCall) -> Re
             }
         }
         ProjectCall::Edit { fields, .. } => {
-            fields_check(node, caller, fields)?;
+            fields_check(node, caller, fields, false)?;
             if fields == &RecordFields::default() {
                 return Err(Failure::new("nothing to change: give what the next version says"));
             }
@@ -73,14 +73,14 @@ pub(super) fn parameters(node: &Node, caller: &Caller, call: &ProjectCall) -> Re
     Ok(())
 }
 
-fn fields_check(node: &Node, caller: &Caller, fields: &RecordFields) -> Result<(), Failure> {
+fn fields_check(node: &Node, caller: &Caller, fields: &RecordFields, opening: bool) -> Result<(), Failure> {
     if fields.canon.is_some() {
         return Err(Failure::not_run(fastctx_types::memory::LEGACY));
     }
     if !matches!(caller, Caller::User | Caller::Resident(_)) {
         return Err(Failure::refused("only a user or a conversation writes history"));
     }
-    if fields.machines.as_ref().is_some_and(Vec::is_empty) {
+    if opening && fields.machines.as_ref().is_some_and(Vec::is_empty) {
         return Err(Failure::new("a project spans at least one machine"));
     }
     for place in fields.places.iter().flatten() {

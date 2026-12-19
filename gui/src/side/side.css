@@ -19,6 +19,8 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  /* The sliding sheet's overscan must not extend the document. */
+  overflow: clip;
 }
 
 /* The desk's top right corner: one line, where the conversation in focus
@@ -765,6 +767,34 @@ html.sh-carrying * {
   margin-left: var(--space-2);
 }
 
+.sh-sync {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: var(--space-1) var(--space-3);
+  color: var(--caution);
+  font-size: var(--size-text);
+}
+
+.sh-sync details {
+  flex: 1;
+  min-width: 0;
+}
+
+.sh-sync summary {
+  cursor: pointer;
+}
+
+.sh-sync p {
+  margin: var(--space-2) 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.sh-sync .text-button {
+  min-height: 40px;
+}
+
 .sh-body {
   display: flex;
   flex-direction: column;
@@ -1306,6 +1336,7 @@ html.sh-carrying * {
   color: var(--text-2);
 }
 
+.gb-bar[data-stale] .gb-mark,
 .gb-bar[data-status="blocked"] .gb-mark {
   color: var(--caution);
 }
@@ -1530,6 +1561,13 @@ html.sh-carrying * {
   height: 18px;
 }
 
+.gp-main:disabled {
+  color: var(--text-3);
+  background: var(--fill);
+  cursor: default;
+}
+
+.gp-state[hidden],
 .gp-save[hidden] {
   display: none;
 }

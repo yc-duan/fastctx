@@ -179,6 +179,9 @@ pub(crate) fn works(node: &Node, about: &About) -> Result<(), Failure> {
 /// Opens or closes the workbench in `agent`'s login `dir`, once a change
 /// of its files made it so (`super::change`).
 pub(crate) fn set(node: &Node, agent: &str, dir: &Path, open: bool) -> std::io::Result<()> {
+    if !open && agent == crate::antigravity::HOST {
+        crate::antigravity::limits::invalidate(node);
+    }
     // What the workbench's conversations needed in the login goes with it,
     // however it is closed.
     if !open
@@ -201,6 +204,7 @@ pub(crate) fn set(node: &Node, agent: &str, dir: &Path, open: bool) -> std::io::
     }
     publish(node, &state);
     drop(state);
+    node.tools_changed(None);
     crate::logins::changed(node);
     Ok(())
 }

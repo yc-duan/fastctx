@@ -52,7 +52,7 @@ pub(super) async fn merge(
     let decided = {
         let (replica, version, folder, base, here) =
             (place.replica.clone(), version.clone(), folder.clone(), base.clone(), scan.found.clone());
-        blocking(move || Ok(decide(&replica, &version, &folder, &base, &here))).await
+        blocking(move || decide(&replica, &version, &folder, &base, &here).map_err(|e| e.to_string())).await
     };
     let mut merged = match decided {
         Ok(merged) => merged,
@@ -98,36 +98,34 @@ pub(super) async fn merge(
         let (replica, version, folder, tree, here, texts) =
             (place.replica.clone(), version, folder, tree.clone(), scan.found, merged.texts.clone());
         let (owner, id) = (place.node.clone(), format!("skill:{name}"));
+        let root = place.root.dir.clone();
         blocking(move || {
-            let (mut raced, mut moved) = (Vec::new(), Vec::new());
+            let mut moved = Vec::new();
             let mut aside = |at: &str, standing: &Path| {
                 let named = at.rsplit('/').next().unwrap_or(at);
-                let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)?;
+                let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)
+                    .or_else(|_| super::recovery::move_aside(&root, standing, named))?;
                 // Said only where it holds more than was written here before.
-                if !disk::as_written(&to, at, &base) {
+                if to.starts_with(&root) || !disk::as_written(&to, at, &base) {
                     moved.push(format!("{at} kept at {}", to.display()));
                 }
                 Ok(())
             };
-            let done = write_tree(&replica, &version, &folder, &tree, &here, &texts, &mut raced, &mut aside);
-            Ok((done.map_err(|error| error.to_string()), raced, moved))
+            let done = write_tree(&replica, &version, &folder, &tree, &here, &texts, &mut aside);
+            Ok((done.map_err(|error| error.to_string()), moved))
         })
         .await
     };
-    let (done, raced, moved) = match brought {
+    let (done, moved) = match brought {
         Ok(brought) => brought,
         Err(error) => return Outcome::Later(error),
     };
-    merged.kept.extend(raced);
     merged.said.extend(moved);
     let (files, whole) = match done {
         Ok(done) => done,
         Err(error) => {
-            // What was read from the folder before it was written over is
-            // kept aside however the writing ended.
-            for (path, bytes) in &merged.kept {
-                let said = super::keep(place.node, place.root, name, path, bytes);
-                place.node.log.line(format_args!("{}: {said}", place.root.folder(name).display()));
+            for message in merged.said {
+                place.node.log.line(format_args!("{}: {message}", place.root.folder(name).display()));
             }
             return Outcome::Later(error);
         }
@@ -143,7 +141,7 @@ pub(super) async fn merge(
         files,
         writing: (!whole).then_some(Writing { version: committed.version, files: tree }),
     };
-    Outcome::Taken(written, format!("{said}; taken in as version {}", committed.version), merged.kept)
+    Outcome::Taken(written, format!("{said}; taken in as version {}", committed.version))
 }
 
 /// Decides each file that both the folder (`here`, from `base`) and the
@@ -154,7 +152,7 @@ fn decide(
     folder: &Path,
     base: &BTreeMap<String, Noted>,
     here: &BTreeMap<String, Noted>,
-) -> Merged {
+) -> std::io::Result<Merged> {
     let mut merged = Merged::default();
     let remote = version.entries();
     let paths: BTreeSet<&String> = base.keys().chain(here.keys()).chain(remote.keys()).collect();
@@ -185,9 +183,7 @@ fn decide(
                         merged.said.push(format!("{path} changed on both, merged by line"));
                     }
                     None => {
-                        if let Ok(bytes) = disk::read(&folder.join(path), u64::MAX) {
-                            merged.kept.push((path.clone(), bytes));
-                        }
+                        merged.kept.push((path.clone(), disk::read(&folder.join(path), u64::MAX)?));
                         merged.said.push(format!("{path} changed on both apart, the newest version's stands"));
                     }
                 }
@@ -200,15 +196,14 @@ fn decide(
             _ => {
                 if let Some(l) = &l
                     && !l.is_folder()
-                    && let Ok(bytes) = disk::read(&folder.join(path), u64::MAX)
                 {
-                    merged.kept.push((path.clone(), bytes));
+                    merged.kept.push((path.clone(), disk::read(&folder.join(path), u64::MAX)?));
                 }
                 merged.said.push(format!("{path} changed on both apart, the newest version's stands"));
             }
         }
     }
-    merged
+    Ok(merged)
 }
 
 /// What changed here at `path`, as a change made on the newest version.
@@ -279,10 +274,7 @@ type Brought = (BTreeMap<String, Noted>, bool);
 
 /// Brings `folder`, holding `here`, to `tree`: a file as the tree has it is
 /// noted, a text merged here or a file of `version` is written, and what is
-/// not in the tree is taken away. What programs saved there just as it was
-/// written over goes to `raced`; a file or folder standing where the other
-/// goes is moved aside whole by `aside`, as it is.
-#[allow(clippy::too_many_arguments)]
+/// not in the tree is taken away. Conflicts and concurrent saves are moved aside.
 fn write_tree(
     replica: &Replica,
     version: &Version,
@@ -290,7 +282,6 @@ fn write_tree(
     tree: &BTreeMap<String, Entry>,
     here: &BTreeMap<String, Noted>,
     texts: &BTreeMap<String, Vec<u8>>,
-    raced: &mut Vec<(String, Vec<u8>)>,
     aside: &mut dyn FnMut(&str, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<Brought> {
     let mut files = BTreeMap::new();
@@ -320,11 +311,8 @@ fn write_tree(
             },
         };
         let expected = standing.and_then(|standing| standing.digest.clone());
-        match disk::write(&folder.join(path), &bytes, entry.executable, expected.as_deref()) {
-            Ok((noted, displaced)) => {
-                if let Some(displaced) = displaced {
-                    raced.push((path.clone(), displaced));
-                }
+        match disk::write(folder, path, &bytes, entry.executable, expected.as_deref(), aside) {
+            Ok(noted) => {
                 files.insert(path.clone(), noted);
             }
             Err(error) if matches!(error.raw_os_error(), Some(32 | 33)) && cfg!(windows) => whole = false,
@@ -341,10 +329,10 @@ fn write_tree(
         if let Some(recased) = super::write_out::recased(tree, path)
             && disk::same_file(&folder.join(path), &folder.join(recased))
         {
-            let _ = fastctx_platform::disk::rename(folder.join(path), folder.join(recased));
+            fastctx_platform::disk::rename(folder.join(path), folder.join(recased))?;
             continue;
         }
-        disk::remove_left(&folder.join(path))?;
+        disk::remove_left(&folder.join(path), standing.digest.as_deref(), &mut |moved| aside(path, moved))?;
     }
     let folders: BTreeSet<String> =
         tree.iter().filter(|(_, entry)| entry.is_folder()).map(|(path, _)| path.clone()).collect();

@@ -139,17 +139,49 @@ pub(super) fn first(node: &Node, thread: &str) -> io::Result<Option<(u64, HostEv
         row.map(|(position, body)| records::decode(&body).map(|event| (position as u64, event))).transpose()
     })
 }
-pub(super) fn acknowledge(node: &Node, thread: &str, position: u64) -> io::Result<()> {
-    let directory = scope(node, thread)?;
-    let family = family(thread);
-    records::write_at(&directory, Priority::Interactive, 128, move |rows| {
+pub(crate) struct Receipt {
+    family: String,
+    position: u64,
+}
+
+impl Receipt {
+    pub(super) fn new(thread: &str, position: u64) -> Self {
+        Self { family: family(thread), position }
+    }
+
+    fn remove(self, rows: &records::Rows<'_>) -> fastctx_storage::Result<()> {
         rows.connection().execute(
             "DELETE FROM conversation_records WHERE conversation=?1 AND family=?2 AND position=?3",
-            (rows.conversation(), family, position as i64),
+            (rows.conversation(), self.family, self.position as i64),
         )?;
         Ok(())
-    })
+    }
+
+    /// Transfer the report from its inbox to history in one durable
+    /// commit. If either write fails, the original remains replayable.
+    pub(crate) fn record(
+        self,
+        directory: &ConversationDir,
+        key: &str,
+        event: &fastctx_types::session::SessionEvent,
+    ) -> io::Result<bool> {
+        crate::session_record::prepare(directory)?;
+        let key = crate::speech::fixed_id("event", &[key]);
+        let entry = crate::session_record::Prepared::new(key.as_str(), event)?;
+        records::write_at(directory, Priority::Interactive, 128 + entry.bytes(), move |rows| {
+            let added = entry.append(rows.connection(), rows.conversation())?;
+            self.remove(rows)?;
+            Ok(added)
+        })
+    }
 }
+
+pub(super) fn acknowledge(node: &Node, thread: &str, position: u64) -> io::Result<()> {
+    let directory = scope(node, thread)?;
+    let receipt = Receipt::new(thread, position);
+    records::write_at(&directory, Priority::Interactive, 128, move |rows| receipt.remove(rows))
+}
+
 pub(crate) fn pending(directory: &ConversationDir) -> io::Result<bool> {
     records::read(directory, |rows| {
         Ok(rows.connection().query_row("SELECT 1 FROM conversation_records WHERE conversation=?1 AND family>='host-reports/' AND family<'host-reports0' LIMIT 1",[rows.conversation()],|row|row.get::<_,i64>(0)).optional()?.is_some())

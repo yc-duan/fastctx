@@ -898,7 +898,7 @@ pub(super) async fn advance(
     let long_changed = next.runs_version.is_none();
     let bytes = serde_json::to_vec(&next).map_err(failure)?;
     window.stood = digest(&bytes);
-    publish(library, name, bytes, epoch, producing).await?;
+    publish(library, name, bytes, epoch, producing, None).await?;
     let (written, gone, holds) = (written.written + refreshed, written.gone, written.holds);
     readings::counter("timeline.onward.looks").add(1);
     if unread {
@@ -1074,6 +1074,7 @@ mod tests {
                 let name = assets::checkpoint(resident);
                 let generation = self.held.map_or(1, |held| held.wrapping_add(1));
                 let stood = Stood {
+                    with_checkpoint: false,
                     name: name.clone(),
                     held: self.held,
                     told: self.told.clone(),

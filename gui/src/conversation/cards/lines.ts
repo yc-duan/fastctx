@@ -48,7 +48,8 @@ export function lineHtml(part: Card | Bunch, look: LineLook): string {
   const tense = failed ? "failed" : running ? "running" : "done";
   const meta = `<span class="row-meta">${said.stats}${said.outcome}${said.where}<span class="row-chevron">${glyph("chevron", 16)}</span></span>`;
   const key = escape(part.key);
-  return `<div class="row row-tool row-${tense}${part.kind === "bunch" ? " row-bunch" : ""}${look.enter}" data-row="${key}"><span class="rail">${mark}</span><button class="row-line" type="button" data-open="${key}" aria-expanded="${look.open}"><span class="row-action">${escape(said.verb)}</span><span class="row-rest"><span class="row-object">${said.lead ?? ""}${said.objectHtml ?? escape(said.object)}</span>${meta}</span></button><div class="fold-box"${look.open ? "" : ' style="height:0" inert'}><div class="fold-content"></div></div></div>`;
+  const state = part.kind === "command" || part.kind === "job" ? 'aria-haspopup="dialog"' : `aria-expanded="${look.open}"`;
+  return `<div class="row row-tool row-${tense}${part.kind === "bunch" ? " row-bunch" : ""}${look.enter}" data-row="${key}"><span class="rail">${mark}</span><button class="row-line" type="button" data-open="${key}" ${state}><span class="row-action">${escape(said.verb)}</span><span class="row-rest"><span class="row-object">${said.lead ?? ""}${said.objectHtml ?? escape(said.object)}</span>${meta}</span></button><div class="fold-box"${look.open ? "" : ' style="height:0" inert'}><div class="fold-content"></div></div></div>`;
 }
 
 /** A row's words, as finding reads them. */
@@ -141,7 +142,6 @@ function cardSaid(card: Card, words: Words): Said {
     case "world": {
       const act = card.deed.act;
       if (act === "plan") return plainSaid("tasks", deeds.world.plan, deeds.thePlan);
-      if (act === "sense") return plainSaid("sentinel", deeds.world.sense, card.deed.said ?? "");
       const goal = deeds.goal[act === "goal-complete" ? "complete" : act === "goal-blocked" ? "blocked" : "pause"];
       return plainSaid("goal", goal.verb, goal.object);
     }

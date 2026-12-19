@@ -2,6 +2,7 @@
 
 use super::*;
 use fastctx_types::composer::UploadScope;
+use fastctx_types::storage::{Origin, Original};
 use fastctx_types::thumbnail::Thumbnail;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub(crate) async fn reserve(
     file: UploadFile,
     operation: String,
     composer: Option<UploadScope>,
+    original: Option<Box<Original>>,
 ) -> Result<Attachment, Failure> {
     // Who it is for, its draft and its reservation are read and written on disk.
     let (resident, town) = {
@@ -56,7 +58,7 @@ pub(crate) async fn reserve(
         let (reserving, from, storage, acting, whose) =
             (node.clone(), from.clone(), storage.clone(), acting.clone(), resident.clone());
         fastctx_platform::task::blocking(move || {
-            reserve_now(&reserving, &from, &storage, &acting, target, file, operation, composer, whose, town)
+            reserve_now(&reserving, &from, &storage, &acting, target, file, operation, composer, whose, town, original)
         })
         .await?
     };
@@ -157,17 +159,22 @@ fn reserve_now(
     composer: Option<UploadScope>,
     resident: ResidentId,
     town: Option<TownName>,
+    original: Option<Box<Original>>,
 ) -> Result<(FileLock, Reservation), Failure> {
-    if node.residents.deleted(&resident).is_some() {
+    if node.residents.ever_deleted(&resident) {
         return Err(crate::forget::gone(node, &resident));
     }
-    let id = crate::speech::fixed_id("attachment", &[from.as_str(), &operation]);
+    let id = match &original {
+        Some(key) => crate::speech::fixed_id("attachment", &[key.id.as_str(), resident.as_str(), &operation]),
+        None => crate::speech::fixed_id("attachment", &[from.as_str(), &operation]),
+    };
     let directory = node.world.conversation(&resident).attachments().join(id.as_str());
     fastctx_platform::ensure_private_dir(&directory).map_err(failure)?;
     let lock = FileLock::try_acquire(&directory.join("reservation.lock"))
         .map_err(failure)?
         .ok_or_else(|| Failure::unanswered("this upload is being reserved; retry the same operation"))?;
     let attachment = Attachment {
+        original,
         id,
         owner: Address { machine: storage.clone(), resident: resident.clone() },
         conversation: Some(Box::new(Address { machine: node.machine(), resident: resident.clone() })),
@@ -186,6 +193,7 @@ fn reserve_now(
     } else {
         write_new(&path, &reservation)?;
     }
+    super::index::reserve(&node.world.conversation(&resident), &reservation.attachment).map_err(failure)?;
     Ok((lock, reservation))
 }
 
@@ -213,7 +221,7 @@ async fn commit_held(
         return Err(failure("the attachment belongs to another conversation machine"));
     }
     let resident = home.resident.clone();
-    if node.residents.deleted(&resident).is_some() {
+    if node.residents.ever_deleted(&resident) {
         return Err(crate::forget::gone(node, &resident));
     }
     let (working, from, acting) = (node.clone(), from.clone(), acting.clone());
@@ -229,6 +237,7 @@ async fn commit_held(
         if reservation.from != *from
             || reservation.acting.as_ref() != Some(acting)
             || expected.id != attachment.id
+            || expected.original != attachment.original
             || expected.owner != attachment.owner
             || expected.conversation != attachment.conversation
             || expected.town != attachment.town
@@ -243,7 +252,7 @@ async fn commit_held(
             validate_preview(preview, &attachment)?;
             put(&directory.join("preview.json"), preview)?;
         }
-        if !node.is_me(&attachment.owner.machine) {
+        if attachment.original.is_some() || !node.is_me(&attachment.owner.machine) {
             super::index::put(&node.world.conversation(&resident), &attachment, true).map_err(failure)?;
         }
         Ok::<_, Failure>((attachment, reservation, place))
@@ -279,13 +288,14 @@ fn validate_preview(preview: &Thumbnail, attachment: &Attachment) -> Result<(), 
 const REUSED: &str = "the upload operation was reused for different content";
 
 struct Prepared {
+    received: fastctx_types::storage::Received,
     acting: Acting,
     home: Written,
     attachment: Attachment,
     arriving: Option<Arriving>,
     /// Shared, so a failure is said while it is still held.
     _lock: Arc<FileLock>,
-    _place: Arc<crate::data::places::Using>,
+    place: Option<Arc<crate::data::places::Using>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -298,14 +308,20 @@ async fn prepare_sent(
     file: UploadFile,
     operation: String,
     composer: Option<UploadScope>,
+    original: Option<Box<Original>>,
+    reusing: bool,
 ) -> Result<Prepared, Failure> {
     let attachment = if node.is_here(machine) {
-        reserve(node, from, &node.machine(), acting, target, file, operation, composer).await?
+        reserve(node, from, &node.machine(), acting, target, file, operation, composer, original).await?
     } else {
-        let call = RemoteCall::ReserveAttachment { target, file, operation, composer };
+        let origin = original.as_deref().map(|key| Box::new(Origin { sender: from.clone(), original: key.clone() }));
+        let call = RemoteCall::ReserveAttachment { target, file: file.clone(), operation, composer, origin };
         match node.call(acting, machine, Purpose::Agents, call).await.map_err(broke)?? {
             RemoteReply::Uploaded(attachment)
                 if node.is_me(&attachment.owner.machine)
+                    && attachment.original == original
+                    && attachment.file == file
+                    && attachment.path.is_empty()
                     && node
                         .locate(machine)?
                         .iter()
@@ -318,33 +334,50 @@ async fn prepare_sent(
     };
     let owner = attachment.conversation();
     let room = node.world.owner(&node.names(), owner);
-    let place = Arc::new(node.places.using(room.path().file_name().expect("room").to_str().expect("room name")).await);
+    // Managed files live outside the conversation. Its place is acquired
+    // at reservation and commit only, never while waiting for file data.
+    let place = if attachment.original.is_none() {
+        Some(Arc::new(node.places.using(room.path().file_name().expect("room").to_str().expect("room name")).await))
+    } else {
+        None
+    };
     let (working, acting, home) = (node.clone(), acting.clone(), machine.clone());
     fastctx_platform::task::spawn_blocking(move || {
         let node = &working;
-        let directory = room.attachments().join(attachment.id.as_str());
+        let directory = match &attachment.original {
+            Some(key) => originals::directory(node, key),
+            None => room.attachments().join(attachment.id.as_str()),
+        };
         fastctx_platform::ensure_private_dir(&directory).map_err(failure)?;
         let lock = FileLock::try_acquire(&directory.join("upload.lock"))
             .map_err(failure)?
             .ok_or_else(|| Failure::unanswered("this upload is still arriving; retry the same operation"))?;
         let receipt = directory.join("receipt.json");
-        let (attachment, arriving) = if fastctx_platform::disk::is_there(&receipt) {
+        let (attachment, arriving) = if reusing {
+            let key = attachment.original.as_deref().ok_or_else(|| failure("no file selected"))?;
+            let kept = originals::local(node, key, &attachment.file)?;
+            verified_original(node, &kept, &Default::default())?;
+            (Attachment { path: kept.path, ..attachment }, None)
+        } else if fastctx_platform::disk::is_there(&receipt) {
             let kept: Attachment = read_json(&receipt)?;
             if kept.owner != attachment.owner
+                || kept.original != attachment.original
                 || kept.conversation != attachment.conversation
                 || kept.file != attachment.file
             {
                 return Err(failure("the stored original differs from the reservation"));
             }
             verified_original(node, &kept, &Default::default())?;
-            super::index::put(&room, &kept, false).map_err(failure)?;
+            if kept.original.is_none() {
+                super::index::put(&room, &kept, false).map_err(failure)?;
+            }
             (kept, None)
         } else {
             let mut arriving = arriving_in(&directory, attachment, true)?;
             arriving.keep = true;
             (arriving.attachment.clone(), Some(arriving))
         };
-        Ok(Prepared { acting, home, attachment, arriving, _lock: Arc::new(lock), _place: place })
+        Ok(Prepared { received: Default::default(), acting, home, attachment, arriving, _lock: Arc::new(lock), place })
     })
     .await
     .map_err(failure)?
@@ -386,6 +419,7 @@ async fn finish_sent(node: &Arc<Node>, from: &MachineName, prepared: Prepared) -
     })
     .await
     .map_err(failure)??;
+    let added = originals::register(node, &attachment, prepared.received).await?;
     let home = &prepared.home;
     // A picture of a kind the thumbnails cannot read still goes, without one.
     let preview = if attachment.is_image() && !node.is_here(home) {
@@ -399,10 +433,35 @@ async fn finish_sent(node: &Arc<Node>, from: &MachineName, prepared: Prepared) -
     } else {
         None
     };
-    if node.is_here(home) {
-        return commit_held(node, from, &prepared.acting, attachment, preview, prepared._place).await;
+    let result = commit_receipt(node, from, &prepared, attachment.clone(), preview).await;
+    // If deletion won the race with registration, the home may already
+    // have drained its releases. Undo only the use made by this attempt,
+    // never an earlier delivery that a fork could have inherited.
+    if added
+        && result.as_ref().is_err_and(|why| why.code == Some(fastctx_types::ipc::FailureCode::Deleted))
+        && let Err(why) = super::releases::cancelled(node, &attachment).await
+    {
+        node.log.line(format_args!("recording an interrupted upload release: {why}"));
     }
-    let call = RemoteCall::CommitAttachment { attachment: attachment.clone(), preview };
+    result
+}
+
+async fn commit_receipt(
+    node: &Arc<Node>,
+    from: &MachineName,
+    prepared: &Prepared,
+    attachment: Attachment,
+    preview: Option<Thumbnail>,
+) -> Result<Uploaded, Failure> {
+    let home = &prepared.home;
+    if node.is_here(home) {
+        return match prepared.place.clone() {
+            Some(place) => commit_held(node, from, &prepared.acting, attachment, preview, place).await,
+            None => commit(node, from, &prepared.acting, attachment, preview).await,
+        };
+    }
+    let sender = attachment.original.as_ref().map(|_| from.clone());
+    let call = RemoteCall::CommitAttachment { attachment: attachment.clone(), preview, sender };
     match node.call(&prepared.acting, home, Purpose::Agents, call).await.map_err(broke)?? {
         RemoteReply::Uploaded(attachment) => Ok(Uploaded { attachment, composer: None }),
         RemoteReply::ComposerUploaded(result) => {
@@ -422,6 +481,7 @@ pub(super) async fn upload(
     file: UploadFile,
     composer: Option<UploadScope>,
     mut source: FrameReader,
+    original: Option<Box<Original>>,
 ) -> Result<Uploaded, Failure> {
     let from = node.machine();
     if node.is_here(&machine) {
@@ -429,7 +489,9 @@ pub(super) async fn upload(
     }
     let (scope, resident) = (composer.clone(), resident_of(&target));
     let mut prepared =
-        match prepare_sent(node, &from, acting, &machine, target, file.clone(), operation, composer).await {
+        match prepare_sent(node, &from, acting, &machine, target, file.clone(), operation, composer, original, false)
+            .await
+        {
             Ok(prepared) => prepared,
             Err(error) => return Err(prepare_failed(node, &machine, resident.as_ref(), scope.as_ref(), error).await),
         };
@@ -532,15 +594,23 @@ pub(super) async fn receive(
     composer: Option<UploadScope>,
     resumes: bool,
     mut stream: Stream,
+    original: Option<Box<Original>>,
 ) -> Result<Uploaded, Failure> {
-    if !node.is_here(&machine) {
+    if original.is_none() && !node.is_here(&machine) {
         return Err(failure("a device uploads to the conversation's machine"));
     }
     let (scope, resident) = (composer.clone(), resident_of(&target));
-    let mut prepared = match prepare_sent(node, from, acting, &machine, target, file.clone(), operation, composer).await
-    {
-        Ok(prepared) => prepared,
-        Err(error) => return Err(prepare_failed(node, &machine, resident.as_ref(), scope.as_ref(), error).await),
+    let mut prepared =
+        match prepare_sent(node, from, acting, &machine, target, file.clone(), operation, composer, original, false)
+            .await
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return Err(prepare_failed(node, &machine, resident.as_ref(), scope.as_ref(), error).await),
+        };
+    prepared.received = if stream.direct() {
+        fastctx_types::storage::Received::Direct
+    } else {
+        fastctx_types::storage::Received::Relay
     };
     if prepared.arriving.is_none() {
         return complete_sent(node, from, prepared, scope.as_ref()).await;
@@ -578,4 +648,35 @@ pub(super) async fn receive(
     let uploaded = complete_sent(node, from, prepared, scope.as_ref()).await?;
     stream.done().await.map_err(broke)?;
     Ok(uploaded)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn reuse(
+    node: &Arc<Node>,
+    from: &MachineName,
+    acting: &Acting,
+    machine: &Written,
+    target: UploadTarget,
+    file: fastctx_types::storage::File,
+    operation: String,
+    composer: Option<UploadScope>,
+) -> Result<Uploaded, Failure> {
+    if node.is_here(machine) {
+        check_project(node, acting, &target, &file.file).await?;
+    }
+    let scope = composer.clone();
+    let prepared = prepare_sent(
+        node,
+        from,
+        acting,
+        machine,
+        target,
+        file.file,
+        operation,
+        composer,
+        Some(Box::new(file.original)),
+        true,
+    )
+    .await?;
+    complete_sent(node, from, prepared, scope.as_ref()).await
 }

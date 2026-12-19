@@ -6,7 +6,7 @@ mod withdrawal;
 
 pub(super) const COMMAND: &str = "fastctx";
 
-pub(super) fn portable(source: &Source<'_>) -> bool {
+pub(crate) fn portable(source: &Source<'_>) -> bool {
     source.item(&["mcp_servers", "fastctx", "command"]).and_then(Item::as_str) == Some(COMMAND)
 }
 

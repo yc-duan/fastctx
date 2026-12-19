@@ -5,6 +5,7 @@
 // (`data-said`) and written over the chart while the pointer is on the mark
 // (`readout`): above the marks, never on them.
 
+import { t } from "../labels";
 import { escape } from "../conversation/prose";
 import { reducedMotion } from "../motion";
 import { dot, ruled, seeded, swatch } from "../pen/shapes";
@@ -179,13 +180,13 @@ export function calendar(id: string, dates: Date[], values: number[], width: num
     const x = left + column * pitch;
     if (row === 0 && date.getMonth() !== month && date.getDate() <= 7) {
       month = date.getMonth();
-      drawn += `<text class="lgc-axis" x="${f(x)}" y="36">${month + 1} 月</text>`;
+      drawn += `<text class="lgc-axis" x="${f(x)}" y="36">${t(`${month + 1} 月`,date.toLocaleDateString("en-US",{month:"short"}))}</text>`;
     }
     const value = values[index]!;
     const level = value <= 0 ? 0 : value <= steps[0]! ? 1 : value <= steps[1]! ? 2 : value <= steps[2]! ? 3 : 4;
     drawn += `<path class="lgc-day" style="--i:${column}" data-level="${level}" d="${swatch(x, top + row * pitch, cell, cell, random, 2.6)}" data-said="${escape(said(index))}"/>`;
   });
-  ["一", "三", "五", "日"].forEach((name, index) => {
+  [t("一", "M"), t("三", "W"), t("五", "F"), t("日", "S")].forEach((name, index) => {
     drawn += `<text class="lgc-axis" x="0" y="${f(top + [0, 2, 4, 6][index]! * pitch + cell - 2)}">${name}</text>`;
   });
   const height = top + 7 * pitch;
@@ -245,7 +246,7 @@ export function punch(id: string, hours: number[][], width: number, said: (weekd
   let drawn = "";
   hours.forEach((day, weekday) => {
     const y = top + weekday * row + row / 2;
-    drawn += `<text class="lgc-axis" x="0" y="${f(y + 4)}">${["周一", "周二", "周三", "周四", "周五", "周六", "周日"][weekday]}</text>`;
+    drawn += `<text class="lgc-axis" x="0" y="${f(y + 4)}">${[t("周一", "Mon"), t("周二", "Tue"), t("周三", "Wed"), t("周四", "Thu"), t("周五", "Fri"), t("周六", "Sat"), t("周日", "Sun")][weekday]}</text>`;
     day.forEach((value, hour) => {
       const x = left + hour * pitch + pitch / 2;
       const radius = Math.sqrt(value / most) * (row / 2 - 2);
@@ -254,6 +255,6 @@ export function punch(id: string, hours: number[][], width: number, said: (weekd
     });
   });
   const foot = top + 7 * row + 18;
-  for (const hour of [0, 6, 12, 18, 23]) drawn += `<text class="lgc-axis" x="${f(left + hour * pitch + pitch / 2)}" y="${f(foot)}" text-anchor="middle">${hour} 点</text>`;
+  for (const hour of [0, 6, 12, 18, 23]) drawn += `<text class="lgc-axis" x="${f(left + hour * pitch + pitch / 2)}" y="${f(foot)}" text-anchor="middle">${hour}${t(" 点","h")}</text>`;
   return `<svg class="lgc" viewBox="0 0 ${width} ${f(foot + 6)}" width="${width}" height="${f(foot + 6)}" role="img">${drawn}</svg>`;
 }

@@ -77,6 +77,8 @@ export type SinceKind =
   | { kind: "machine_offline" };
 
 export type SinceEvent = {
+  hub?: string;
+  source?: import("./world").MachineSource;
   id: string;
   at: Timestamp;
   machine: MachineName;

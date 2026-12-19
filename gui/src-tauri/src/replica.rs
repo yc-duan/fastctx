@@ -72,6 +72,9 @@ pub(crate) struct Part {
     pub newer: Option<TimelinePlace>,
     /// Whether the timeline is still being made from the history.
     pub preparing: bool,
+    /// Same revision across all pages of a single export, even when the
+    /// reader is still in the same generation.
+    pub revision: Option<String>,
     /// Revision and cursor of the same reading, kept as text for JavaScript.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stamp: Option<String>,
@@ -366,7 +369,22 @@ impl Reader {
             }
             format!("{revision:016x}/{through:016x}/{:x}", digest.finalize())
         });
-        Ok((Read { part: Part { generation, events, older, newer, preparing, stamp }, revision, through }, onward))
+        Ok((
+            Read {
+                part: Part {
+                    generation,
+                    events,
+                    older,
+                    newer,
+                    preparing,
+                    stamp,
+                    revision: revision.map(|value| value.to_string()),
+                },
+                revision,
+                through,
+            },
+            onward,
+        ))
     }
 }
 

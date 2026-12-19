@@ -119,7 +119,7 @@ fn snapshot(context: &Context, path: &Path) -> io::Result<()> {
         let steps = steps.iter().skip(index * 16).take(16).cloned().collect::<Vec<_>>();
         let visits = visits.iter().skip(index * 16).take(16).cloned().collect::<Vec<_>>();
         let (scope, call) = (context.conversation.clone(), call.clone());
-        let bytes = serde_json::to_vec(&(&writes, &steps, &visits))?.len();
+        let bytes = fastctx_types::json_size(&(&writes, &steps, &visits))?;
         context
             .database
             .write_relaxed_now_at(scheduler::priority(), bytes, move |db| {
@@ -317,7 +317,7 @@ fn job_snapshot(context: &Context, path: &Path) -> io::Result<()> {
         let steps = update.steps.iter().skip(index * 16).take(16).cloned().collect::<Vec<_>>();
         let visits = update.visited.iter().skip(index * 16).take(16).cloned().collect::<Vec<_>>();
         let (scope, call) = (context.conversation.clone(), update.call_id.clone());
-        let bytes = serde_json::to_vec(&(&writes, &steps, &visits))?.len();
+        let bytes = fastctx_types::json_size(&(&writes, &steps, &visits))?;
         context
             .database
             .write_relaxed_now_at(scheduler::priority(), bytes, move |db| {

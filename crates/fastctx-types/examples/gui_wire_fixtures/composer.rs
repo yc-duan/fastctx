@@ -20,6 +20,7 @@ pub fn fixtures() -> Fixtures {
             editing: true,
             sending: false,
             error: None,
+            returned: None,
         }],
         commands: vec![
             QueuedCommand { id: "control-1792585279907-0-ab12".parse().unwrap(), after: None },
@@ -27,8 +28,12 @@ pub fn fixtures() -> Fixtures {
         ],
         ..Default::default()
     };
+    let mut returned = composer.clone();
+    returned.queue[0].editing = false;
+    returned.queue[0].returned = Some(fastctx_types::composer::Returned::Unconfirmed);
+    returned.queue[0].error = Some("Input was not confirmed".to_string());
     Fixtures {
-        snapshots: vec![Composer::default(), composer.clone()],
+        snapshots: vec![Composer::default(), composer.clone(), returned],
         mutations: vec![
             Mutation {
                 operation: "destination-a".into(),

@@ -110,40 +110,37 @@ pub(crate) fn listed(node: &Node, resident: &ResidentId) -> Result<Vec<Attachmen
     super::index::listed(&node.world.conversation(resident)).map_err(failure)
 }
 
-pub(crate) fn inherit(
-    node: &Node,
-    parent: &ResidentId,
-    child: &ResidentId,
-    events: &[fastctx_types::session::SessionEvent],
-) -> Result<(), Failure> {
-    use fastctx_types::session::{Happened, attachments::restore};
-    let receipts = super::delivered::of(node, parent);
-    let deliveries: Vec<_> = events
-        .iter()
-        .cloned()
-        .flat_map(|event| restore(event, &receipts))
-        .filter_map(|event| match event.happened {
-            Happened::Heard { delivery: Some(delivery), message: Some(message), .. } => {
-                Some((delivery, message.attachments))
+#[derive(Default)]
+pub(crate) struct Inherited(Vec<(fastctx_types::NoticeId, Vec<Attachment>)>);
+
+impl Inherited {
+    pub(crate) fn observe(&mut self, node: &Node, parent: &ResidentId, event: fastctx_types::session::SessionEvent) {
+        use fastctx_types::session::{Happened, attachments::restore};
+        let receipts = super::delivered::of(node, parent);
+        for restored in restore(event, &receipts) {
+            if let Happened::Heard { delivery: Some(id), message: Some(message), .. } = restored.happened
+                && !message.attachments.is_empty()
+            {
+                self.0.push((id, message.attachments));
             }
-            _ => None,
-        })
-        .collect();
-    keep_deliveries(node, parent, child, deliveries)
+        }
+    }
+
+    pub(crate) fn keep(self, node: &Node, parent: &ResidentId, child: &ResidentId) -> Result<(), Failure> {
+        keep_deliveries(node, parent, child, self.0)
+    }
 }
 
-pub(crate) fn inherit_texts(
+pub(crate) fn inherit_envelopes(
     node: &Node,
     parent: &ResidentId,
     child: &ResidentId,
-    messages: &[serde_json::Value],
+    envelopes: impl IntoIterator<Item = fastctx_types::session::attachments::Envelope>,
 ) -> Result<(), Failure> {
     let receipts = super::delivered::of(node, parent);
-    let deliveries: Vec<_> = messages
-        .iter()
-        .filter(|message| message["role"] == "user")
-        .filter_map(|message| fastctx_types::session::attachments::Envelope::read(message["text"].as_str()?))
-        .map(|(envelope, _)| {
+    let deliveries: Vec<_> = envelopes
+        .into_iter()
+        .map(|envelope| {
             let attached = envelope.attached(&receipts);
             (attached.delivery, attached.attachments)
         })

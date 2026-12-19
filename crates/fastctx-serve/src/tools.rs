@@ -23,7 +23,7 @@ pub struct Machines {
     /// Whether the session speaks to the user through `message_user`: a
     /// colleague's does, as its last words go to the agent that asked it.
     pub speaks: bool,
-    pub sentinels: bool,
+    pub media: bool,
     /// For a colleague, the agent that asked it, which its
     /// `message_colleague` reaches.
     pub asker: Option<fastctx_types::Address>,
@@ -69,12 +69,17 @@ pub fn list_changed() -> Value {
 /// the tools from Codex's `exec` must set.
 pub fn definitions(writes_off: bool, woken: bool, codex: bool, machines: Option<&Machines>) -> Value {
     let mut tools = vec![run_definition(writes_off, woken, codex, machines)];
+    if codex && machines.is_some_and(|m| m.media) {
+        tools.push(crate::session::media::definition());
+    }
     let colleague = machines.is_some_and(|machines| machines.asker.is_some());
-    if let Some(collab) = machines.and_then(|machines| machines.collab.as_ref()) {
-        tools.push(ask_colleague_definition(collab));
-        tools.push(message_colleague_definition());
-    } else if colleague {
+    if colleague {
         tools.push(message_asker_definition());
+    } else if let Some(collab) = machines.and_then(|machines| machines.collab.as_ref()) {
+        if !collab.callees.is_empty() {
+            tools.push(ask_colleague_definition(collab));
+        }
+        tools.push(message_colleague_definition());
     }
     // A node from before `message_user` was a colleague's alone says that
     // every session it started speaks; only a colleague is given it here.
@@ -102,7 +107,7 @@ pub fn definitions(writes_off: bool, woken: bool, codex: bool, machines: Option<
 /// that knows them reaches the right one by the user's words. Where the
 /// session itself lives is not said (`world-run.md`, 脚本在哪台机器上跑).
 fn opening(machines: Option<&Machines>) -> String {
-    const NAMED: &str = "Write each script as one `on MACHINE`: `on laptop cargo test` for a command, or for a script\n    on laptop <<'RUN'\n    cd ~/app && cargo test\n    RUN\nIt runs there in a fresh login shell, from that machine's home; inside it, `on` runs parts of it on the other machines. A script that is not one `on` is refused before anything of it runs. This tool is your shell on all of them, with no address, login or key; `fastctx nodes` shows which are online.";
+    const NAMED: &str = "Each call takes exactly one `on MACHINE` command. Example: `on laptop cargo test`. For a script use a quoted here-document:\n    on laptop <<'RUN'\n    cd ~/app && cargo test\n    RUN\nChoose a listed machine by name. `fastctx nodes` shows availability.";
     let Some(machines) = machines else {
         return format!(
             "This tool runs a bash script on one of the user's machines; `fastctx nodes` lists them. {NAMED}"
@@ -116,10 +121,6 @@ fn opening(machines: Option<&Machines>) -> String {
 
 fn run_definition(writes_off: bool, woken: bool, codex: bool, machines: Option<&Machines>) -> Value {
     let writing = if writes_off { "" } else { RUN_WRITING };
-    // A session the World holds keeps its projects, pages, plan and
-    // sentinels; one the user opened on their own is given `run` alone
-    // (`world-layers.md`).
-    let sense = if woken && machines.is_some_and(|machines| machines.sentinels) { RUN_COMMANDS_SENSE } else { "" };
     let held = if woken { RUN_COMMANDS_HELD } else { "" };
     let ends = if woken { RUN_ENDS_WOKEN } else { RUN_ENDS_ASKED };
     let exec = if codex { RUN_EXEC } else { "" };
@@ -139,7 +140,7 @@ fn run_definition(writes_off: bool, woken: bool, codex: bool, machines: Option<&
     json!({
         "name": "run",
         "description": format!(
-            "{exec}{}\n\n{RUN_SHELL}{RUN_START}\n{RUN_SHELL_REST}{ends}\n\nFiles:\n{paths}{RUN_FILES}{writing}{RUN_COPY}\n\n{}\n\n{}\n\n{RUN_COMMANDS}{held}{sense}",
+            "{exec}{}\n\n{RUN_SHELL}{RUN_START}\n{RUN_SHELL_REST}{ends}\n\nFiles:\n{paths}{RUN_FILES}{writing}{RUN_COPY}\n\n{}\n\n{}\n\n{RUN_COMMANDS}{held}",
             opening(machines),
             run_on(writes_off),
             run_together(writes_off),
@@ -161,19 +162,16 @@ fn run_definition(writes_off: bool, woken: bool, codex: bool, machines: Option<&
 
 const RUN_SHELL: &str = "\
 Shell:
-- Every machine runs bash with the GNU tools and `rg`, Windows ones too (Git Bash). Write Windows paths like C:/Users/me, and use `ls`, `find`, `du` and `df` rather than PowerShell.
-- Your script reaches bash as a file, exactly as you wrote it: no other shell parses it on the way, so nothing in it is unquoted, halved or cut. A program can run inline in it, in a here-document with a quoted delimiter, as written.
-- Git Bash rewrites arguments that look like Unix paths, such as /FI, before a Windows program sees them. Put MSYS_NO_PATHCONV=1 before such a command, and before `cmd /c`, which otherwise silently does nothing.
+- Each call starts a fresh Bash login shell in the selected machine's home, with empty stdin. The script arrives verbatim. Use a quoted here-document for inline code.
+- GNU tools and `rg` are available, including in Git Bash on Windows. Prefix Windows programs with MSYS_NO_PATHCONV=1 for arguments like /FI or `cmd /c` to prevent path conversion.
 ";
 
-/// How each call starts.
-const RUN_START: &str = "- Each call is a fresh login shell on the machine it names, starting in that machine's home. Nothing carries over between calls, and standard input is empty. Standard output and standard error come back together; output too long to show whole comes back as its start and end, and the answer names the file that holds all of it.";
+const RUN_START: &str = "- Output combines stdout and stderr. Long results show both ends and the full output path.";
 
 const RUN_SHELL_REST: &str = "\
-- Keep temporary files in the scratch path given for that machine, not in /tmp or the project. Paths not listed above come with the first reply from that machine. They survive runs and are deleted with this conversation.
-- Calls share nothing, so you can make several at once, and call this tool from your scripts and subagents like any other. The steps of one piece of work belong in one script; separate pieces of work can go in separate calls.
-- Images a program draws with the kitty or iTerm2 terminal protocols come back as images.
-- A call answers as soon as the script ends. A script still running after 15 seconds, or after `wait` seconds when you set it (up to 600), goes on by itself in the background as a job: it is never stopped for taking long, and the answer names the job and the file its output continues in. `wait` 0 sends the script to the background at once, before it has printed anything: for work you will not wait for.
+- Use the machine's scratch directory for temporary files. Missing paths arrive with the first reply. Files persist across calls until the conversation is deleted.
+- Keep dependent commands in one script. Independent calls may run concurrently. Programs can return images via kitty or iTerm2.
+- `wait` limits how long the call waits, not the job's runtime. A longer job continues in the background. The reply lists its ID and output path. Set `wait` to 0 for immediate background execution.
 ";
 
 /// Codex's Code Mode hands a nested call's whole answer to the script, but
@@ -185,41 +183,38 @@ const RUN_SHELL_REST: &str = "\
 /// limit that apply writes for the same budget (`world-view.md`). It leads
 /// the description: a model writing the script reads the tool from its top.
 const RUN_EXEC: &str = "\
-You must begin every `exec` script that calls this tool with `// @exec: {\"max_output_tokens\": 60000}`, putting any other setting, such as `yield_time_ms`, on that same line: its answers are often long, and a script shows you only what it prints, no more than its `max_output_tokens`.
+In Code Mode, begin every `exec` script with `// @exec: {\"max_output_tokens\": 60000}` on its own first line. Put other settings like `yield_time_ms` in that JSON. Only printed results are visible, up to this limit.
 
 ";
 
 const RUN_ENDS_WOKEN: &str = "\
-- When a job of yours ends, you are told automatically, with its exit status and last lines, while you work or after you end your turn, unless a `fastctx wait` of yours already took that end. Meanwhile do what suits you: other work, end your turn, or wait for it with `fastctx wait JOB` in a call with a longer `wait`.
-- While jobs of yours run, each answer ends with a line naming them.";
+- A job's exit status and last lines arrive automatically, even after the turn ends, unless `fastctx wait` already collected them. Replies list active jobs.";
 
 const RUN_ENDS_ASKED: &str = "\
-- When a job of yours ends, the answer of your next call to this tool says so, with its exit status and last lines, unless a `fastctx wait` of yours already took that end; nothing reaches you after you end your turn. Meanwhile do what suits you: other work, or wait for it with `fastctx wait JOB` in a call with a longer `wait`.
-- While jobs of yours run, each answer ends with a line naming them.";
+- Collect a job with `fastctx wait JOB` or read its exit status and last lines on the next tool call. Results cannot start a new turn. Replies list active jobs.";
 
-const WAIT_DESCRIPTION: &str = "\
-The most seconds to wait for the script; the call answers as soon as it ends. 15 by default, at most 600. A script still running then goes on in the background by itself; 0 sends it there at once, before any output.";
+const WAIT_DESCRIPTION: &str =
+    "Seconds to wait for completion (default 15, maximum 600). Use 0 for an immediate job ID.";
 
 /// The rule every command for files keeps, said once for all of them that
 /// are on (`world-write.md`, `world-view.md`).
 fn run_paths(writes_off: bool) -> &'static str {
     if writes_off {
-        "- `fastctx view` and `fastctx copy` take only absolute paths, of the machine they run on: /srv/app/main.rs, or C:/Users/me/app/main.rs on Windows. A relative path is refused, and nothing is read or written: the directory a script is in is often not the one you think.\n"
+        "- `fastctx view` and `fastctx copy` require absolute paths like /srv/app/main.rs or C:/Users/me/app/main.rs.\n"
     } else {
-        "- `fastctx view`, `edit`, `write` and `fastctx copy` take only absolute paths, of the machine they run on: /srv/app/main.rs, or C:/Users/me/app/main.rs on Windows. A relative path is refused, and nothing is read or written: the directory a script is in is often not the one you think.\n"
+        "- `fastctx view`, `edit`, `write` and `fastctx copy` require absolute paths like /srv/app/main.rs or C:/Users/me/app/main.rs.\n"
     }
 }
 
 const RUN_FILES: &str = "\
-- `fastctx view PATH...` shows files, each as its kind is read: text with line numbers; an image as the image itself, for you to see; a PDF as its text, page by page; Word, PowerPoint and Excel as their content, with Excel cells by address. Without a range, a file too big to show whole comes back as its first lines and an outline of where its headings and definitions are (a PDF's bookmarks, a deck's slide titles, a workbook's sheets), or, with no outline to give, as its beginning and its end; several files looked at together share what one file would get, the small ones shown whole. With a range (`--lines`, `--chars`, `--pages`, `--sheet`), that range is shown in full. When you are unsure what a file holds, look at it without a range first. It shows a lot at once, so give it all the files you need in one call rather than one by one; read the ones the work needs, not everything in sight. When not all of it fits, it says what was shown and what was not. Use it for any file you need to look at:
+- `fastctx view PATH...` shows numbered text, images, PDF pages as text, and Office documents including cells by address. Multiple files share the output budget. Start without ranges for an overview of a large file. Use ranges for complete sections:
     fastctx view /srv/app/src/main.rs /srv/app/README.md
     fastctx view --lines 120-180 /srv/app/src/main.rs
     fastctx view C:/Users/me/Pictures/chart.png
     fastctx view --pages 3-5 /srv/app/design.pdf
     fastctx view --image --pages 3 /srv/app/design.pdf
     fastctx view --sheet Sales --range B2:F40 C:/Users/me/q3.xlsx
-  `--lines` (text, Word) and `--pages` (PDF pages, PowerPoint slides) apply to every file of the command; for a different range in each file, write one command per file. `--chars 300001-600000` shows those characters of each line, counted as the head lines count them, for a line too long to show at once; `rg -o '.{0,200}WORD.{0,200}'` shows just what is around a match in one. `--image` shows PDF pages as pictures, for layout and figures. Text in any encoding is shown as text, its encoding named in the head line when it is not UTF-8; `--encoding gbk` reads it in an encoding you name, when the one shown is wrong.
-- To see how large files or directories are before reading them, use `wc -l`, `ls -lh` or `du -sh` as usual.
+  Ranges apply to every path. Use --lines for text or Word, --chars for a slice of each line, --pages for PDFs or slides and --image for PDF layout. Override detected text encoding with e.g. --encoding gbk.
 ";
 
 const RUN_WRITING: &str = "\
@@ -231,14 +226,12 @@ const RUN_WRITING: &str = "\
     port = 8081
     >>>>>>> REPLACE
     EOF
-  The SEARCH text must be in the file exactly once (`--all` replaces every one); all blocks apply, or none. Only the text replaced changes: the file keeps its encoding, BOM and line endings.
-  When the file or your text has lines like these markers, write the block's markers longer than those lines, all three the same length, such as <<<<<<<<< SEARCH, ========= and >>>>>>>>> REPLACE.
-- `write PATH` makes standard input the whole file, in the file's encoding and line endings; a new file is UTF-8 (`-n`: no final newline).
-- Quote the delimiter of a here-document for `edit` or `write`, <<'EOF', so bash leaves the text as written.
+  SEARCH matches exactly once unless you pass `--all`. Blocks apply together or none do. Lengthen all three markers equally if they occur in the text.
+- `write PATH` replaces the whole file from stdin (new files use UTF-8, `-n` omits the final newline). Both commands preserve encoding, BOM and line endings. Quote here-document delimiters to prevent shell expansion.
 ";
 
 const RUN_COPY: &str = "\
-- `fastctx copy SOURCE... DEST` copies files and directories, on one machine or between machines, each end MACHINE:PATH or a path on the machine it runs on. DEST is what the copy becomes; end it with / to copy into that directory, as several sources need.";
+- `fastctx copy SOURCE... DEST` copies files or directories. Use MACHINE:PATH for remote paths. End DEST with / to copy into a directory, required for multiple sources.";
 
 /// `on` inside a script, which runs a command or a part of it on another
 /// machine; with the World's write commands off, without the example that
@@ -251,16 +244,12 @@ fn run_on(writes_off: bool) -> String {
     };
     format!(
         "\
-Other machines, from inside a script: write `on MACHINE` before a command to run it there. As with ssh, standard input is the command's when a command follows, and the script to run there when none does:
+Inside the script, `on MACHINE command` passes stdin to that command. `on MACHINE` alone reads another script from stdin. Use a different delimiter for the nested script:
     on laptop cargo test --release{write}
     on server <<'EOF'
     cd /srv/app && tail -n 200 app.log | grep ERROR
     EOF
-- The part sent there sees your script's variables, functions and shell options; PATH, HOME, LANG and the machine's other settings are its own.
-- Its output and exit code work like any command's, in pipelines and `if` too.
-- A script quoted as a single word is refused: give it as a here-document, with a delimiter other than the one around the whole script.
-- If the connection drops, it goes on there, and its end still reaches you.
-- Every command works on every machine, with that machine's paths, such as `on server fastctx view /srv/app/app.ini`."
+The remote command inherits script variables, functions and shell options, with its own PATH, HOME and LANG. Output and exit status flow back. A dropped connection leaves it running."
     )
 }
 
@@ -270,7 +259,7 @@ fn run_together(writes_off: bool) -> String {
     let write = if writes_off { "" } else { "\n    python3 render.py | write /srv/app/config.json" };
     format!(
         "\
-Putting commands together: every command, `on` and the fastctx ones included, is an ordinary program in your script. Its arguments, standard input and output, and exit code work as any command's, so combine them as you would `cat` or `grep`: pipelines, loops, `$( )`, `&&`, `xargs`, `&` with `wait`. For example, inside one `on laptop <<'RUN'`:
+Combine `on` and Fastctx commands like other shell programs:
     fastctx view /srv/app/src/*.rs
     rg -l0 'TODO' /srv/app | fastctx view --files0-from -{write}
     for m in laptop server; do on \"$m\" df -h / & done; wait
@@ -279,20 +268,10 @@ Putting commands together: every command, `on` and the fastctx ones included, is
 }
 
 const RUN_COMMANDS: &str = "\
-More commands (`--help` on each gives all its options):
-- `fastctx nodes` lists the machines, which are online, and what each runs.
-- `fastctx w` shows what runs and who works now, and what happened since your last turn; `fastctx w ID...` shows those sessions or jobs.
-- `fastctx wait JOB...` waits until jobs end and shows how each ended; `fastctx stop ID...` stops jobs and their processes, or a colleague's current turn.
-- `fastctx help` lists the rest by what they act on: conversations, projects, notes, skills, MCP servers and the account's settings, agents' logins, machines and networks. What the user does in the app, these do too.";
+`fastctx w [ID...]` shows activity. `fastctx wait JOB...` collects results. `fastctx stop JOB...` stops jobs and their processes. `fastctx help` lists commands.";
 
-/// The commands of a session the World holds, after the others.
 const RUN_COMMANDS_HELD: &str = "
-- `fastctx project` lists the user's projects and shows their records. A fastctx project is not a folder or a repository but a named piece of work that can span several machines; its record says what it is for and where its code and data are on each. `fastctx project enter NAME` makes you work in one; enter one only when the user tells you which project to work on.
-- `fastctx plan` shows this conversation's plan, which is a Markdown file your instructions name: change it as any file. `fastctx plan ID` shows another conversation's, such as a colleague's.";
-
-/// Commands offered after the session's account enables sentinels.
-const RUN_COMMANDS_SENSE: &str = "
-- `fastctx sense` leaves a sentinel to wait for something and wake you when it happens.";
+`fastctx project` lists project records. `fastctx plan` shows this conversation's plan.";
 
 fn ask_colleague_definition(collab: &fastctx_types::collab::Offered) -> Value {
     // Which agent runs each callee is said only where one is not Codex's:
@@ -358,7 +337,7 @@ fn message_colleague_definition() -> Value {
             "properties": {
                 "to": {
                     "type": "string",
-                    "description": "The colleague's id, as ask_colleague or `fastctx w` gave it, such as codex-7f3a. Write codex-7f3a@laptop to name the machine it is on."
+                    "description": "Conversation ID from `fastctx w`, such as codex-7f3a or codex-7f3a@laptop."
                 },
                 "message": {
                     "type": "string",
@@ -453,6 +432,10 @@ pub fn result(content: &[Content], is_error: bool) -> Value {
         .iter()
         .map(|block| match block {
             Content::Text(text) => json!({ "type": "text", "text": text }),
+            Content::Sample { mime, base64 } => {
+                let kind = if mime.starts_with("audio/") { "audio" } else { "image" };
+                json!({ "type": kind, "data": base64, "mimeType": mime })
+            }
             Content::Image { mime, base64 } => {
                 json!({ "type": "image", "data": base64, "mimeType": mime })
             }

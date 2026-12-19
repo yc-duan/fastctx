@@ -314,6 +314,7 @@ impl Track {
         let name = assets::checkpoint(resident);
         let generation = self.held.map_or(1, |old| old + 1);
         let stood = Stood {
+            with_checkpoint: false,
             name: name.clone(),
             held: self.held,
             told: self.told.clone(),

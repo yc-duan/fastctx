@@ -396,14 +396,14 @@ pub(super) fn stopping(node: &Node, id: &ResidentId, now: &fastctx_types::reside
     }
 }
 
-pub async fn turn_ended(
+pub(crate) async fn turn_ended(
     node: &Arc<Node>,
     id: &ResidentId,
     turn: &str,
     how: &TurnHow,
-    settles_queue: bool,
-    order: u64,
+    header: &crate::delivery::terminals::Header,
 ) -> Result<(), Failure> {
+    let (settles_queue, order) = (header.settles_queue, header.queue_order);
     {
         let mut stopping = node.composers.stopping.lock();
         if matches!(stopping.get(id), Some(Stop::Turn(stopped)) if stopped == turn) {
@@ -437,7 +437,9 @@ pub async fn turn_ended(
         // that ended well: it waits for the pause to be let go as any words
         // for the conversation do, not for the user.
         let paused = *how != TurnHow::Completed && node.risk.was_stopped(id, turn);
-        if *how == TurnHow::Completed || paused {
+        // Automatic maintenance consumed none of the queued user input.
+        // Keep the real failure in history but let those words proceed.
+        if *how == TurnHow::Completed || paused || header.idle_compaction {
             next.opportunity = Some(turn.into());
         } else {
             next.opportunity = None;
@@ -585,6 +587,7 @@ async fn release(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     if state.opportunity.is_none()
         || state.held.is_some()
         || candidate.command
+        || candidate.returned.is_some()
         || !candidate.editors.is_empty()
         || !candidate.document.uploads.is_empty()
         || state.queue[..position].iter().any(|entry| entry.command)

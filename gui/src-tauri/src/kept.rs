@@ -1,5 +1,5 @@
 //! What this device keeps of the conversations it viewed (`fastctx_client::cache`),
-//! for the settings' 本机数据 → 缓存: how much, letting go of all of it, or
+//! for Storage & sync: how much, letting go of all of it, or
 //! of one conversation.
 
 use fastctx_client::cache::Usage;

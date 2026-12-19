@@ -35,7 +35,6 @@ export interface ProfileWords {
     /** The page of one family's prompt. */
     title(agent: string, family: "claude" | "codex"): string;
     /** Before its name, where its way back names no family. */
-    of(agent: string): string;
     placeholder(agent: string): string;
     save: string;
     /** Said on hover over saving it; `family` is the agent the prompt is
@@ -58,6 +57,13 @@ export interface ProfileWords {
     /** The group of servers by address. */
     remote: string;
     here: string;
+    direct: string;
+    online: string;
+    offline: string;
+    unknown: string;
+    retry: string;
+    less: string;
+    showAll(count: number): string;
     command: string;
     missing: string;
     older: string;
@@ -404,7 +410,6 @@ export const zhProfile: ProfileWords = {
   prompt: {
     named: zhPromptNamed,
     title: (agent, family) => `${agent} 的${zhPromptNamed[family]}`,
-    of: (agent) => `${agent} 的`,
     placeholder: (agent) => `写给为你工作的 ${agent}`,
     save: "保存",
     reaches: (agent, family) => `为你工作的 ${family === "codex" ? `${agent} 与 Antigravity` : agent} 均会读取；运行中的对话在下次调用 Fastctx 工具时生效`,
@@ -419,6 +424,13 @@ export const zhProfile: ProfileWords = {
     import: "导入",
     remote: "网址",
     here: "本机",
+    direct: "由会话直接连接",
+    online: "在线",
+    offline: "离线",
+    unknown: "状态未知",
+    retry: "重新读取",
+    less: "收起",
+    showAll: (count) => `查看全部 ${count} 个工具`,
     command: "命令",
     missing: "该机器上没有",
     older: "该机器需先升级",
@@ -692,7 +704,6 @@ export const enProfile: ProfileWords = {
   prompt: {
     named: enPromptNamed,
     title: (agent, family) => `${agent} ${enPromptNamed[family]}`,
-    of: (agent) => `${agent} `,
     placeholder: (agent) => `To ${agent} working for you`,
     save: "Save",
     reaches: (agent, family) => `${family === "codex" ? `${agent} and Antigravity read` : `${agent} reads`} it wherever they work for you; one at work takes it at its next call to the World's tools`,
@@ -707,6 +718,13 @@ export const enProfile: ProfileWords = {
     import: "Import",
     remote: "By address",
     here: "This computer",
+    direct: "Connected by each session",
+    online: "Online",
+    offline: "Offline",
+    unknown: "Status unknown",
+    retry: "Try again",
+    less: "Show less",
+    showAll: (count) => `Show all ${count} tools`,
     command: "Command",
     missing: "Not on that machine",
     older: "That machine needs updating",

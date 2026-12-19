@@ -1,6 +1,8 @@
-//! `fastctx data`: what the World keeps on this machine, and deleting it,
-//! for a machine without the graphical settings, such as a server reached
-//! over SSH. It manages this machine's data only.
+//! Manage storage and sync without opening a graphical interface.
+
+mod legacy;
+mod scratch;
+mod storage;
 
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 
@@ -16,8 +18,21 @@ pub struct DataArgs {
     command: Option<DataCommand>,
 }
 
+impl DataArgs {
+    /// Local recovery must also work before the new service is installed.
+    pub fn local_recovery(&self) -> bool {
+        matches!(self.command, Some(DataCommand::Legacy(_)))
+    }
+}
+
 #[derive(clap::Subcommand)]
 enum DataCommand {
+    /// Manage the signed-in account's storage, devices, files and conversation history.
+    Storage(storage::Args),
+    /// List this computer’s 0.x jobs, or recover a job’s retained output.
+    Legacy(legacy::Args),
+    /// Review working folders, clear selected ones or set the lifetime of remote work.
+    Scratch(scratch::Args),
     /// How the account's conversations and files keep in step across its
     /// machines over the last hours: what each machine has, lacks, and
     /// where it stands.
@@ -44,11 +59,8 @@ enum DataCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Delete conversations from this machine, by the names `fastctx data`
-    /// lists. One that lives here goes with everything it has here,
-    /// including the record its agent keeps of it; for one that lives on
-    /// another machine, only what it left here goes. One still working, or
-    /// with a command still running here, is not deleted.
+    /// Delete conversations that live here, including their history and
+    /// any originals that lose their last use. See `storage clear` for local caches.
     Delete {
         #[arg(required = true)]
         names: Vec<String>,
@@ -61,13 +73,8 @@ enum DataCommand {
     Output { days: Option<u32> },
     /// Empty what this machine keeps as viewing cache.
     ClearCache,
-    /// Whether each account logged in here takes in all its copies of the
-    /// conversations living on other machines, or only those read here in
-    /// the last thirty days, and how many are held here taken in no more.
-    /// Unless pinned, one fact decides: the application came to the front on
-    /// this machine within thirty days, all; else only those used. `--on`
-    /// and `--used` pin it for an account, as the machine's owner; `--auto`
-    /// lets the fact decide again.
+    /// Inspect history copies. Use `storage` for account-wide settings.
+    /// Older networks can still switch between full history and on demand here.
     Copies {
         /// Take in all of this account's copies here.
         #[arg(long, value_name = "ACCOUNT", conflicts_with_all = ["pause", "auto"])]
@@ -75,7 +82,7 @@ enum DataCommand {
         /// Take in only those of this account's copies read here lately.
         #[arg(long = "used", visible_alias = "pause", value_name = "ACCOUNT", conflicts_with = "auto")]
         pause: Option<String>,
-        /// Let the fact decide for this account again.
+        /// Remove this device’s legacy override.
         #[arg(long, value_name = "ACCOUNT")]
         auto: Option<String>,
         /// Let go the copies held here of this account's conversations that
@@ -116,6 +123,9 @@ enum Order {
 
 pub fn run(args: DataArgs) -> anyhow::Result<()> {
     match args.command.unwrap_or(DataCommand::List { sort: Order::Size, json: false }) {
+        DataCommand::Storage(args) => storage::run(args),
+        DataCommand::Legacy(args) => legacy::run(args),
+        DataCommand::Scratch(args) => scratch::run(args),
         DataCommand::Sync { hours, account, hub, machine } => {
             let whose = crate::targets::account(hub.as_ref(), account, None)?;
             crate::targets::ask_and_print(Call::SyncStatus { hub: whose.hub, account: whose.account, hours, machine })
@@ -279,9 +289,21 @@ fn copies(
         println!("no account is logged in here");
     }
     for one in &accounts {
+        if let Some(choice) = &one.selection {
+            println!(
+                "{} on {}  {}{}  {} individually kept  {} in cache",
+                one.account,
+                one.hub,
+                storage::mode(choice.history),
+                if choice.archive { " (history computer)" } else { "" },
+                choice.pinned,
+                size(one.paused_bytes)
+            );
+            continue;
+        }
         let source = match one.source.as_deref() {
             Some("owner") => " (pinned)",
-            Some("app" | "used") => " (by whether the application came to the front here lately)",
+            Some("app") => " (legacy app setting)",
             _ => "",
         };
         println!(
@@ -354,15 +376,37 @@ fn delete(names: Vec<String>, yes: bool) -> anyhow::Result<()> {
 fn render(space: &Space, now: Timestamp) -> String {
     let kinds = &space.kinds;
     let mut text = format!("{} keeps {} on {}, in {}\n", "fastctx", size(space.root_bytes), space.machine, space.root);
+    let unknown = fastctx_types::data::LocalSpace::default();
+    let extra = space.local.as_ref().unwrap_or(&unknown);
+    if let Some(available) = extra.available {
+        text.push_str(&format!(
+            "{} available on disk, {} in use including external records\n",
+            size(available),
+            size(space.root_bytes.saturating_add(kinds.host_records))
+        ));
+    }
     let rows = [
-        ("conversations", kinds.conversations),
-        ("command output", kinds.command_output),
+        ("originals", extra.originals),
+        ("library", extra.library),
+        ("conversations", kinds.conversations.saturating_sub(extra.originals).saturating_sub(extra.library)),
+        ("working files", extra.scratch),
+        ("command output", kinds.command_output.saturating_sub(extra.scratch)),
         ("cache", kinds.cache),
         ("program", kinds.program),
         ("other", kinds.other),
     ];
     for (name, bytes) in rows {
         text.push_str(&format!("  {name:<15} {:>10}\n", size(bytes)));
+    }
+    if let Some(unread) = &space.unread {
+        text.push_str(&format!(
+            "{} entries missing from these totals. {}\n",
+            unread.entries,
+            unread.first.as_deref().unwrap_or_default()
+        ));
+    }
+    for issue in &extra.issues {
+        text.push_str(&format!("not counted: {issue}\n"));
     }
     if kinds.host_records > 0 {
         text.push_str(&format!(

@@ -30,6 +30,7 @@ pub(crate) fn run(node: &std::sync::Arc<Node>, resident: &ResidentId) -> io::Res
                         end,
                         ended_at: None,
                         settles_queue: false,
+                        idle_compaction: false,
                         imported: None,
                         usage: None,
                     },

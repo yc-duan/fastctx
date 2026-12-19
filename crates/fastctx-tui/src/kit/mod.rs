@@ -16,6 +16,7 @@ pub mod outside;
 pub mod panel;
 pub mod paper;
 pub mod qr;
+pub mod save;
 pub mod scroll;
 pub mod viewer;
 mod words;

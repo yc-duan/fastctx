@@ -73,11 +73,17 @@ pub(crate) fn with_reason(code: i32, reason: String) -> ! {
     {
         std::process::exit(code);
     }
-    // What the process counted of its own work since it last wrote it down
-    // (`crate::checks`), while the final exit allows.
-    crate::checks::flush();
+    // A blocked disk can consume the entire grace period. Report the
+    // reason to the service manager and queue it before any disk flush.
+    if code != 0 {
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), "Fastctx: {reason}");
+    }
     if let Some(log) = LOG.get() {
         log.line(&reason);
+    }
+    crate::checks::flush();
+    if let Some(log) = LOG.get() {
         crate::intake::dump(log);
         // An ending forced by something gone wrong leaves the scene written
         // down (`specs/world-engine.md`, 量与告警).

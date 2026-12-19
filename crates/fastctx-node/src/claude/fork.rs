@@ -97,7 +97,7 @@ pub async fn fork(
             source.host.agent.clone(),
             source.home.clone(),
         );
-        fastctx_platform::task::blocking(move || {
+        crate::assists::preparing(node, &source.acting, move || {
             let born_as = crate::assists::born_as(&giving, &working, &agent, home.as_deref())?;
             let login = crate::logins::ids::claude_started(&giving, &env);
             crate::assists::evidenced(&born_as, login.as_ref())?;
@@ -270,10 +270,15 @@ pub async fn fork(
             super::fork_ready::wait(node, &id, false).await?;
             super::control::invoke(node, &id, json!({"do":"fork_prepare"})).await?;
             super::fork_ready::wait(node, &id, true).await?;
+            let carried = super::fork_carried::confirm(node, &id, &expected).await?;
+            drop(expected);
             let (seeding, child) = (node.clone(), id.clone());
-            fastctx_platform::task::spawn_blocking(move || super::fork_history::seed(&seeding, &child, &inherited))
-                .await
-                .map_err(|error| Failure::new(error.to_string()))??;
+            let carried = fastctx_platform::task::spawn_blocking(move || {
+                super::fork_history::seed(&seeding, &child, inherited, &carried.copied)?;
+                Ok::<_, Failure>(carried)
+            })
+            .await
+            .map_err(|error| Failure::new(error.to_string()))??;
             crate::turns::apply(
                 node,
                 &id,
@@ -291,7 +296,6 @@ pub async fn fork(
             )
             .await
             .map_err(failure)?;
-            let carried = super::fork_carried::confirm(node, &id, &expected).await?;
             if let Some(mut checkpoints) = checkpoints {
                 super::fork_carried::without(&mut checkpoints, &carried.left_out);
                 let imported =

@@ -67,7 +67,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         goal_runtime: node.goals.available(),
         watch_many: true,
         composer_documents: true,
-        sentinels: true,
+        sentinels: false,
         goal_commands: true,
         goal_set: true,
         profiles: true,
@@ -642,8 +642,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
             }
             continue;
         };
-        // A copy holds the node back only while a try of it runs (`copy`).
-        let _answering = (!matches!(call, Call::Copy { .. })).then_some(answering);
+        let _answering = call.holds_handover().then_some(answering);
         if let Call::ReadFile { machine, request } = call {
             if let Err(failure) = users_voice(node, &hello.peer) {
                 writer.send(&json(&NodeFrame::Reply { id, reply: Err(failure) })).await?;
@@ -1102,7 +1101,7 @@ fn waiting_batch(
     let (mut kept, mut bytes) = (Vec::new(), 0);
     crate::inbox::pages(directory, |page| {
         for pending in page.into_iter().filter(|pending| pending.state == PendingState::Waiting) {
-            let size = serde_json::to_vec(&pending).map_or(0, |encoded| encoded.len());
+            let size = fastctx_types::json_size(&pending).unwrap_or(0);
             if !kept.is_empty() && (kept.len() == INPUTS || bytes + size > BYTES / 10 * 9) {
                 return Ok(std::ops::ControlFlow::Break(()));
             }
@@ -1515,6 +1514,10 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             }
             Ok(Reply::Arrived(whereabouts))
         }
+        Call::ReadMedia { resident, source, selection } => {
+            present(node, &resident)?;
+            crate::media::read(node, peer, resident, source, *selection).await.map(Reply::Media)
+        }
         Call::Run { resident, request, node: target, call_id, .. } => {
             let town = town_of(node, &resident)?;
             // Antigravity names no call; its conversation's own does.
@@ -1559,6 +1562,15 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
         Call::Stepped { job, town, id, began, ended, did } => {
             let told = crate::step_command::Told { job, town, id, began, ended, did };
             crate::step_command::stepped(node, peer, told).await.map(|()| Reply::Done)
+        }
+        Call::FetchAttachment { id } => {
+            let caller = caller::of(node, peer)?;
+            let Caller::Resident(owner) = &caller else {
+                return Err(Failure::refused("fetch an attachment inside a conversation's script"));
+            };
+            let acting = crate::around::acting_of(node, &caller);
+            let path = crate::attachments::requested::fetch(node, owner, &acting, id).await?;
+            Ok(Reply::AttachmentFetched { path })
         }
         Call::PrepareCopies { paths } => {
             let caller = caller::of(node, peer)?;
@@ -1608,17 +1620,17 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             reply.you = you;
             Ok(Reply::Who(reply))
         }
-        Call::Since { since, town } => {
+        Call::Since { since, town, recent } => {
             let caller = caller::of(node, peer)?;
             let acting = crate::around::acting_of(node, &caller);
             let here_too = crate::around::works_here(node, &acting);
-            crate::since::query(node, &acting, here_too, since, town).await.map(Reply::Since)
+            crate::since::query(node, &acting, here_too, since, town, recent.as_ref()).await.map(Reply::Since)
         }
-        Call::Look { ids } => {
+        Call::Look { ids, machine } => {
             let caller = caller::of(node, peer)?;
             let acting = crate::around::acting_of(node, &caller);
             let here_too = crate::around::works_here(node, &acting);
-            Ok(Reply::Looked { looked: crate::look::look(node, &acting, here_too, ids).await })
+            Ok(Reply::Looked { looked: crate::look::look(node, &acting, here_too, ids, machine.as_ref()).await })
         }
         Call::StopJob { job, machine, hub } => {
             let caller = caller::of(node, peer)?;
@@ -1843,9 +1855,9 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 .await
                 .map(|page| Reply::AgentCalls(Box::new(page)))
         }
-        Call::AgentUsage { machine, agent, dir, lean } => {
+        Call::AgentUsage { machine, agent, dir, lean, history } => {
             let acting = crate::town::voice::acting(node, peer, crate::town::voice::Of::Machine(Some(&machine)))?;
-            crate::logins::remote::usage(node, &acting, machine, agent, dir, lean)
+            crate::logins::remote::usage(node, &acting, machine, agent, dir, lean, history)
                 .await
                 .map(|report| Reply::AgentUsage(Box::new(report)))
         }
@@ -1853,10 +1865,10 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
             crate::file_search::call(node, &acting, machine, request).await.map(Reply::FilesFound)
         }
-        Call::Folders { machine, path, cursor } => {
+        Call::Folders { machine, path, cursor, include_files } => {
             crate::town::voice::may(node, peer, crate::town::voice::Of::Work(machine.as_ref()))?;
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
-            crate::focus::folders(node, &acting, machine, path, cursor).await.map(Reply::Folders)
+            crate::focus::folders(node, &acting, machine, path, cursor, include_files).await.map(Reply::Folders)
         }
         Call::DoctorCalls { after } => {
             crate::town::voice::may(node, peer, crate::town::voice::Of::Machine(None))?;
@@ -1991,6 +2003,11 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             // What this machine keeps is its owner's to read and change; that
             // the application came to its front, the person's alone to say.
             let of = match &call {
+                fastctx_types::data::DataCall::LocateFile { .. }
+                | fastctx_types::data::DataCall::Storage { .. }
+                | fastctx_types::data::DataCall::Histories { .. } => {
+                    crate::town::voice::Of::Person("the signed-in person manages storage")
+                }
                 fastctx_types::data::DataCall::AppOpened { .. } => {
                     crate::town::voice::Of::Person("the application says it came to the front")
                 }
@@ -2088,9 +2105,9 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 .await
                 .map(|(resident, detail)| Reply::ItemDetail { resident, detail })
         }
-        Call::AgentActivity { resident, machine, agent } => {
+        Call::AgentActivity { resident, machine, agent, window } => {
             users_voice(node, peer)?;
-            crate::agent_activity::read(node, resident, machine, agent)
+            crate::agent_activity::read(node, resident, machine, agent, window)
                 .await
                 .map(|(resident, activity)| Reply::AgentActivity { resident, activity: Box::new(activity) })
         }
@@ -2191,15 +2208,6 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let admitted = Call::Timeline { machine: machine.clone(), request: request.clone() };
             users_voice(node, peer)?;
             let resident = request.resident().clone();
-            // A conversation living elsewhere, read here: its copy is taken
-            // in and followed from now on (`assets::copies`).
-            let elsewhere = match machine.as_ref() {
-                Some(machine) => !node.is_here(machine),
-                None => node.residents.about(&resident).is_none(),
-            };
-            if elsewhere {
-                crate::assets::copies::note_read(node, &resident);
-            }
             let captured = if let Some(machine) = machine.as_ref() {
                 tokio::time::timeout(
                     std::time::Duration::from_millis(5),
@@ -2239,6 +2247,24 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             crate::remote_topics::wait(node, &acting, machine, request).await.map(Reply::RemoteTopics)
         }
         Call::WatchMemory { .. } => Err(Failure::new("a memory watch is answered as it changes")),
+        Call::ArchiveTool { grant, tool, input } => {
+            crate::memories::tool(node, grant, tool, input).await.map(|text| Reply::Recalled { text })
+        }
+        Call::MemoryNote { text } => {
+            let caller = caller::of(node, peer)?;
+            crate::memories::note(node, &caller, &text).await.map(|text| Reply::Recalled { text })
+        }
+        Call::Recall { query, project, page, source } => {
+            let caller = caller::of(node, peer)?;
+            if let Some(number) = source {
+                return crate::memories::inspect(node, &caller, &query, project.as_ref(), number)
+                    .await
+                    .map(|text| Reply::Recalled { text });
+            }
+            crate::memories::search(node, &caller, &query, project.as_ref(), page.unwrap_or(std::num::NonZeroU32::MIN))
+                .await
+                .map(|text| Reply::Recalled { text })
+        }
         Call::Memory(_) => Err(Failure::not_run("project memory was replaced by history; update the app")),
         Call::Project(call) => {
             let caller = caller::of(node, peer)?;
@@ -2421,77 +2447,13 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let acting = crate::around::acting_of(node, &caller::of(node, peer)?);
             crate::copy::copy(node, &acting, from, to).await.map(Reply::Copied)
         }
-        Call::Sentinel { hub, account, request } => {
-            request.validate_bounds().map_err(Failure::not_run)?;
-            let caller = caller::of(node, peer)?;
-            if hub.is_none()
-                && account.is_none()
-                && let fastctx_types::sentinel_control::Request::List { owner } = request
-            {
-                return crate::sentinels::list_all(node, &caller, owner)
-                    .await
-                    .map(|reply| Reply::Sentinel(Box::new(reply)));
-            }
-            if hub.is_none()
-                && account.is_none()
-                && matches!(request, fastctx_types::sentinel_control::Request::Overview)
-            {
-                return crate::sentinels::overview_all(node, &caller)
-                    .await
-                    .map(|reply| Reply::Sentinel(Box::new(reply)));
-            }
-            if hub.is_none()
-                && account.is_none()
-                && matches!(request, fastctx_types::sentinel_control::Request::Record { .. })
-            {
-                return crate::sentinels::record_any(node, &caller, request)
-                    .await
-                    .map(|reply| Reply::Sentinel(Box::new(reply)));
-            }
-            let (link, account) = crate::sentinels::scope(node, &caller, hub.as_ref(), account.as_ref())?;
-            crate::sentinels::control(node, &caller, &link, &account, request)
-                .await
-                .map(|reply| Reply::Sentinel(Box::new(reply)))
-        }
-        Call::SentinelSettings { hub, account, change } => {
-            if change.is_some() {
-                crate::town::voice::may(
-                    node,
-                    peer,
-                    crate::town::voice::Of::Account { hub: hub.as_ref(), account: account.as_ref() },
-                )?;
-            }
-            let (link, account) =
-                crate::profile::scope(node, &caller::of(node, peer)?, hub.as_ref(), account.as_ref())?;
-            crate::sentinels::settings(node, &link, &account, change)
-                .await
-                .map(|reply| Reply::SentinelSettings(Box::new(reply)))
-        }
-        Call::SentinelKey { hub, account, key, value } => {
-            crate::town::voice::may(
-                node,
-                peer,
-                crate::town::voice::Of::Account { hub: hub.as_ref(), account: account.as_ref() },
-            )?;
-            let (link, account) =
-                crate::profile::scope(node, &caller::of(node, peer)?, hub.as_ref(), account.as_ref())?;
-            crate::sentinels::keys::set(node, &link, &account, key, value).await.map(|_| Reply::Done)
-        }
-        Call::SentinelTry { hub, account } => {
-            crate::town::voice::may(
-                node,
-                peer,
-                crate::town::voice::Of::Account { hub: hub.as_ref(), account: account.as_ref() },
-            )?;
-            let (link, account) =
-                crate::profile::scope(node, &caller::of(node, peer)?, hub.as_ref(), account.as_ref())?;
-            crate::sentinels::trial::tried(node, &link, &account)
-                .await
-                .map(|report| Reply::SentinelTried(Box::new(report)))
+        Call::Sentinel { .. } | Call::SentinelSettings { .. } | Call::SentinelKey { .. } | Call::SentinelTry { .. } => {
+            Err(Failure::not_run(crate::retired::CLOSED))
         }
         Call::HistorySwitchRead { hub, account } => {
-            let (_, hub, account) = crate::town::voice::account(node, peer, hub, account)?;
-            crate::history::switch::read(node, hub.as_ref(), account.as_ref()).map(Reply::HistorySwitch)
+            let (caller, hub, account) = crate::town::voice::account(node, peer, hub, account)?;
+            crate::history::switch::read(node, hub.as_ref(), account.as_ref(), matches!(caller, Caller::Resident(_)))
+                .map(Reply::HistorySwitch)
         }
         Call::HistorySwitchWrite { hub, account, on } => {
             let (_, hub, account) = crate::town::voice::account(node, peer, hub, account)?;
@@ -2499,10 +2461,10 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             Ok(Reply::Done)
         }
         Call::CollabRead { hub, account } => {
-            let (_, hub, account) = crate::town::voice::account(node, peer, hub, account)?;
+            let (caller, hub, account) = crate::town::voice::account(node, peer, hub, account)?;
             match account {
                 Some(account) => crate::world::hub_link(node, hub.as_ref())?
-                    .collab_read(&account)
+                    .collab_for(&account, matches!(caller, Caller::Resident(_)))
                     .map(Reply::CollabRead)
                     .map_err(Failure::new),
                 None => {
@@ -2635,7 +2597,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let caller = caller::of(node, peer)?;
             crate::plan::records_allowed(node, &caller, &request)?;
             let (link, account) = crate::profile::scope(node, &caller, hub.as_ref(), account.as_ref())?;
-            link.account_records(&account, request)
+            fastctx_client::memories::records(&link, &account, node.assets.as_ref().map(|a| &a.library), request)
                 .await
                 .map(|response| Reply::AccountRecords { response })
                 .map_err(Failure::new)
@@ -2686,8 +2648,15 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
         }
         Call::WatchFeatures => Err(Failure::new("a features watch is answered as it goes, not at once")),
         Call::WatchWorld { .. } => Err(Failure::new("a World watch is answered as it goes, not at once")),
-        Call::WorldNow { known } => {
+        Call::WorldNow { known, reconnect } => {
             users_voice(node, peer)?;
+            if reconnect {
+                for link in node.links() {
+                    if matches!(link.status(), fastctx_net::link::Status::Connecting { .. }) {
+                        link.reconnect();
+                    }
+                }
+            }
             // As the interfaces watching it were told it, while nothing has
             // changed since, the presence of what the caller knows worked
             // out for it; otherwise worked out now.
@@ -2703,7 +2672,8 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let here_too = crate::around::works_here(node, &acting);
             nodes(node, &acting, here_too).await.map(Reply::Nodes)
         }
-        Call::Machines { resident, login, thread, scratch } => {
+        Call::Machines { probe: true, .. } => Ok(Reply::Done),
+        Call::Machines { resident, login, thread, scratch, .. } => {
             let explicit = resident.is_some() || thread.is_some();
             let resident =
                 resident.or_else(|| thread.as_deref().and_then(|thread| node.residents.resident_of_thread(thread)));
@@ -2716,6 +2686,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                     scratch: Default::default(),
                     speaks: false,
                     sentinels: false,
+                    media: false,
                     asker: None,
                 });
             }
@@ -2815,11 +2786,12 @@ async fn run(
 ) -> Result<RunReply, Failure> {
     request.call_id = call_id.map(str::to_owned);
     request.turn = node.residents.now(&resident).and_then(|now| now.turn);
-    // Whichever machine runs it brings the files the user attached first.
-    request.attachments = {
-        let (reading, owner) = (node.clone(), Address { machine: node.machine(), resident: resident.clone() });
-        fastctx_platform::task::blocking(move || crate::attachments::follow::known(&reading, &owner)).await
-    };
+    request.attachments = crate::attachments::requested::for_script(
+        node,
+        Address { machine: node.machine(), resident: resident.clone() },
+        &request.script,
+    )
+    .await;
     let (goes_to, request) = crate::here::start(node, request).map_err(|why| unnamed(node, &resident, &why))?;
     let machine = goes_to.as_ref().map(|place| place.name.clone()).unwrap_or_else(|| node.machine());
     if let Some(id) = call_id {
@@ -3345,6 +3317,7 @@ async fn machines(
                     scratch: Default::default(),
                     speaks: false,
                     sentinels: false,
+                    media: false,
                     asker: None,
                 });
             }
@@ -3374,17 +3347,11 @@ async fn machines(
             .map_err(crate::record_migration::failure)?;
         Ok::<_, Failure>(paths)
     };
-    let sentinels = async {
-        let Some(id) = resident else { return false };
-        tokio::time::timeout(crate::account_features::LISTED_WITHIN, crate::account_features::conversation(node, id))
-            .await
-            .is_ok_and(|settings| settings.sentinels)
-    };
-    let (scratch, sentinels) = tokio::join!(scratch, sentinels);
-    let scratch = scratch?;
+    let scratch = scratch.await?;
     let speaks = resident.is_some_and(|id| crate::voice::speaks(node, id));
     let asker = resident.filter(|_| speaks).and_then(|id| crate::voice::asker_of(node, id)).map(|(asker, _)| asker);
-    Ok(Reply::Machines { here, others, groups, collab, scratch, speaks, asker, sentinels })
+    let media = crate::media::available(node, &acting, resident, login);
+    Ok(Reply::Machines { here, others, groups, collab, scratch, speaks, asker, sentinels: false, media })
 }
 
 /// `fastctx nodes`: this computer, and hub by hub the machines whoever asks

@@ -78,6 +78,9 @@ pub struct Held {
     /// after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub latest_first: bool,
+    /// A one-pass text reader does not fetch missing picture fingerprints.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
     /// The mark of the last live event it took: when the session's machine
     /// still has every event after it, only those come
     /// (`super::Watched::Resumed`).

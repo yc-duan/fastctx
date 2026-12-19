@@ -28,6 +28,9 @@ pub(crate) fn collect(database: &Database, scope: &str) -> Result<()> {
             let live = LIVE.lock();
             leases.into_iter().filter(|id| live.get(id).is_none_or(|pin| pin.strong_count() == 0)).collect()
         };
+        if abandoned.is_empty() {
+            continue;
+        }
         let scope = scope.to_string();
         database.write_now_at(Priority::Background, 4096, move |db| {
             for id in abandoned {
@@ -47,7 +50,8 @@ pub(crate) fn collect(database: &Database, scope: &str) -> Result<()> {
         scope,
         "record_payload_manifests",
         1,
-        "NOT EXISTS(SELECT 1 FROM record_payload_roots WHERE conversation=?1 AND hash=?2) AND NOT EXISTS(SELECT 1 FROM record_payload_leases WHERE conversation=?1 AND hash=?2)",
+        "NOT EXISTS(SELECT 1 FROM record_payload_roots WHERE conversation=?1 AND hash=record_payload_manifests.hash)
+         AND NOT EXISTS(SELECT 1 FROM record_payload_leases WHERE conversation=?1 AND hash=record_payload_manifests.hash)",
     )?;
     sweep_members(database, scope)?;
     sweep(
@@ -55,7 +59,7 @@ pub(crate) fn collect(database: &Database, scope: &str) -> Result<()> {
         scope,
         "record_payload_chunks",
         4,
-        "NOT EXISTS(SELECT 1 FROM record_payload_members WHERE conversation=?1 AND chunk=?2)",
+        "NOT EXISTS(SELECT 1 FROM record_payload_members WHERE conversation=?1 AND chunk=record_payload_chunks.hash)",
     )
 }
 fn check_roots(database: &Database, scope: &str) -> Result<()> {
@@ -75,16 +79,27 @@ fn check_roots(database: &Database, scope: &str) -> Result<()> {
 fn sweep_members(database: &Database, scope: &str) -> Result<()> {
     let (mut manifest, mut chunk) = (String::new(), String::new());
     loop {
-        let members=database.read_background_now(|db| Ok(db.prepare_cached(
-            "SELECT manifest,chunk FROM record_payload_members WHERE conversation=?1 AND (manifest,chunk)>(?2,?3) ORDER BY manifest,chunk LIMIT 64")?
-            .query_map((scope,&manifest,&chunk),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))?.collect::<std::result::Result<Vec<_>,_>>()?))?;
+        let mut members = database.read_background_now(|db| {
+            let mut query = db.prepare_cached(
+                "SELECT manifest,chunk,NOT EXISTS(
+                     SELECT 1 FROM record_payload_manifests WHERE conversation=?1 AND hash=record_payload_members.manifest)
+                 FROM record_payload_members WHERE conversation=?1 AND (manifest,chunk)>(?2,?3)
+                 ORDER BY manifest,chunk LIMIT 64")?;
+            Ok(query.query_map((scope,&manifest,&chunk), |row| {
+                Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?))
+            })?.collect::<std::result::Result<Vec<_>,_>>()?)
+        })?;
         let Some(last) = members.last() else { return Ok(()) };
         (manifest, chunk) = (last.0.clone(), last.1.clone());
+        members.retain(|row| row.2);
+        if members.is_empty() {
+            continue;
+        }
         let scope = scope.to_string();
         let removed=database.write_now_at(Priority::Background,8192,move |db| {
             let mut delete=db.prepare_cached("DELETE FROM record_payload_members WHERE conversation=?1 AND manifest=?2 AND chunk=?3 AND NOT EXISTS(SELECT 1 FROM record_payload_manifests WHERE conversation=?1 AND hash=?2)")?;
             let mut removed=0;
-            for (manifest,chunk) in members {removed+=delete.execute((&scope,manifest,chunk))?;}
+            for (manifest,chunk,_) in members {removed+=delete.execute((&scope,manifest,chunk))?;}
             Ok(removed)
         })?;
         fastctx_platform::readings::counter("payload.collected_members").add(removed as u64);
@@ -93,16 +108,20 @@ fn sweep_members(database: &Database, scope: &str) -> Result<()> {
 fn sweep(database: &Database, scope: &str, table: &'static str, batch: usize, unowned: &'static str) -> Result<()> {
     let mut after = String::new();
     loop {
-        let candidates = database.read_background_now(|db| {
+        // Advance over a bounded page including live objects. A page with
+        // no garbage leaves the writer free for interactive work. Deletion
+        // checks the very same predicate against the latest committed state.
+        let page = database.read_background_now(|db| {
             let mut query = db.prepare_cached(&format!(
-                "SELECT hash FROM {table} WHERE conversation=?1 AND hash>?2 ORDER BY hash LIMIT 64"
+                "SELECT hash,({unowned}) FROM {table} WHERE conversation=?1 AND hash>?2 ORDER BY hash LIMIT 64"
             ))?;
             Ok(query
-                .query_map((scope, &after), |row| row.get::<_, String>(0))?
+                .query_map((scope, &after), |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
                 .collect::<std::result::Result<Vec<_>, _>>()?)
         })?;
-        let Some(last) = candidates.last() else { return Ok(()) };
-        after = last.clone();
+        let Some(last) = page.last() else { return Ok(()) };
+        after = last.0.clone();
+        let candidates: Vec<_> = page.into_iter().filter_map(|(hash, free)| free.then_some(hash)).collect();
         for candidates in candidates.chunks(batch) {
             let (scope, candidates) = (scope.to_string(), candidates.to_vec());
             let removed = database.write_now_at(Priority::Background, MANIFEST + 256, move |db| {

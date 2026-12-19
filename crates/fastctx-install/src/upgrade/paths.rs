@@ -11,6 +11,16 @@ pub(super) struct Paths {
     pdf: Vec<PathBuf>,
 }
 
+// A directory name alone is not proof of an installation. In particular,
+// other applications also use .fastedit under the user's home.
+fn old_installation(path: &Path) -> bool {
+    let bin = path.join("bin");
+    ["fastctx", "fastread", "fastedit", "fastshell"].iter().any(|name| {
+        let program = bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        program.is_file() && files::check_path(&program).is_ok() && processes::classify(&program).unwrap_or(false)
+    })
+}
+
 impl Paths {
     pub fn runtime_entry_count(&self) -> std::io::Result<usize> {
         self.runtime.iter().try_fold(0usize, |count, path| {
@@ -83,8 +93,11 @@ impl Paths {
         for name in [".fastread", ".fastshell", ".fastedit"] {
             let path = self.home.join(name);
             match std::fs::symlink_metadata(&path) {
-                Ok(_) => {
-                    if plan.quiet(&path, false)
+                Ok(metadata) => {
+                    if metadata.is_dir()
+                        && files::check_path(&path).is_ok()
+                        && old_installation(&path)
+                        && plan.quiet(&path, false)
                         && plan.unused(&path, true)
                         && super::leftovers::writers_ended(&path, plan)
                     {

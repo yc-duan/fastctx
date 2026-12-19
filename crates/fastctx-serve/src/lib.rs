@@ -7,19 +7,22 @@
 //! the session goes on and the next call reaches the new node.
 
 mod answer;
+mod file_session;
+mod listing;
+mod pending;
 mod protocol;
 mod relayed;
+pub mod restricted;
 mod run_failure;
 mod session;
 mod stdio;
 mod tools;
 
-use std::collections::{HashMap, HashSet};
+pub use file_session::serve_files;
 use std::sync::Arc;
 
 use fastctx_types::layout::WorldDir;
 use serde_json::{Value, json};
-use tokio::task::{AbortHandle, JoinSet};
 
 use session::Session;
 use stdio::{Input, Output};
@@ -81,7 +84,7 @@ async fn serve_session(
             let telling = tokio::spawn(async move {
                 while changes.recv().await.is_some() {
                     if told.changed() {
-                        output.send(&tools::list_changed());
+                        output.send(&tools::list_changed()).await;
                     }
                 }
             });
@@ -89,49 +92,64 @@ async fn serve_session(
         }
         None => (None, None),
     };
-    let mut calls = JoinSet::new();
-    let mut in_flight: HashMap<String, AbortHandle> = HashMap::new();
-    // The calls passed on to a relayed server, which nothing bounds: they
-    // are cancelled when the host leaves, the others answered.
-    let mut relayed_calls: HashSet<String> = HashSet::new();
+    // Hold each media slot through stdout flush, including when a
+    // caller cancels after the response has already been queued.
+    let media_slots = Arc::new(tokio::sync::Semaphore::new(2));
+    let mut pending = pending::Pending::new();
+    let lists = listing::Listings::start(session.clone(), output.clone(), relayed.clone(), writes_off);
     let mut ended = "standard input ended";
+    let mut connected = true;
     loop {
         let input = tokio::select! {
-            input = input.recv() => match input { Some(input) => input, None => break },
-            _ = calls.join_next(), if !calls.is_empty() => {
-                in_flight.retain(|_, handle| !handle.is_finished());
-                if in_flight.is_empty() { in_flight = HashMap::new(); }
-                if calls.is_empty() { calls = JoinSet::new(); }
+            biased;
+            () = output.closed() => {
+                ended = "standard output closed";
+                connected = false;
+                break;
+            }
+            failed = pending.completed(), if pending.busy() => {
+                if let Some(id) = failed {
+                    output.send(&error_response(&id, -32603, "a tool call stopped unexpectedly; its outcome is unknown")).await;
+                }
                 continue;
-            },
+            }
+            input = input.recv() => match input { Some(input) => input, None => break },
         };
         let line = match input {
             Input::Line(line) => line,
             Input::Ended => break,
+            Input::TooLong => {
+                output
+                    .send(&error_response(&Value::Null, -32600, "MCP request exceeds the local request budget"))
+                    .await;
+                continue;
+            }
             Input::Failed(error) => {
                 eprintln!("fastctx serve: reading standard input: {error}");
                 ended = "reading standard input failed";
                 break;
             }
         };
-        if line.trim().is_empty() {
+        if line.trim_ascii().is_empty() {
             continue;
         }
-        let message: Value = match serde_json::from_str(&line) {
+        let mut message: Value = match serde_json::from_slice(&line) {
             Ok(message) => message,
             Err(error) => {
-                output.send(&error_response(&Value::Null, -32700, &format!("parse error: {error}")));
+                output.send(&error_response(&Value::Null, -32700, &format!("parse error: {error}"))).await;
                 continue;
             }
         };
+        let bytes = line.len();
+        drop(line);
+        let id = message.get_mut("id").map(Value::take);
+        let mut params = message.get_mut("params").map(Value::take).unwrap_or(Value::Null);
         let method = message.get("method").and_then(Value::as_str);
-        let id = message.get("id").cloned();
-        let params = message.get("params").cloned().unwrap_or(Value::Null);
         let protocol = match (method, id.as_ref()) {
             (Some(method), Some(id)) => match protocol::Protocol::request(method, &params, session.initialized()) {
                 Ok(protocol) => protocol,
                 Err(error) => {
-                    output.send(&json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+                    output.send(&json!({ "jsonrpc": "2.0", "id": id, "error": error })).await;
                     continue;
                 }
             },
@@ -143,61 +161,56 @@ async fn serve_session(
                 session.introduce(params.get("clientInfo").unwrap_or(&Value::Null));
                 let asked = params.get("protocolVersion").and_then(Value::as_str);
                 let version = asked.filter(|asked| PROTOCOL_VERSIONS.contains(asked)).unwrap_or(PROTOCOL_VERSIONS[0]);
-                output.send(&response(
-                    &id,
-                    json!({
-                        "protocolVersion": version,
-                        "capabilities": { "tools": { "listChanged": true } },
-                        "serverInfo": { "name": "fastctx", "version": env!("CARGO_PKG_VERSION") }
-                    }),
-                ));
+                output
+                    .send(&response(
+                        &id,
+                        json!({
+                            "protocolVersion": version,
+                            "capabilities": { "tools": { "listChanged": true } },
+                            "serverInfo": { "name": "fastctx", "version": env!("CARGO_PKG_VERSION") }
+                        }),
+                    ))
+                    .await;
             }
             (Some("server/discover"), Some(id)) => {
                 startup.take();
-                output.send(&protocol.response(&id, protocol::discovery(), true));
+                output.send(&protocol.response(&id, protocol::discovery(), true)).await;
             }
-            (Some("ping"), Some(id)) => output.send(&protocol.response(&id, json!({}), false)),
+            (Some("ping"), Some(id)) => output.send(&protocol.response(&id, json!({}), false)).await,
             (Some("tools/list"), Some(id)) => {
-                let meta = params.get("_meta");
-                // Without the machines when the node cannot say them in time,
-                // and listed again once it can.
-                let relayed_tools = async {
-                    match &relayed {
-                        Some(relayed) => relayed.tools().await,
-                        None => Vec::new(),
-                    }
-                };
-                let within = session.machines_wait(meta);
-                let (machines, relayed_tools) =
-                    tokio::join!(session.machines_to_list(meta, &output, within), relayed_tools);
-                let mut tools = tools::definitions(writes_off, session.woken(), session.codex(meta), machines.as_ref());
-                if let Some(listed) = tools.as_array_mut() {
-                    listed.extend(relayed_tools);
-                }
-                output.send(&protocol.response(&id, json!({ "tools": tools }), true));
-                // A change since the list was taken is told after it.
-                if relayed.as_ref().is_some_and(|relayed| relayed.answered()) {
-                    output.send(&tools::list_changed());
-                }
-                session.watch_tools(&output, meta);
+                lists.request(id, params.get_mut("_meta").map(Value::take), protocol).await?;
             }
             (Some("tools/call"), Some(id)) => {
+                let key = id.to_string();
+                let slot = match pending.reserve(&key, bytes) {
+                    Ok(slot) => slot,
+                    Err(error) => {
+                        output.send(&error_response(&id, -32000, error)).await;
+                        continue;
+                    }
+                };
                 let main = session.clone();
-                let (session, output, key) = (session.for_call(params.get("_meta")), output.clone(), id.to_string());
+                let (session, output) = (session.for_call(params.get("_meta")), output.clone());
                 let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
                 let found = relayed.as_ref().and_then(|relayed| relayed.find(name));
-                if found.is_some() {
-                    relayed_calls.insert(key.clone());
-                }
-                let handle = calls.spawn(async move {
+                let slots = (name == fastctx_types::media::TOOL && session.codex(params.get("_meta")))
+                    .then(|| media_slots.clone());
+                pending.start(key, found.is_some(), slot, async move {
+                    let media = match slots {
+                        Some(slots) => Some(slots.acquire_owned().await.expect("the media queue remains open")),
+                        None => None,
+                    };
+                    let arguments = params.get_mut("arguments").map(Value::take).unwrap_or_else(|| json!({}));
                     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-                    let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
                     let mut answer = if let Some((server, tool)) = found {
                         let allowance = session.allowance(params.get("_meta"));
                         relayed::Relayed::call(&server, &tool, arguments, allowance).await
                     } else {
                         match name {
                             "run" => session.run(&arguments, params.get("_meta")).await,
+                            fastctx_types::media::TOOL if session.codex(params.get("_meta")) => {
+                                session.read_media(arguments, params.get("_meta")).await
+                            }
                             // Sessions whose host listed the tools before writing
                             // became the shell's commands may still call these.
                             "edit" | "write" | "apply_patch" => {
@@ -211,8 +224,8 @@ async fn serve_session(
                             // The node says again whether this session speaks.
                             fastctx_types::voice::TOOL => session.say(&arguments, params.get("_meta")).await,
                             _ => {
-                                output.send(&error_response(&id, -32602, "unknown tool"));
-                                return id.to_string();
+                                output.send(&error_response(&id, -32602, "unknown tool")).await;
+                                return;
                             }
                         }
                     };
@@ -227,77 +240,68 @@ async fn serve_session(
                                     Err(error) => Err(error),
                                 };
                                 if let Err(error) = kept {
-                                    output.send(&error_response(
-                                        &id,
-                                        -32603,
-                                        &format!("could not preserve call facts: {error}"),
-                                    ));
-                                    return id.to_string();
+                                    output
+                                        .send(&error_response(
+                                            &id,
+                                            -32603,
+                                            &format!("could not preserve call facts: {error}"),
+                                        ))
+                                        .await;
+                                    return;
                                 }
                             }
                             let response =
                                 protocol.response(&id, tools::result(&answer.content, answer.is_error), false);
-                            let _ = output.send_answer(&response, answer).await;
+                            let _ = output.send_answer(response, answer, media).await;
                         }
                         Err(error) => {
                             eprintln!("fastctx serve: could not preserve the full answer: {error}");
-                            output.send(&error_response(
-                                &id,
-                                -32603,
-                                "could not preserve the full answer; see the server's diagnostics",
-                            ));
+                            output
+                                .send(&error_response(
+                                    &id,
+                                    -32603,
+                                    "could not preserve the full answer; see the server's diagnostics",
+                                ))
+                                .await;
                         }
                     }
-                    id.to_string()
                 });
-                in_flight.insert(key, handle);
             }
             (Some("notifications/cancelled"), None) => {
                 // A cancelled call gets no answer. What it started in the
                 // World goes on: a job does not end with the call.
-                if let Some(request) = params.get("requestId")
-                    && let Some(handle) = in_flight.remove(&request.to_string())
-                {
-                    handle.abort();
+                if let Some(request) = params.get("requestId") {
+                    pending.cancel(request);
                 }
             }
             (Some(_), None) => {}
             // Codex offers its models resource tools for every server; this
             // one has none, and files are read in the shell.
-            (Some(method), Some(id)) if method.starts_with("resources/") => output.send(&error_response(
-                &id,
-                -32601,
-                "fastctx has no resources; to read a file, call the run tool with `fastctx view PATH`",
-            )),
+            (Some(method), Some(id)) if method.starts_with("resources/") => {
+                output
+                    .send(&error_response(
+                        &id,
+                        -32601,
+                        "fastctx has no resources; to read a file, call the run tool with `fastctx view PATH`",
+                    ))
+                    .await
+            }
             (Some(method), Some(id)) => {
-                output.send(&error_response(&id, -32601, &format!("method not found: {method}")))
+                output.send(&error_response(&id, -32601, &format!("method not found: {method}"))).await
             }
             // Answers to requests this server never sends.
             (None, _) => {}
         }
-        while calls.try_join_next().is_some() {}
-        in_flight.retain(|_, handle| !handle.is_finished());
-        relayed_calls.retain(|key| in_flight.contains_key(key));
-        if in_flight.is_empty() {
-            in_flight = HashMap::new();
-        }
-        if calls.is_empty() {
-            calls = JoinSet::new();
-        }
     }
-    eprintln!("fastctx serve: {ended}; answering the calls in flight, then leaving");
-    for (key, handle) in &in_flight {
-        if relayed_calls.contains(key) {
-            handle.abort();
-        }
-    }
-    while calls.join_next().await.is_some() {}
+    eprintln!("fastctx serve: {ended}; closing the session");
+    let (listed, ()) = tokio::join!(lists.finish(connected), pending.close(connected));
     session.stop_watching();
     if let Some(telling) = telling {
         telling.abort();
     }
     drop(output);
     printing.await??;
+    listed?;
     Ok(())
 }
 

@@ -11,8 +11,11 @@
 //! Whether the conversation itself is gone is for the World's listing to
 //! say, not for a broken line.
 
+mod answers;
+pub use answers::Answers;
 pub mod export;
 mod kept;
+mod ordered;
 
 use fastctx_types::access::Written;
 use std::collections::{HashSet, VecDeque};
@@ -40,6 +43,7 @@ pub struct Conversation {
     /// goes on from; an event sent again from it is passed over.
     mark: Option<Mark>,
     seen: HashSet<String>,
+    order: ordered::Order,
     finished_voice: HashSet<String>,
     finished: HashSet<(String, String)>,
     ended: HashSet<String>,
@@ -71,6 +75,7 @@ struct Source {
     machine: Option<Written>,
     /// Opened for an interface, which is told whether the resident works.
     shown: bool,
+    ordered: bool,
 }
 
 /// What [`Conversation::update`] hands over.
@@ -139,7 +144,7 @@ impl Conversation {
         resident: ResidentId,
         machine: Option<Written>,
     ) -> Result<(Self, Vec<SessionEvent>), Error> {
-        Self::watching(Source { world: world.clone(), resident, machine, shown: false }).await
+        Self::watching(Source { world: world.clone(), resident, machine, shown: false, ordered: false }).await
     }
 
     async fn watching(source: Source) -> Result<(Self, Vec<SessionEvent>), Error> {
@@ -208,8 +213,13 @@ impl Conversation {
         machine: Written,
         whole: bool,
     ) -> Result<(Self, Vec<SessionEvent>), Error> {
-        let source =
-            Source { world: world.clone(), resident: resident.clone(), machine: Some(machine.clone()), shown: true };
+        let source = Source {
+            world: world.clone(),
+            resident: resident.clone(),
+            machine: Some(machine.clone()),
+            shown: true,
+            ordered: false,
+        };
         let Some(cache) = world.cache().cloned() else {
             return Self::watching(source).await;
         };
@@ -411,6 +421,7 @@ impl Conversation {
     /// The watch broke for `why`: it is opened again once `again` says,
     /// with what is held of the history when this device keeps it.
     fn broke(&mut self, why: String) -> Interruption {
+        self.order = ordered::Order::default();
         let interruption = self.again.broke(why);
         let pause = self.again.pause(&self.source.world, self.source.machine.as_ref());
         let opening = match &self.keeping {
@@ -515,6 +526,7 @@ impl Conversation {
             queued: VecDeque::new(),
             mark: None,
             seen: HashSet::new(),
+            order: ordered::Order::default(),
             finished: HashSet::new(),
             ended: HashSet::new(),
             finished_voice: HashSet::new(),
@@ -602,6 +614,16 @@ impl Conversation {
                 Some(Ok(Some(Watched::History { events }))) => {
                     self.current_due |= self.again.came();
                     self.queued.extend(events);
+                }
+                Some(Ok(Some(Watched::Segments { version, layout, segments, complete }))) if self.source.ordered => {
+                    self.order.check(&version, &layout, &segments, complete)?;
+                    self.queued.extend(segments.into_iter().flat_map(|segment| segment.events));
+                    if complete {
+                        self.current_due |= self.again.came();
+                    }
+                }
+                Some(Ok(Some(Watched::Unchanged { .. }))) if self.source.ordered => {
+                    self.current_due |= self.again.came();
                 }
                 Some(Ok(Some(Watched::Unchanged { .. } | Watched::Segments { .. } | Watched::Resumed))) => {
                     return Err(Error::Unexpected("segments of a history no one asked for".into()));
@@ -700,7 +722,7 @@ impl Source {
 
     /// Watches it again from its whole history.
     fn whole(&self) -> Opening {
-        self.opening(None)
+        self.opening(self.ordered.then(|| fastctx_types::session::held::Held { text_only: true, ..Default::default() }))
     }
 
     fn opening(&self, held: Option<fastctx_types::session::held::Held>) -> Opening {
@@ -730,6 +752,11 @@ fn identity(event: &SessionEvent) -> Option<String> {
         Happened::Realtime { item, complete } => {
             Some(format!("realtime:{complete}:{}:{}", item["realtimeSessionId"], item["id"]))
         }
-        _ => serde_json::to_string(event).ok(),
+        _ => {
+            use sha2::{Digest as _, Sha256};
+            let mut digest = Sha256::new();
+            serde_json::to_writer(&mut digest, event).ok()?;
+            Some(format!("event:{:x}", digest.finalize()))
+        }
     }
 }

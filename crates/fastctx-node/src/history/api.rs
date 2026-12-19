@@ -79,8 +79,8 @@ pub(crate) async fn call(node: &Arc<Node>, caller: &Caller, request: HistoryCall
     let changed = request.writes();
     let scope = request.scope().clone();
     let author = if request.writes() { Some(author(node, caller).await?) } else { None };
-    let _history = super::import::lock(node, &scope).await;
-    if super::import::pending(node, &scope) {
+    let local = super::import::local(node, &scope).await;
+    if local.as_ref().is_some_and(|source| source.pending) {
         let acting = crate::around::acting_of(node, caller);
         super::import::authorize(node, &acting, &scope)?;
         if !matches!(request, HistoryCall::List { .. }) {
@@ -116,7 +116,12 @@ pub(crate) async fn call(node: &Arc<Node>, caller: &Caller, request: HistoryCall
             }
             Err(error) => super::copied::answer(node, &acting, &request).await.ok_or_else(|| Failure::new(error))?,
         },
-        (Ok(None), _) => super::local::call(node, request, author).await?,
+        (Ok(None), _) if local.is_some() => super::local::call(node, request, author).await?,
+        (Ok(None), _) => {
+            // The membership disappeared while resolving the request. Its
+            // previous account contents cannot be written to a local shelf.
+            return Err(Failure::not_run("the history location changed while opening it; try again"));
+        }
         (Err(failure), _) => super::copied::answer(node, &acting, &request).await.ok_or(failure)?,
     };
     // Local callers may have a narrower work scope than their computer's logins.

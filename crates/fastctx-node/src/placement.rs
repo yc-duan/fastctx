@@ -172,6 +172,7 @@ pub(crate) async fn require_copy(
     asker: &crate::admission::Asker,
     owner: &fastctx_types::Address,
     placement: u64,
+    resource: &fastctx_types::placement::Resource,
 ) -> Result<(std::path::PathBuf, fastctx_types::Address), Failure> {
     let account = HubAccount { hub: asker.hub.clone(), account: asker.account.clone() };
     let link = node.link_of(&account.hub).ok_or_else(|| Failure::new("the working-copy hub is unavailable"))?;
@@ -199,6 +200,11 @@ pub(crate) async fn require_copy(
         return Err(Failure::not_run("this is no longer the conversation's working computer"));
     }
     let directory = node.world.owner(&node.names(), &place.owner);
+    if matches!(resource, fastctx_types::placement::Resource::Files { .. }) {
+        // Evidence uses a previously bound directory. Its writer verifies
+        // the binding under the room's gate and never recreates a lost room.
+        return Ok((directory.path().to_path_buf(), place.owner));
+    }
     fastctx_platform::ensure_private_dir(directory.path()).map_err(|error| Failure::new(error.to_string()))?;
     let owner = ownership::bind(node, directory.path(), &account, &place.owner)?;
     Ok((directory.path().to_path_buf(), owner))
@@ -225,7 +231,7 @@ pub(crate) async fn prepare_copy(
             return crate::replicas::location::prepare_here(node, asker, &owner, &resource).await;
         }
     }
-    let (directory, owner) = require_copy(node, asker, &owner, placement).await?;
+    let (directory, owner) = require_copy(node, asker, &owner, placement, &resource).await?;
     match resource {
         fastctx_types::placement::Resource::History { .. } => {
             return Err(Failure::not_run("update the hub to use history"));
@@ -243,7 +249,8 @@ pub(crate) async fn prepare_copy(
         }
         fastctx_types::placement::Resource::Directory => {}
         fastctx_types::placement::Resource::Files { key, files } => {
-            let placed = artifacts::put(node, directory, key, files).await;
+            let account = HubAccount { hub: asker.hub.clone(), account: asker.account.clone() };
+            let placed = artifacts::put(node, directory, &owner, &account, key, files).await;
             // A folder placed: its conversation's evidence is written (§28.22).
             if placed.is_ok() {
                 crate::timeline::described(node, &owner.resident);

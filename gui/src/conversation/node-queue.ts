@@ -11,8 +11,11 @@
 import type { ComposerSession, ComposerSessionState } from "./composer";
 import { bindComposer, type ComposerDocument } from "./composer";
 import type { AttachWords } from "./attach";
-import { NodeTray, type AssistantFiles, type Failed } from "./node-tray";
+import type { PickStored } from "../storage/picker";
+import { NodeTray, type Failed } from "./node-tray";
+import { queuedMessage } from "./queued-message";
 import type { QueueWords } from "./queue";
+import { pickFiles } from "./file-picker";
 import type { Attachment } from "../world/attachments";
 import type { ComposerUpdated } from "../world/composer";
 import { glyph } from "./glyphs";
@@ -40,6 +43,8 @@ interface Editing {
 export class NodeQueue {
   readonly element: HTMLElement;
   private state: ComposerSessionState | null = null;
+  private drawn = "";
+  private readonly sending = new Set<string>();
   private editing: Editing | null = null;
   private dragging: { id: string; pointer: number; startY: number } | null = null;
   /** The rows drawn last, which rise in no more; none before the first drawing. */
@@ -57,7 +62,7 @@ export class NodeQueue {
     private readonly attachWords: AttachWords | null,
     private readonly session: ComposerSession,
     private readonly failed: Failed,
-    private readonly assistantFiles: AssistantFiles | null = null,
+    private readonly pickStored: PickStored | null = null,
     /** A line sent at once: the page shows it below the turn's line until
      *  the session takes it in (walkthrough items 9, 10). */
     private readonly sentNow: ((id: string, text: string, attachments: readonly Attachment[], sending: Promise<ComposerUpdated>) => void) | null = null,
@@ -136,8 +141,17 @@ export class NodeQueue {
     }
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-queue]");
     if (!button) return;
+    if(button.dataset.queue==="stored" && this.editing && this.pickStored) {
+      const draft=this.editing;
+      this.storedPicker=this.pickStored(file=>{if(draft===this.editing)draft.tray?.addStored(file);});
+      return;
+    }
     if (button.dataset.queue === "pick" && this.editing) {
-      this.element.querySelector<HTMLInputElement>(".queue-pick:not(.queue-shot)")?.click();
+      const pick = this.element.querySelector<HTMLInputElement>(".queue-pick:not(.queue-shot)");
+      const draft = this.editing;
+      if (pick) pickFiles(pick, (files) => {
+        if (draft === this.editing) draft.tray?.addFiles(files);
+      }, this.failed);
       return;
     }
     if (button.dataset.queue === "shot" && this.editing) {
@@ -153,9 +167,15 @@ export class NodeQueue {
     switch (button.dataset.queue) {
       case "now": {
         const item = this.state?.composer.queue.find((one) => one.id === id);
+        if (!item || item.sending || this.sending.has(id)) return;
+        this.sending.add(id);
         const sending = this.session.sendQueued(id);
-        if (item) this.sentNow?.(id, item.draft.text, item.draft.attachments, sending);
-        this.act(sending);
+        this.sentNow?.(id, item.draft.text, item.draft.attachments, sending);
+        this.act(sending.finally(() => {
+          this.sending.delete(id);
+          this.draw();
+        }));
+        this.draw();
         return;
       }
       case "edit":
@@ -180,7 +200,7 @@ export class NodeQueue {
       field.className = "queue-edit";
       field.rows = 2;
       field.setAttribute("aria-label", this.words.edit);
-      const tray = this.attachWords ? new NodeTray(this.attachWords, this.session, document, this.failed, this.assistantFiles, () => {}, this.openText) : null;
+      const tray = this.attachWords ? new NodeTray(this.attachWords, this.session, document, this.failed, () => {}, this.openText) : null;
       this.editing = { id, document, field, tray, unbind: this.bind(field, document, tray) };
       this.draw();
       field.focus();
@@ -207,7 +227,6 @@ export class NodeQueue {
     if (!editing) return;
     try {
       editing.unbind();
-      editing.tray?.settle();
       await editing.tray?.settledRemovals();
       await this.session.finishEditing(editing.document);
       editing.tray?.close();
@@ -220,13 +239,16 @@ export class NodeQueue {
   }
 
   /** Releases the editor after any requested attachment removals finish. */
+  private storedPicker?:ReturnType<PickStored>;
   async leave(): Promise<void> {
+    this.storedPicker?.close();
     this.editing?.unbind();
     await this.editing?.tray?.close();
     this.editing = null;
   }
 
   private close(): void {
+    this.storedPicker?.close();
     this.editing?.unbind();
     this.editing?.tray?.close();
     this.editing = null;
@@ -317,12 +339,14 @@ export class NodeQueue {
     this.element.hidden = queue.length === 0 && unobserved.length === 0 && commands.length === 0 && this.going.length === 0;
     if (this.element.hidden) {
       this.element.innerHTML = "";
-      delete this.element.dataset.drawn;
+      this.drawn = "";
       return;
     }
     const waiting = queue.length + this.going.length + commands.filter((one) => one.row.state === "waiting").length;
-    const head = composer?.held
-      ? `<div class="queue-head held" title="${escape(composer.held)}">${escape(words.paused)}</div>`
+    const returned = queue.find((item) => item.returned);
+    const explanation = returned && (queue.some((item) => item.returned === "unconfirmed") ? words.unconfirmed : words.returned);
+    const head = composer?.held || explanation
+      ? `<div class="queue-head held" role="status" title="${escape(explanation ?? composer?.held ?? "")}">${escape(explanation ?? words.paused)}</div>`
       : waiting
         ? `<div class="queue-head">${escape(words.waiting(waiting))}</div>`
         : "";
@@ -330,18 +354,17 @@ export class NodeQueue {
     const files = (count: number) => (count ? `<span class="queue-files">${escape(words.files(count))}</span>` : "");
     const rows = queue
       .map((item, index) => {
-        const count = item.draft.attachments.length + item.draft.uploads.length;
         if (this.editing?.id === item.id) {
           return `${before(index)}<li class="queue-row editing" data-key="${escape(item.id)}"><span class="queue-edit-slot"></span><span class="queue-tray-slot"></span><span class="queue-acts">${this.attachWords ? `<button class="icon-button" type="button" data-queue="pick" aria-label="${escape(this.attachWords.attach)}" title="${escape(this.attachWords.attach)}">${glyph("attach", 14)}</button><input class="queue-pick" type="file" multiple hidden>${
+            this.pickStored?`<button class="icon-button" type="button" data-queue="stored" title="${escape(this.attachWords.stored)}" aria-label="${escape(this.attachWords.stored)}">${glyph("disk",14)}</button>`:""
+          }${
             // On a phone the camera is one tap away here too.
             matchMedia("(pointer: coarse)").matches
               ? `<button class="icon-button" type="button" data-queue="shot" aria-label="${escape(this.attachWords.photo)}" title="${escape(this.attachWords.photo)}">${glyph("camera", 14)}</button><input class="queue-shot queue-pick" type="file" accept="image/*" capture="environment" hidden>`
               : ""
           }` : ""}<button class="text-button" type="button" data-queue="done">${escape(words.done)}</button></span></li>`;
         }
-        const state = item.editing ? ` <span class="queue-state">${escape(words.editingElsewhere)}</span>` : "";
-        const wrong = item.error ? ` title="${escape(item.error)}"` : "";
-        return `${before(index)}<li class="queue-row${item.error ? " wrong" : ""}" data-key="${escape(item.id)}"${wrong}><button class="queue-grip" type="button" aria-label="${escape(words.reorder)}" title="${escape(words.reorder)}">${glyph("grip", 14)}</button><span class="queue-text" title="${escape(item.draft.text)}">${escape(said(item.draft.text))}</span>${files(count)}${state}<span class="queue-acts"><button class="text-button queue-now" type="button" data-queue="now" title="${escape(words.sendNowTitle)}">${glyph("guide", 14)}<span>${escape(words.sendNow)}</span></button><button class="icon-button" type="button" data-queue="edit" aria-label="${escape(words.edit)}" title="${escape(words.edit)}">${glyph("edit", 14)}</button><button class="icon-button" type="button" data-queue="remove" aria-label="${escape(words.remove)}" title="${escape(words.remove)}">${glyph("close", 14)}</button></span></li>`;
+        return before(index) + queuedMessage(item, words, this.sending.has(item.id));
       })
       .join("");
     // Sent where the World cannot tell whether they arrived: kept apart,
@@ -365,8 +388,10 @@ export class NodeQueue {
       })
       .join("");
     const html = `${head}<ol class="queue-rows">${rows}${before(queue.length)}${going}${unsure}</ol>`;
-    if (this.element.dataset.drawn !== html) {
-      this.element.dataset.drawn = html;
+    if (this.drawn !== html) {
+      const scrolled = this.element.querySelector(".queue-rows")?.scrollTop ?? 0;
+      const focused = this.editing?.field === window.document.activeElement;
+      this.drawn = html;
       this.element.innerHTML = html;
       // A row rises into the queue the first time it is drawn, not the
       // rows there as the page opened, and never again.
@@ -379,6 +404,7 @@ export class NodeQueue {
       this.rows = shown;
       if (this.editing) {
         this.element.querySelector(".queue-edit-slot")?.replaceWith(this.editing.field);
+        if (focused) this.editing.field.focus({ preventScroll: true });
         if (this.editing.tray) {
           this.element.querySelector(".queue-tray-slot")?.replaceWith(this.editing.tray.element);
         }
@@ -389,6 +415,8 @@ export class NodeQueue {
           });
         }
       }
+      const list = this.element.querySelector(".queue-rows");
+      if (list) list.scrollTop = scrolled;
     }
     if (this.editing && state) this.editing.tray?.draw(state);
   }

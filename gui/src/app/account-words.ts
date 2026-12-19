@@ -23,6 +23,9 @@ import { enMoment, enWhen, zhMoment, zhWhen, type MomentWords } from "./when-wor
 
 export interface LoginWords {
   lede: string;
+  newNetwork: string;
+  phoneTitle: string;
+  scanHelp: string;
   title: string;
   /** The two ways in for a computer in no World yet. */
   join: string;
@@ -101,7 +104,6 @@ export interface LoginWords {
   /** In what is being made: the network, its administrator, the server and
    *  this computer. */
   thisComputer: string;
-  another: string;
   hub: string;
   account: string;
   password: string;
@@ -167,6 +169,10 @@ export interface LoginWords {
   virtual: string;
   noAddresses: string;
   noReach: string;
+  resumeAddress(addresses: string): string;
+  resumeAdmin: string;
+  resumeService: string;
+  existingNetwork(name: string): string;
   createGo: string;
   createAsks: string;
   creating: string;
@@ -197,17 +203,20 @@ export const zhStrength: [string, string, string] = ["强度一般", "强度较�
 export const enStrength: [string, string, string] = ["Fair", "Good", "Strong"];
 
 export const zhLogin: LoginWords = {
-  lede: "多台电脑及其上的 Codex、Claude，同在一个世界。",
+  lede: "连接你的设备",
+  newNetwork: "新建网络",
+  phoneTitle: "用手机接着工作",
+  scanHelp: "在电脑上打开「机器」页，点「添加设备」后选「手机」生成二维码。",
   title: "登录",
   join: "加入网络",
-  joinWhat: "用中枢服务器地址和账号登录",
+  joinWhat: "使用账号或入网码",
   create: "在本机创建",
-  createWhat: "本机作为中枢服务器",
+  createWhat: "这台电脑需保持开机",
   remote: "在服务器上创建",
-  remoteWhat: "经 SSH 将服务器设为中枢服务器",
-  hubIs: "中枢服务器识别网络中的每台设备，管理各账号可用的机器，转发机器间的通信。",
-  createHub: "本机将作为中枢服务器，须保持开机；睡眠或关机时，其他设备均无法连接。",
-  remoteHub: "该服务器将作为中枢服务器，须保持运行；停止时，其他设备均无法连接。",
+  remoteWhat: "用 SSH 连接 Linux 主机",
+  hubIs: "中枢管理设备的访问权限，转发设备之间的消息。",
+  createHub: "这台电脑将作为中枢，睡眠或关机时其他设备无法连接。",
+  remoteHub: "这台服务器将作为中枢，停机时其他设备无法连接。",
   server: "服务器地址",
   sshPort: "SSH 端口",
   sshUser: "用户名",
@@ -259,7 +268,6 @@ export const zhLogin: LoginWords = {
   retry: "重试",
   backToEdit: "返回修改",
   thisComputer: "本机",
-  another: "登录其他账号",
   hub: "中枢服务器地址",
   account: "账号",
   password: "密码",
@@ -313,6 +321,10 @@ export const zhLogin: LoginWords = {
   virtual: "虚拟",
   noAddresses: "未找到网络地址，请手动填写",
   noReach: "请至少选择或填写一个地址",
+  resumeAddress: (addresses) => `网络已保存。请用原地址 ${addresses} 和原管理员密码继续。`,
+  resumeAdmin: "网络已保存，请使用创建时的管理员账号和密码。",
+  resumeService: "网络已保存。请再次提交并允许安装中枢服务，管理员密码不变。",
+  existingNetwork: (name) => `本机已是「${name}」的中枢，请用该网络的名称继续。`,
   createGo: "新建",
   createAsks: "需要管理员权限",
   creating: "正在新建…",
@@ -332,17 +344,20 @@ export const zhLogin: LoginWords = {
 };
 
 export const enLogin: LoginWords = {
-  lede: "Your computers, and the Codex and Claude on them, together in one network.",
+  lede: "Connect your devices",
+  newNetwork: "Create a network",
+  phoneTitle: "Link your phone",
+  scanHelp: "On your computer, go to Machines → Add device → Phone to get a QR code.",
   title: "Log in",
   join: "Join a network",
-  joinWhat: "Log in with a hub address and account",
-  create: "Make it on this computer",
-  createWhat: "This computer is its hub",
-  remote: "Make it on a server",
-  remoteWhat: "Over SSH, a server becomes its hub",
-  hubIs: "The hub knows every device in the network, keeps who may use which machine, and passes on what the machines say to each other.",
-  createHub: "This computer will be the hub and must stay on: while it sleeps or is off, no other device can connect.",
-  remoteHub: "This server will be the hub and must stay on: while it is down, no other device can connect.",
+  joinWhat: "Use an account or an invitation code",
+  create: "Host on this computer",
+  createWhat: "Keep this computer on to host the network.",
+  remote: "Host on a server",
+  remoteWhat: "Use an always-on Linux server over SSH.",
+  hubIs: "The hub manages access and carries messages between devices.",
+  createHub: "Keep this computer on. Other devices cannot connect while it is asleep or shut down.",
+  remoteHub: "Keep this server running so other devices can connect.",
   server: "Server address",
   sshPort: "SSH port",
   sshUser: "User",
@@ -394,7 +409,6 @@ export const enLogin: LoginWords = {
   retry: "Try again",
   backToEdit: "Back to edit",
   thisComputer: "This computer",
-  another: "Log in to another account",
   hub: "Hub address",
   account: "Account",
   password: "Password",
@@ -447,6 +461,10 @@ export const enLogin: LoginWords = {
   virtual: "virtual",
   noAddresses: "No network address found. Enter one",
   noReach: "Choose or enter at least one address",
+  resumeAddress: (addresses) => `Network saved. Use the original address (${addresses}) and administrator password.`,
+  resumeAdmin: "Network saved. Use the existing administrator account and password.",
+  resumeService: "Network saved. Submit again and allow the hub service to be installed. The administrator password stays the same.",
+  existingNetwork: (name) => `This computer hosts “${name}”. Use that network name to continue.`,
   createGo: "Create",
   createAsks: "Requires administrator rights",
   creating: "Creating…",
@@ -1221,7 +1239,7 @@ export const zhMachines: MachinesWords = {
         if (a.intake !== undefined) return `中枢取新版本每秒至多 ${megabytes(a.intake)} MB`;
         return a.managed_auto === undefined
           ? `网络的更新改为${a.channel === "beta" ? "测试版" : "正式版"}${a.minimum ? `，至少 ${a.minimum}` : ""}`
-          : `网络的更新改为${a.minimum ? `至少 ${a.minimum}` : "不要求最低版本"}，受管机器${a.managed_auto ? "自动更新" : "不自动更新"}`;
+          : `${a.minimum ? `提醒低于 ${a.minimum} 的设备更新` : "已关闭版本提醒"}，受管机器${a.managed_auto ? "自动更新" : "不自动更新"}`;
       default:
         return null;
     }
@@ -1615,7 +1633,7 @@ export const enMachines: MachinesWords = {
         if (a.intake !== undefined) return `The hub takes new releases in at ${megabytes(a.intake)} MB a second at most`;
         return a.managed_auto === undefined
           ? `Network updates set to ${a.channel === "beta" ? "beta" : "stable"}${a.minimum ? `, at least ${a.minimum}` : ""}`
-          : `Network updates set to ${a.minimum ? `at least ${a.minimum}` : "no minimum"}; managed machines ${a.managed_auto ? "update by themselves" : "do not update by themselves"}`;
+          : `${a.minimum ? `Update reminder set for devices below ${a.minimum}` : "Update reminder cleared"}. Managed machines ${a.managed_auto ? "update by themselves" : "do not update by themselves"}`;
       default:
         return null;
     }

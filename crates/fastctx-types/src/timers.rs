@@ -25,19 +25,9 @@ impl Owner {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
-    Tell {
-        resident: ResidentId,
-        text: String,
-    },
-    /// A sentinel's wake-up, handed to the sentinel runtime until it acknowledges it.
-    Sentinel {
-        action: crate::sentinel::TimerAction,
-    },
-    Goal {
-        resident: ResidentId,
-        goal: String,
-        work: NoticeId,
-    },
+    Tell { resident: ResidentId, text: String },
+    Sentinel { action: crate::retired::Payload },
+    Goal { resident: ResidentId, goal: String, work: NoticeId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

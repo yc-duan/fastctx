@@ -83,6 +83,7 @@ fn migrate_town(world: &WorldDir, here: &MachineName, town: &TownName) -> io::Re
     fastctx_platform::disk::rename(&signed, &aside)?;
     for (index, entry) in entries.into_iter().enumerate() {
         let entry = Entry {
+            submission: None,
             hub: place.hub.clone(),
             town: id.clone(),
             key: if entry.author == *here { key.public() } else { theirs },

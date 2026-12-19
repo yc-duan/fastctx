@@ -13,6 +13,7 @@
 
 mod disk;
 mod merge;
+mod recovery;
 mod replica;
 mod state;
 mod take_in;
@@ -268,23 +269,15 @@ async fn pass(node: &Arc<Node>) {
 fn tell(node: &Node, whose: &HubAccount, folder: &std::path::Path, said: &str) {
     let line = format!("{}: {said}", folder.display());
     node.log.line(format_args!("{line}"));
-    node.replicas.told.push_account(whose, line);
-}
-
-/// Keeps `bytes`, what stood at `path` in the folder of `name`, aside under
-/// `world/unsaved/`; where, or why not.
-fn keep(node: &Node, root: &Root, name: &str, path: &str, bytes: &[u8]) -> String {
-    match keep_now(node, root, name, path, bytes) {
-        Ok(said) => said,
-        Err(error) => format!("{path} could not be kept: {error}"),
-    }
+    node.replicas.told.push_account(node, whose, line);
 }
 
 /// Keeps `bytes`, what stood at `path` in the folder of `name`, aside now:
 /// what to say of where.
 fn keep_now(node: &Node, root: &Root, name: &str, path: &str, bytes: &[u8]) -> std::io::Result<String> {
     let file = root.folder(name).join(path);
-    let kept = crate::replicas::intake::keep_aside(&node.world, &format!("skill:{name}"), &file, bytes)?;
+    let kept = crate::replicas::intake::keep_aside(&node.world, &format!("skill:{name}"), &file, bytes)
+        .or_else(|_| recovery::save(&root.dir, &file, bytes))?;
     Ok(format!("{path} kept at {}", kept.display()))
 }
 
@@ -302,6 +295,8 @@ async fn network(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
         return Ok(());
     }
     let root = Root::of(&crate::user_files::place_of(node, link, account, opened).await?);
+    let directory = root.dir.clone();
+    fastctx_platform::task::blocking(move || recovery::prune(&directory)).await;
     let whose = HubAccount { hub: hub.clone(), account: account.clone() };
     let shared = crate::replicas::intake::shared_whole(node, &hub);
     let place = Place { node, link, account, root: &root, replica: &replica };
@@ -377,11 +372,9 @@ async fn take_in_all(place: &Place<'_>, whose: &HubAccount) -> Result<(), String
                     save(root, now).await?;
                 }
             }
-            Outcome::Taken(now, said, kept) => {
-                let kept: Vec<String> = kept.iter().map(|(path, bytes)| keep(node, root, name, path, bytes)).collect();
+            Outcome::Taken(now, said) => {
                 save(root, now).await?;
                 node.skill_folders.said.lock().remove(&folder);
-                let said = if kept.is_empty() { said } else { format!("{said}; {}", kept.join("; ")) };
                 tell(node, whose, &folder, &said);
             }
             Outcome::Later(why) => {
@@ -397,7 +390,7 @@ async fn take_in_all(place: &Place<'_>, whose: &HubAccount) -> Result<(), String
                 };
                 // Written back with the latest version, what was refused kept
                 // aside as it is written over (`write_out::bring`).
-                tell(node, whose, &folder, &format!("not taken: {why}; the folder holds the latest version again"));
+                tell(node, whose, &folder, &format!("not taken: {why}"));
                 let mut stale = before.clone();
                 stale.version = 0;
                 save(root, stale).await?;
@@ -549,9 +542,10 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
                     &mut |at, standing| {
                         let named = at.rsplit('/').next().unwrap_or(at);
                         let id = format!("skill:{name}");
-                        let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)?;
+                        let to = crate::replicas::intake::set_aside(&owner.world, &id, standing, named)
+                            .or_else(|_| recovery::move_aside(&root.dir, standing, named))?;
                         // Said only where it holds more than was written here before.
-                        if !disk::as_written(&to, at, &known) {
+                        if to.starts_with(&root.dir) || !disk::as_written(&to, at, &known) {
                             moved.push(format!("{at} kept at {}", to.display()));
                         }
                         Ok(())
@@ -569,22 +563,26 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
             }
         };
         said.extend(kept);
-        match done {
-            Ok((now, _whole)) => {
+        let status = match done {
+            Ok((now, whole)) => {
                 written.insert(name.clone(), now);
+                if whole { "written" } else { "partially written" }
             }
-            Err(error) => node.log.line(format_args!(
-                "{}: writing version {}: {error}",
-                root.folder(&name).display(),
-                version.head.version
-            )),
-        }
+            Err(error) => {
+                node.log.line(format_args!(
+                    "{}: writing version {}: {error}",
+                    root.folder(&name).display(),
+                    version.head.version
+                ));
+                "not fully written"
+            }
+        };
         if !said.is_empty() {
             tell(
                 node,
                 whose,
                 &root.folder(&name),
-                &format!("written over by version {}: {}", version.head.version, said.join("; ")),
+                &format!("version {} {status}: {}", version.head.version, said.join("; ")),
             );
         }
     }
@@ -614,22 +612,22 @@ async fn write_out_all(place: &Place<'_>, whose: &HubAccount, shared: bool) -> R
                 // Kept aside before it is taken away, and nothing is where
                 // that fails.
                 let mut said = Vec::new();
-                write_out::take_away(&root, &before, &mut |path, bytes| {
+                let result = write_out::take_away(&root, &before, &mut |path, bytes| {
                     said.push(keep_now(&owner, &root, &name, path, &bytes)?);
                     Ok(())
-                })
-                .map(|()| said)
-                .map_err(|error| error.to_string())
+                });
+                Ok((result, said))
             })
             .await
         };
-        let said = match taken {
-            Ok(said) => said,
-            Err(error) => {
-                node.log.line(format_args!("{}: taking away: {error}", root.folder(&name).display()));
-                continue;
+        let (result, said) = taken?;
+        if let Err(error) = result {
+            node.log.line(format_args!("{}: taking away: {error}", root.folder(&name).display()));
+            if !said.is_empty() {
+                tell(node, whose, &root.folder(&name), &format!("removal incomplete: {}", said.join("; ")));
             }
-        };
+            continue;
+        }
         written.remove(&name);
         if !said.is_empty() {
             tell(node, whose, &root.folder(&name), &format!("taken down elsewhere: {}", said.join("; ")));

@@ -40,9 +40,9 @@ impl Words {
             (Lang::Zh, Section::Skills) => "技能".into(),
             (Lang::En, Section::Skills) => "Skills".into(),
             (_, Section::Mcp) => "MCP".into(),
-            (_, Section::Sentinels) => self.sentinels().into(),
-            (Lang::Zh, Section::Notes) => "笔记".into(),
-            (Lang::En, Section::Notes) => "Notes".into(),
+            (_, Section::Tasks) => self.pick("目标与计划", "Goals and plans").into(),
+            (Lang::Zh, Section::Notes) => "经典笔记".into(),
+            (Lang::En, Section::Notes) => "Classic notes".into(),
         }
     }
 
@@ -63,7 +63,10 @@ impl Words {
                 "ways of doing kinds of work, read when needed, kept alike on the account's computers",
             ),
             Section::Mcp => self.mcp_about(),
-            Section::Sentinels => self.sentinels_about(),
+            Section::Tasks => self.pick(
+                "设置目标复核和计划概览。每项可单独选择电脑、登录和模型。",
+                "Set up goal review and plan summaries. Choose a computer, login and model separately for each.",
+            ),
             Section::Notes => {
                 self.pick("项目与对话的笔记，模型每轮读到它们的名单", "what conversations keep for later ones")
             }

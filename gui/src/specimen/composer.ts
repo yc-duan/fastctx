@@ -179,6 +179,7 @@ export function specimenComposer(who: Address, busy: () => boolean, queued: stri
     },
     // A slow node takes a file as long as it takes words.
     attachFile: (scope, file) => (slow ? later(slow.taken, () => Promise.resolve(attachment(scope.target, file.name, file.type, file.size))) : Promise.resolve(attachment(scope.target, file.name, file.type, file.size))),
+    attachStored: (scope,{entry:{file:{file}}})=>Promise.resolve(attachment(scope.target,file.name,file.media_type,file.size)),
     attachPath: (scope, path) => Promise.resolve(attachment(scope.target, path.split(/[\\/]/).pop() ?? path, "", 0)),
     update: (mutation) => (slow ? later(mutation.do === "send" ? (slow.sent ?? slow.taken) : slow.taken, () => apply(mutation)) : apply(mutation)),
   };

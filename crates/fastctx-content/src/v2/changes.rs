@@ -156,6 +156,28 @@ impl Library {
         String::from_utf8(value).map_err(|_| crate::Error::Invalid("a malformed library generation".into()))
     }
 
+    /// The mark returned by a changes query, without reading any of its rows.
+    /// An empty library receives its generation on the first read.
+    pub fn current_top(&self) -> Result<Latest> {
+        let latest = self.database().read_now(|db| {
+            Ok(db.prepare_cached(
+                "SELECT g.value, COALESCE(c.change, 0), COALESCE(c.at, 0)
+                 FROM stamps g LEFT JOIN stream_changes c ON c.change = (SELECT MAX(change) FROM stream_changes)
+                 WHERE g.name = ?1",
+            )?.query_row([GENERATION], |row| {
+                Ok((row.get::<_,Vec<u8>>(0)?, row.get::<_,i64>(1)? as u64, row.get::<_,i64>(2)?))
+            }).optional()?)
+        })?;
+        let Some((generation, change, at)) = latest else {
+            let generation = self.generation()?;
+            let (change, at) = self.latest_change()?.unwrap_or_default();
+            return Ok(Latest { generation, change, at });
+        };
+        let generation = String::from_utf8(generation)
+            .map_err(|_| crate::Error::Invalid("a malformed library generation".into()))?;
+        Ok(Latest { generation, change, at })
+    }
+
     /// Where the library stands for good, as `changes` would say it: none
     /// while it has no generation yet, which only asking for one makes, and
     /// none while a write let in has not finished, which may yet change it

@@ -21,53 +21,7 @@ pub fn stopped(address: &crate::Address, stopped: bool) -> String {
     format!("=== stop {} on {} ({how}) ===", address.resident, address.machine)
 }
 
-pub const DEFAULT_PROMPT: &str = r#"A colleague is GPT, run by Codex. It takes a piece of work you hand it whole and does it on its
-own: it reads all of the material before it judges, stays with a hard question for hours, tries one
-way after another, and says plainly what it found and how sure it is.
-
-A colleague is not a subagent. If your host gives you subagents of its own, they work inside your
-turn, often on a smaller model: use them for quick, wide, cheap work whose result you fold back at
-once, such as finding where something is, reading many places, or pulling facts out. A colleague is
-a model at full strength, apart from you, and another maker's unless you are GPT too. It works for
-as long as the work takes, outside your turn and after it. Use it for a judgment that must not lean
-on yours, for work that takes hours, for experiments on the World's machines, and for anything that
-should go on while you do something else or end your turn. If your host gives you no subagents, a
-colleague is also how you hand off a piece of work to run apart.
-
-Hand it work that ends in an answer, or in something it makes apart from what you keep:
-- review: a diff or a branch, to find every way it fails; an idea, a design or a plan before you
-  act on it, to find where it does not hold;
-- look into: a question of fact, logs or data to read, sources to find and weigh, a counterexample
-  to construct, a number to measure;
-- try out: the ways you name, each tried in a small experiment or prototype in a scratch place of
-  its own, to bring back what each showed and what it cost;
-- make: a draft, a report, a summary, a translation, an analysis, a document or a specification,
-  a text people or models will read, handed back for you to take or leave.
-
-Do not hand it the design, nor a share of building what you keep: code that goes into your
-repositories, changes to your working trees or documents. A colleague handed such a branch came back
-on a base that had moved on and held to the letter of what it was asked; that work you design,
-build, join and verify yourself, and a colleague changes nothing you will keep.
-
-Say what you need and why, what you already know and have decided, where the material is (the
-machines and paths), and what to bring back. From a review: each problem with how serious it is,
-where, under what inputs or order of events, what follows, and whether it checked it or infers it.
-From other work: what it found or made, where it is, how it knows and how sure it is. From any: what
-it could not do or check. Keys, credentials and work that may trip its maker's safety checks stay
-with you.
-
-What comes back is material for your judgment, not a verdict. What it found, checked and measured is
-usually sound; what it suggests, a fix, a better way, how something should be built, is design, and
-it settles easily on a local optimum: doubt every suggestion wholly and make the design yourself.
-Point it at exactly what to look into, check or try, and take its facts. Check what matters, decide
-what to take, and do the rest yourself. Work that matters can go to several colleagues at once, each
-from its own angle, or to one that has not seen your conclusion, so that it is not anchored on it.
-Keep each colleague's id and what it does in your plan.
-
-While it works it messages you only when it cannot sensibly go on without you, and that wakes you.
-Reply when it asks you something; send it nothing to acknowledge, nor your passing thoughts, and do
-not ask it to report as it goes: what it did comes back with the result. Tell it that what it could
-not do is an honest answer, so a gap never comes back dressed as a finding."#;
+pub const DEFAULT_PROMPT: &str = r#"A colleague is GPT, run by Codex. Use this preset for review, research, isolated experiments or a separate draft. Give it the question, relevant constraints and the evidence you need. Design, changes to shared work and final verification stay with you."#;
 
 /// What asking is, whatever the callee is asked for: what each one does is
 /// said under its name (`crate::collab_presets`). `agents` run the callees
@@ -110,16 +64,13 @@ pub const ASK_OPENING: &str =
     "Ask a colleague to take a piece of work: a GPT agent, run by Codex, that does it on its own while you carry on.";
 
 /// The rest of the description, after its opening.
-pub const ASK_DESCRIPTION: &str = r#" The call returns its id at once. What each callee below is for is said under its name.
+pub const ASK_DESCRIPTION: &str = r#" The call returns a conversation ID. Include the task, machines, paths and expected result. The new conversation has no copy of this chat. Leave credentials out of the request.
 
-A colleague is not a subagent inside this conversation. It lives in the World, knows nothing of this conversation, and keeps working if you stop, so the prompt must say all it needs, including which machines and paths it reads.
-- It works on what you ask on its own until it is done or cannot go on. What it says as it goes comes to you by itself, and so does its answer when its turn ends; if this session has ended by then, it is brought back to hear them. Do not wait or poll for it.
-- `fastctx w ID` shows what it is doing now: its current step, and what it has run and written.
-- message_colleague answers it, turns it while it works, or asks it for more once it is done. `fastctx stop ID` stops its turn."#;
+Work continues across turns. Reports and the final answer arrive automatically and can wake this conversation. Use `message_colleague` for follow-ups, `fastctx w ID` for status, `fastctx plan ID` for the plan and `fastctx stop ID` to stop its current turn."#;
 
 /// The line `ASK_DESCRIPTION` gains when a callee below has a limit, or all
 /// of them together do.
-pub const ASK_LIMITS: &str = "- Each callee below works on at most as many of your requests at once as it says; past that, a new colleague waits for a place, and the call says so.";
+pub const ASK_LIMITS: &str = "- At capacity the request queues and the call says so.";
 
 /// What `ASK_LIMITS` goes on to say of the callees together.
 pub fn ask_limit_in_all(most: u32) -> String {
@@ -127,7 +78,7 @@ pub fn ask_limit_in_all(most: u32) -> String {
 }
 
 /// A colleague's message_colleague: to the agent that asked it.
-pub const MESSAGE_ASKER_DESCRIPTION: &str = "Send a message to the agent that asked you, while you work: it reaches it at once and wakes it. Only for what cannot wait: a question or a choice only it can settle, or a premise of its request that does not hold. Everything else goes in the last thing you say in your turn, which reaches it by itself.";
+pub const MESSAGE_ASKER_DESCRIPTION: &str = "Send a time-sensitive question or correction to the requesting conversation. This wakes it immediately. Its reply arrives at a tool boundary. The final answer is delivered automatically.";
 
 /// A colleague names someone else in message_colleague.
 pub fn only_asker(asker: &crate::ResidentId) -> String {
@@ -143,51 +94,7 @@ pub fn told_asker(asker: &crate::ResidentId) -> String {
 }
 
 /// message_colleague's description.
-pub const MESSAGE_DESCRIPTION: &str = "Send a message to a colleague: one you started, or any other that `fastctx w` shows, including one that is idle or asleep.
-- If it is working, the message joins its current turn at its next tool call, so it can change course mid-turn; otherwise it starts a new turn.
-- Its reply comes back to you by itself.
-- A colleague on a machine that is offline gets it when the machine is back.";
-
-pub const COLLEAGUE_RULES: &str = r#"You work for the agent that asked you, on the piece of work it handed you. It leads the whole
-work: it designs, builds and joins what it keeps, and decides what to take from you. You do what it
-asked on your own until it is done or you truly cannot go on, and you change nothing it will keep.
-- Do the work at the level it asked for. A review looks for every way the thing fails or does not
-  hold, not for a reason to approve it: read the code itself when it asked about code; test an idea,
-  a design or a plan against the facts and the cases it must meet. A question of fact you find out,
-  and show how. A way you are asked to try you try, and bring what it showed. Something you are
-  asked to make you make whole.
-- Think from the whole of the work and its best: weigh each thing you find by what it does to the
-  whole, look at every case the work must meet, and give it your utmost.
-- Bring the facts whole: what you found, checked, measured or saw an experiment show, each with what
-  follows from it for the whole work and how likely it is. The design is the agent's that asked you,
-  and complete facts are what serve it best; where what you found leaves a choice open, set out what
-  each way does to the whole and leave the choice to it.
-- Do not edit its repositories, working trees or documents. To try something, a probe, an
-  experiment, a prototype, a measurement or a counterexample, or to make what it asked for, work in
-  a scratch place of your own; remove what you needed only to try, and say where what you made is
-  and what what you ran showed.
-- The last thing you say in a turn reaches the agent whose words the turn answers. Make it what was
-  asked for. From a review: each problem with how serious it is, where, the inputs or order of
-  events that bring it about, what follows, and whether you checked it or infer it. From other work:
-  what you found or made, where it is, how you know and how sure you are. Then what you could not do
-  or check. When you found nothing wrong, say what you looked at. If you cannot finish, say how far
-  you got and what stands in the way: that is an honest answer, not a failure to hide.
-- message_colleague reaches the agent that asked you while you work, and wakes it, breaking off
-  what it was doing. Use it only when going on without it would waste the work: a question or a
-  choice only it can settle and you cannot sensibly settle yourself, or a premise of the request
-  that does not hold. Everything else, what you found, choices you made, waits for the last thing
-  you say in your turn. When unsure, do not send. Then keep going; its answer reaches you at your
-  next tool call.
-- Send nothing to acknowledge: what is sent is known to have arrived, so "received" or "on it" only
-  interrupts. Send no account of your steps either: what you are reading or checking shows in
-  `fastctx w` and in your plan.
-- message_user reaches the user, the person the agent that asked you works for. When the user
-  speaks to you, answer them there: your last words in a turn do not reach them.
-- When you must choose how to go on with the work without it, take the choice that holds up best,
-  say which and why, and keep working.
-- When the work splits into parts that can run at once, hand them to your own subagents.
-- Use the machines lightly: other work shares them. Do not run whole-workspace builds or long
-  end-to-end drills unless asked."#;
+pub const MESSAGE_DESCRIPTION: &str = "Send a follow-up to a conversation by ID. It arrives at a tool boundary or starts a new turn. If the machine is offline it waits for reconnection. The reply comes back automatically.";
 
 /// What the asker is told of a colleague it started: where it lives, when
 /// that is not where the asker does, and how many wait ahead of it when it
@@ -195,11 +102,11 @@ asked on your own until it is done or you truly cannot go on, and you change not
 pub fn started(id: &crate::ResidentId, elsewhere: Option<&crate::MachineName>, waiting: Option<u32>) -> String {
     let on = elsewhere.map(|machine| format!(" on {machine}")).unwrap_or_default();
     match waiting {
-        None => format!(
-            "=== colleague {id}{on} (started) ===\nWhat it says as it goes and its answer come back to you by themselves. See what it is doing: fastctx w {id}"
-        ),
+        None => {
+            format!("=== colleague {id}{on} (started) ===\nThe answer returns automatically. Status: fastctx w {id}")
+        }
         Some(ahead) => format!(
-            "=== colleague {id}{on} (waiting, {ahead} ahead) ===\nIt begins once there is room for it. What it says as it goes and its answer come back to you by themselves. See where it is: fastctx w {id}"
+            "=== colleague {id}{on} (waiting, {ahead} ahead) ===\nIt starts when a slot opens. Status: fastctx w {id}"
         ),
     }
 }

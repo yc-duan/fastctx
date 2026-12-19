@@ -96,6 +96,26 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<MachineName>,
     },
+    /// Local bridge from an assigned archive's private MCP process.
+    ArchiveTool {
+        grant: String,
+        tool: String,
+        input: serde_json::Value,
+    },
+    /// A signed, occasional addition to the caller's current scope.
+    MemoryNote {
+        text: String,
+    },
+    /// Search the calling conversation's personal and project memories.
+    Recall {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<std::num::NonZeroU32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<crate::TownName>,
+        query: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<std::num::NonZeroU32>,
+    },
     AccountRecords {
         hub: Option<crate::HubName>,
         account: Option<crate::AccountName>,
@@ -111,6 +131,15 @@ pub enum Call {
     Collaboration {
         resident: ResidentId,
         machine: Option<crate::access::Written>,
+    },
+    ReadMedia {
+        resident: ResidentId,
+        source: crate::media::Source,
+        selection: Box<crate::media::Selection>,
+    },
+    /// Explicitly materialize one file in this conversation's scratch here.
+    FetchAttachment {
+        id: crate::NoticeId,
     },
     PrepareCopies {
         paths: Vec<std::path::PathBuf>,
@@ -199,21 +228,19 @@ pub enum Call {
     Sentinel {
         hub: Option<crate::HubName>,
         account: Option<crate::AccountName>,
-        request: crate::sentinel_control::Request,
+        request: crate::retired::Payload,
     },
     SentinelSettings {
         hub: Option<crate::HubName>,
         account: Option<crate::AccountName>,
-        change: Option<crate::sentinel_settings::WriteSettings>,
+        change: Option<crate::retired::Payload>,
     },
-    /// Hands one sentinel key to the account's sentinel home; `None` removes it.
     SentinelKey {
         hub: Option<crate::HubName>,
         account: Option<crate::AccountName>,
-        key: crate::sentinel_settings::KeyName,
-        value: Option<crate::sentinel_settings::Secret>,
+        key: crate::retired::Payload,
+        value: Option<crate::retired::Payload>,
     },
-    /// Has the account's sentinel home try its model and search once.
     SentinelTry {
         hub: Option<crate::HubName>,
         account: Option<crate::AccountName>,
@@ -321,6 +348,9 @@ pub enum Call {
     /// The World as an interface shows it, read from what this computer
     /// holds (`crate::world::WorldNow`).
     WorldNow {
+        /// The user requested a fresh attempt on links that are still down.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reconnect: bool,
         /// Machines retained by the interface, whose current visibility the node also decides.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         known: Vec<String>,
@@ -501,6 +531,8 @@ pub enum Call {
     Folders {
         machine: Option<Written>,
         path: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_files: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cursor: Option<String>,
     },
@@ -582,6 +614,9 @@ pub enum Call {
     Since {
         since: Timestamp,
         town: Option<TownName>,
+        /// Limit the overview to previews on the named machines.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recent: Option<crate::since::Recent>,
     },
     /// Agent programs on one machine, or every online machine in the World.
     Agents {
@@ -813,6 +848,10 @@ pub enum Call {
         /// a node of a release before answers whole.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         lean: bool,
+        /// A client that retains the older, per-reader history can ask for
+        /// just the moving end. An empty digest requests an initial snapshot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        history: Option<String>,
     },
     /// Up to one hundred request records, newest first, redacted for this reader.
     AgentCalls {
@@ -825,6 +864,9 @@ pub enum Call {
     /// has it (`fastctx w <id>`).
     Look {
         ids: Vec<String>,
+        /// A known executor lets a log reader avoid asking every machine.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<Written>,
     },
     /// The user's words to a resident on any machine (`fastctx talk`);
     /// `machine` is where it lives, when the user said.
@@ -1003,6 +1045,9 @@ pub enum Call {
         resident: ResidentId,
         machine: Option<Written>,
         agent: String,
+        /// Omitted by clients which require a single complete answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<crate::session::AgentWindow>,
     },
     /// How to open a resident of this machine in its host's own interface,
     /// for the user (`fastctx attach`).
@@ -1162,6 +1207,9 @@ pub enum Call {
     /// is on more than one hub; for `resident`, the session's resident when
     /// it is known, also the collaboration its accounts offer it.
     Machines {
+        /// Check the same session connection without listing available tools.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        probe: bool,
         /// The adapter renders and retains the per-conversation scratch paths.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         scratch: bool,
@@ -1215,6 +1263,9 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         location: Option<crate::placement::Location>,
     },
+    Recalled {
+        text: String,
+    },
     AccountRecords {
         response: crate::account_records::Response,
     },
@@ -1246,9 +1297,9 @@ pub enum Reply {
     Compacted {
         result: crate::turn_evidence::Compacted,
     },
-    Sentinel(Box<crate::sentinel_control::Reply>),
-    SentinelSettings(Box<crate::sentinel_settings::SettingsReply>),
-    SentinelTried(Box<crate::sentinel_settings::TryReport>),
+    Sentinel(Box<crate::retired::Payload>),
+    SentinelSettings(Box<crate::retired::Payload>),
+    SentinelTried(Box<crate::retired::Payload>),
     /// The HTTP proxy chosen in Fastctx, if one is (`Call::HubProxy`).
     HubProxy {
         url: Option<String>,
@@ -1286,6 +1337,9 @@ pub enum Reply {
         accepted: bool,
         changed: bool,
     },
+    AttachmentFetched {
+        path: String,
+    },
     AttachmentPlaces(crate::attachments::AttachmentPlaces),
     Uploaded(crate::attachments::Attachment),
     Arrived(Whereabouts),
@@ -1297,6 +1351,7 @@ pub enum Reply {
     FileRead {
         result: crate::file_read::FileReadResult,
     },
+    Media(Box<crate::media::Page>),
     Thumbnail(crate::thumbnail::Thumbnail),
     Lines(crate::lines::Reply),
     Asked {
@@ -1473,6 +1528,8 @@ pub enum Reply {
         /// Whether this conversation's account enabled watchers.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         sentinels: bool,
+        #[serde(default)]
+        media: bool,
     },
     /// A job stopped, or found already ended: on `machine`, as its record
     /// now stands.
@@ -1607,6 +1664,10 @@ impl Call {
     pub fn purpose(&self) -> Option<crate::sync::transfer::Purpose> {
         use crate::sync::transfer::Purpose;
         match self {
+            Self::ArchiveTool { .. } | Self::MemoryNote { .. } => Some(Purpose::ExecutionControl),
+            Self::Recall { .. } => Some(Purpose::Observation),
+            Self::ReadMedia { .. } => Some(Purpose::Observation),
+            Self::FetchAttachment { .. } => Some(Purpose::ExecutionControl),
             Self::Account { .. }
             | Self::AccountRecords { .. }
             | Self::Accounts { .. }
@@ -1775,6 +1836,9 @@ impl Reply {
     pub fn answer_purpose(&self) -> Option<crate::sync::transfer::Purpose> {
         use crate::sync::transfer::Purpose;
         match self {
+            Self::Recalled { .. } => Some(Purpose::Observation),
+            Self::Media { .. } => Some(Purpose::Observation),
+            Self::AttachmentFetched { .. } => Some(Purpose::ExecutionControl),
             Self::AccountRecords { .. }
             | Self::Accounts { .. }
             | Self::AgentActivity { .. }

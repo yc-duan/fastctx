@@ -223,7 +223,7 @@ impl Assets {
         };
         self.listing_moved();
         let witnessed = match appended {
-            Some((seq, head)) => self.witness_advanced(seq, &head),
+            Some((seq, head)) => self.witness.advanced(seq, &head),
             None => Ok(()),
         };
         // Its holders told and its library let go of it, whether its row went
@@ -271,7 +271,7 @@ impl Assets {
         // Removed or perhaps removed: every listing is asked again.
         self.listing_moved();
         let witnessed = match written {
-            Ok(Some((seq, head))) => self.witness_advanced(seq, &head),
+            Ok(Some((seq, head))) => self.witness.advanced(seq, &head),
             Ok(None) => return Ok(false),
             Err(error) => {
                 // A write that failed may have been kept all the same: the

@@ -1,8 +1,5 @@
-//! An attachment's original from the asset library here (design §28.27,
-//! 3-5): every device that holds a conversation holds its attachments'
-//! originals as objects, so one kept on another machine — offline, or far —
-//! is read from here. Written out for as long as it is read, under the
-//! world's `passing/`, and let go as the reading ends.
+//! Recover a legacy attachment from a previously synchronized object while
+//! its reader still has access to the corresponding scope.
 
 use crate::Node;
 use fastctx_types::attachments::Attachment;
@@ -41,6 +38,9 @@ impl Drop for Passing {
 /// account's, are not that conversation's to give, however the digest and
 /// length came to be known.
 pub(crate) async fn original(node: &Arc<Node>, receipt: &Attachment) -> Option<Passing> {
+    if receipt.original.is_some() {
+        return None;
+    }
     let assets = node.assets.as_ref()?;
     let file = &receipt.file;
     let hash = hash_of(&file.sha256)?;

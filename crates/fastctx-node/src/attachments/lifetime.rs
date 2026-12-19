@@ -84,7 +84,8 @@ pub(crate) async fn ensure_holders(node: &Arc<Node>, id: &ResidentId) -> Result<
     .map_err(failed)??;
     let mut checked = Vec::new();
     for (file, used) in files.into_iter().zip(used) {
-        if !used || node.is_me(&file.owner.machine) || checked.contains(&file.owner.machine) {
+        if file.original.is_some() || !used || node.is_me(&file.owner.machine) || checked.contains(&file.owner.machine)
+        {
             continue;
         }
         let target = (&file.owner.machine).into();
@@ -125,9 +126,10 @@ pub(crate) async fn remote_retained(node: &Arc<Node>, places: &[PathBuf]) -> Res
         if slots.is_empty() {
             continue;
         }
-        // A machine no hub knows any more keeps no conversation that could
-        // still read them: they go with the room.
+        // A missing directory entry is not a release from the owner. A
+        // reconnect or a verified deletion can still settle these receipts.
         if !node.links().iter().any(|link| link.view().member(&owner.machine).is_some()) {
+            retained.extend(slots.into_iter().map(|(path, _)| path));
             continue;
         }
         let target = (&owner.machine).into();

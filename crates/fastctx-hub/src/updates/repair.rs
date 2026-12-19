@@ -154,12 +154,20 @@ pub(super) async fn request(
     Ok(Told::NetworkUpdates { reply: ViewReply::Scheduled { results } })
 }
 
-pub(super) fn settle(hub: &Hub, machine: &MachineName, result: &fastctx_types::repair::Report) {
+pub(super) fn settle(hub: &Hub, source: &super::Reporter<'_>, result: &fastctx_types::repair::Report) {
     if result.finished.is_none() {
         return;
     }
+    let snapshot = hub.store();
+    let key = source.key;
+    if !snapshot.hub.repairs.iter().any(|row| row.key == key && row.due.id == result.id) {
+        return;
+    }
+    drop(snapshot);
     let mut store = hub.edit_store();
-    settle_in(hub, &mut store, machine, result);
+    if source.current(hub) {
+        settle_in(hub, &mut store, source.name, result);
+    }
 }
 
 fn settle_in(

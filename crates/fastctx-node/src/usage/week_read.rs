@@ -42,7 +42,7 @@ pub(super) fn take(
     at: Timestamp,
     windows: &[LimitWindow],
 ) {
-    let Some(weekly) = window(windows, WEEK_MINUTES) else { return };
+    let Some(weekly) = window(windows, WEEK_MINUTES, at) else { return };
     let Some(end) = weekly.resets_at else { return };
     if at >= end {
         return;

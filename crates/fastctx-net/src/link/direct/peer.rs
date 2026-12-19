@@ -4,7 +4,6 @@
 //! is taken for dead, as the line to the hub is.
 
 use fastctx_platform::sync::Mutex;
-use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -60,7 +59,7 @@ pub(crate) struct PeerConn {
     soon: crate::queue::Sender<Queued>,
     /// Heartbeats and their answers, written ahead of what waits in `out`:
     /// one every few seconds each way, so this way needs no bound.
-    first: mpsc::UnboundedSender<Queued>,
+    first: mpsc::Sender<Queued>,
     ms: Mutex<Option<u32>>,
     closed: watch::Sender<Option<String>>,
 }
@@ -75,7 +74,7 @@ impl PeerConn {
     ) -> (Arc<Self>, Writing) {
         let (out, frames) = crate::queue::bounded(QUEUED, QUEUED_BYTES, "direct.outgoing");
         let (soon, soons) = crate::queue::bounded(SOON, SOON_BYTES, "direct.outgoing.soon");
-        let (first, firsts) = mpsc::unbounded_channel();
+        let (first, firsts) = mpsc::channel(8);
         let (closed, _) = watch::channel(None);
         let conn = Self {
             name,
@@ -139,7 +138,12 @@ impl PeerConn {
 
     /// Sends a heartbeat or its answer ahead of everything queued.
     fn send_first(&self, frame: Frame) -> Result<(), ()> {
-        self.first.send(Queued { bytes: peer::encode(&frame), written: None }).map_err(|_| ())
+        match self.first.try_send(Queued { bytes: peer::encode(&frame), written: None }) {
+            // Every pending pulse reports liveness. The next one includes
+            // newer byte counts even if this one was coalesced.
+            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(()),
+        }
     }
 
     /// The round trip as last measured.
@@ -181,13 +185,16 @@ impl PeerConn {
 pub(crate) struct Writing {
     frames: crate::queue::Receiver<Queued>,
     soons: crate::queue::Receiver<Queued>,
-    firsts: mpsc::UnboundedReceiver<Queued>,
+    firsts: mpsc::Receiver<Queued>,
     /// Frames the soon way took in a row: past `SOON_RUN`, a queued one goes.
     soon_run: usize,
 }
 
 impl Writing {
     async fn recv(&mut self) -> Option<Queued> {
+        if let Ok(first) = self.firsts.try_recv() {
+            return Some(first);
+        }
         if self.soon_run >= crate::link::outgoing::SOON_RUN
             && let Some(frame) = self.frames.try_recv()
         {
@@ -299,7 +306,13 @@ impl Inner {
 
 /// Keeps a direct link with `peer` at `at`: dials it, and dials again
 /// whenever it drops or cannot be made, leaving a line for every try.
-pub(super) async fn keep(inner: Arc<Inner>, peer: MachineName, at: Vec<SocketAddr>) {
+pub(super) async fn keep(
+    inner: Arc<Inner>,
+    peer: MachineName,
+    at: Vec<SocketAddr>,
+    needed: Arc<tokio::sync::Notify>,
+    attempts: Arc<std::sync::atomic::AtomicU64>,
+) {
     let mut failures: u32 = 0;
     let mut network = inner.network.subscribe();
     loop {
@@ -330,9 +343,11 @@ pub(super) async fn keep(inner: Arc<Inner>, peer: MachineName, at: Vec<SocketAdd
             "no direct link with {peer} (try {failures}, which took {:.1} s): {why}; what goes to it goes through the hub; {next}",
             started.elapsed().as_secs_f64()
         ));
+        attempts.fetch_add(1, std::sync::atomic::Ordering::Release);
         inner.direct.mark(&peer, false, Some(why));
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
+            () = needed.notified() => {}
             changed = network.changed() => {
                 if changed.is_err() {
                     return;
@@ -479,7 +494,7 @@ async fn serve(
     mut frames: Writing,
     mut network: Option<&mut watch::Receiver<u64>>,
 ) -> (String, bool) {
-    let pulse = crate::transport::pulse_of(&socket);
+    let pulse = crate::transport::control_pulse(&socket);
     let writing = pulse.clone();
     let (mut sink, mut stream) = socket.split();
     let (writer_done, mut writer_stopped) = tokio::sync::oneshot::channel::<()>();
@@ -521,7 +536,7 @@ async fn serve(
         }
         let _ = tokio::time::timeout(SILENCE, sink.close()).await;
     });
-    let pinged: Arc<Mutex<HashMap<u64, Instant>>> = Arc::default();
+    let pinged: Arc<Mutex<crate::beats::Probes>> = Arc::default();
     let heartbeat = {
         let (conn, pinged, pulse) = (conn.clone(), pinged.clone(), pulse.clone());
         fastctx_platform::task::spawn(async move {
@@ -531,7 +546,7 @@ async fn serve(
                 tokio::time::sleep(HEARTBEAT).await;
                 beats.beat();
                 n += 1;
-                pinged.lock().insert(n, Instant::now());
+                pinged.lock().sent(n);
                 if conn.send_first(Frame::Ping { n, took: Some(pulse.taken()) }).is_err() {
                     return;
                 }
@@ -613,11 +628,10 @@ async fn serve(
                 }
                 if n > last_ping {
                     last_ping = n;
-                    if let Some(sent) = pinged.lock().remove(&n) {
+                    if let Some(sent) = pinged.lock().answered(n) {
                         let ms = super::super::line::millis(sent.elapsed());
                         *conn.ms.lock() = Some(ms);
                     }
-                    pinged.lock().retain(|sent, _| *sent > n);
                 }
             }
             // Answered on the node's runtime, as a call through the hub is.

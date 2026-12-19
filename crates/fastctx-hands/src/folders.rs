@@ -20,6 +20,13 @@ pub fn list(machine: MachineName, path: Option<&str>) -> Result<Folders, Failure
 /// folder's entries it looks through for them.
 const FOLDERS_MOST: usize = 4096;
 const PAGES_MOST: usize = 256;
+const PAGE_BYTES: usize = 512 * 1024;
+
+/// One bounded page of child directories and ordinary files. The caller
+/// keeps the enumeration cursor rather than reopening the directory.
+pub fn entries(machine: MachineName, path: Option<&str>, cursor: Option<&str>) -> Result<Folders, Failure> {
+    one_page(machine, path, cursor, true)
+}
 
 /// The folders in `path` from `cursor` on (from the first when none), page
 /// after page of its entries until at least `FOLDERS_MOST` folders or
@@ -28,14 +35,17 @@ const PAGES_MOST: usize = 256;
 /// looked through is given, so the cursor given back goes on from just
 /// after them.
 pub fn list_page(machine: MachineName, path: Option<&str>, cursor: Option<&str>) -> Result<Folders, Failure> {
-    let mut whole = one_page(machine.clone(), path, cursor)?;
+    let mut whole = one_page(machine.clone(), path, cursor, false)?;
+    let mut bytes = weight(&whole.folders);
     let mut pages = 1;
     while let Some(next) = whole.next_cursor.clone()
         && whole.folders.len() < FOLDERS_MOST
         && pages < PAGES_MOST
+        && bytes < PAGE_BYTES
     {
         // A folder changed as it is read keeps what was read so far, said so.
-        let Ok(page) = one_page(machine.clone(), path, Some(&next)) else { break };
+        let Ok(page) = one_page(machine.clone(), path, Some(&next), false) else { break };
+        bytes += weight(&page.folders);
         whole.folders.extend(page.folders);
         whole.next_cursor = page.next_cursor;
         whole.truncated = page.truncated;
@@ -45,11 +55,21 @@ pub fn list_page(machine: MachineName, path: Option<&str>, cursor: Option<&str>)
     Ok(whole)
 }
 
+fn weight(entries: &[Folder]) -> usize {
+    entries.iter().map(|entry| entry.name.len() + entry.path.len() + 48).sum()
+}
+
 fn by_name(a: &Folder, b: &Folder) -> std::cmp::Ordering {
     a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name))
 }
 
-fn one_page(machine: MachineName, path: Option<&str>, cursor: Option<&str>) -> Result<Folders, Failure> {
+fn one_page(
+    machine: MachineName,
+    path: Option<&str>,
+    cursor: Option<&str>,
+    include_files: bool,
+) -> Result<Folders, Failure> {
+    let mut files = include_files.then(Vec::new);
     if let Some(path) = path {
         fastctx_types::file_limits::text(path, fastctx_types::file_limits::PATH_BYTES, "path")
             .map_err(Failure::not_run)?;
@@ -70,7 +90,16 @@ fn one_page(machine: MachineName, path: Option<&str>, cursor: Option<&str>) -> R
         if cursor.is_some() {
             return Err(Failure::not_run("the root places have no continuation"));
         }
-        return Ok(Folders { machine, path: None, parent: None, home, folders, next_cursor: None, truncated: false });
+        return Ok(Folders {
+            machine,
+            path: None,
+            parent: None,
+            home,
+            folders,
+            files,
+            next_cursor: None,
+            truncated: false,
+        });
     };
     let folder = Path::new(path);
     if !folder.is_absolute() {
@@ -86,14 +115,33 @@ fn one_page(machine: MachineName, path: Option<&str>, cursor: Option<&str>) -> R
     };
     let page = crate::directory_page::read(folder, cursor).map_err(unread)?;
     let mut folders = Vec::new();
-    for entry in page.entries {
-        // A link to a folder is followed, as a file manager does.
-        if !entry.path().is_dir() {
+    let mut next = page.next;
+    let mut entries = page.entries.into_iter();
+    let mut bytes = 0;
+    while let Some(entry) = entries.next() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        let target = if kind.is_dir() || (kind.is_symlink() && path.is_dir()) {
+            &mut folders
+        } else if include_files && (kind.is_file() || (kind.is_symlink() && path.is_file())) {
+            files.as_mut().expect("the browser requested file names")
+        } else {
             continue;
-        }
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
         let hidden = name.starts_with('.') || hidden(&entry);
-        folders.push(Folder { path: written(&entry.path()), name, hidden });
+        let item = Folder { path: written(&path), name, hidden };
+        let cost = weight(std::slice::from_ref(&item));
+        if bytes > 0 && bytes + cost > PAGE_BYTES {
+            let rest = std::iter::once(entry).chain(entries).collect();
+            next = Some(crate::directory_page::prepend(folder, rest, next, &page.identity).map_err(unread)?);
+            break;
+        }
+        target.push(item);
+        bytes += cost;
+    }
+    if let Some(items) = &mut files {
+        items.sort_by(by_name);
     }
     folders.sort_by(by_name);
     crate::directory_page::unchanged(folder, &page.identity).map_err(unread)?;
@@ -104,8 +152,9 @@ fn one_page(machine: MachineName, path: Option<&str>, cursor: Option<&str>) -> R
         parent,
         home,
         folders,
-        truncated: page.next.is_some(),
-        next_cursor: page.next,
+        files,
+        truncated: next.is_some(),
+        next_cursor: next,
     })
 }
 

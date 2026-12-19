@@ -135,6 +135,7 @@ async fn afresh_giving_way(
     give_way: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), Failure> {
     let (about, town) = node.residents.about(id).ok_or_else(|| Failure::new("the conversation is unavailable"))?;
+    let memory = crate::memories::prepare(node, id, town.as_ref(), &about.acting);
     super::blocking::with(node, id, super::refresh_local_now).await.map_err(crate::record_migration::failure)?;
     if with_guide
         && !super::sources::plan_guide(node, id, &about.origin, &about.acting)
@@ -154,8 +155,9 @@ async fn afresh_giving_way(
         return Ok(());
     }
     node.plan_reads.invalidate(id);
-    crate::plan::context(node, id, &about.acting).await?;
-    read(super::parts::Part::Plan);
+    if crate::plan::context(node, id, &about.acting).await? {
+        read(super::parts::Part::Plan);
+    }
     if give_way() {
         return Ok(());
     }
@@ -166,6 +168,9 @@ async fn afresh_giving_way(
     }
     super::sources::map(node, id, town.as_ref(), &about.origin, &about.acting).await?;
     read(super::parts::Part::History);
+    if !give_way() {
+        memory.await;
+    }
     Ok(())
 }
 

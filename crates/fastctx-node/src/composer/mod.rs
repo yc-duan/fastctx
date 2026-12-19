@@ -20,6 +20,7 @@ mod persistence;
 mod publication;
 mod receipts;
 mod recovery;
+pub(crate) mod returned;
 pub(crate) use persistence::SCHEMA;
 mod rejected;
 pub(crate) use rejected::rejected;
@@ -42,9 +43,8 @@ pub(crate) use storage::restore_before_delivery;
 use storage::{event, load, publish};
 pub use submissions::resume;
 use submissions::schedule;
-pub use submissions::{
-    awaits_turn, bound, stop_asked, stop_coming, stop_resolved, stopped_turn, turn_ended, uncertain,
-};
+pub(crate) use submissions::turn_ended;
+pub use submissions::{awaits_turn, bound, stop_asked, stop_coming, stop_resolved, stopped_turn, uncertain};
 pub use watching::{Lease, snapshot, watch};
 
 use fastctx_platform::sync::Mutex;

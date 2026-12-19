@@ -33,9 +33,11 @@ mod hub_retire;
 mod hub_starts;
 mod move_login;
 
+mod background;
 mod goal;
 mod help;
 mod history;
+mod job_output;
 mod keep;
 mod left_nodes;
 mod machine;
@@ -44,6 +46,8 @@ mod mcp_auth;
 mod mcp_bridge;
 mod mcp_child;
 mod mcp_relay;
+mod memories;
+mod memory_tools;
 mod node_probe;
 mod on;
 mod output;
@@ -60,7 +64,6 @@ mod renew;
 mod repair;
 mod secret;
 mod self_update;
-mod sense;
 mod server_install;
 mod service;
 #[cfg(windows)]
@@ -117,12 +120,12 @@ enum Command {
     Plan(plan::PlanArgs),
     #[command(hide = true)]
     Records(records::RecordsArgs),
-    /// Leave a sentinel to wait for something.
-    Sense(sense::SenseArgs),
     /// Read one of the account's skills, by its name.
     Skill(skill::SkillArgs),
     #[command(hide = true)]
     McpRelay { name: String },
+    #[command(hide = true)]
+    MemoryTools,
     #[command(hide = true)]
     McpBridge {
         #[arg(long)]
@@ -140,10 +143,12 @@ enum Command {
     Ui,
     #[command(hide = true)]
     Timer(timer::TimerArgs),
-    /// Read or mark this conversation's goal.
+    /// Manage a goal with --of ID, or work with a conversation's own goal.
     Goal(goal::GoalArgs),
-    /// Delete a history document for good.
+    /// List, read, export, restore or delete project and conversation notes.
     History(history::HistoryArgs),
+    /// Manage personal and project memories, or search the current conversation's context.
+    Memory(memories::Args),
     #[command(hide = true)]
     TurnFacts(turn_facts::TurnFactsArgs),
     #[command(hide = true)]
@@ -261,7 +266,7 @@ enum Command {
     /// Preview or execute removal of the World installed on this computer.
     #[command(subcommand)]
     Uninstall(uninstall::Uninstall),
-    /// Install a verified release on a Linux server and join a World.
+    /// Install a verified release and register a machine with a Fastctx network.
     #[command(subcommand)]
     Server(server_install::ServerCommand),
     /// The SYSTEM guardian, dispatched by the Windows service controller.
@@ -274,6 +279,11 @@ enum Command {
     ServiceCheck { name: String },
     /// Serve the World's tools to an agent session over MCP's stdio.
     Serve {
+        /// The opt-in recorded by earlier versions of the Codex integration.
+        #[arg(long, hide = true)]
+        enable_shell: bool,
+        #[arg(long, hide = true, conflicts_with = "enable_shell")]
+        files_only: bool,
         /// Accepted from configurations written when files were written with
         /// tools of their own; files are written in the World's shell now.
         #[arg(long, hide = true)]
@@ -286,6 +296,11 @@ enum Command {
     /// Look at files: text with line numbers, images as images, a PDF's text
     /// by page or its pages as images, Word, PowerPoint and Excel content.
     View(view::ViewArgs),
+    /// Fetch a file attached to the conversation on the current computer.
+    Attachment {
+        #[command(subcommand)]
+        command: view::Attachment,
+    },
     /// Edit a file using SEARCH/REPLACE blocks from standard input.
     Edit(writers::EditArgs),
     /// Create or replace a file with the text from standard input.
@@ -297,6 +312,8 @@ enum Command {
     /// See what runs and who works now, and what happened since your last
     /// turn; with ids, those sessions or jobs.
     W(w::WArgs),
+    /// Read, search or follow a job's output without taking its completion.
+    Output(job_output::Args),
     /// Run part of a script on another of the user's machines.
     #[command(override_usage = on::USAGE, after_help = on::AFTER_HELP)]
     On(on::OnArgs),
@@ -318,6 +335,7 @@ enum Command {
     /// with / copies into that directory instead, as several sources must. Files already there with the same contents are not
     /// sent again, so running the same copy again sends only what changed.
     /// Links are copied as links. The bytes never go through the terminal.
+    #[command(override_usage = "fastctx copy <SOURCE>... <DEST>")]
     Copy(copy::CopyArgs),
     /// Talk to a conversation on any machine, or open one to talk to.
     Talk(talk::TalkArgs),
@@ -327,8 +345,7 @@ enum Command {
     /// Open a resident of this machine in its agent's own interface, in
     /// this terminal.
     Attach(attach::AttachArgs),
-    /// The user's projects: list, show and enter them; open one or write
-    /// the next version of its record.
+    /// List, show, enter or export projects and edit their records.
     ///
     /// A fastctx project is not a folder or a repository: it is a named
     /// piece of the user's work that can span several machines. Its record
@@ -411,8 +428,7 @@ enum Command {
     /// The hub: where the accounts are, and every computer connects to.
     #[command(subcommand)]
     Hub(world::HubCommand),
-    /// What fastctx keeps on this machine, conversation by conversation,
-    /// and deleting it; how long command output is kept.
+    /// Manage storage, file originals, conversation history, sync and local disk usage.
     Data(data::DataArgs),
     /// Move a login's directory — Claude Code's or Codex's — to another
     /// disk, leaving a link where it was. The node stops while it moves.
@@ -420,10 +436,9 @@ enum Command {
     /// Bring this machine's World program up to the newest release on its
     /// channel, from GitHub or through the network; set how it updates.
     Update(self_update::UpdateArgs),
-    /// Give the sessions you open on this machine, in Codex, Claude Code or
-    /// another agent `--target` names, the World's tools.
+    /// Connect an agent on this machine to Fastctx. Use --dry-run to preview.
     Apply(apply::ApplyArgs),
-    /// Take the World's tools out of the sessions you open on this machine.
+    /// Disconnect an agent, retaining edits you made. Use --dry-run to preview.
     Unapply(apply::UnapplyArgs),
     /// Supervise one job; started by the node, not by people.
     #[command(hide = true)]
@@ -498,9 +513,12 @@ fn main() -> ExitCode {
         let _ = command_line().print_help();
         return ExitCode::from(2);
     };
+    // An offline diagnostic must not provision a kernel or start a handover
+    // before it can report the state of the installed service.
     let routes_world = !matches!(
         &command,
-        Command::Ui
+        Command::Doctor(doctor::Doctor::Report { .. })
+            | Command::Ui
             | Command::HostChange(_)
             | Command::Node { .. }
             | Command::Renew(_)
@@ -513,6 +531,7 @@ fn main() -> ExitCode {
             | Command::Plan(_)
             | Command::Skill(_)
             | Command::Records(_)
+            | Command::MemoryTools
             | Command::McpRelay { .. }
             | Command::McpBridge { .. }
             | Command::McpChild { .. }
@@ -549,7 +568,7 @@ fn main() -> ExitCode {
             Ok(None) => (),
         }
     }
-    if routes_world {
+    if routes_world && !matches!(&command, Command::Data(args) if args.local_recovery()) {
         let routed =
             fastctx_platform::fastctx_root().map_err(anyhow::Error::from).and_then(|root| program::world(&root));
         match routed {
@@ -564,6 +583,7 @@ fn main() -> ExitCode {
         Command::Timer(args) => timer::run(args),
         Command::Goal(args) => goal::run(args),
         Command::History(args) => history::run(args),
+        Command::Memory(args) => memories::run(args),
         Command::TurnFacts(args) => turn_facts::run(args),
         Command::HostChange(args) => host_change::run(args),
         Command::ParentProcess => parent_process(),
@@ -618,17 +638,21 @@ fn main() -> ExitCode {
         Command::Profile(args) => profile::run(args),
         Command::Plan(args) => plan::run(args),
         Command::Records(args) => records::run(args),
-        Command::Sense(args) => sense::run(args),
         Command::Skill(args) => skill::run(args),
+        Command::MemoryTools => memory_tools::run(),
         Command::McpRelay { name } => mcp_relay::run(name),
         Command::McpBridge { spec, earlier } => mcp_bridge::run(spec, earlier),
         Command::McpChild { args } => mcp_child::run(args),
-        Command::Serve { writer: _, writes } => serve(writes == "off"),
+        Command::Serve { writer: _, writes, enable_shell, files_only } => {
+            serve(writes == "off", enable_shell, files_only)
+        }
         Command::View(args) => return told(finish(view::run(args))),
+        Command::Attachment { command } => view::attachment(command),
         Command::Edit(args) => return told(finish(writers::edit(args))),
         Command::Write(args) => return told(finish(writers::write(args))),
         Command::ApplyPatch => return told(finish(writers::apply_patch())),
         Command::W(args) => w::run(args),
+        Command::Output(args) => job_output::run(args),
         Command::On(args) => return on::run(args),
         Command::Stop(args) => return finish(stop::run(args)),
         Command::Wait(args) => return finish(wait::run(args)),
@@ -852,7 +876,7 @@ fn ui() -> anyhow::Result<()> {
         return result;
     }
     match fastctx_tui::run()? {
-        Some(fastctx_tui::then::Then::Uninstall { everything }) => uninstall::after_interface(everything),
+        Some(fastctx_tui::then::Then::Uninstall(plan)) => uninstall::after_interface(&plan),
         None => Ok(()),
     }
 }
@@ -860,17 +884,19 @@ fn ui() -> anyhow::Result<()> {
 /// One per session and mostly waiting on the node, so one thread: a
 /// machine with many sessions open should not hold a pool of threads per
 /// core for each.
-fn serve(writes_off: bool) -> anyhow::Result<()> {
+fn serve(writes_off: bool, enable_shell: bool, files_only: bool) -> anyhow::Result<()> {
     let root = fastctx_platform::fastctx_root()?;
     let (forwarded, gate) = world_entry(&root, false)?;
     if let Some(result) = forwarded {
         return result;
     }
     let world = fastctx_types::layout::WorldDir::under(&root);
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(fastctx_serve::serve_starting(world, writes_off, gate))
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    if files_only || (!enable_shell && fastctx_install::legacy::file_session(&root)) {
+        drop(gate);
+        return runtime.block_on(fastctx_serve::serve_files(world, writes_off));
+    }
+    runtime.block_on(fastctx_serve::serve_starting(world, writes_off, gate))
 }
 
 /// Delivery executables forward to the World program. The startup lock also

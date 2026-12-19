@@ -30,6 +30,10 @@ pub(super) struct Meter {
 #[derive(Deserialize)]
 pub(super) struct Priced {
     key: String,
+    #[serde(default)]
+    pub fast: bool,
+    #[serde(skip)]
+    pub billing: Option<fastctx_types::usage_calls::FastBilling>,
     usd: f64,
     model: String,
     tokens: Tokens,
@@ -46,6 +50,12 @@ pub(super) struct Priced {
 }
 
 impl Meter {
+    /// Rows are filed by request time. Across midnight an earlier file can
+    /// contain a later settlement of the same cumulative sample.
+    pub fn succeeds(&self, prior: &Self) -> bool {
+        (self.at, self.paid, self.total) >= (prior.at, prior.paid, prior.total)
+    }
+
     pub fn balances(&self) -> Vec<Entry> {
         self.unidentified
             .iter()
@@ -65,6 +75,7 @@ impl Meter {
                     with: self.with.clone(),
                     usage: Use {
                         model: String::new(),
+                        fast: None,
                         usd: Some(*usd),
                         tokens: Tokens::default(),
                         kinds: None,
@@ -130,7 +141,9 @@ pub(super) fn record(
     // others, `with`) or from before the accounts changed is brought to them.
     meter.who = super::who(about);
     meter.with = super::with(about);
-    meter.at = at;
+    // A late receipt settles the current sample. Keep its request time
+    // on the call and advance the sample watermark only forwards.
+    meter.at = meter.at.max(at);
     if total > meter.total {
         meter.unidentified.push((at, total.saturating_sub(meter.total)));
         meter.total = total;
@@ -162,6 +175,7 @@ pub(super) fn record(
         meter.paid = paid;
         meter.paid_dollars = dollars;
         meter.usage = Some(Use {
+            fast: priced.billing,
             kinds: Some(super::claude::kinds(&priced.model, &priced.tokens, usd)),
             model: priced.model,
             usd: Some(usd),

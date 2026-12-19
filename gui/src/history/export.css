@@ -1,0 +1,34 @@
+.hb-export .sheet-body { width:min(30em,100vw - 24px); }
+.hb-export .sheet-title { min-width:0; }
+.hb-package {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  background: var(--fill);
+  border-radius: var(--radius-m);
+  padding: var(--space-4);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+.hb-package .glyph { color:var(--text-2); }
+.hb-package b { color: var(--text-strong); font-family:var(--font-emphasis); font-weight:400; }
+.hb-package > span { color:var(--text-2); font-size:var(--size-fine); }
+.hb-package p { margin: var(--space-1) 0 0; }
+.hb-excludes, .hb-progress {
+  line-height: var(--leading-prose);
+  color:var(--text-2);
+  margin:var(--space-3) 0;
+  overflow-wrap: anywhere;
+}
+.hb-progress:empty {display:none;}
+.hb-progress[role=alert] { color: var(--wrong); user-select:text; }
+.hb-progress progress { display:block; width:100%; height:7px; accent-color: var(--accent); margin-top:var(--space-2); }
+.hb-package .choice-field { background: var(--bg-elevated); }
+.hb-find > .hb-search { min-width:0; flex: 1; }
+.hb-find .hb-download { width:36px; height:36px; }
+@media (max-width:760px) {
+  .hb-export .sheet-body { width:100%; }
+  .hb-find .hb-download, .hb-export .sheet-go { min-height:42px; }
+}

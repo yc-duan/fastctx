@@ -7,6 +7,9 @@
 //! written over: it is taken in first. A machine shared whole takes nothing
 //! in, and writes the file from the record as before.
 
+mod scan;
+
+pub(crate) use scan::{Scans, take_in_all};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -111,14 +114,18 @@ pub(super) fn write(
     opened: jiff::Timestamp,
     version: u32,
     text: &str,
+    current: &[u8],
 ) -> std::io::Result<Option<PathBuf>> {
-    let current = match fastctx_platform::disk::read(file) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
+    // Compare with the bytes the caller accepted or kept. Re-reading here
+    // as the baseline would silently authorize a later editor save.
+    match fastctx_platform::disk::read(file) {
+        Ok(bytes) if current != bytes => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !current.is_empty() => return Ok(None),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
     intend(file, opened, version, text)?;
-    if current.as_deref() == Some(text.as_bytes()) {
+    if current == text.as_bytes() && fastctx_platform::disk::exists(file)? {
         wrote(file, opened, version, text, None)?;
         return Ok(None);
     }
@@ -126,8 +133,13 @@ pub(super) fn write(
     let raced = match &noted.displaced {
         Some(displaced) => {
             let bytes = fastctx_platform::disk::read(displaced)?;
+            let kept = if bytes.as_slice() != current && bytes != text.as_bytes() {
+                Some(crate::replicas::intake::keep_aside(world, &file.display().to_string(), file, &bytes)?)
+            } else {
+                None
+            };
             fastctx_platform::disk::remove_file(displaced)?;
-            (Some(&bytes) != current.as_ref() && bytes != text.as_bytes()).then_some(bytes)
+            kept
         }
         None => None,
     };
@@ -137,29 +149,31 @@ pub(super) fn write(
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|since| i128::try_from(since.as_nanos()).ok());
     wrote(file, opened, version, text, Some((noted.len, modified, stamp)))?;
-    match raced {
-        Some(bytes) => crate::replicas::intake::keep_aside(world, &file.display().to_string(), file, &bytes).map(Some),
-        None => Ok(None),
-    }
+    Ok(raced)
 }
 
-/// Before this release first writes `file`, what stands there and is not
-/// `text` was written by an earlier one's user or program, not taken in:
-/// kept aside rather than written over (`design-3`, 3.2.3). Where.
-pub(super) fn kept_before_first(
+/// Read the actual working copy once. Unknown contents left before the
+/// first projection must be preserved. Subsequent edits go to intake.
+pub(super) fn before_publish(
     world: &fastctx_types::layout::WorldDir,
     file: &Path,
     text: &str,
-) -> std::io::Result<Option<PathBuf>> {
-    if read_written(file).is_some() {
-        return Ok(None);
-    }
+    kept: &mut Vec<PathBuf>,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let _ = adopted(file)?;
     match fastctx_platform::disk::read(file) {
-        Ok(bytes) if bytes != text.as_bytes() && !bytes.is_empty() => {
-            crate::replicas::intake::keep_aside(world, &file.display().to_string(), file, &bytes).map(Some)
+        Ok(bytes) => {
+            match read_written(file) {
+                Some(written) if digest(&bytes) != written.sha256 => return Ok(None),
+                None if bytes != text.as_bytes() && !bytes.is_empty() => {
+                    kept.push(crate::replicas::intake::keep_aside(world, &file.display().to_string(), file, &bytes)?);
+                }
+                _ => {}
+            }
+            Ok(Some(bytes))
         }
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Some(Vec::new())),
+        Err(error) => Err(error),
     }
 }
 
@@ -230,30 +244,6 @@ pub(super) fn unchanged(file: &Path) -> bool {
     }
 }
 
-/// Takes in what other programs wrote into the description files of the
-/// projects kept here.
-pub(crate) async fn take_in_all(node: &Arc<Node>, answering: Answering) {
-    let towns = node.world.clone();
-    let names = fastctx_platform::task::blocking(move || {
-        let mut found = Vec::new();
-        if let Ok(entries) = fastctx_platform::disk::read_dir(towns.path().join("towns")) {
-            for entry in entries.flatten() {
-                if let Some(town) = entry.file_name().to_str().and_then(|name| TownName::try_from(name).ok()) {
-                    found.push(town);
-                }
-            }
-        }
-        Ok::<_, std::io::Error>(found)
-    })
-    .await
-    .unwrap_or_default();
-    for town in names {
-        if let Err(failure) = take_in(node, &town, answering).await {
-            node.log.line(format_args!("taking in the description of {town}: {}", failure.message));
-        }
-    }
-}
-
 /// Takes in what another program wrote into the description file of `town`.
 pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answering) -> Result<(), Failure> {
     let world = node.world.clone();
@@ -268,27 +258,30 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
     let told = |said: String| {
         let line = format!("{}: {said}", file.display());
         node.log.line(format_args!("{line}"));
-        node.replicas.told.push_project(town, line);
+        node.replicas.told.push_project(&place, line);
     };
     // A machine shared whole takes nothing in: what another program wrote is
     // kept aside and the record written back, as before.
     if crate::replicas::intake::shared_whole(node, &place.hub) {
         let (looked, world, name) = (file.clone(), world.clone(), town.clone());
-        let kept = fastctx_platform::task::blocking(move || -> std::io::Result<Option<PathBuf>> {
+        let kept = fastctx_platform::task::blocking(move || -> std::io::Result<_> {
             if unchanged(&looked) {
                 return Ok(None);
             }
             let Some(bytes) = crate::replicas::files::settled(&looked, READ_MOST)? else { return Ok(None) };
             let kept = crate::replicas::intake::keep_aside(&world, &looked.display().to_string(), &looked, &bytes)?;
-            super::description::put_back(&world, &name, &bytes)?;
-            Ok(Some(kept))
+            let raced = super::description::put_back(&world, &name, &bytes)?;
+            Ok(Some((kept, raced)))
         })
         .await
         .map_err(|error| Failure::new(error.to_string()))?;
-        if let Some(kept) = kept {
+        if let Some((kept, raced)) = kept {
+            if let Some(path) = raced {
+                told(format!("a concurrent save is kept at {}", path.display()));
+            }
             told(format!(
                 "not taken: this computer is shared whole, and its owner's records are written only by Fastctx's own \
-                 tools here; what was written is kept at {}, and the file holds the record again",
+                 tools here; what was written is kept at {}",
                 kept.display()
             ));
         }
@@ -315,7 +308,7 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
     }
     let Ok(text) = std::str::from_utf8(&bytes) else {
         let kept = keep_aside(node, &file, &bytes).await?;
-        put_back(node, town, &bytes).await?;
+        put_back(node, town, &place, &bytes).await?;
         told(format!(
             "not taken: it is not UTF-8 text; what was written is kept at {}, and the file holds version {} again",
             kept.display(),
@@ -329,7 +322,7 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
     };
     if proposed.len() > MAX_DESCRIPTION_BYTES {
         let kept = keep_aside(node, &file, &bytes).await?;
-        put_back(node, town, &bytes).await?;
+        put_back(node, town, &place, &bytes).await?;
         told(format!(
             "not taken: {}; what was written is kept at {}, and the file holds version {} again",
             too_long(proposed.len()),
@@ -352,7 +345,7 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
             None if answering == Answering::Nobody => (proposed.clone(), false),
             None => {
                 let kept = keep_aside(node, &file, &bytes).await?;
-                put_back(node, town, &bytes).await?;
+                put_back(node, town, &place, &bytes).await?;
                 told(format!(
                     "not taken: version {} was written meanwhile and changes the same lines; what was written is \
                      kept at {}, and the file holds version {} again: make the change again on it",
@@ -367,7 +360,7 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
         // holds: kept aside then, as one too long when written.
         if text.len() > MAX_DESCRIPTION_BYTES {
             let kept = keep_aside(node, &file, &bytes).await?;
-            put_back(node, town, &bytes).await?;
+            put_back(node, town, &place, &bytes).await?;
             told(format!(
                 "not taken: merged with version {}, {}; what was written is kept at {}, and the file holds version {} again",
                 current.version,
@@ -388,7 +381,7 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
             at: jiff::Timestamp::now(),
             ..current.clone()
         };
-        match super::project::write(node, town, &next).await {
+        match super::project::write(node, town, &next, &Caller::User).await {
             Ok(()) => break (text, next.version, merged),
             Err(error) if error.message.contains("already") && tokio::time::Instant::now() < deadline => {
                 let (record, now) = super::description::read_record(node, town)
@@ -420,7 +413,7 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
             wrote(&target, opened.at, version, &kept, None)?;
             return Ok(None);
         }
-        write(&world, &target, opened.at, version, &kept)
+        write(&world, &target, opened.at, version, &kept, &read_bytes)
     })
     .await
     .map_err(|error| Failure::new(error.to_string()))?;
@@ -440,7 +433,12 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
 
 /// Writes the latest version into the description file of `town` again,
 /// where it still holds `read`, what was kept aside.
-async fn put_back(node: &Arc<Node>, town: &TownName, read: &[u8]) -> Result<(), Failure> {
+async fn put_back(
+    node: &Arc<Node>,
+    town: &TownName,
+    place: &crate::ledger::names::Place,
+    read: &[u8],
+) -> Result<(), Failure> {
     let (world, name, read) = (node.world.clone(), town.clone(), read.to_vec());
     let raced = fastctx_platform::task::blocking(move || super::description::put_back(&world, &name, &read))
         .await
@@ -453,7 +451,7 @@ async fn put_back(node: &Arc<Node>, town: &TownName, read: &[u8]) -> Result<(), 
             raced.display()
         );
         node.log.line(format_args!("{line}"));
-        node.replicas.told.push_project(town, line);
+        node.replicas.told.push_project(place, line);
     }
     Ok(())
 }

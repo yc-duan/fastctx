@@ -47,7 +47,12 @@ export interface RemovalWords {
   allDone: string;
   finish: string;
   finishWhat: string;
+  finishFailed: string;
   finishing: string;
+  retry: string;
+  recheck: string;
+  reviewChanged: string;
+  retained: string;
 }
 
 export type RemovalGroup = "start" | "hub" | "agents" | "program" | "data" | "hubs";
@@ -63,6 +68,7 @@ export function groupOf(kind: string): RemovalGroup {
     case "firewall":
     case "hub-data":
       return "hub";
+    case "agent":
     case "codex":
     case "claude":
     case "claude-cache":
@@ -77,6 +83,7 @@ export function groupOf(kind: string): RemovalGroup {
     case "unrecognized":
     case "unremoved":
     case "removal-records":
+    case "settings-backup":
     case "settings-copies":
       return "data";
     case "logout":
@@ -94,10 +101,10 @@ export const zhRemoval: RemovalWords = {
   open: "卸载 Fastctx",
   keep: "保留数据",
   keepWhat: "重新安装后继续使用",
-  keepMore: "移除程序、开机服务与 Codex、Claude Code 中的接入；保留记录、登录和机器身份。",
+  keepMore: "移除程序、开机服务和智能体接入。保留记录、登录和机器身份。",
   erase: "彻底移除",
-  eraseWhat: "清除 Fastctx 在本机的全部内容",
-  eraseMore: "清除 Fastctx 写入的所有内容，不影响本人的文件与设置。移除前先退出已登录的中枢服务器。",
+  eraseWhat: "移除程序、登录和本机数据",
+  eraseMore: "移除前会尝试退出已登录的网络。你改过的文件和保留的设置备份会留下。",
   goes: "移除",
   stays: "保留",
   groups: {
@@ -114,6 +121,7 @@ export const zhRemoval: RemovalWords = {
     "hub-service": "中枢服务器的系统服务",
     firewall: "防火墙规则",
     "hub-data": "中枢服务器数据",
+    agent: "智能体接入",
     codex: "Codex 接入",
     claude: "Claude Code 接入",
     "claude-cache": "Claude Code 插件缓存",
@@ -134,6 +142,7 @@ export const zhRemoval: RemovalWords = {
     unremoved: "没删掉的文件",
     "removal-records": "卸载自己的记录",
     "settings-copies": "宿主设置的副本",
+    "settings-backup": "个人设置备份",
     "claude-permission": "Claude 自动运行授权",
     "account-right": "「作为批处理作业登录」权限",
     linger: "systemd linger",
@@ -147,6 +156,7 @@ export const zhRemoval: RemovalWords = {
     "user-files": "保留你文件的原始版本，避免丢失之后的写入",
     unrecognized: "不是 Fastctx 写的，原样留着",
     "removal-records": "Fastctx 退出后随安装包删除",
+    "settings-backup": "保留你修改过的设置备份，可能含私人信息，请自行核对",
     "settings-copies": "删除失败，其中可能含登录令牌，请手动删除",
     "claude-permission": "手动授予的权限，原值未记录，保持不变",
     "account-right": "安装前的状态未记录，保持不变",
@@ -170,9 +180,14 @@ export const zhRemoval: RemovalWords = {
   running: "正在移除…",
   failed: failure(zhProblems, "无法获取移除清单"),
   left: "未能移除",
-  allDone: "已全部移除",
+  allDone: "本机清理完成",
+  retained: "已保留",
+  retry: "重试",
+  recheck: "重新检查",
+  reviewChanged: "卸载清单有变化，请重新检查后确认。",
   finish: "关闭并卸载 Fastctx",
   finishWhat: "Fastctx 将关闭并从本机卸载",
+  finishFailed: "未能启动系统卸载程序。重试只会重新启动它。",
   finishing: "正在关闭…",
 };
 
@@ -184,10 +199,10 @@ export const enRemoval: RemovalWords = {
   open: "Uninstall Fastctx",
   keep: "Keep data",
   keepWhat: "Pick up where you left off after reinstalling",
-  keepMore: "Removes the program, startup service and the Codex and Claude Code integrations; keeps records, logins and this machine's identity.",
+  keepMore: "Removes the program, startup service and agent integrations. Keeps records, logins and this machine's identity.",
   erase: "Remove everything",
-  eraseWhat: "Erase everything fastctx put on this computer",
-  eraseMore: "Erases everything fastctx wrote, leaving your own files and settings alone. Signs out of its hubs first.",
+  eraseWhat: "Remove the program, logins and local data",
+  eraseMore: "Tries to sign out of each network first. Your edited files and saved settings backups stay on this computer.",
   goes: "Removed",
   stays: "Kept",
   groups: {
@@ -204,6 +219,7 @@ export const enRemoval: RemovalWords = {
     "hub-service": "Hub service",
     firewall: "Firewall rule",
     "hub-data": "Hub data",
+    agent: "Agent integration",
     codex: "Codex integration",
     claude: "Claude Code integration",
     "claude-cache": "Claude Code plugin cache",
@@ -224,6 +240,7 @@ export const enRemoval: RemovalWords = {
     unremoved: "Files not removed",
     "removal-records": "The removal's own records",
     "settings-copies": "Copies of host settings",
+    "settings-backup": "Saved settings",
     "claude-permission": "Claude unattended permission",
     "account-right": "“Log on as a batch job” right",
     linger: "systemd linger",
@@ -237,6 +254,7 @@ export const enRemoval: RemovalWords = {
     "user-files": "Kept so later writes to your files are not lost",
     unrecognized: "Not written by Fastctx, so it stays",
     "removal-records": "Removed with the package once Fastctx exits",
+    "settings-backup": "Backups of your settings may contain private information. Review them separately.",
     "settings-copies": "Could not be removed and may hold a login token; delete it by hand",
     "claude-permission": "Your own permission; its earlier value was not recorded, so it stays",
     "account-right": "Its state before installation was not recorded, so it stays",
@@ -260,8 +278,13 @@ export const enRemoval: RemovalWords = {
   running: "Removing…",
   failed: failure(enProblems, "Could not list what to remove"),
   left: "Could not remove",
-  allDone: "Everything removed",
+  allDone: "Local cleanup complete",
+  retained: "Kept",
+  retry: "Try again",
+  recheck: "Check again",
+  reviewChanged: "The removal list changed. Review the new list to continue.",
   finish: "Close and uninstall Fastctx",
   finishWhat: "Fastctx will close and uninstall itself",
+  finishFailed: "The package uninstaller did not start. Retry will only start that last step.",
   finishing: "Closing…",
 };

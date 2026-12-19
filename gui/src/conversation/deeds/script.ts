@@ -94,6 +94,8 @@ function read(lines: readonly string[], where: Where, into: ScriptCommand[], at:
         // `while cmd` runs cmd each time round; `for x in …` runs nothing.
         if (!/^(?:while|until)\s/.test(command)) continue;
       }
+      // A comparison guarding a block is not the command to name the run by.
+      if (/^(?:if|elif|while|until)\s+(?:(?:\(\(|\[\[?)|test\b)/.test(command)) continue;
       command = bare(command.replace(LEADING, ""));
       while (LEADING.test(command)) command = bare(command.replace(LEADING, ""));
       if (/^done(?:\s|$)/.test(part.trim())) {
@@ -134,7 +136,13 @@ function give(text: string, piped: boolean, body: string[] | null, where: Where,
     return;
   }
   // The script it reads, as that machine runs it.
-  if (body && where.depth < 4) read(body, inner, into, { cwd: null, loops: at.loops });
+  if (body && where.depth < 4) {
+    read(body, inner, into, { cwd: null, loops: at.loops });
+    if (into.length === carrier + 1) {
+      const first = body.map((line) => line.trim()).find((line) => line && !line.startsWith("#"));
+      if (first) into[carrier]!.text = first;
+    }
+  }
 }
 
 /** An `on` and what it sends: its machine, and the command it was given;

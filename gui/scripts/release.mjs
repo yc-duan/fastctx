@@ -19,6 +19,7 @@ import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildKernel, toolchain } from "../../scripts/kernel.mjs";
+import { bundleWithRuntime } from "./linux-runtime.mjs";
 
 const gui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -46,7 +47,12 @@ delete env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
 // The Tauri CLI's own script, started by this Node: through a shell, Windows' cmd strips the quotes
 // out of the JSON configuration argument.
 const tauri = join(gui, "node_modules", "@tauri-apps", "cli", "tauri.js");
-const run = (argv) => execFileSync(process.execPath, [tauri, ...argv], { cwd: gui, env, stdio: "inherit" });
+const run = (argv) => {
+  const invoke = (environment) => execFileSync(process.execPath, [tauri, ...argv], {
+    cwd: gui, env: environment, stdio: "inherit",
+  });
+  return platform === "linux" && !prepare ? bundleWithRuntime(gui, env, invoke) : invoke(env);
+};
 const { version } = JSON.parse(readFileSync(join(gui, "src-tauri", "tauri.conf.json"), "utf8"));
 const host = /host: (\S+)/.exec(execFileSync("rustc", [toolchain, "-vV"], { env }).toString())[1];
 const target = option("--target") ?? host;
@@ -72,12 +78,18 @@ if (platform === "darwin") {
 if (platform === "linux") {
   config.bundle.targets = ["deb", "appimage"];
   // Debian keeps a package's notices under its name, which Tauri makes the product's in kebab case.
-  config.bundle.linux = { deb: { depends: ["pkexec"], files: {
-    "/usr/share/doc/fastctx/copyright": "licenses/copyright",
-    "/usr/share/doc/fastctx/LICENSE-APACHE": "licenses/LICENSE-APACHE",
-    "/usr/share/doc/fastctx/NOTICE": "licenses/NOTICE",
-    "/usr/share/doc/fastctx/THIRD_PARTY_LICENSES.md": "licenses/THIRD_PARTY_LICENSES.md",
-  } } };
+  config.bundle.linux = {
+    appimage: { bundleMediaFramework: true },
+    deb: {
+      depends: ["pkexec", "gstreamer1.0-plugins-base", "gstreamer1.0-plugins-good"],
+      files: {
+        "/usr/share/doc/fastctx/copyright": "licenses/copyright",
+        "/usr/share/doc/fastctx/LICENSE-APACHE": "licenses/LICENSE-APACHE",
+        "/usr/share/doc/fastctx/NOTICE": "licenses/NOTICE",
+        "/usr/share/doc/fastctx/THIRD_PARTY_LICENSES.md": "licenses/THIRD_PARTY_LICENSES.md",
+      },
+    },
+  };
 }
 const crossing = target === host ? [] : ["--target", target];
 const build = (bundling) => run([

@@ -426,7 +426,59 @@ impl Record {
     }
 }
 
+pub(super) enum Jobs<'a> {
+    First,
+    Named(&'a str),
+    All,
+}
+
+/// Only expose completed moves from our own journal, never an arbitrary
+/// path supplied by a caller or an archive-shaped folder in the home.
+pub(super) fn job_paths(root: &Path, query: Jobs<'_>) -> Result<Vec<PathBuf>, Error> {
+    let path = root.join("upgrade-clean.json");
+    files::check_path(&path).map_err(super::io)?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(super::io(e)),
+    };
+    let entries: Contents =
+        serde_json::from_slice(&bytes).map_err(|_| Error::Io(format!("{}: invalid cleanup record", path.display())))?;
+    if entries.version != 1 {
+        return Err(Error::Io("unsupported cleanup record version".into()));
+    }
+    let base = std::fs::canonicalize(root).map_err(super::io)?;
+    let mut paths = Vec::new();
+    for (i, action) in entries.archives.into_iter().enumerate() {
+        if action.category != "jobs" || action.outcome != "completed" {
+            continue;
+        }
+        let Some(id) = super::jobs::name(&action.destination) else { continue };
+        if matches!(query, Jobs::Named(wanted) if wanted != id) {
+            continue;
+        }
+        // Check the recorded slot here. The metadata reader checks every
+        // path component again immediately before opening it.
+        validate_slot(&action, &base, i)?;
+        if matches!(query, Jobs::First) {
+            let meta = action.destination.join("meta.json");
+            if files::check_path(&meta).is_err() || !meta.is_file() {
+                continue;
+            }
+            paths.push(action.destination);
+            break;
+        }
+        paths.push(action.destination);
+    }
+    Ok(paths)
+}
+
 fn validate_archive(action: &ArchiveAction, root: &Path, index: usize) -> Result<(), Error> {
+    validate_slot(action, &std::fs::canonicalize(root).map_err(super::io)?, index)?;
+    files::check_path(action.destination.parent().expect("archive slot has a parent")).map_err(super::io)
+}
+
+fn validate_slot(action: &ArchiveAction, base: &Path, index: usize) -> Result<(), Error> {
     let day =
         action.day.parse::<jiff::civil::Date>().map_err(|_| Error::Io("invalid archive date in record".into()))?;
     if day.to_string() != action.day
@@ -435,8 +487,7 @@ fn validate_archive(action: &ArchiveAction, root: &Path, index: usize) -> Result
     {
         return Err(Error::Io("invalid archive category or date in record".into()));
     }
-    let expected = std::fs::canonicalize(root)
-        .map_err(super::io)?
+    let expected = base
         .join(format!("legacy-archive-{}", action.day))
         .join(&action.category)
         .join(match &action.slot {
@@ -454,7 +505,7 @@ fn validate_archive(action: &ArchiveAction, root: &Path, index: usize) -> Result
     if action.destination != expected {
         return Err(Error::Io("archive destination differs from its assigned slot".into()));
     }
-    files::check_path(expected.parent().expect("archive slot has a parent")).map_err(super::io)
+    Ok(())
 }
 
 fn object_key(object: &super::archive::Object) -> ObjectKey {

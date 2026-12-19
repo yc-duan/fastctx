@@ -15,7 +15,6 @@ import tempfile
 import time
 
 from model_mock import Mock
-from placement_model import GoalMock
 
 
 def arguments():
@@ -117,6 +116,7 @@ def verify(requests, expectations):
     outputs = json.dumps(outputs, ensure_ascii=False)
     check("ALICE_SKILL_EXECUTED" in outputs and "ALICE_REFERENCE" in outputs,
           "a real model tool call read auxiliary files and executed the skill script on the working computer")
+    check("ASSISTED_ATTACHMENT_CANARY" in outputs, "the explicitly requested attachment reached the model")
     released = expectations.get("release_colleague")
     if released:
         colleague = released["colleague"]
@@ -200,7 +200,6 @@ def inside(args):
         hub_move(args, base, path)
         return
     mock = Mock()
-    goal = GoalMock()
     (base / "codex/config.toml").write_text(
         f'model="mock-model"\nmodel_provider="mock"\n[model_providers.mock]\nname="mock"\n'
         f'base_url="{mock.base_url}"\nwire_api="responses"\nrequires_openai_auth=false\n'
@@ -241,7 +240,7 @@ def inside(args):
                  else ["--traffic"] if args.traffic else ["--pace"] if args.pace else ["--mcp"] if args.mcp
                  else ["--intake"] if args.intake else ["--voice"] if args.voice else ["--matrix"] if args.matrix
                  else ["--skill-folders"] if args.skill_folders else [])
-        subprocess.run([str(args.drill), str(base), str(args.kernel), goal.endpoint] + alone, check=True,
+        subprocess.run([str(args.drill), str(base), str(args.kernel)] + alone, check=True,
                        timeout=3300 if args.succession or args.traffic else 1800 if alone else 900, env=environment)
         if args.risk:
             verify_risk(mock.requests, json.loads((base / "risk-expectations.json").read_text()))
@@ -252,26 +251,19 @@ def inside(args):
         if (base / "described.json").exists():
             expectations["described"] = json.loads((base / "described.json").read_text())
         verify(mock.requests, expectations)
-        if goal.errors:
-            raise AssertionError(goal.errors)
-        if not goal.world_facts_read:
-            raise AssertionError("the goal sentinel did not read the copied full evidence")
-        print("PASS the goal model read full working-computer evidence through its read-only looks",flush=True)
+        if not getattr(mock, "goal_evidence", False):
+            raise AssertionError("The assigned Codex login did not receive the blocked claim and its evidence")
+        print("PASS the isolated Codex reviewer received the pending goal evidence", flush=True)
         passed = True
     finally:
         if not passed:
             # What each node said of its copies, so a failure on a runner explains itself.
             for log in sorted(base.glob("**/world/node.log")):
                 said = [line for line in log.read_text(errors="replace").splitlines()
-                        if any(word in line for word in ("plan copy", "skill", "goal", "sentinel", "working-copy", "whole access", "cleared for", "ledger", "assets with"))]
+                        if any(word in line for word in ("plan copy", "skill", "goal", "working-copy", "whole access", "cleared for", "ledger", "assets with"))]
                 if said:
                     print("NODE LOG", log.relative_to(base), *said[-15:], sep="\n  ", flush=True)
         (base / "requests.json").write_text(json.dumps(mock.requests, ensure_ascii=False, indent=2))
-        (base / "goal-requests.json").write_text(json.dumps(goal.requests,ensure_ascii=False,indent=2))
-        (base / "goal-errors.json").write_text(json.dumps(goal.errors))
-        if goal.errors:
-            print("GOAL MODEL ERRORS", json.dumps(goal.errors, ensure_ascii=False), flush=True)
-        goal.close()
         mock.close()
         if messages is not None:
             messages.shutdown()

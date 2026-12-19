@@ -24,13 +24,44 @@ pub(crate) struct Entry {
     pub conversation: Option<String>,
 }
 
+/// A saved list belongs to a plan revision. Only the assignment which
+/// started its illustration may resume it after a restart.
+pub(super) struct Summary {
+    pub plan: u64,
+    pub drawing: Option<u64>,
+}
+
 #[derive(Default)]
 pub(crate) struct Account {
     pub entries: BTreeMap<(String, String), Entry>,
+    /// A derived index, rebuilt when loading the account.
+    pub(super) summarized: BTreeMap<String, Summary>,
     pub bytes: usize,
 }
 
 impl Account {
+    pub(super) fn project_summary(&mut self, record: &Record) {
+        let head = &record.metadata;
+        if head.kind != fastctx_types::background::BRIEF {
+            return;
+        }
+        if let Some(plan) = record.body["version"].as_u64().filter(|_| !head.deleted) {
+            let picture = &record.body["brief"]["picture"];
+            let drawing =
+                record.body["settings"].as_u64().filter(|_| picture.is_object() && picture["strokes"].is_null());
+            self.summarized.insert(head.key.clone(), Summary { plan, drawing });
+        } else {
+            self.summarized.remove(&head.key);
+        }
+    }
+
+    /// Only the contiguous keys of this record kind, in ledger order.
+    pub fn of_kind<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Entry> {
+        self.entries
+            .range((kind.to_owned(), String::new())..)
+            .take_while(move |((entry_kind, _), _)| entry_kind == kind)
+            .map(|(_, entry)| entry)
+    }
     pub fn history(&self, resident: &str) -> impl Iterator<Item = &Entry> {
         let kind = fastctx_types::history::RECORD_KIND;
         let prefix = format!("{resident}/");
@@ -47,6 +78,7 @@ impl Account {
 pub(crate) struct Slot {
     dir: PathBuf,
     pub records: Arc<tokio::sync::Mutex<Account>>,
+    pub transition: super::transition::Transition,
     pub count: AtomicUsize,
     pub bytes: AtomicUsize,
     /// Its records were read from its disk: as the hub opened, or since, as
@@ -173,6 +205,8 @@ impl Records {
                     serde_json::from_value(record.body.clone()).map_err(std::io::Error::other)?;
                 owned.push((metadata.key.clone(), conversation));
             }
+            slot.transition.project(&record);
+            read.project_summary(&record);
             let history = history_head(&record)?;
             read.bytes += bytes.len();
             read.entries.insert(
@@ -204,6 +238,12 @@ impl Records {
                 read.bytes -= before.size;
             }
         }
+        read.summarized.append(&mut account.summarized);
+        read.summarized.retain(|key, _| {
+            read.entries
+                .get(&(fastctx_types::background::BRIEF.into(), key.clone()))
+                .is_some_and(|r| !r.metadata.deleted)
+        });
         read.bytes += account.bytes;
         *account = read;
         slot.count.store(account.entries.len(), Ordering::Relaxed);
@@ -241,6 +281,10 @@ impl Records {
         Ok(said)
     }
 
+    pub fn classic_hidden(&self, account: &fastctx_net::directory::Account) -> bool {
+        self.accounts.lock().get(&(account.name.clone(), account.opened)).is_some_and(|s| s.transition.hidden())
+    }
+
     pub fn account(&self, name: &AccountName, opened: Timestamp) -> Arc<Slot> {
         self.accounts
             .lock()
@@ -249,6 +293,7 @@ impl Records {
                 Arc::new(Slot {
                     dir: self.dir.join(name.as_str()).join(opened.as_nanosecond().to_string()),
                     records: Default::default(),
+                    transition: Default::default(),
                     count: AtomicUsize::new(0),
                     bytes: AtomicUsize::new(0),
                     loaded: std::sync::atomic::AtomicBool::new(false),

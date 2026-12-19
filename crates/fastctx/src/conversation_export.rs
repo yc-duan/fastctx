@@ -3,22 +3,21 @@
 
 use std::path::PathBuf;
 
-use fastctx_client::conversation::export::markdown;
-use fastctx_client::{Conversation, World};
+use fastctx_client::World;
 
 pub(crate) fn run(conversation: &str, out: Option<PathBuf>) -> anyhow::Result<()> {
     let (resident, machine) = crate::targets::conversation(conversation)?;
     let world = World::here()?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let history = runtime
-        .block_on(async { Conversation::watch(&world, resident.clone(), machine).await.map(|(_, history)| history) })?;
-    let markdown = markdown(&resident, &history);
     match out {
         Some(path) => {
-            std::fs::write(&path, markdown)?;
+            runtime.block_on(fastctx_client::conversation::export::save(&world, resident, machine, &path))?;
             println!("wrote {}", path.display());
         }
-        None => print!("{markdown}"),
+        None => {
+            let ready = runtime.block_on(fastctx_client::conversation::export::prepare(&world, resident, machine))?;
+            ready.write_to(std::io::stdout().lock())?;
+        }
     }
     Ok(())
 }

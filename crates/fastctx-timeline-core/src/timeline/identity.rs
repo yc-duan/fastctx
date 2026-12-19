@@ -34,28 +34,32 @@ fn half(digest: &[u8]) -> [u8; 16] {
 /// The identity of each event of a history, given each as it is encoded.
 /// Events of one name are told apart by their order among themselves.
 pub fn identities(history: &[SessionEvent], encoded: &[Vec<u8>]) -> Vec<Identity> {
-    let mut seen: HashMap<[u8; 16], u32> = HashMap::new();
-    history
-        .iter()
-        .zip(encoded)
-        .map(|(event, encoded)| {
-            let content = Sha256::digest(encoded);
-            let mut named = match name(event) {
-                Some(name) => half(&Sha256::digest(name.as_bytes())),
-                None => half(&content),
-            };
-            let before = seen.entry(named).or_insert(0);
-            if *before > 0 {
-                let mut again = Sha256::new();
-                again.update(named);
-                again.update(before.to_le_bytes());
-                named = half(&again.finalize());
-            }
-            *before += 1;
-            let mut identity = [0; 32];
-            identity[..16].copy_from_slice(&named);
-            identity[16..].copy_from_slice(&content[..16]);
-            identity
-        })
-        .collect()
+    let mut numbers = Numbering::default();
+    history.iter().zip(encoded).map(|(event, bytes)| numbers.next(event, bytes)).collect()
+}
+
+/// Numbers occurrences in source order without retaining preceding bodies.
+#[derive(Default)]
+pub struct Numbering(HashMap<[u8; 16], u32>);
+
+impl Numbering {
+    pub fn next(&mut self, event: &SessionEvent, encoded: &[u8]) -> Identity {
+        let content = Sha256::digest(encoded);
+        let mut named = match name(event) {
+            Some(name) => half(&Sha256::digest(name.as_bytes())),
+            None => half(&content),
+        };
+        let before = self.0.entry(named).or_insert(0);
+        if *before > 0 {
+            let mut again = Sha256::new();
+            again.update(named);
+            again.update(before.to_le_bytes());
+            named = half(&again.finalize());
+        }
+        *before += 1;
+        let mut identity = [0; 32];
+        identity[..16].copy_from_slice(&named);
+        identity[16..].copy_from_slice(&content[..16]);
+        identity
+    }
 }

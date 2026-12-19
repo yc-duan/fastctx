@@ -1,0 +1,127 @@
+/* One column for the recipient, one for the access they were given. */
+.mg-people,
+.mg-person ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.mg-people {
+  container-type: inline-size;
+}
+
+.mg-person {
+  display: grid;
+  grid-template-columns: minmax(100px, 20%) minmax(0, 1fr);
+  column-gap: var(--space-4);
+  padding: var(--space-3) var(--space-1);
+}
+
+.mg-person + .mg-person {
+  border-top: 1px solid var(--hairline);
+}
+
+.mg-person h4 {
+  display: flex;
+  align-items: center;
+  align-self: start;
+  min-height: 42px;
+  margin: 0;
+  gap: var(--space-2);
+  color: var(--text-strong);
+  font: 400 var(--size-text)/var(--leading-ui) var(--font-emphasis);
+  overflow-wrap: anywhere;
+}
+
+.mg-person .glyph {
+  flex: none;
+}
+
+.mg-grant {
+  display: flex;
+  align-items: center;
+  color: var(--text-3);
+}
+
+.mg-edit {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  align-items: center;
+  min-height: 42px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-m);
+  color: var(--text-3);
+}
+
+.mg-edit:hover,
+.mg-edit:focus-visible {
+  background: var(--fill);
+}
+
+.mg-grant-name {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.mg-grant-terms {
+  display: flex;
+  gap: 0 var(--space-3);
+  flex-wrap: wrap;
+  font-size: var(--size-under);
+  font-variant-numeric: tabular-nums;
+}
+
+.mg-grant .mg-revoke {
+  width: 40px;
+  height: 40px;
+  color: var(--text-3);
+}
+
+.mg-grant .mg-revoke:hover,
+.mg-grant .mg-revoke:focus-visible {
+  color: var(--wrong);
+  background: var(--fill);
+}
+
+@container (max-width: 650px) {
+  .mg-person {
+    display: block;
+    padding: var(--space-2) 0;
+  }
+
+  .mg-edit {
+    grid-template-columns: 18px minmax(0, 1fr);
+    min-height: 44px;
+    padding: var(--space-1) 0 var(--space-1) var(--space-3);
+    column-gap: var(--space-2);
+  }
+
+  .mg-person h4 {
+    min-height: 34px;
+  }
+
+  .mg-grant-terms {
+    grid-area: 2 / 2;
+    overflow-wrap: anywhere;
+    gap: 0 var(--space-2);
+  }
+
+  .mg-grant-terms:empty {
+    display: none;
+  }
+
+  .mg-grant:has(.mg-grant-terms:not(:empty)) > .glyph,
+  .mg-grant:has(.mg-grant-terms:not(:empty)) .mg-grant-name {
+    align-self: end;
+  }
+
+  .mg-grant .mg-revoke {
+    height: 44px;
+    width: 44px;
+  }
+}

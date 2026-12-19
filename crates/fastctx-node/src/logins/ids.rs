@@ -77,10 +77,10 @@ fn read(world: &Path) -> io::Result<Registry> {
     Ok(registry)
 }
 
-/// The directory the login `id` is known in now, where it is known.
-pub(crate) fn dir_of(node: &Node, id: &LoginId) -> io::Result<Option<std::path::PathBuf>> {
+/// Resolve all paused logins from one consistent read of the registry.
+pub(crate) fn directories(node: &Node) -> io::Result<std::collections::BTreeMap<LoginId, PathBuf>> {
     let _giving = node.logins.giving_ids.lock();
-    Ok(read(node.world.path())?.logins.into_iter().find(|known| &known.id == id).map(|known| known.dir))
+    Ok(read(node.world.path())?.logins.into_iter().map(|entry| (entry.id, entry.dir)).collect())
 }
 
 /// The id of `agent`'s login in `dir` on this machine, given and kept now

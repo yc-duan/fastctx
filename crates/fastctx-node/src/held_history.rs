@@ -40,7 +40,7 @@ pub(crate) async fn opening(node: &Arc<Node>, resident: &ResidentId, held: &Held
     }
     // A viewer that holds anything may hold some of the events told after
     // the cut, which would come to it twice.
-    let empty = held.marks && held.version.is_none() && held.segments.is_empty();
+    let empty = !held.text_only && held.marks && held.version.is_none() && held.segments.is_empty();
     if empty && let Some(opening) = from_cut(node, resident, held, &owner).await? {
         return Ok(opening);
     }
@@ -67,9 +67,9 @@ pub(crate) async fn opening(node: &Arc<Node>, resident: &ResidentId, held: &Held
         return Ok(Opening { pieces: made(pieces), events, slim: Some(owner) });
     }
     drop(subscribed);
-    let read = match from_timeline(node, resident, &owner).await? {
+    let read = match from_timeline(node, resident, &owner, held.text_only).await? {
         Some(read) => read,
-        None => from_sources(node, resident, &owner).await?,
+        None => from_sources(node, resident, &owner, held.text_only).await?,
     };
     // Never repeated: a viewer that holds it is sent the history next time.
     // So is a reading some record was missing from, which is read again
@@ -81,6 +81,7 @@ pub(crate) async fn opening(node: &Arc<Node>, resident: &ResidentId, held: &Held
     let mut pieces = crate::cut_history::pieces(&read.cut, held, version.clone());
     // Kept for the viewers that come next, unless some record was missing.
     if let Some(at) = read.at
+        && !held.text_only
         && !read.unread
     {
         node.cut_histories.keep(
@@ -123,7 +124,12 @@ struct Apart {
 }
 
 /// Slimmed for `owner`'s viewer, in the history's order.
-async fn slimmed(node: &Arc<Node>, events: Vec<SessionEvent>, owner: &Address) -> Result<Vec<SessionEvent>, Failure> {
+async fn slimmed(
+    node: &Arc<Node>,
+    events: Vec<SessionEvent>,
+    owner: &Address,
+    text_only: bool,
+) -> Result<Vec<SessionEvent>, Failure> {
     let slimmed_for = owner.clone();
     let mut events = fastctx_platform::task::spawn_blocking(move || {
         let pictures = Pictures::Referenced { owner: &slimmed_for };
@@ -133,7 +139,9 @@ async fn slimmed(node: &Arc<Node>, events: Vec<SessionEvent>, owner: &Address) -
     })
     .await
     .map_err(|error| Failure::new(format!("cutting the history into segments: {error}")))?;
-    picture_fingerprints(node, &mut events).await?;
+    if !text_only {
+        picture_fingerprints(node, &mut events).await?;
+    }
     Ok(events)
 }
 
@@ -143,7 +151,12 @@ async fn slimmed(node: &Arc<Node>, events: Vec<SessionEvent>, owner: &Address) -
 /// its outline and a page held, never the history whole nor its sources
 /// read whole. None where the timeline is not read here, or an object of
 /// it is not.
-async fn from_timeline(node: &Arc<Node>, resident: &ResidentId, owner: &Address) -> Result<Option<Apart>, Failure> {
+async fn from_timeline(
+    node: &Arc<Node>,
+    resident: &ResidentId,
+    owner: &Address,
+    text_only: bool,
+) -> Result<Option<Apart>, Failure> {
     use crate::timeline::viewed;
     if !node.residents.about(resident).is_some_and(|(about, _)| about.world_managed()) {
         return Ok(None);
@@ -177,7 +190,9 @@ async fn from_timeline(node: &Arc<Node>, resident: &ResidentId, owner: &Address)
         reader = back;
         match next? {
             viewed::Next::Page(mut page) => {
-                picture_fingerprints(node, &mut page).await?;
+                if !text_only {
+                    picture_fingerprints(node, &mut page).await?;
+                }
                 cutting = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<_> {
                     let (mut segmenter, mut writing) = cutting;
                     for event in page {
@@ -227,24 +242,57 @@ async fn from_timeline(node: &Arc<Node>, resident: &ResidentId, owner: &Address)
     }))
 }
 
-/// The history cut from its sources read whole, as before the timeline was
-/// read here.
-async fn from_sources(node: &Arc<Node>, resident: &ResidentId, owner: &Address) -> Result<Apart, Failure> {
+/// Cut a history read from its sources under the same memory bound as a
+/// timeline read. Subscribe before the read and resolve pending requests last.
+async fn from_sources(
+    node: &Arc<Node>,
+    resident: &ResidentId,
+    owner: &Address,
+    text_only: bool,
+) -> Result<Apart, Failure> {
     let epoch = crate::cut_history::holding();
-    let read = crate::talk::history_apart(node, resident).await?;
-    let history = slimmed(node, read.history, owner).await?;
-    let cut =
-        fastctx_platform::task::spawn_blocking(move || crate::cut_history::Kept::held(history::cut(history), epoch))
-            .await
-            .map_err(|error| Failure::new(format!("cutting the history into segments: {error}")))?;
+    let followed = node.watchers.follow(resident, None);
+    let mut read = crate::timeline::source::read(node, resident).await?;
+    let (events, pending) = crate::talk::requested(node, resident, followed.events)?;
+    let failed = |error: std::io::Error| Failure::new(error.to_string());
+    let mut cutting =
+        (history::Segmenter::default(), crate::cut_history::Writing::create(node.world.path(), epoch).map_err(failed)?);
+    loop {
+        let (back, page) = read.page().await?;
+        read = back;
+        if page.is_empty() {
+            break;
+        }
+        let page = slimmed(node, page, owner, text_only).await?;
+        cutting = fastctx_platform::task::blocking(move || {
+            let (mut segmenter, mut writing) = cutting;
+            for event in page {
+                for (segment, size) in segmenter.push(event).into_iter().flatten() {
+                    writing.add(&segment, size)?;
+                }
+            }
+            Ok::<_, std::io::Error>((segmenter, writing))
+        })
+        .await
+        .map_err(failed)?;
+    }
+    let cut = fastctx_platform::task::blocking(move || {
+        let (mut segmenter, mut writing) = cutting;
+        if let Some((segment, size)) = segmenter.finish() {
+            writing.add(&segment, size)?;
+        }
+        writing.finish()
+    })
+    .await
+    .map_err(failed)?;
     Ok(Apart {
         cut: Arc::new(cut),
         revision: None,
         unread: read.unread,
-        pending: read.pending,
-        events: read.events,
-        snapshots: read.snapshots,
-        at: read.at,
+        pending,
+        events,
+        snapshots: followed.snapshots,
+        at: Some(followed.at),
     })
 }
 
@@ -452,8 +500,18 @@ pub(crate) async fn item_detail_here(
     if let Some(found) = item_detail_in_timeline(node, resident, turn, item).await? {
         return Ok(found);
     }
-    let read = crate::talk::history_quietly(node, resident).await?;
-    Ok(read.history.into_iter().rev().find(|event| names(event, turn, item)).map(detail))
+    let read = crate::timeline::source::read(node, resident).await?;
+    let (turn, item) = (turn.map(str::to_owned), item.to_owned());
+    fastctx_platform::task::blocking(move || {
+        let mut latest = None;
+        read.each(|event| {
+            if names(&event, turn.as_deref(), &item) {
+                latest = Some(detail(event));
+            }
+        })?;
+        Ok(latest)
+    })
+    .await
 }
 
 /// Whether `event` is the item `item` (of `turn`, where it is asked) whose

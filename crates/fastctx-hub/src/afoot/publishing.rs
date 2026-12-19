@@ -15,7 +15,7 @@ use tokio::sync::Notify;
 struct Pending {
     all: bool,
     machines: HashSet<MachineName>,
-    came: HashSet<MachineName>,
+    sessions: HashSet<MachineName>,
 }
 #[derive(Default)]
 pub(super) struct Publishing {
@@ -40,8 +40,8 @@ impl Publishing {
         self.pending.lock().machines.insert(machine.clone());
         self.changed.notify_one();
     }
-    pub(super) fn came(&self, machine: &MachineName) {
-        self.pending.lock().came.insert(machine.clone());
+    pub(super) fn session_changed(&self, machine: &MachineName) {
+        self.pending.lock().sessions.insert(machine.clone());
         self.changed.notify_one();
     }
     pub(super) fn all(&self) {
@@ -67,16 +67,12 @@ pub(crate) fn start(hub: &Arc<Hub>) {
                 let Some(hub) = weak.upgrade() else { return };
                 let log = hub.log.clone();
                 match fastctx_platform::task::spawn_blocking(move || {
-                    if pending.all {
-                        super::tell(&hub, &mut shown, super::Scope::All);
+                    let scope = if pending.all {
+                        super::Scope::All
                     } else {
-                        if !pending.came.is_empty() {
-                            super::tell(&hub, &mut shown, super::Scope::Come(&pending.came));
-                        }
-                        if !pending.machines.is_empty() {
-                            super::tell(&hub, &mut shown, super::Scope::Machines(&pending.machines));
-                        }
-                    }
+                        super::Scope::Changes { sessions: &pending.sessions, machines: &pending.machines }
+                    };
+                    super::tell(&hub, &mut shown, scope);
                     shown
                 })
                 .await

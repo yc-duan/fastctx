@@ -640,7 +640,13 @@ pub enum Request {
     /// Where each of `owners`' libraries stands: its generation, its latest
     /// change and when it was, as a page of `Changes` says them, and no
     /// changes (§28.1). At most `TOPS_A_TIME` of them.
-    Tops { owners: Vec<String> },
+    Tops {
+        owners: Vec<String>,
+        /// Optional generation and change number in the same order as
+        /// owners. An earlier hub ignores this and returns complete tops.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        known: Vec<(String, u64)>,
+    },
 }
 
 /// Where an owner library stands (`Request::Tops`): none of it on the hub
@@ -1194,6 +1200,10 @@ pub enum Reply {
     /// Where each library asked after stands, in the order asked.
     Tops {
         tops: Vec<Top>,
+        /// Positions in the request confirmed unchanged. Omission from
+        /// both sets means the library could not be checked.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unchanged: Vec<u16>,
     },
 }
 

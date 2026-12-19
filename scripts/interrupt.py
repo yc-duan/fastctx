@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import peak  # noqa: E402
+from claude_delivery import user_words  # noqa: E402
 
 WORK = re.compile(r"\[\[work:\s*(\d+)\s*\|\s*([\d.]+)\s*\|\s*(.*?)\]\]", re.S)
 MID = re.compile(r"#mid-\d+\b")
@@ -48,16 +49,19 @@ class Model(peak.Model):
     """The stand-in: a turn that makes call after call of `run`, and the moment each word was seen."""
 
     seen = {}
+    repeated = set()
 
     def answer(self, request, number):
         tools = request.get("tools") or []
         messages = request.get("messages", [])
-        for message in messages:
-            if message.get("role") == "user":
-                for text in peak.texts(message.get("content")):
-                    for mark in MID.findall(text):
-                        with self.lock:
-                            self.seen.setdefault(mark, time.monotonic())
+        in_request = set()
+        for text in user_words(request):
+            for mark in MID.findall(text):
+                with self.lock:
+                    self.seen.setdefault(mark, time.monotonic())
+                    if mark in in_request:
+                        self.repeated.add(mark)
+                in_request.add(mark)
         words, calls = "", 0
         for message in reversed(messages):
             content = message.get("content")
@@ -113,7 +117,7 @@ class Talk:
     def turn_end(self, after=0.0):
         """When it told a turn's end after `after`, and how."""
         for at, line in self.lines:
-            if at >= after and line.startswith("── turn "):
+            if at >= after and line.startswith("── turn ") and line != "── turn started":
                 return at, line
         return None, None
 
@@ -233,6 +237,7 @@ def main():
         bad = [line for line in log if peak.BAD_LINES.search(line)]
         check(f"the words reached the model in every round ({args.rounds})",
               all(measure["words_to_model_s"] is not None for measure in rounds))
+        check("no request repeated the same words", not Model.repeated, sorted(Model.repeated))
         check("every stop ended its turn", all(measure["stop_to_turn_end_s"] is not None for measure in rounds))
         check("nothing was answered as busy", not any(measure["busy"] for measure in rounds),
               [measure["busy"] for measure in rounds if measure["busy"]][:3])

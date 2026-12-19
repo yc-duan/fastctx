@@ -3,12 +3,11 @@
 
 mod bridge;
 mod copy;
-pub(crate) use bridge::{joining, joining_ended};
+pub(crate) use bridge::{clear_documents, joining, joining_ended, open_document};
 mod monitor;
 mod observer;
 pub(crate) mod readiness;
 pub(crate) mod replica;
-pub(crate) mod uploading;
 pub(crate) mod watching;
 
 use std::path::PathBuf;
@@ -174,6 +173,7 @@ async fn status(state: tauri::State<'_, Native>) -> Result<Value, String> {
     Ok(status)
 }
 command!(scan, "scan");
+command!(pick_documents, "pickDocuments", images);
 command!(request_notifications, "requestNotifications");
 command!(pending_activations, "pending");
 command!(configure, "configure", configuration);
@@ -201,6 +201,7 @@ pub fn plugin() -> TauriPlugin<tauri::Wry> {
         .invoke_handler(tauri::generate_handler![
             status,
             scan,
+            pick_documents,
             request_notifications,
             pending_activations,
             configure,
@@ -209,8 +210,6 @@ pub fn plugin() -> TauriPlugin<tauri::Wry> {
             dismiss,
             settings,
             viewing,
-            copy::copy_tier,
-            copy::copy_tier_set
         ])
         .setup(|app, api| {
             let plugin = api.register_android_plugin("dev.fastctx.world", "WorldPlugin")?;
@@ -221,7 +220,9 @@ pub fn plugin() -> TauriPlugin<tauri::Wry> {
         .on_event(|app, event| match event {
             tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
             tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main" => {
-                app.state::<crate::Shell>().close_page();
+                if let Some(shell) = app.try_state::<crate::Shell>() {
+                    shell.close_page();
+                }
                 rebuild_window();
             }
             _ => (),

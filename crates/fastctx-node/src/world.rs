@@ -181,6 +181,8 @@ pub fn start(node: &Arc<Node>, membership: Membership) -> io::Result<Arc<Link>> 
     node.ways_changed();
     crate::updates::report(node);
     crate::assets::wake(node, &hub, "link_started");
+    crate::memories::follow(node, &link);
+    crate::background::follow(node, &link);
     if dissolved {
         let node = node.clone();
         fastctx_platform::lasting::spawn(move || {
@@ -730,13 +732,14 @@ pub fn facts(node: &Node) -> MachineFacts {
         path_separator: if cfg!(windows) { ';' } else { ':' },
         case_sensitive: !cfg!(any(windows, target_os = "macos")),
         version: env!("CARGO_PKG_VERSION").to_string(),
-        sentinels: true,
-        inspects: true,
+        sentinels: false,
+        inspects: false,
         completion_receipts: true,
         control_letters: true,
         source_stops: true,
         run_stops: true,
         job_fact_deltas: true,
+        collect_output: true,
         upload_resumes: true,
         attachment_references: true,
         stats: true,
@@ -745,6 +748,9 @@ pub fn facts(node: &Node) -> MachineFacts {
         mcp_import: true,
         mcp_bridge: true,
         attachment_places: true,
+        managed_files: true,
+        device_history: true,
+        read_media: true,
         attachment_runs: true,
         memory_folders: false,
         plan_copies: true,
@@ -913,13 +919,7 @@ impl fastctx_net::link::Node for Handler {
                 {
                     link.refresh().await.map_err(Failure::not_run)?;
                 }
-                let (working, connection, authenticated) = (node.clone(), link.clone(), caller.clone());
-                let (call, admission) = fastctx_platform::task::spawn_blocking(move || {
-                    let admission = crate::admission::admit(&working, &connection, &authenticated, &call);
-                    (call, admission)
-                })
-                .await
-                .map_err(|error| Failure::not_run(error.to_string()))?;
+                let (call, admission) = crate::admission::incoming(&node, &link, &caller, call).await?;
                 let asker = match admission {
                     Ok(asker) => asker,
                     Err(refused) => {
@@ -1060,6 +1060,11 @@ impl fastctx_net::link::Node for Handler {
                             .map(|(taken, following)| RemoteReply::OnReceipt { taken, following })
                             .map_err(|error| Failure::new(format!("reading the on receipt: {error}")))
                     }
+                    RemoteCall::CollectOutput { capture } => {
+                        let stream = stream.ok_or_else(|| Failure::not_run("job output needs a data connection"))?;
+                        crate::job_assets::remote::serve(&node, &asker, &caller, *capture, stream).await?;
+                        Ok(RemoteReply::Set)
+                    }
                     RemoteCall::Follow { origin, job, out_from, err_from } => {
                         let stream = stream.ok_or_else(|| Failure::new("following an on needs a data connection"))?;
                         crate::on::serve_follow(&node, origin, job, out_from, err_from, stream).await
@@ -1151,6 +1156,16 @@ impl fastctx_net::link::Node for Handler {
                             .await
                         }
                     }
+                    RemoteCall::ReviewGoal { judgment } => {
+                        crate::goals::review::serve(&node, &link, &caller.account, &from, *judgment)
+                            .await
+                            .map(|receipt| RemoteReply::GoalReviewed { receipt: Box::new(receipt) })
+                    }
+                    RemoteCall::MemorySource { request } => {
+                        crate::memories::served(&node, &link, &caller.account, &from, *request)
+                            .await
+                            .map(|answer| RemoteReply::MemorySource { answer: Box::new(answer) })
+                    }
                     RemoteCall::Timeline { request } => {
                         let admitted = RemoteCall::Timeline { request: request.clone() };
                         let mut stream =
@@ -1203,8 +1218,10 @@ impl fastctx_net::link::Node for Handler {
                     | RemoteCall::AgentCalls { .. }) => {
                         crate::logins::remote::answer(&node, &link.view(), &asker, call).await
                     }
-                    RemoteCall::Folders { path, cursor } => {
-                        crate::focus::folders_here(node.machine(), path, cursor).await.map(RemoteReply::Folders)
+                    RemoteCall::Folders { path, cursor, include_files } => {
+                        crate::focus::folders_here(node.machine(), path, cursor, include_files)
+                            .await
+                            .map(RemoteReply::Folders)
                     }
                     RemoteCall::Outline { folders, within_ms, cursors } => {
                         let within = std::time::Duration::from_millis(within_ms);
@@ -1221,6 +1238,9 @@ impl fastctx_net::link::Node for Handler {
                             crate::file_search::here(&node, from, request).await.map(RemoteReply::FilesFound)
                         }
                     }
+                    RemoteCall::ReadMedia { input, selection, accepts_audio } => {
+                        crate::media::decode(&node, input, *selection, accepts_audio).await.map(RemoteReply::Media)
+                    }
                     RemoteCall::ReadFile { request, read } => {
                         let stream = stream.ok_or_else(|| Failure::new("a file read requires a data connection"))?;
                         crate::file_read::serve(&node, &link, request, read, stream).await
@@ -1228,7 +1248,7 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::ReadAttachment { attachment, read, range } => {
                         let stream =
                             stream.ok_or_else(|| Failure::new("an attachment read requires a data connection"))?;
-                        crate::file_read::serve_attachment(&node, &link, attachment, range, read, stream).await
+                        crate::file_read::serve_attachment(&node, &link, acting, attachment, range, read, stream).await
                     }
                     RemoteCall::Thumbnail { request } => {
                         crate::thumbnail::call(&node, None, request).await.map(RemoteReply::Thumbnail)
@@ -1240,7 +1260,18 @@ impl fastctx_net::link::Node for Handler {
                         if let fastctx_types::lines::Request::Open { path, decoding } = request {
                             let stream = stream
                                 .ok_or_else(|| Failure::new("a line source requires its owning data connection"))?;
-                            crate::lines::serve(&node, &link, from, path, decoding, stream).await
+                            let admitted = RemoteCall::Lines {
+                                request: fastctx_types::lines::Request::Open {
+                                    path: path.clone(),
+                                    decoding: decoding.clone(),
+                                },
+                            };
+                            crate::timeline::api::checked(
+                                &node,
+                                crate::lines::serve(&node, &link, from, path, decoding, stream),
+                                || crate::admission::admit(&node, &link, &caller, &admitted).map(|_| ()),
+                            )
+                            .await
                         } else {
                             crate::lines::call(&node, from, None, request).await.map(RemoteReply::Lines)
                         }
@@ -1318,8 +1349,8 @@ impl fastctx_net::link::Node for Handler {
                             .await
                             .map(|detail| RemoteReply::ItemDetail { detail })
                     }
-                    RemoteCall::AgentActivity { resident, agent } => {
-                        crate::agent_activity::here(&node, &resident, &agent)
+                    RemoteCall::AgentActivity { resident, agent, window } => {
+                        crate::agent_activity::here(&node, &resident, &agent, window)
                             .await
                             .map(|activity| RemoteReply::AgentActivity { activity: Box::new(activity) })
                     }
@@ -1392,56 +1423,12 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Scratch { owner } => {
                         Ok(RemoteReply::Scratch { path: crate::scratch::here(&node, &owner) })
                     }
-                    RemoteCall::SentinelControl { request } => {
-                        if matches!(request, fastctx_types::sentinel_control::Request::Create { .. }) {
-                            return Err(Failure::refused(
-                                "a conversation registers a sentinel through its own command",
-                            ));
-                        }
-                        crate::sentinels::control(
-                            &node,
-                            &crate::town::caller::Caller::User,
-                            &link,
-                            &caller.account,
-                            request,
-                        )
-                        .await
-                        .map(|reply| RemoteReply::SentinelControl(Box::new(reply)))
-                    }
-                    RemoteCall::SentinelHome { request } => {
-                        let scope =
-                            fastctx_types::access::HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                        crate::sentinels::home_call_for(&node, &scope, &from, &request)
-                            .await
-                            .map(|reply| RemoteReply::SentinelHome(Box::new(reply)))
-                    }
-                    RemoteCall::SentinelSettings { change } => {
-                        crate::sentinels::settings(&node, &link, &caller.account, change)
-                            .await
-                            .map(|reply| RemoteReply::SentinelSettings(Box::new(reply)))
-                    }
-                    RemoteCall::SentinelKey { key, value } => {
-                        let scope =
-                            fastctx_types::access::HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                        crate::sentinels::keys::keep_here(&node, &scope, key, value)
-                            .await
-                            .map(RemoteReply::SentinelKeys)
-                    }
-                    RemoteCall::SentinelTry => {
-                        let scope =
-                            fastctx_types::access::HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                        crate::sentinels::trial::here(&node, &scope)
-                            .await
-                            .map(|report| RemoteReply::SentinelTried(Box::new(report)))
-                    }
-                    RemoteCall::SentinelKeys => {
-                        let scope =
-                            fastctx_types::access::HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                        let reading = node.clone();
-                        fastctx_platform::task::blocking(move || crate::sentinels::keys::status_here(&reading, &scope))
-                            .await
-                            .map(RemoteReply::SentinelKeys)
-                    }
+                    RemoteCall::SentinelControl { .. }
+                    | RemoteCall::SentinelHome { .. }
+                    | RemoteCall::SentinelSettings { .. }
+                    | RemoteCall::SentinelKey { .. }
+                    | RemoteCall::SentinelTry
+                    | RemoteCall::SentinelKeys => Err(Failure::not_run(crate::retired::CLOSED)),
                     RemoteCall::Facts => {
                         let telling = node.clone();
                         Ok(RemoteReply::Facts(fastctx_platform::task::blocking(move || facts(&telling)).await))
@@ -1517,12 +1504,7 @@ impl fastctx_net::link::Node for Handler {
                             RemoteReply::Stats(Box::new(stats))
                         })
                     }
-                    RemoteCall::Inspect { inspect, evidence_of } => {
-                        let scope = HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                        crate::inspect::here(&node, &scope, inspect, evidence_of.as_ref())
-                            .await
-                            .map(RemoteReply::Inspected)
-                    }
+                    RemoteCall::Inspect { .. } => Err(Failure::not_run(crate::retired::CLOSED)),
                     RemoteCall::MemoryRoom { bytes } => {
                         crate::memory_room::answer(&node, bytes).map(|bytes| RemoteReply::MemoryRoom { bytes })
                     }
@@ -1562,18 +1544,54 @@ impl fastctx_net::link::Node for Handler {
                         crate::attachments::destinations::places(&node, &from, &target, &acting, preferred.as_ref())
                             .map(RemoteReply::AttachmentPlaces)
                     }
-                    RemoteCall::ReserveAttachment { target, file, operation, composer } => {
+                    RemoteCall::GivenAttachment { resident, id } => {
+                        crate::attachments::requested::given(&node, &resident, &id).await.map(RemoteReply::Uploaded)
+                    }
+                    RemoteCall::TransferFile { transfer, opened } => {
+                        let answer =
+                            crate::attachments::transfers::run(&node, &link, &from, &asker.account, opened, *transfer)
+                                .await?;
+                        Ok(RemoteReply::Storage { answer: Box::new(answer) })
+                    }
+                    RemoteCall::StoreUpload { upload } => {
+                        let stream = stream.ok_or_else(|| Failure::new("the upload has no data connection"))?;
+                        crate::attachments::routing::receive(&node, &asker, *upload, stream)
+                            .await
+                            .map(crate::attachments::remote_reply)
+                    }
+                    RemoteCall::ReserveAttachment { origin, target, file, operation, composer } => {
+                        let (sender, original) = match origin {
+                            Some(origin) => {
+                                crate::attachments::routing::storage(&node, &asker, &origin.original)?;
+                                (origin.sender, Some(Box::new(origin.original)))
+                            }
+                            None => (from.clone(), None),
+                        };
                         crate::attachments::check_project(&node, &acting, &target, &file).await?;
                         crate::attachments::sent::reserve(
-                            &node, &from, &from, &acting, target, file, operation, composer,
+                            &node, &sender, &from, &acting, target, file, operation, composer, original,
                         )
                         .await
                         .map(RemoteReply::Uploaded)
                     }
-                    RemoteCall::CommitAttachment { attachment, preview } => {
-                        crate::attachments::sent::commit(&node, &from, &acting, attachment, preview)
-                            .await
-                            .map(crate::attachments::remote_reply)
+                    RemoteCall::CommitAttachment { attachment, preview, sender } => {
+                        if let Some(key) = &attachment.original {
+                            crate::attachments::routing::storage(&node, &asker, key)?;
+                            if !link.view().same(&attachment.owner.machine, &from) {
+                                return Err(Failure::refused("only the original holder can confirm a file"));
+                            }
+                        } else if sender.is_some() {
+                            return Err(Failure::refused("this upload has no separate storage computer"));
+                        }
+                        crate::attachments::sent::commit(
+                            &node,
+                            sender.as_ref().unwrap_or(&from),
+                            &acting,
+                            attachment,
+                            preview,
+                        )
+                        .await
+                        .map(crate::attachments::remote_reply)
                     }
                     RemoteCall::Place { resident, attachment } => {
                         let stream = stream.ok_or_else(|| {
@@ -1668,7 +1686,8 @@ impl fastctx_net::link::Node for Handler {
                     }
                     Letter::Fragment { .. } => unreachable!("nested fragments are rejected"),
                     Letter::JobFacts { to, update } => {
-                        crate::run_facts::receive(&node, to, *update).await?;
+                        let sender = crate::job_assets::remote::Sender::of(&node, &hub, &caller);
+                        crate::run_facts::receive(&node, to, *update, sender).await?;
                         Ok(Ok(()))
                     }
                     Letter::Notice { to, notice } => {
@@ -1848,6 +1867,8 @@ impl fastctx_net::link::Node for Handler {
         crate::placement::copies::refresh(&node, &self.hub);
         crate::skills::copies::refresh(&node, &self.hub);
         crate::assets::wake(&node, &self.hub, "connected");
+        crate::attachments::releases::wake();
+        crate::attachments::cleanup::reconnect();
         let Some(link) = node.link_of(&self.hub) else { return };
         // A previous cleanup may have failed after consuming this same view.
         crate::directory_changes::cleanup(&node, &link);
@@ -1860,10 +1881,16 @@ impl fastctx_net::link::Node for Handler {
         crate::timeline::records_known::saw(&change.metadata.kind, &change.metadata.key, change.metadata.version);
         if let Some(node) = self.node.upgrade() {
             match change.metadata.kind.as_str() {
+                fastctx_types::storage::KIND => crate::assets::wake(&node, &self.hub, "storage_preferences"),
+                fastctx_types::storage::FILE_KIND => crate::attachments::cleanup::changed(&node, &self.hub, change),
                 fastctx_types::owned_records::KIND => crate::replicas::updates::schedule(
                     &node,
                     &self.hub,
-                    crate::replicas::updates::Change::All("conversation_record"),
+                    if change.metadata.deleted {
+                        crate::replicas::updates::Change::All("conversation_record")
+                    } else {
+                        crate::replicas::updates::Change::Record(change.clone())
+                    },
                 ),
                 fastctx_types::history::RECORD_KIND | fastctx_types::plan::KIND => crate::replicas::updates::schedule(
                     &node,
@@ -1883,12 +1910,6 @@ impl fastctx_net::link::Node for Handler {
             if change.metadata.kind == fastctx_types::skill_sources::SETTINGS_KIND {
                 crate::skills::sources::poke(&node);
             }
-            if change.metadata.kind == fastctx_types::sentinel_settings::RECORD_KIND {
-                crate::account_features::changed(
-                    &node,
-                    fastctx_types::access::HubAccount { hub: self.hub.clone(), account: change.account.clone() },
-                );
-            }
             crate::context::invalidations::record(&node, &self.hub, change);
             crate::placement::copies::changed(&node, &self.hub, change);
         }
@@ -1901,6 +1922,7 @@ impl fastctx_net::link::Node for Handler {
     fn presence_changed(&self) {
         if let Some(node) = self.node.upgrade() {
             node.tools_changed(None);
+            node.shown_changed();
             if let Some(link) = node.link_of(&self.hub) {
                 crate::elsewhere::view_changed(&node, &link);
             }

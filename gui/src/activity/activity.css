@@ -5,20 +5,31 @@
    an opened file's changes. */
 
 .ay-page {
+  container: activity / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
   font-variant-numeric: tabular-nums;
 }
 
+.ay-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  width: var(--page-width);
+  gap: var(--space-3);
+  margin: var(--space-4) auto var(--space-5);
+}
+
 .ay-body {
   flex: 1;
   min-height: 0;
-  padding: 0 var(--gutter-wide) var(--space-10);
+  padding: 0 var(--gutter) var(--space-10);
 }
 
 .ay-sheet {
-  max-width: 1040px;
+  max-width: var(--page-measure);
   margin-inline: auto;
   padding-top: var(--space-2);
 }
@@ -36,8 +47,57 @@
   }
 }
 
+.ay-pick { display: none; }
+.ay-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+}
+.ay-overview > .ay-sources[open] { width:100%; }
+.ay-progress, .ay-sources {
+  color: var(--text-2);
+  font-size: var(--size-under);
+  margin: 0 var(--space-1);
+}
+.ay-sources summary {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  cursor: pointer;
+  min-height: 32px;
+}
+.ay-sources summary::-webkit-details-marker { display: none; }
+.ay-sources summary > .glyph {
+  rotate: -90deg;
+  transition: rotate var(--quick) var(--ease);
+}
+.ay-sources[open] summary > .glyph { rotate: 0deg; }
+.ay-sources ul {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  max-height: 30dvh;
+  overflow-y: auto;
+  background: var(--fill);
+  border-radius: var(--radius-m);
+}
+.ay-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-1);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ay-sources b { font-family: var(--font-emphasis); color: var(--text); }
+.ay-sources li span { min-width: 12em; flex: 1; }
+.ay-sources .text-button { min-height: 40px; }
+.ay-error { color: var(--wrong); overflow-wrap: anywhere; user-select: text; }
 .ay-summary {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 14px;
   margin: 0;
@@ -102,6 +162,18 @@ a.ay-name:hover {
 
 .ay-on .glyph {
   flex: none;
+}
+
+.ay-on span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ay-meta {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
 }
 
 .ay-group-head small {
@@ -252,50 +324,55 @@ a.ay-name:hover {
 }
 
 
-/* A phone: the two switches take a line of their own under the page's
-   name, the page keeps its narrow margins, a group's time goes. */
-@media (max-width: 760px) {
-  .ay-page > .page-head {
-    flex-wrap: wrap;
-    row-gap: 4px;
-    padding-bottom: 8px;
+@container activity (max-width: 45em) {
+  .ay-page .ay-groupings { display: none; }
+  .ay-tools { margin-block: var(--space-2) var(--space-3); }
+  .ay-pick {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: 42px;
+    color: var(--text-2);
+    gap: var(--space-2);
   }
 
-  .ay-page > .page-head > .page-head-actions {
+  .ay-tools .segmented.ay-spans {
     flex: 1 0 100%;
-    justify-content: flex-start;
-    gap: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
+    margin: 0;
+    min-width: 0;
   }
-
-  .ay-page > .page-head .segmented {
-    flex: none;
-  }
-
-  .ay-page > .page-head .segment {
-    padding-inline: 12px;
+  .ay-tools .segment {
+    padding-inline: 3px;
+    min-height: 36px;
+    flex: 1 0 auto;
     white-space: nowrap;
   }
 
-  /* Whose a change is keeps the room: how it changed is on the row's mark. */
-  .ay-change-head > .cf-how {
-    display: none;
+  .ay-body { padding-inline: var(--gutter); }
+  .ay-change-head > .cf-how, .ay-group-head time { display: none; }
+  .ay-change, .ay-fold-foot { padding-inline: var(--space-3); }
+  .ay-group-head {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    column-gap:var(--space-2);
+    row-gap: 3px;
   }
-
-  .ay-body {
-    padding-inline: var(--gutter);
+  .ay-group-head .cf-figures { grid-column: 3; grid-row: 1; }
+  .ay-group-head .ay-name { grid-column: 2; grid-row: 1; }
+  .ay-meta {
+    grid-row: 2;
+    grid-column: 2 / span 2;
+    color: var(--text-2);
+    font-size: var(--size-under);
   }
-
-  .ay-group-head time {
-    display: none;
-  }
-
-  .ay-change,
-  .ay-fold-foot {
-    padding-left: 12px;
-    padding-right: 12px;
-  }
+  .ay-meta .ay-on, .ay-meta small { color: inherit; }
+  .ay-group-head:has(.ay-bring) .ay-meta { grid-column: 2; }
+  .ay-group-head .ay-bring { grid-row: 2; grid-column: 3; justify-self: end; }
+  .ay-summary { padding-inline: 1px; gap:var(--space-2); }
+  .ay-summary b { font-size:var(--size-under); }
+  .ay-summary .cf-figures { font-size:var(--size-under); }
+  .ay-sources summary { min-height: 40px; }
+  .ay-group { margin-top:var(--space-3); }
 }
 
 /* A Codex session of this computer's own, a press from being brought in:

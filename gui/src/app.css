@@ -7,7 +7,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  container: talk / inline-size;
+  container: talk / size;
 }
 
 /* The margin a conversation keeps at its sides is its page's own: what the
@@ -58,7 +58,16 @@
 }
 
 .talk-scroller {
+  position: relative;
   flex: 1;
+}
+
+.talk-opening {
+  position: absolute;
+  inset: var(--space-5) var(--gutter) auto;
+  margin-inline: auto;
+  max-width: var(--column);
+  pointer-events: none;
 }
 
 /* A conversation's head, one line by design: its name, cut at a length of
@@ -156,7 +165,10 @@
 /* The composer: a raised sheet resting on the foot of the page. */
 
 .composer-dock {
-  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 0 1 auto;
   position: relative;
   z-index: 2;
   padding: 0 var(--gutter) calc(var(--space-4) + var(--safe-bottom));
@@ -299,6 +311,9 @@
 }
 
 .composer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   max-width: var(--column);
   margin: 0 auto;
   padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
@@ -341,7 +356,7 @@
   display: block;
   width: 100%;
   max-height: 40dvh;
-  overflow-y: hidden;
+  overflow-y: auto;
   margin: 0;
   padding: 2px 0;
   border: 0;
@@ -414,6 +429,8 @@
    command's mark, its name, and a cross that takes it away. */
 .composer-field {
   position: relative;
+  display: flex;
+  flex-direction: column;
 }
 
 .composer-picked {

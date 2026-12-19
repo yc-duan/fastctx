@@ -1,40 +1,38 @@
 //! What is set for the account an agent works for: its skills, its MCP
 //! servers, the model and the preferences each host starts with, the
 //! prompts every agent of a family reads, Claude's subagents, the models
-//! that work together, whether notes are kept, and what watches for its
-//! conversations. Each has a page of its own; the account is chosen where
+//! that work together, and how memory is managed. Each has a page of its own; the account is chosen where
 //! this computer is logged in to several. Under them, this computer's own
 //! settings (`here.rs`).
 
 pub mod collab;
 mod collab_preset;
-mod data;
 mod here;
 mod mcp;
 mod mcp_auth;
 mod mcp_form;
 mod mcp_import;
 mod mcp_machines;
+mod memories;
 pub mod prefs;
 mod profile;
 pub mod prompt;
-pub mod sentinels;
+mod retained;
 mod skill;
 mod skill_md;
 pub mod skills;
+pub(crate) mod storage;
 mod subagent;
 pub mod subagents;
 mod sync;
+mod tasks;
 pub mod text_page;
 mod uninstall;
 mod update;
-pub mod watched;
 mod words;
 mod words_collab;
-mod words_data;
 mod words_here;
 mod words_mcp;
-mod words_sentinels;
 mod words_skills;
 mod words_sync;
 mod words_uninstall;
@@ -101,6 +99,21 @@ pub fn who(ctx: &Ctx) -> Option<Who> {
         .cloned()
 }
 
+pub(super) fn memory_available(ctx: &Ctx) -> bool {
+    who(ctx).is_some_and(|selected| {
+        ctx.world
+            .as_ref()
+            .is_some_and(|world| world.accounts.hubs.iter().any(|hub| hub.hub == selected.id && hub.automatic_memory))
+    })
+}
+
+pub(super) fn memory(ctx: &Ctx) -> Page {
+    match who(ctx) {
+        Some(who) if memory_available(ctx) => Page::View(Box::new(memories::Memories::new(Vec::new(), who, ctx))),
+        _ => Page::View(Box::new(SettingsPage::new())),
+    }
+}
+
 fn choose(who: &Who) {
     *CHOSEN.lock().expect("the account chosen") = Some((who.id.clone(), who.account.clone()));
 }
@@ -120,9 +133,8 @@ pub enum Section {
     Skills,
     /// The account's MCP servers.
     Mcp,
+    Tasks,
     Notes,
-    /// What watches for the account's conversations.
-    Sentinels,
 }
 
 enum Came {
@@ -131,8 +143,6 @@ enum Came {
     Notes(Result<bool, String>),
     /// Whether its models work together, and how many presets are on.
     Collab(Result<(bool, usize), String>),
-    /// Whether its conversations may leave sentinels, and be held to goals.
-    Sentinels(Result<(bool, bool), String>),
     /// How many skills of its own it has in use.
     Skills(Result<usize, String>),
     /// How many MCP servers it has.
@@ -147,7 +157,6 @@ pub struct SettingsPage {
     profile: Option<Result<Box<ProfileView>, String>>,
     notes: Option<Result<bool, String>>,
     collab: Option<Result<(bool, usize), String>>,
-    sentinels: Option<Result<(bool, bool), String>>,
     skills: Option<Result<usize, String>>,
     mcp: Option<Result<usize, String>>,
     list: List,
@@ -165,7 +174,6 @@ impl SettingsPage {
             profile: None,
             notes: None,
             collab: None,
-            sentinels: None,
             skills: None,
             mcp: None,
             list: List::default(),
@@ -190,10 +198,16 @@ impl SettingsPage {
                 Section::Skills,
                 Section::Mcp,
             ]);
+            if who(ctx).is_some_and(|who| {
+                ctx.world.as_ref().is_some_and(|world| {
+                    world.accounts.hubs.iter().any(|hub| hub.hub == who.id && hub.background_codex)
+                })
+            }) {
+                sections.push(Section::Tasks);
+            }
         }
-        sections.push(Section::Notes);
-        if who(ctx).is_some() {
-            sections.push(Section::Sentinels);
+        if !memory_available(ctx) {
+            sections.push(Section::Notes);
         }
         sections
     }
@@ -210,12 +224,6 @@ impl SettingsPage {
         }
         if let Some(who) = who.clone() {
             asks.push(Ask::new(move |world| async move {
-                let read = sentinels::read(&world, &who).await;
-                Came::Sentinels(read.map(|view| (view.settings.sentinels, view.settings.goals)))
-            }));
-        }
-        if let Some(who) = who.clone() {
-            asks.push(Ask::new(move |world| async move {
                 let read = collab::read(&world, &who).await;
                 Came::Collab(read.map(|view| (view.collab.on, view.collab.callees.len())))
             }));
@@ -226,11 +234,13 @@ impl SettingsPage {
         if let Some(who) = who.clone() {
             asks.push(Ask::new(move |world| async move { Came::Mcp(mcp::count(&world, &who).await) }));
         }
-        let (hub, account) = who.map(|who| (Some(who.hub), Some(who.account))).unwrap_or_default();
-        asks.push(Ask::new(move |world| async move {
-            let read = world.history_switch_read(hub, account).await;
-            Came::Notes(read.map(|switch| switch.on).map_err(|error| error.to_string()))
-        }));
+        if !memory_available(ctx) {
+            let (hub, account) = who.map(|who| (Some(who.hub), Some(who.account))).unwrap_or_default();
+            asks.push(Ask::new(move |world| async move {
+                let read = world.history_switch_read(hub, account).await;
+                Came::Notes(read.map(|switch| switch.on).map_err(|error| error.to_string()))
+            }));
+        }
         asks.extend(self.here.read());
         asks
     }
@@ -259,7 +269,7 @@ impl SettingsPage {
             (Section::Mcp, Some(who)) => {
                 Box::new(mcp::McpPage::new(crumbs, who, &words.settings_section(Section::Mcp)))
             }
-            (Section::Sentinels, Some(who)) => Box::new(sentinels::SentinelsPage::new(crumbs, who, words.sentinels())),
+            (Section::Tasks, Some(who)) => Box::new(tasks::Tasks::new(crumbs, who, ctx)),
             (Section::Notes, _) => {
                 // Turned on at once; turned off after being asked.
                 return match &self.notes {
@@ -320,7 +330,6 @@ impl View for SettingsPage {
             Came::Profile(profile) => self.profile = Some(profile),
             Came::Notes(notes) => self.notes = Some(notes),
             Came::Collab(collab) => self.collab = Some(collab),
-            Came::Sentinels(sentinels) => self.sentinels = Some(sentinels),
             Came::Skills(skills) => self.skills = Some(skills),
             Came::Mcp(mcp) => self.mcp = Some(mcp),
             Came::Switched(Ok(on)) => {
@@ -350,7 +359,6 @@ impl View for SettingsPage {
                         self.profile = None;
                         self.notes = None;
                         self.collab = None;
-                        self.sentinels = None;
                         self.skills = None;
                         self.mcp = None;
                         return Act::All(self.read(ctx).into_iter().map(Act::Ask).collect());
@@ -374,7 +382,7 @@ impl View for SettingsPage {
             return self.here.key(ctx, &key);
         }
         let sections = self.sections(ctx);
-        let lines = here::Here::lines(ctx);
+        let lines = self.here.lines(ctx);
         if self.list.key(&key, sections.len() + lines.len()) {
             return Act::Stay;
         }
@@ -428,14 +436,10 @@ impl View for SettingsPage {
         for (item, section) in sections.iter().enumerate() {
             let name = words.settings_section(*section);
             let said: (String, Role) = match section {
+                Section::Tasks => (words.pick("两项可选", "Optional").into(), Role::Muted),
                 Section::Notes => match self.notes.as_ref().filter(|_| !stale) {
                     Some(Ok(true)) => (words.kit_on().to_string(), Role::Text),
                     Some(Ok(false)) => (words.kit_off().to_string(), Role::Text),
-                    Some(Err(why)) => (text::first_line(why), Role::Wrong),
-                    None => (words.lines_reading().to_string(), Role::Faint),
-                },
-                Section::Sentinels => match self.sentinels.as_ref().filter(|_| !stale) {
-                    Some(Ok((sentinels, goals))) => (words.sentinels_summary(*sentinels, *goals), Role::Text),
                     Some(Err(why)) => (text::first_line(why), Role::Wrong),
                     None => (words.lines_reading().to_string(), Role::Faint),
                 },
@@ -489,7 +493,7 @@ impl View for SettingsPage {
             rows.push(crate::pages::led(ctx, vec![Span::styled(name, look.text(Role::Text))], value, width).item(item));
         }
         // This computer's own, under the account's.
-        let lines = here::Here::lines(ctx);
+        let lines = self.here.lines(ctx);
         paint::open_section(&mut rows, paint::section(words.here_title(), look));
         for (at, line) in lines.iter().enumerate() {
             let item = sections.len() + at;

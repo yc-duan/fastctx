@@ -4,6 +4,7 @@
 // happens only when asked. A login is a directory; the World lists exactly
 // the logins its tools are put into.
 
+import type { InventoryObservation } from "./world";
 import type { PauseState } from "./risk";
 import type { AgentLimits, AgentModel, Fact, Integration } from "./agents";
 import type { DiffLine } from "./run-facts";
@@ -16,13 +17,13 @@ export interface WorldLogins {
   machines: MachineLoginsHeard[];
 }
 
-export type MachineLoginsHeard =
+export type MachineLoginsHeard = { observation?: InventoryObservation } & (
   | { kind: "answered"; logins: MachineLogins }
   | { kind: "offline"; machine: MachineName; since: Timestamp | null }
   | { kind: "no_answer"; machine: MachineName; reason: string }
   /** Not heard from lately and asked now, told so to a reader that takes
    *  what is known at once: the logins topic moves once it answered. */
-  | { kind: "asking"; machine: MachineName };
+  | { kind: "asking"; machine: MachineName });
 
 /** One machine's record. */
 export interface MachineLogins {
@@ -113,6 +114,7 @@ export interface Login {
   /** A holder of the machine turned off the automatic pausing Claude's
    *  safety classifier sets on it; told to those who hold the machine. */
   auto_off?: boolean;
+  refresh_pending?: "inventory" | "usage";
   /** What bringing the World's tools in it up to date waits for: none
    *  when they are as this fastctx writes them. */
   drift?: Drift;
@@ -305,7 +307,7 @@ export type Step =
 export type StepState = { state: "running" } | { state: "done" } | { state: "failed"; reason: string };
 
 export type ChangeEnd =
-  | { end: "done"; at: Timestamp; kept?: Kept[] }
+  | { end: "done"; at: Timestamp; workbench?: boolean; leftovers?: string[]; kept?: Kept[] }
   | { end: "failed"; at: Timestamp; reason: string; output_limit?: OutputLimit };
 
 export interface Kept {
@@ -385,6 +387,7 @@ export interface ItemChange {
  *  the whole login's line; what each account it assists used, each of a
  *  thousand of the week's figure; when the week ends, where a reading told. */
 export interface LedgerWeek {
+  total?: { figure: number; spent: number };
   fable: number;
   fable_held?: boolean;
   shares?: WeekShare[];

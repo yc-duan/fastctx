@@ -15,7 +15,8 @@ impl World {
         attachment: impl Into<AttachmentSource>,
         max: u32,
     ) -> Result<Thumbnail, Error> {
-        let attachment = attachment.into();
+        let mut attachment = attachment.into();
+        self.file_holder(&mut attachment).await?;
         let uploaded = matches!(attachment, AttachmentSource::Upload(_));
         let cache = self.cache().cloned();
         let kept = cache.as_ref().map(|cache| (cache.root().to_path_buf(), cache.picture_key(&attachment)));

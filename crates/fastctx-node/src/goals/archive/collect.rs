@@ -83,26 +83,29 @@ pub(crate) async fn for_resident(node: &Arc<Node>, account: &HubAccount, residen
     Ok(())
 }
 
-pub(crate) fn start(node: &Arc<Node>, account: &HubAccount) {
-    for kind in [TEXT, HISTORY, WRITES] {
-        let (node, account) = (node.clone(), account.clone());
-        fastctx_platform::lasting::spawn(move || {
+pub(crate) fn start(node: &Arc<Node>, account: &HubAccount) -> Vec<tokio::task::JoinHandle<()>> {
+    [TEXT, HISTORY, WRITES]
+        .into_iter()
+        .map(|kind| {
             let (node, account) = (node.clone(), account.clone());
-            async move {
-                let mut again = crate::again::Again::default();
-                let mut previous = None;
-                loop {
-                    if let Err(error) = follow(&node, &account, kind).await
-                        && previous.as_ref() != Some(&error.message)
-                    {
-                        node.log.line(format_args!("collecting account goal archives: {}", error.message));
-                        previous = Some(error.message);
+            fastctx_platform::lasting::spawn(move || {
+                let (node, account) = (node.clone(), account.clone());
+                async move {
+                    let mut again = crate::again::Again::default();
+                    let mut previous = None;
+                    loop {
+                        if let Err(error) = follow(&node, &account, kind).await
+                            && previous.as_ref() != Some(&error.message)
+                        {
+                            node.log.line(format_args!("collecting account goal archives: {}", error.message));
+                            previous = Some(error.message);
+                        }
+                        tokio::time::sleep(again.next()).await;
                     }
-                    tokio::time::sleep(again.next()).await;
                 }
-            }
-        });
-    }
+            })
+        })
+        .collect()
 }
 
 /// Follows the account's archive of `kind`: everything in it looked at once
@@ -111,7 +114,7 @@ pub(crate) fn start(node: &Arc<Node>, account: &HubAccount) {
 async fn follow(node: &Arc<Node>, account: &HubAccount, kind: &'static str) -> Result<(), Failure> {
     let mut changes = super::operations::bounded(node.goals.records.watch(account, kind)).await?;
     fastctx_platform::readings::counter_of("goals.archive.listed", kind).add(1);
-    for row in super::operations::bounded(node.goals.records.list(account, kind)).await? {
+    for row in super::operations::bounded(changes.next()).await? {
         fastctx_platform::readings::counter_of("goals.archive.looked", kind).add(1);
         collect(node, account, kind, &row.key, None).await?;
     }

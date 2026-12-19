@@ -59,6 +59,25 @@ fn stop(goal: &mut Goal, status: Status, kind: StopKind, reason: String) {
     goal.runtime.pending = None;
 }
 
+/// A stored pause from an earlier node may still be awaiting review.
+/// Keep its attribution and reason, and retire only that pending review.
+pub(super) fn settle_pause(current: &Goal) -> Option<Decision> {
+    if current.status != Status::Paused
+        || !(current.claim.as_ref().is_some_and(|claim| claim.status == Status::Paused)
+            || current
+                .runtime
+                .pending
+                .as_ref()
+                .is_some_and(|work| matches!(work.task, Task::Review { cause: ReviewCause::Paused, .. })))
+    {
+        return None;
+    }
+    let mut goal = current.clone();
+    goal.claim = None;
+    goal.runtime.pending = None;
+    Some(decision(goal, "review_obsolete", "A pause takes effect without review."))
+}
+
 /// How long a goal that waits on something waits before it is looked at again.
 pub(super) fn remind_seconds(goal: &Goal) -> u64 {
     if goal.standing { STANDING_CHECK_SECONDS } else { REMINDER_SECONDS }
@@ -79,7 +98,7 @@ fn standing(mut goal: Goal, clock: &Clock, id: NoticeId) -> Decision {
         stop(&mut goal, Status::Paused, StopKind::Review, words::STANDING_UNWOKEN.into());
         return decision(goal, "standing_unwoken", words::STANDING_UNWOKEN);
     }
-    work(&mut goal, id, clock.now, Task::Tell { text: words::STANDING_REMIND.into(), advice: false });
+    work(&mut goal, id, clock.now, Task::Tell { text: words::STANDING_REMIND.into(), advice: false, reviewer: None });
     decision(goal, "standing_remind", words::STANDING_REMIND)
 }
 
@@ -228,9 +247,8 @@ pub(super) fn ended(
     let handles = waiting(&facts.waiting);
 
     goal.runtime.waiting = handles;
-    if let Some(claim) = &goal.claim {
-        let cause = if claim.status == Status::Blocked { ReviewCause::Blocked } else { ReviewCause::Paused };
-        return Some(review_requested(goal, cause, clock, id));
+    if goal.claim.as_ref().is_some_and(|claim| claim.status == Status::Blocked) {
+        return Some(review_requested(goal, ReviewCause::Blocked, clock, id));
     }
     if goal.standing {
         return Some(standing(goal, clock, id));
@@ -266,7 +284,7 @@ pub(super) fn review_requested(mut goal: Goal, cause: ReviewCause, clock: &Clock
 pub(super) fn reviewed(
     current: &Goal,
     expected: &NoticeId,
-    verdict: Verdict,
+    (verdict, reviewer): (Verdict, Option<u64>),
     observed: Option<(Timestamp, NoticeId)>,
     idle: bool,
     clock: &Clock,
@@ -276,6 +294,10 @@ pub(super) fn reviewed(
     let Task::Review { cause, .. } = pending.task else { return None };
     let mut goal = current.clone();
     goal.runtime.pending = None;
+    if !idle {
+        goal.claim = None;
+        return Some(decision(goal, "review_obsolete", "Other work resumed during the review."));
+    }
     if cause != ReviewCause::Paused
         && !matches!(verdict, Verdict::Failed { .. })
         && let Some((through, snapshot)) = observed
@@ -288,39 +310,42 @@ pub(super) fn reviewed(
     match verdict {
         Verdict::Sound { .. } => {
             goal.runtime.advice_sent = 0;
-            if idle {
-                let status = match cause {
-                    ReviewCause::Blocked => Status::Blocked,
-                    _ => Status::Paused,
-                };
-                stop(&mut goal, status, StopKind::Review, reason.clone());
-            }
-            Some(decision(goal, if idle { "review_sound" } else { "review_obsolete" }, reason))
+            let status = if cause == ReviewCause::Blocked { Status::Blocked } else { Status::Paused };
+            stop(&mut goal, status, StopKind::Review, reason.clone());
+            Some(decision(goal, "review_sound", reason))
         }
-        Verdict::Advice { .. } if idle => {
+        Verdict::Advice { .. } => {
             goal.status = Status::Active;
             goal.stop = None;
             goal.claim = None;
-            work(&mut goal, id, clock.now, Task::Tell { text: reason.clone(), advice: true });
+            work(&mut goal, id, clock.now, Task::Tell { text: reason.clone(), advice: true, reviewer });
             Some(decision(goal, "review_advice", reason))
         }
-        Verdict::Advice { .. } => Some(decision(goal, "review_obsolete", reason)),
         Verdict::Failed { .. } => {
-            if idle {
-                stop(&mut goal, Status::Paused, StopKind::Review, reason.clone());
-            }
+            stop(&mut goal, Status::Paused, StopKind::Review, reason.clone());
             Some(decision(goal, "review_failed", reason))
         }
     }
 }
 
-/// No sentinel can look: the stop stands as the agent left it, a blocked
+/// A revoked reviewer cannot resume a stopped conversation, including
+/// after a restart between recording advice and sending it to the host.
+pub(super) fn revoked_advice(mut goal: Goal) -> Decision {
+    let blocked = goal.runtime.last_review.as_ref().is_some_and(|r| r.cause == ReviewCause::Blocked);
+    let status = if blocked { Status::Blocked } else { Status::Paused };
+    let reason = "The review assignment changed before the suggestion was delivered.";
+    stop(&mut goal, status, StopKind::Review, reason.into());
+    decision(goal, "advice_withdrawn", reason)
+}
+
+/// Without an independent review, the stop stands as the agent left it, a blocked
 /// one blocked, any other paused, and the user is told why.
 pub(super) fn unreviewed(current: &Goal, expected: &NoticeId, reason: String, idle: bool) -> Option<Decision> {
     let pending = current.runtime.pending.as_ref().filter(|pending| &pending.id == expected)?;
     let Task::Review { cause, .. } = pending.task else { return None };
     let mut goal = current.clone();
     goal.runtime.pending = None;
+    goal.claim = None;
     let reason = format!("{}\n{reason}", words::UNREVIEWED);
     if idle {
         let status = if cause == ReviewCause::Blocked { Status::Blocked } else { Status::Paused };
@@ -381,7 +406,7 @@ pub(super) fn compacted(
             goal.status = Status::Active;
             goal.stop = None;
             goal.claim = None;
-            work(&mut goal, id, clock.now, Task::Tell { text: words::COMPACTED.into(), advice: false });
+            work(&mut goal, id, clock.now, Task::Tell { text: words::COMPACTED.into(), advice: false, reviewer: None });
             Some(decision(goal, "compacted", words::COMPACTED))
         }
         Compacted::Failed { reason } | Compacted::Refused { reason } => {
@@ -449,8 +474,16 @@ pub(super) fn quota_ready(
     goal.status = Status::Active;
     goal.stop = None;
     goal.claim = None;
-    work(&mut goal, id, clock.now, Task::Tell { text: words::QUOTA_RECOVERED.into(), advice: false });
+    work(&mut goal, id, clock.now, Task::Tell { text: words::QUOTA_RECOVERED.into(), advice: false, reviewer: None });
     Some(decision(goal, "quota_resumed", words::QUOTA_RECOVERED))
+}
+
+/// Wake through the goal's own guarded queue, without counting a lost
+/// result as a successful receipt or resetting the advice limit.
+pub(super) fn wait_failed(mut goal: Goal, clock: &Clock, id: NoticeId) -> Decision {
+    let text = "A job this goal was waiting for can no longer report its result. Its outcome is unknown.";
+    work(&mut goal, id, clock.now, Task::Tell { text: text.into(), advice: false, reviewer: None });
+    decision(goal, "wait_undeliverable", text)
 }
 
 /// Disappearance from a wait list is insufficient: the caller has verified this result arrived.
@@ -481,6 +514,7 @@ pub(super) fn owner_spoke(current: &Goal, input: &str) -> Option<Decision> {
         matches!(pending.task, Task::Idle { .. } | Task::Review { .. } | Task::Tell { advice: true, .. })
     }) {
         goal.runtime.pending = None;
+        goal.claim = None;
     }
     Some(decision(goal, "owner_spoke", "The goal's owner spoke; consecutive suggestions reset."))
 }
@@ -499,7 +533,7 @@ pub(super) fn activated(current: &Goal, clock: &Clock, id: NoticeId) -> Option<D
         return None;
     }
     let mut goal = current.clone();
-    work(&mut goal, id, clock.now, Task::Tell { text: words::OPENED.into(), advice: false });
+    work(&mut goal, id, clock.now, Task::Tell { text: words::OPENED.into(), advice: false, reviewer: None });
     Some(decision(goal, "activation", words::OPENED))
 }
 
@@ -562,6 +596,6 @@ pub(super) fn reminded(
         return Some(decision(goal, "idle_window", words::IDLE));
     }
     let text = words::reminder(since, clock.now, handles);
-    work(&mut goal, id, clock.now, Task::Tell { text: text.clone(), advice: false });
+    work(&mut goal, id, clock.now, Task::Tell { text: text.clone(), advice: false, reviewer: None });
     Some(decision(goal, "waiting_reminder", text))
 }

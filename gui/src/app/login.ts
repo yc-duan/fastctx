@@ -10,8 +10,10 @@
 // much to become one. Once in, the page only confirms it; on a World just
 // made another device can be added at once.
 
-import type { Point } from "../pen/shapes";
-import { Sketch } from "../pen/sketch";
+import { hostOf, withPort } from "./address";
+import { glyph } from "../conversation/glyphs";
+import { joining, localHub, scanFromComputer, serverHub } from "./login-art";
+import "./login.css";
 import { escape } from "../conversation/prose";
 import type { KeptNow, LoggedIn, NameProblem, Setup } from "../world/bridge";
 import type { Login, TokenPeek } from "../world/accounts";
@@ -21,7 +23,6 @@ import { managedMachine } from "./managed-art";
 import { newPasswordFields, passwordReady, sayPassword } from "./new-password";
 import { plainly } from "./problem";
 import { loginLabel } from "./reach";
-import { DrawnOnce } from "./drawn-once";
 import { RemoteWorld, type RemoteSeams } from "./remote-world";
 import type { Page } from "./shell";
 import { effect } from "./signals";
@@ -116,6 +117,7 @@ export class LoginPage implements Page {
   /** The World was made here, not joined. */
   private created = false;
   private busy = false;
+  private left = false;
   /** What was typed, kept when moving between the ways in. */
   private typed = { hub: "", account: "", world: "", port: String(hubPort), extra: "", code: "", name: "" };
   /** This computer's addresses, once asked, and those chosen. */
@@ -126,9 +128,6 @@ export class LoginPage implements Page {
   private remote: RemoteWorld | null = null;
   /** The name a phone is offered, made from what it calls itself. */
   private suggested = "";
-  /** The page is drawn again on every change: its drawings are drawn in
-   *  once, and the card of being in rises in once. */
-  private readonly drawn = new DrawnOnce();
   private risen = false;
   /** What the code pasted lets this computer into, as its server said;
    *  null when it said nothing of it. */
@@ -153,11 +152,7 @@ export class LoginPage implements Page {
     this.element.innerHTML = `
       ${options.head("")}
       <div class="welcome scroller">
-        <header class="welcome-hero">
-          ${heroMark()}
-          <h1 class="welcome-title">Fastctx</h1>
-          <p class="welcome-lede">${escape(words.lede)}</p>
-        </header>
+        <header class="welcome-hero"></header>
         <div class="welcome-body"></div>
         <section class="welcome-here"></section>
       </div>`;
@@ -204,6 +199,7 @@ export class LoginPage implements Page {
   }
 
   leave(): void {
+    this.left = true;
     this.remote?.leave();
     this.stop();
     this.options.drawing?.stop();
@@ -236,6 +232,7 @@ export class LoginPage implements Page {
   private go(step: Step): void {
     this.remote?.leave();
     this.remote = null;
+    this.element.querySelector(".welcome")?.scrollTo(0, 0);
     this.keep();
     this.step = step;
     this.draw();
@@ -261,6 +258,16 @@ export class LoginPage implements Page {
 
   private draw(): void {
     const { words } = this.options;
+    this.element.dataset.login = this.step;
+    const heading = this.element.querySelector<HTMLElement>(".welcome-hero")!;
+    const scanning = this.step === "scan";
+    const choosing = this.step === "choose";
+    const founding = this.options.way === "new" || this.loggedIn();
+    heading.hidden = !scanning && !choosing;
+    heading.innerHTML = heading.hidden ? "" : `
+      ${scanning ? scanFromComputer : ""}
+      <h1 class="welcome-title">${escape(scanning ? words.phoneTitle : founding ? words.newNetwork : words.lede)}</h1>
+      <p class="welcome-lede">${escape(scanning ? words.scanHelp : words.hubIs).replace(/「[^」]+」/g, "<span>$&</span>")}</p>`;
     const foot = (ways: string, go: string, title = "") =>
       `<p class="sheet-note" role="alert" hidden></p>
       <footer class="welcome-foot"><span class="login-ways">${ways}</span><button class="sheet-go" type="submit"${title ? ` title="${escape(title)}"` : ""}>${escape(go)}</button></footer>`;
@@ -274,23 +281,21 @@ export class LoginPage implements Page {
             .map((tab) => `<button class="segment${tab === on ? " chosen" : ""}" type="button" role="tab" aria-selected="${tab === on}" data-way="${tab}">${escape(tab === "password" ? words.byPassword : words.byCode)}</button>`)
             .join("")}</div>`;
     switch (this.step) {
-      case "choose":
-        this.body.innerHTML = `
-          <div class="welcome-ways">
-            ${this.options.way === "new" ? "" : `<button class="welcome-way" type="button" data-way="password">${this.drawn.mark("join", joinMark())}<span class="welcome-way-title">${escape(words.join)}</span><span class="welcome-way-what">${escape(words.joinWhat)}</span></button>`}
-            ${
-              this.options.create
-                ? `<button class="welcome-way" type="button" data-way="create">${this.drawn.mark("create", createMark())}<span class="welcome-way-title">${escape(words.create)}</span><span class="welcome-way-what">${escape(words.createWhat)}</span></button>`
-                : ""
-            }
-            ${
-              this.options.remote
-                ? `<button class="welcome-way" type="button" data-way="remote">${this.drawn.mark("remote", remoteMark())}<span class="welcome-way-title">${escape(words.remote)}</span><span class="welcome-way-what">${escape(words.remoteWhat)}</span></button>`
-                : ""
-            }
-          </div>
-          <p class="welcome-hub-is">${escape(words.hubIs)}</p>`;
+      case "choose": {
+        const card = (id: Step, image: string, title: string, note: string) => `
+          <button class="welcome-way" type="button" data-way="${id}">
+            ${image}
+            <span class="welcome-way-title">${escape(title)}</span>
+            <span class="welcome-way-what">${escape(note)}</span>
+            ${glyph("chevron", 18)}
+          </button>`;
+        this.body.innerHTML = `<div class="welcome-ways">
+          ${founding ? "" : card("password", joining, words.join, words.joinWhat)}
+          ${this.options.create ? card("create", localHub, words.create, words.createWhat) : ""}
+          ${this.options.remote ? card("remote", serverHub, words.remote, words.remoteWhat) : ""}
+        </div>`;
         break;
+      }
       case "password":
       case "open": {
         const opening = this.step === "open";
@@ -299,10 +304,10 @@ export class LoginPage implements Page {
           : [this.options.device && this.options.scan ? way("scan", words.scan) : "", this.options.openAccount ? way("open", words.signUp) : "", this.backWay()].join("");
         this.body.innerHTML = `
           <form class="login-form welcome-form" autocomplete="on">
-            <h2 class="welcome-form-title">${escape(opening ? words.signUp : this.loggedIn() ? words.another : words.join)}</h2>
+            <h2 class="welcome-form-title">${escape(opening ? words.signUp : words.join)}</h2>
             ${opening ? "" : tabs("password")}
             <label class="field"><span class="field-label">${escape(words.hub)}</span>
-              <input name="hub" class="mono" required autocomplete="url" spellcheck="false" autocapitalize="off" placeholder="192.168.1.10:7443" value="${escape(this.typed.hub)}"></label>
+              <input name="hub" required autocomplete="url" spellcheck="false" autocapitalize="off" placeholder="192.168.1.10:7443" value="${escape(this.typed.hub)}"></label>
             <label class="field"><span class="field-label">${escape(words.account)}</span>
               <input name="account" required autocomplete="username" spellcheck="false" autocapitalize="off" pattern="${accountRule}" value="${escape(this.typed.account)}"></label>
             ${
@@ -320,10 +325,10 @@ export class LoginPage implements Page {
       case "code":
         this.body.innerHTML = `
           <form class="code-form welcome-form" autocomplete="off">
-            <h2 class="welcome-form-title">${escape(this.loggedIn() ? words.another : words.join)}</h2>
+            <h2 class="welcome-form-title">${escape(words.join)}</h2>
             ${tabs("code")}
             <label class="field"><span class="field-label">${escape(words.code)}</span>
-              <textarea name="code" class="mono code-input" rows="3" required spellcheck="false" autocapitalize="off" placeholder="FX5…">${escape(this.typed.code)}</textarea></label>
+              <textarea name="code" class="code-input" rows="3" required spellcheck="false" autocapitalize="off" placeholder="FX5…">${escape(this.typed.code)}</textarea></label>
             <div class="login-name"></div>
             ${foot(this.backWay(), words.next)}
           </form>`;
@@ -336,7 +341,7 @@ export class LoginPage implements Page {
         this.body.innerHTML = `
           <div class="welcome-form scan-form">
             <div class="login-name"></div>
-            <button class="scan-code" type="button">${this.drawn.mark("scan", scanMark())}<span>${escape(words.scan)}</span></button>
+            <button class="scan-code sheet-go" type="button">${glyph("scan", 21)}<span>${escape(words.scan)}</span></button>
             <p class="sheet-note" role="alert" hidden></p>
             <footer class="welcome-foot"><span class="login-ways">${way("password", words.withPassword)}</span><span></span></footer>
           </div>`;
@@ -345,20 +350,22 @@ export class LoginPage implements Page {
       case "create":
         this.body.innerHTML = `
           <form class="create-form welcome-form" autocomplete="off">
-            <h2 class="welcome-form-title">${escape(words.create)}</h2>
-            <p class="welcome-form-what">${escape(words.createHub)}</p>
+            <header class="nw-form-intro"><div>
+              <h2 class="welcome-form-title">${escape(words.create)}</h2>
+              <p class="welcome-form-what">${escape(words.createHub)}</p>
+            </div>${localHub}</header>
             <div class="field-pair">
               <label class="field"><span class="field-label">${escape(words.worldName)}</span>
-                <input name="world" class="mono" required spellcheck="false" autocapitalize="off" placeholder="home" value="${escape(this.typed.world)}"></label>
+                <input name="world" required spellcheck="false" autocapitalize="off" placeholder="home" value="${escape(this.typed.world)}"></label>
               <label class="field"><span class="field-label">${escape(words.admin)}</span>
-                <input name="account" class="mono" required spellcheck="false" autocapitalize="off" pattern="${accountRule}" placeholder="me" value="${escape(this.typed.account)}"></label>
+                <input name="account" required spellcheck="false" autocapitalize="off" pattern="${accountRule}" placeholder="me" value="${escape(this.typed.account)}"></label>
             </div>
             ${newPassword(true)}
             <div class="field reach-field"><span class="field-label" title="${escape(words.reachWhat)}">${escape(words.reach)}</span>
               <div class="reach-chips"></div>
               <div class="reach-more">
-                <input name="extra" class="mono" spellcheck="false" autocapitalize="off" placeholder="${escape(words.extraHint)}" aria-label="${escape(words.extra)}" value="${escape(this.typed.extra)}">
-                <label class="reach-port"><span>${escape(words.port)}</span><input name="port" class="mono" inputmode="numeric" pattern="[0-9]{2,5}" required value="${escape(this.typed.port)}"></label>
+                <input name="extra" spellcheck="false" autocapitalize="off" placeholder="${escape(words.extraHint)}" aria-label="${escape(words.extra)}" value="${escape(this.typed.extra)}">
+                <label class="reach-port"><span>${escape(words.port)}</span><input name="port" inputmode="numeric" pattern="[0-9]{1,5}" required value="${escape(this.typed.port)}"></label>
               </div>
             </div>
             <div class="login-name"></div>
@@ -385,7 +392,7 @@ export class LoginPage implements Page {
             done: (done) => {
               this.done = done;
               this.created = true;
-              void this.options.store.refresh().then(() => this.arrived());
+              void this.landed(false);
             },
           });
         }
@@ -394,7 +401,6 @@ export class LoginPage implements Page {
         this.drawDone();
         break;
     }
-    this.drawn.seen(this.body);
     this.drawStrength();
   }
 
@@ -404,16 +410,14 @@ export class LoginPage implements Page {
     sayPassword(this.body, this.options.words, this.body.querySelector<HTMLInputElement>("[name=account]")?.value.trim() ?? "");
   }
 
-  /** Back to the two ways, for a computer that has none yet. */
+  /** Go back to the choice of hubs without squeezing a list of
+   *  unrelated actions into a login form. */
   private backWay(): string {
-    if (this.options.device || this.loggedIn()) {
-      const { words } = this.options;
-      return [
-        this.options.create && this.step !== "create" ? `<button class="text-button login-way" type="button" data-way="create">${escape(words.create)}</button>` : "",
-        this.options.remote && this.step !== "remote" ? `<button class="text-button login-way" type="button" data-way="remote">${escape(words.remote)}</button>` : "",
-      ].join("");
-    }
-    return `<button class="text-button login-way" type="button" data-way="choose">${escape(this.options.words.back)}</button>`;
+    if (this.options.device) return "";
+    const { words } = this.options;
+    const choosing = this.loggedIn() && this.step !== "create";
+    if (choosing && !this.options.create && !this.options.remote) return "";
+    return `<button class="text-button login-way" type="button" data-way="choose">${escape(choosing ? words.newNetwork : words.back)}</button>`;
   }
 
   /** This computer's addresses as pills to choose: the physical ones with
@@ -437,7 +441,7 @@ export class LoginPage implements Page {
       ? list
           .map(
             (address) =>
-              `<button class="choice reach-chip${this.chosen.has(address.address) ? " chosen" : ""}" type="button" data-address="${escape(address.address)}" aria-pressed="${this.chosen.has(address.address)}" title="${escape(address.interface)}"><span class="mono">${escape(address.address)}</span>${address.physical ? "" : `<span class="reach-virtual">${escape(words.virtual)}</span>`}</button>`,
+              `<button class="choice reach-chip${this.chosen.has(address.address) ? " chosen" : ""}" type="button" data-address="${escape(address.address)}" aria-pressed="${this.chosen.has(address.address)}" title="${escape(address.interface)}"><span>${escape(address.address)}</span>${address.physical ? "" : `<span class="reach-virtual">${escape(words.virtual)}</span>`}</button>`,
           )
           .join("")
       : `<span class="field-hint">${escape(words.noAddresses)}</span>`;
@@ -463,7 +467,7 @@ export class LoginPage implements Page {
     const phone = this.options.device;
     const shown = phone ? "" : (world?.here ?? "");
     slot.innerHTML = `<label class="field"><span class="field-label">${escape(phone ? words.phoneName : words.name)}</span>
-      <input name="name" class="mono" autocomplete="off" spellcheck="false" autocapitalize="off"${phone ? " required" : ""} placeholder="${escape(shown)}" value="${escape(typed || this.typed.name || (phone ? this.suggested : ""))}"></label>`;
+      <input name="name" autocomplete="off" spellcheck="false" autocapitalize="off"${phone ? " required" : ""} placeholder="${escape(shown)}" value="${escape(typed || this.typed.name || (phone ? this.suggested : ""))}"></label>`;
   }
 
   /** What the code pasted lets this computer into, before it is used: whose
@@ -533,7 +537,7 @@ export class LoginPage implements Page {
     const kept = this.done?.kept;
     const slips = [
       wanting.kept === "command" && kept?.kind === "command"
-        ? `<div class="welcome-slip"><span>${escape(words.keptCommand)}</span><pre class="welcome-command mono">${escape(kept.command)}</pre></div>`
+        ? `<div class="welcome-slip"><span>${escape(words.keptCommand)}</span><pre class="welcome-command">${escape(kept.command)}</pre></div>`
         : wanting.kept
           ? `<div class="welcome-slip"><span title="${escape(done.unkept ?? "")}">${escape(wanting.kept)}</span>${this.options.keep && (kept?.kind === "declined" || done.unkept) ? `<button class="text-button keep-now" type="button">${escape(words.keepGo)}</button>` : ""}</div>`
           : "",
@@ -572,13 +576,6 @@ export class LoginPage implements Page {
     this.body.querySelector<HTMLElement>(".invite-next, .enter")?.focus({ preventScroll: true });
   }
 
-  /** The address typed beside the pills, as an IP without its port. */
-  private extraAddresses(): string[] {
-    const extra = this.typed.extra.trim();
-    if (!extra) return [];
-    return [extra.replace(/:\d+$/, "")];
-  }
-
   /** Says what went wrong under the form; the original words of a problem
    *  stay a hover away, or a touch where there is no pointer to rest. */
   private note(text: string, detail = ""): void {
@@ -597,7 +594,7 @@ export class LoginPage implements Page {
     const shown = note.querySelector(".sheet-note-detail");
     if (shown) return shown.remove();
     const line = document.createElement("span");
-    line.className = "sheet-note-detail mono";
+    line.className = "sheet-note-detail";
     line.textContent = detail;
     note.append(line);
   }
@@ -614,12 +611,17 @@ export class LoginPage implements Page {
    *  leaves a login here that was not here `before`, to `account` where it
    *  was typed. That login, as a login's result; none where there is no
    *  such login. */
-  private async inAnyway(before: Set<string>, account: string | null): Promise<LoggedIn | null> {
-    await this.options.store.refresh();
+  private async inAnyway(before: Set<string>, account: string | null, hub?: string): Promise<LoggedIn | null> {
+    try {
+      await this.options.store.refresh();
+    } catch {
+      return null;
+    }
     const world = this.options.store.whole.peek();
-    const login = loginsOf(world?.accounts).find(
-      (one) => !before.has(`${one.hub}/${one.account}`) && (!account || one.account === account),
+    const added = loginsOf(world?.accounts).filter(
+      (one) => (!hub || one.hubName === hub) && !before.has(`${one.hub}/${one.account}`) && (!account || one.account === account),
     );
+    const login = added.length === 1 ? added[0] : undefined;
     return login && world ? { hub: login.hubName, name: world.accounts.machine, account: login.account } : null;
   }
 
@@ -629,19 +631,30 @@ export class LoginPage implements Page {
   private async landed(managed: boolean): Promise<void> {
     try {
       await this.options.store.refresh();
+      if (this.left) return;
       if (managed) return this.options.enter();
       await this.arrived();
     } catch {
-      this.options.enter();
+      if (!this.left) this.options.enter();
     }
   }
 
   private problem(error: unknown): void {
     const { text, detail } = plainly(error, this.options.words.problems);
+    if (this.step === "create") {
+      const { words } = this.options;
+      const saved = /this network already listens on \S+ with public addresses (.+)/.exec(detail);
+      const other = /this computer already hosts the network (\S+)/.exec(detail);
+      if (saved) return this.note(words.resumeAddress(saved[1]!), detail);
+      if (other) return this.note(words.existingNetwork(other[1]!), detail);
+      if (detail.includes("existing administrator account")) return this.note(words.resumeAdmin, detail);
+      if (detail.includes("the hub is made, but administrator rights were declined")) return this.note(words.resumeService, detail);
+    }
     this.note(text, detail);
   }
 
   private async click(event: Event): Promise<void> {
+    if (this.busy || this.left) return;
     const target = event.target as HTMLElement;
     const way = target.closest<HTMLElement>("[data-way]")?.dataset.way as Step | undefined;
     if (way) return this.go(way);
@@ -667,14 +680,14 @@ export class LoginPage implements Page {
       if (named && !named.reportValidity()) return;
       this.busy = true;
       let token: string | null = null;
-      let before = new Set<string>();
+      let before: Set<string> | null = null;
       try {
         token = await this.options.scan();
-        if (!token) return;
+        if (!token || this.left) return;
         before = await this.loginsNow();
         this.done = await this.options.loginToken(token, named?.value.trim() || null);
       } catch (error) {
-        const inAnyway = token ? await this.inAnyway(before, null) : null;
+        const inAnyway = token && before ? await this.inAnyway(before, null) : null;
         if (!inAnyway) return this.problem(error);
         this.done = inAnyway;
       } finally {
@@ -723,6 +736,7 @@ export class LoginPage implements Page {
         return;
       }
       this.peeked = await peek(code);
+      if (this.left) return;
       this.busy = false;
       this.go("confirm");
     } catch (error) {
@@ -737,11 +751,28 @@ export class LoginPage implements Page {
   }
 
   private async submit(): Promise<void> {
-    if (this.busy || this.step === "done" || this.step === "choose" || this.step === "scan") return;
+    if (this.left || this.busy || this.step === "remote" || this.step === "done" || this.step === "choose" || this.step === "scan") return;
+    const button = this.body.querySelector<HTMLButtonElement>(".sheet-go");
+    if (!button || button.disabled) return;
+    const label = button.textContent ?? "";
+    this.busy = true;
+    button.disabled = true;
+    try {
+      await this.send(button, label);
+    } catch (error) {
+      this.problem(error);
+    } finally {
+      this.busy = false;
+      if (this.body.contains(button)) {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    }
+  }
+
+  private async send(go: HTMLButtonElement, label: string): Promise<void> {
     const { words } = this.options;
     const field = (name: string) => this.body.querySelector<HTMLInputElement>(`[name="${name}"]`);
-    const go = this.body.querySelector<HTMLButtonElement>(".sheet-go")!;
-    const label = go.textContent ?? "";
     let act: () => Promise<LoggedIn>;
     this.keep();
     const name = (this.step === "confirm" ? this.typed.name : field("name")?.value)?.trim() || null;
@@ -752,8 +783,8 @@ export class LoginPage implements Page {
     const named = async (kind: "machine" | "hub", text: string | null): Promise<boolean> => {
       const check = this.options.nameProblem;
       if (!text || !check) return true;
-      this.busy = true;
-      const problem = await check(kind, text).finally(() => (this.busy = false));
+      const problem = await check(kind, text);
+      if (this.left) return false;
       if (!problem) return true;
       const said = words.nameSaid(problem);
       const label = kind === "hub" ? words.worldName : this.options.device ? words.phoneName : words.name;
@@ -761,7 +792,11 @@ export class LoginPage implements Page {
       field(kind === "hub" ? "world" : "name")?.focus();
       return false;
     };
-    if (this.step !== "confirm" && !(await named("machine", name))) return;
+    // Capture one form revision before the first asynchronous check.
+    const typed = this.step === "confirm" ? this.peeked?.account ?? null : (field("account")?.value.trim() ?? null);
+    const creating = this.step === "create";
+    const managed = this.step === "confirm" && !!this.peeked?.managed;
+    const requestedHub = creating ? this.typed.world.trim() : this.step === "confirm" ? this.peeked?.hub : undefined;
     // A new password must pass before anything is sent.
     const fresh = (account: string): boolean => passwordReady(this.body, words, account);
     if (this.step === "confirm") {
@@ -774,8 +809,15 @@ export class LoginPage implements Page {
       const account = field("account")?.value.trim() ?? "";
       const password = field("password")?.value ?? "";
       if (!create || !world || !account || !password || !fresh(account)) return;
-      if (!(await named("hub", world))) return;
-      const reach = [...this.chosen, ...this.extraAddresses()].map((address) => `${address}:${this.typed.port.trim()}`);
+      const port = Number(this.typed.port.trim());
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        field("port")?.focus();
+        return this.note(words.portRange);
+      }
+      const hosts = new Set(this.chosen);
+      const extra = this.typed.extra.trim();
+      if (extra) hosts.add(hostOf(extra));
+      const reach = [...hosts].map((host) => withPort(host, port));
       if (!reach.length) return this.note(words.noReach);
       act = () => create(world, account, password, reach, true, name);
     } else {
@@ -792,128 +834,21 @@ export class LoginPage implements Page {
         act = () => open(hub, account, password, register, name);
       } else act = () => this.options.login(hub, account, password, register, name);
     }
-    const creating = this.step === "create";
-    const managed = this.step === "confirm" && !!this.peeked?.managed;
-    this.busy = true;
-    go.disabled = true;
+    if (this.step !== "confirm" && !(await named("machine", name))) return;
+    if (creating && !(await named("hub", requestedHub ?? null))) return;
     go.textContent = creating ? words.creating : words.going;
     this.note("");
-    const typed = this.step === "confirm" ? null : (field("account")?.value.trim() ?? null);
     const before = await this.loginsNow();
+    if (this.left) return;
     try {
       this.done = await act();
     } catch (error) {
-      const inAnyway = await this.inAnyway(before, typed);
-      if (!inAnyway) {
-        this.busy = false;
-        go.disabled = false;
-        go.textContent = label;
-        return this.problem(error);
-      }
-      this.done = inAnyway;
+      const joined = await this.inAnyway(before, typed, requestedHub);
+      if (!joined) throw error;
+      this.done = joined;
     }
+    if (this.left) return;
     this.created = creating;
-    this.busy = false;
-    // A managed machine has nothing more to show here: its one page says
-    // what it is.
     await this.landed(managed);
   }
-}
-
-/** The World's mark, large: machines as rings drawn round a knot of clay,
- *  each joined to it by a fine line that stops at its ring. */
-function heroMark(): string {
-  const sheet = new Sketch("welcome-hero");
-  const knot: Point = [60, 50];
-  const machines: [Point, number][] = [
-    [[24, 25], 12],
-    [[96, 28], 12],
-    [[58, 82], 10],
-  ];
-  for (const [at, radius] of machines) {
-    const dx = at[0] - knot[0];
-    const dy = at[1] - knot[1];
-    const length = Math.hypot(dx, dy);
-    sheet.rule([knot[0] + (dx / length) * 7, knot[1] + (dy / length) * 7], [at[0] - (dx / length) * (radius + 3), at[1] - (dy / length) * (radius + 3)], 1.4, "graphite");
-    sheet.ring(at, radius, 1.8, "graphite");
-  }
-  return sheet.blot(knot, 5, "clay").svg(120, 96, "welcome-mark");
-}
-
-/** Joining: a computer coming towards a knot that is there already. */
-function joinMark(): string {
-  const sheet = new Sketch("welcome-join").blot([68, 32], 5, "graphite").ring([68, 32], 11, 1.2, "graphite").blot([20, 32], 8, "clay");
-  sheet.dashed([32, 32], [52, 31], 1.6, "clay", 4, 4);
-  return sheet
-    .stroke(
-      [
-        [48, 26],
-        [54, 31],
-        [48, 36],
-      ],
-      1.8,
-      "clay",
-      0.2,
-    )
-    .svg(96, 64, "welcome-way-mark");
-}
-
-/** Creating: a knot with its first machine joined, the next being drawn. */
-function createMark(): string {
-  return new Sketch("welcome-create")
-    .rule([42, 31], [29, 23], 1.4, "graphite")
-    .ring([22, 19], 8, 1.6, "graphite")
-    .blot([46, 34], 5, "clay")
-    .arc([74, 40], 10, Math.PI * 1.05, Math.PI * 2.6, 1.8, "clay")
-    .rule([52, 36], [61, 39], 1.4, "clay")
-    .svg(96, 64, "welcome-way-mark");
-}
-
-/** Scanning: the four corners of a code's frame, the line that reads it. */
-function scanMark(): string {
-  const sheet = new Sketch("welcome-scan");
-  const corners: [Point, Point, Point][] = [
-    [
-      [10, 22],
-      [10, 10],
-      [22, 10],
-    ],
-    [
-      [42, 10],
-      [54, 10],
-      [54, 22],
-    ],
-    [
-      [54, 42],
-      [54, 54],
-      [42, 54],
-    ],
-    [
-      [22, 54],
-      [10, 54],
-      [10, 42],
-    ],
-  ];
-  for (const corner of corners) sheet.stroke(corner, 2, "graphite", 0.15);
-  return sheet.rule([18, 32], [46, 32], 2, "clay").svg(64, 64, "welcome-way-mark");
-}
-
-/** On a server: a box with a knot inside it, the line reaching it drawn. */
-function remoteMark(): string {
-  return new Sketch("welcome-remote")
-    .wash(52, 14, 32, 36, "box", 5)
-    .blot([68, 32], 4.5, "graphite")
-    .blot([18, 33], 7, "clay")
-    .stroke(
-      [
-        [28, 33],
-        [36, 31],
-        [44, 31],
-        [49, 32],
-      ],
-      1.6,
-      "clay",
-      0.1,
-    )
-    .svg(96, 64, "welcome-way-mark");
 }

@@ -84,6 +84,9 @@ pub struct UsageReport {
     pub people: Vec<UsagePerson>,
     /// Each hour anyone here used it over the last year, oldest first.
     pub hours: Vec<UsageHour>,
+    /// Present only for a client that requested conditional history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<UsageHistory>,
     /// The week the login's own seven-day window is in, and what went on in
     /// it.
     pub week: UsageWeek,
@@ -106,6 +109,15 @@ pub struct UsageReport {
     /// together from copies, and from an older node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reckoning: Option<UsageReckoning>,
+}
+
+/// A verified prefix of the hours for this reader. When omitted from
+/// the reply it must be supplied by the client with the same digest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageHistory {
+    pub digest: String,
+    pub rows: u32,
+    pub reused: bool,
 }
 
 impl UsageReport {
@@ -251,12 +263,19 @@ pub struct UsagePerson {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageSum {
     pub tokens: u64,
+    /// Part of the API value charged to credits outside the subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<Usd>,
     /// None where the agent keeps no cost ledger (Codex).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usd: Option<Usd>,
 }
 
 impl UsageSum {
+    pub fn add_credits(&mut self, usd: Usd) {
+        self.credits = Some(self.credits.unwrap_or_default().saturating_add(usd));
+    }
+
     pub fn add(&mut self, tokens: u64, usd: Option<Usd>) {
         self.tokens = self.tokens.saturating_add(tokens);
         if let Some(usd) = usd {

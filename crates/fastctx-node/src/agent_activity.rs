@@ -5,12 +5,17 @@
 //! it. Claude Code keeps each subagent's record beside its session's;
 //! Codex keeps each agent it spawned as a thread of its own.
 
+mod claude;
+mod page;
+mod record;
+
+use crate::timeline::spill::Spill;
 use fastctx_types::access::Written;
+pub(crate) use record::{Projection, Record};
 use std::sync::Arc;
 
-use fastctx_hosts::claude::{subagents, transcript};
 use fastctx_types::ipc::Failure;
-use fastctx_types::session::{AgentActivity, Happened, HostAgentStart, SessionEvent};
+use fastctx_types::session::{AgentActivity, AgentWindow, HostAgentStart};
 use fastctx_types::{Address, ResidentId};
 
 use crate::Node;
@@ -28,6 +33,7 @@ pub(crate) async fn read(
     resident: ResidentId,
     machine: Option<Written>,
     agent: String,
+    window: Option<AgentWindow>,
 ) -> Result<(Address, AgentActivity), Failure> {
     let local = machine.is_none() && node.residents.about(&resident).is_some();
     let machine = match machine {
@@ -36,10 +42,10 @@ pub(crate) async fn read(
         None => crate::colleagues::find_for(node, &fastctx_types::access::Acting::Here, &resident).await?,
     };
     if local || node.is_here(&machine) {
-        let activity = here(node, &resident, &agent).await?;
+        let activity = here(node, &resident, &agent, window).await?;
         return Ok((Address { machine: machine.name, resident }, activity));
     }
-    let call = fastctx_types::remote::RemoteCall::AgentActivity { resident: resident.clone(), agent };
+    let call = fastctx_types::remote::RemoteCall::AgentActivity { resident: resident.clone(), agent, window };
     let written = &machine;
     match node
         .call(&fastctx_types::access::Acting::Here, written, fastctx_types::access::Purpose::Agents, call)
@@ -55,108 +61,52 @@ pub(crate) async fn read(
 }
 
 /// What the agent `agent` of a resident of this machine did.
-pub(crate) async fn here(node: &Arc<Node>, resident: &ResidentId, agent: &str) -> Result<AgentActivity, Failure> {
+pub(crate) async fn here(
+    node: &Arc<Node>,
+    resident: &ResidentId,
+    agent: &str,
+    window: Option<AgentWindow>,
+) -> Result<AgentActivity, Failure> {
+    let events = record(node, resident, agent, page::Selection::new(window)).await?;
+    fastctx_platform::task::blocking(move || events.finish()).await.map_err(Failure::new)
+}
+
+pub(crate) async fn record<P: Projection>(
+    node: &Arc<Node>,
+    resident: &ResidentId,
+    agent: &str,
+    output: P,
+) -> Result<Record<P>, Failure> {
     let (about, _) = node
         .residents
         .about(resident)
         .ok_or_else(|| Failure::new(format!("no resident {resident} lives on {}", node.machine())))?;
     // Only its host knows what an agent did.
     crate::logins::workbench::works(node, &about)?;
+    let record = Record::new(Spill::new(node.world.assets().join(crate::assets::SPILL), resident.as_str()), output);
     match about.host.agent.as_str() {
-        "claude" => claude(node, resident, agent).await,
+        "claude" => claude::read(node, resident, agent, record).await,
         "codex" => {
             let thread =
                 about.session.clone().ok_or_else(|| Failure::new(format!("{resident} has no Codex thread yet")))?;
             let codex = node.codex.of(node, &about)?;
             let owner = Address { machine: node.machine(), resident: resident.clone() };
-            codex_agent(&codex, &thread, agent, &owner).await
+            codex_agent(&codex, &thread, agent, &owner, record).await
         }
         other => Err(Failure::new(format!("{other} keeps no agents of its own the World can read"))),
     }
 }
 
-async fn claude(node: &Arc<Node>, resident: &ResidentId, agent: &str) -> Result<AgentActivity, Failure> {
-    if !subagents::valid_id(agent) {
-        return Err(Failure::new(format!("{agent:?} is not the id of one of Claude Code's agents")));
-    }
-    let Some(path) = crate::claude::history::agent_record(node, resident, agent) else {
-        return Ok(AgentActivity {
-            unavailable: Some("Claude Code keeps no record of this agent: it removes old sessions itself".into()),
-            ..Default::default()
-        });
-    };
-    // Claude Code adds to the record as the agent goes; a read it overtook
-    // is read again, until one sees it whole.
-    let read = loop {
-        let (reading, id) = (path.clone(), agent.to_string());
-        let read = fastctx_platform::task::spawn_blocking(move || transcript::read_agent(&reading, &id))
-            .await
-            .map_err(|error| Failure::new(format!("reading the agent's record: {error}")))?;
-        match read {
-            Ok(read) => break read,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(Failure::new(format!("{}: {error}", path.display()))),
-        }
-    };
-    let (call, meta) = subagents::meta(&path, agent).map_or((None, None), |(call, meta)| (Some(call), Some(meta)));
-    let start = HostAgentStart {
-        id: agent.to_string(),
-        call,
-        kind: meta.as_ref().and_then(|meta| meta.kind.clone()),
-        task: meta.as_ref().and_then(|meta| meta.task.clone()),
-        background: meta.is_some_and(|meta| meta.background),
-        ..Default::default()
-    };
-    let unavailable = (!read.problems.is_empty()).then(|| {
-        format!(
-            "{} part(s) of its record could not be read: {}",
-            read.problems.len() + read.problems_omitted,
-            transcript::listed(&read.problems, read.problems_omitted)
-        )
-    });
-    Ok(AgentActivity { agent: Some(start), events: runs(read.events, agent), unavailable })
-}
-
-/// An agent's record has no turns of its own: each time it is asked
-/// something begins a run of it, a turn of its own conversation, which
-/// ends with what it handed back, as the record of its spawner tells.
-fn runs(events: Vec<SessionEvent>, agent: &str) -> Vec<SessionEvent> {
-    let mut placed = Vec::with_capacity(events.len() + 1);
-    let mut turn: Option<String> = None;
-    let mut count = 0;
-    for mut event in events {
-        if turn.is_none() || matches!(event.happened, Happened::Heard { .. }) {
-            count += 1;
-            let begun = format!("{agent}:{count}");
-            placed.push(SessionEvent { at: event.at, happened: Happened::TurnStarted { turn: begun.clone() } });
-            turn = Some(begun);
-        }
-        let current = turn.clone().expect("a run began");
-        match &mut event.happened {
-            Happened::Heard { turn: slot, .. }
-            | Happened::Health { turn: slot, .. }
-            | Happened::Changed { turn: slot, .. } => *slot = Some(current),
-            Happened::Began { turn: slot, .. }
-            | Happened::Grew { turn: slot, .. }
-            | Happened::Finished { turn: slot, .. }
-            | Happened::Updated { turn: slot, .. }
-            | Happened::Steps { turn: slot, .. } => *slot = current,
-            _ => {}
-        }
-        placed.push(event);
-    }
-    placed
-}
-
 /// What a thread Codex spawned for the conversation's thread `thread` did:
 /// its own history, once it is known to be one of the conversation's own,
 /// spawned by its thread or by an agent of it.
-async fn codex_agent(
+async fn codex_agent<P: Projection>(
     codex: &Arc<fastctx_hosts::codex::CodexHost>,
     thread: &str,
     agent: &str,
     owner: &Address,
-) -> Result<AgentActivity, Failure> {
+    mut record: Record<P>,
+) -> Result<Record<P>, Failure> {
     let failed = |error: String| Failure::new(format!("asking Codex about its agent {agent}: {error}"));
     let spawned = codex.spawned_by(agent).await.map_err(failed)?;
     let Some(spawned) = spawned else {
@@ -172,18 +122,28 @@ async fn codex_agent(
             _ => return Err(Failure::new(format!("{agent} is not an agent of this conversation"))),
         }
     }
-    let events = codex.history(agent, owner).await.map_err(failed)?;
-    Ok(AgentActivity {
-        agent: Some(HostAgentStart {
-            id: agent.to_string(),
-            parent: (spawned.parent != thread).then(|| spawned.parent.clone()),
-            kind: spawned.role,
-            name: spawned.nickname,
-            model: spawned.model,
-            background: true,
-            ..Default::default()
-        }),
-        events,
-        unavailable: None,
-    })
+    if !codex.visit(agent, owner, &mut record).await.map_err(failed)? {
+        // A thread stored before paginated history needs the host's
+        // includeTurns response. Apply the same viewer boundaries.
+        let events = codex.history(agent, owner).await.map_err(failed)?;
+        record = fastctx_platform::task::blocking(move || {
+            record.restart();
+            for event in events {
+                record.append(event)?;
+            }
+            Ok::<_, String>(record)
+        })
+        .await
+        .map_err(failed)?;
+    }
+    record.agent = Some(HostAgentStart {
+        id: agent.to_string(),
+        parent: (spawned.parent != thread).then(|| spawned.parent.clone()),
+        kind: spawned.role,
+        name: spawned.nickname,
+        model: spawned.model,
+        background: true,
+        ..Default::default()
+    });
+    Ok(record)
 }

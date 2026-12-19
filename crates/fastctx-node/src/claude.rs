@@ -18,7 +18,7 @@
 //! Run with Claude Code 2.1.289.
 
 mod aliases;
-pub(crate) use aliases::{of_resident as exchange_directories, resident_of_session};
+pub(crate) use aliases::{ExchangeBatch, of_resident as exchange_directories, resident_of_session};
 mod assisting_place;
 pub(crate) mod calls;
 mod catalog;
@@ -148,6 +148,7 @@ struct State {
 }
 
 struct Session {
+    files: exchange::Harvest,
     registration: exchange::Registration,
     resident: Option<ResidentId>,
 }
@@ -357,7 +358,7 @@ fn unwatched(node: &Node) -> Vec<String> {
 
 /// How many batches of file reports one look takes before it lets the other
 /// sessions have their turn.
-const HARVESTS: usize = 64;
+const HARVESTS: usize = 4;
 
 /// How long after a look that left something over the session is looked
 /// at again: twice as long each time, from `AGAIN_FIRST` to `AGAIN_LAST`.
@@ -395,7 +396,7 @@ fn look_soon(node: &Arc<Node>, directory: PathBuf) {
             loop {
                 let settled = {
                     let _room = node.claude.looks.clone().acquire_owned().await;
-                    look_alone(&node, directory.clone()).await
+                    look_alone(&node, directory.clone(), true).await
                 };
                 {
                     let mut looking = node.claude.looking.lock();
@@ -431,9 +432,9 @@ fn look_soon(node: &Arc<Node>, directory: PathBuf) {
 /// Looks at one session's directory in a task of its own: whatever goes
 /// wrong with one session stays with it, and the watching goes on. Whether
 /// it took everything the session left.
-async fn look_alone(node: &Arc<Node>, directory: PathBuf) -> bool {
+async fn look_alone(node: &Arc<Node>, directory: PathBuf, background: bool) -> bool {
     let (looking, path) = (node.clone(), directory.clone());
-    match fastctx_platform::task::spawn(async move { look(&looking, &path).await }).await {
+    match fastctx_platform::task::spawn(async move { look_session(&looking, &path, background).await }).await {
         Ok(settled) => settled,
         Err(error) => {
             node.log.line(format_args!("looking at the Claude session {}: {error}", directory.display()));
@@ -488,7 +489,7 @@ pub(crate) async fn replay_session(node: &Arc<Node>, session: &str) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => node.log.line(format_args!("reconsidering retained Claude reports: {error}")),
         }
-        look_alone(node, directory).await;
+        look_alone(node, directory, false).await;
     }
 }
 
@@ -573,7 +574,7 @@ async fn look_all(node: &Arc<Node>, sessions: &Path) {
         fastctx_platform::task::blocking(move || session_directories(&looking, &sessions)).await
     };
     for directory in directories {
-        look_alone(node, directory).await;
+        look_alone(node, directory, false).await;
     }
 }
 
@@ -786,6 +787,20 @@ async fn apply(
     (applied_reports, !failed)
 }
 
+/// Held by the session reader across one page, never across an error.
+/// Only names are saved. Each report and its prerequisites are read anew.
+fn file_cursor(node: &Node, session: &str) -> exchange::Harvest {
+    node.claude.state.lock().sessions.get_mut(session).map(|entry| std::mem::take(&mut entry.files)).unwrap_or_default()
+}
+
+fn keep_cursor(node: &Node, session: &str, files: exchange::Harvest) {
+    if files.pending()
+        && let Some(entry) = node.claude.state.lock().sessions.get_mut(session)
+    {
+        entry.files = files;
+    }
+}
+
 /// Reports a session's mod handed over on the loopback channel, applied as
 /// its report files would be (`apply`), in order, under the session's
 /// `reading` lock, a report waiting on one not yet applied stopping them.
@@ -830,17 +845,18 @@ pub(crate) async fn receive(
             };
             let now = changed("events").zip(changed("accounting"));
             let quiet = now.is_some_and(|now| node.claude.markers.quiet(&session, now));
-            let written = !quiet && exchange::written(&directory)?;
+            let mut files = file_cursor(&node, &session);
+            let written = files.pending() || !quiet && exchange::written(&directory)?;
             if !quiet {
                 node.claude.markers.note_quiet(&session, now.filter(|_| !written));
             }
-            let harvested = if written { exchange::harvest(&directory)? } else { (Vec::new(), Vec::new()) };
-            Ok::<_, std::io::Error>((written, harvested))
+            let harvested = if written { files.page(&directory)? } else { (Vec::new(), Vec::new(), false) };
+            Ok::<_, std::io::Error>((written, harvested, files))
         })
         .await
         .map_err(std::io::Error::other)?
     };
-    let (written, (filed, problems)) = harvested?;
+    let (written, (filed, problems, more), files) = harvested?;
     for problem in problems {
         node.log.line(problem);
     }
@@ -850,7 +866,14 @@ pub(crate) async fn receive(
         }
         // A file report waiting for one just applied is taken by a look,
         // which takes batches until none is left (`look`).
+        if !more {
+            look_soon(node, directory.clone());
+        }
+    }
+    if more {
+        keep_cursor(node, session, files);
         look_soon(node, directory.clone());
+        return Ok(Vec::new());
     }
     let at = Timestamp::now();
     let mut reported: Vec<exchange::Report> = Vec::new();
@@ -890,6 +913,12 @@ pub(crate) async fn take_reports(node: &Arc<Node>, session: &str) -> bool {
 /// Takes what is new in one session's directory; whether it took all of it,
 /// or left something to be tried again.
 async fn look(node: &Arc<Node>, directory: &Path) -> bool {
+    look_session(node, directory, false).await
+}
+
+/// Watch notifications share a limited pool and can requeue a busy
+/// directory. Recovery and termination callers need the whole prefix.
+async fn look_session(node: &Arc<Node>, directory: &Path, background: bool) -> bool {
     let Some(session) = directory.file_name().and_then(|name| name.to_str()).map(str::to_string) else {
         return true;
     };
@@ -957,7 +986,7 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
         return settled;
     }
     let reading = reading(node, &session);
-    let _reading = reading.lock().await;
+    let mut _reading = reading.lock().await;
     // Its conversation may have been deleted while this waited.
     if !node.residents.knows(&resident) || node.residents.deleted_session(&session).is_some() {
         return true;
@@ -970,12 +999,14 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
     // A report may wait for an earlier one's applied mark: each batch applied
     // can free the next, so this takes batches until one brings nothing. The
     // marks the node writes start no look of their own (`own_write`).
+    let began = std::time::Instant::now();
     for taken in 0.. {
         let harvested = {
             let directory = directory.to_path_buf();
-            fastctx_platform::task::spawn_blocking(move || exchange::harvest(&directory)).await
+            let mut files = file_cursor(node, &session);
+            fastctx_platform::task::spawn_blocking(move || files.page(&directory).map(|page| (page, files))).await
         };
-        let (reported, problems) = match harvested {
+        let ((reported, problems, rescan), files) = match harvested {
             Ok(Ok(harvested)) => harvested,
             Ok(Err(error)) => {
                 node.log.line(format_args!("reading what {session} reported: {error}"));
@@ -986,18 +1017,37 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
         for problem in problems {
             node.log.line(problem);
         }
-        let more = !reported.is_empty();
+        let more = !reported.is_empty() || rescan;
         if !apply(node, &resident, &session, directory, reported, true).await.1 {
             return false;
         }
         if !more {
             break;
         }
-        if taken + 1 >= HARVESTS {
-            // More is ready: looked at again at once, after the other
-            // sessions waiting for a look have had theirs.
+        keep_cursor(node, &session, files);
+        fastctx_platform::doing::progress();
+        if background && (taken + 1 >= HARVESTS || began.elapsed() >= std::time::Duration::from_millis(250)) {
+            // An exit is inferred only after the final report was checked.
             look_soon(node, directory.to_path_buf());
-            break;
+            return settled;
+        }
+        // Let queued channel handovers, stops and other readers advance.
+        // The next holder takes the cursor from the same session.
+        drop(_reading);
+        tokio::task::yield_now().await;
+        _reading = reading.lock().await;
+        if !node.residents.knows(&resident) || node.residents.deleted_session(&session).is_some() {
+            return true;
+        }
+        if node
+            .claude
+            .state
+            .lock()
+            .sessions
+            .get(&session)
+            .is_none_or(|entry| entry.resident.as_ref() != Some(&resident))
+        {
+            return false;
         }
     }
     // Each receipt is settled once in this run, and again only while what it
@@ -1022,26 +1072,26 @@ async fn look(node: &Arc<Node>, directory: &Path) -> bool {
             return false;
         }
     };
+    // Directory order is unrelated to delivery order. Recover a turn's
+    // receipts together, just like the live report, in inbox order.
+    let mut pending = std::collections::BTreeMap::<String, Vec<String>>::new();
     for (id, turn) in receipts {
         if !waiting.contains(&id) && node.claude.receipts.settled(directory, &id) {
             node.claude.receipts.done(directory, &id);
             continue;
         }
-        let mut whole = true;
-        if let Err(error) = crate::inbox::reclaim(&conversation, std::slice::from_ref(&id)) {
-            node.log.line(format_args!("taking back the doubt about {id}: {error}"));
-            settled = false;
-            whole = false;
-        }
-        if let Err(error) = taken(node, &resident, &session, &turn, std::slice::from_ref(&id), |pending| {
-            Ok(pending.delivery.id.as_str() == id)
-        })
-        .await
+        pending.entry(turn).or_default().push(id);
+    }
+    for (turn, ids) in pending {
+        let wanted: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+        if let Err(error) =
+            taken(node, &resident, &session, &turn, &ids, |pending| Ok(wanted.contains(pending.delivery.id.as_str())))
+                .await
         {
-            node.log.line(format_args!("applying the receipt for {id}: {error}"));
+            node.log.line(format_args!("applying receipts for {turn}: {error}"));
             return false;
         }
-        if whole {
+        for id in ids {
             node.claude.receipts.settle(directory, &id);
         }
     }
@@ -1196,12 +1246,16 @@ async fn hear(node: &Arc<Node>, registration: exchange::Registration) {
         let changed = match state.sessions.get_mut(&session) {
             Some(entry) if entry.registration == registration || entry.registration.at > registration.at => false,
             Some(entry) => {
+                entry.files = Default::default();
                 entry.registration = registration.clone();
                 entry.resident = None;
                 true
             }
             None => {
-                state.sessions.insert(session.clone(), Session { registration: registration.clone(), resident: None });
+                state.sessions.insert(
+                    session.clone(),
+                    Session { registration: registration.clone(), resident: None, files: Default::default() },
+                );
                 true
             }
         };
@@ -1252,6 +1306,9 @@ async fn taken(
     if kept.is_empty() {
         return Ok(());
     }
+    kept.sort_by(|a, b| {
+        a.delivery.at.cmp(&b.delivery.at).then_with(|| a.delivery.id.as_str().cmp(b.delivery.id.as_str()))
+    });
     let mut audience = Vec::new();
     if kept.iter().any(|pending| pending.working) && crate::goals::replies::inherits(node, resident).await? {
         audience = node.residents.readers(resident, turn);
@@ -2053,7 +2110,7 @@ async fn into_inbox(
     // Handed over before and not in yet, what this tells again goes in no
     // more: the mod drops what it still holds of it.
     let along = pending.delivery.notice.along();
-    let replaces: Vec<String> = match along {
+    let replaces: Vec<String> = match along.filter(|_| !pending.delivery.notice.delivery_failure()) {
         Some(kind) => crate::inbox::those(directory, |kept| {
             kept.delivery.id != pending.delivery.id
                 && kept.state == PendingState::Handed
@@ -2340,6 +2397,8 @@ pub async fn open_here(
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,
@@ -2662,8 +2721,8 @@ pub(crate) fn settings_json(id: &ResidentId) -> String {
         "idleCompaction": false,
         "permissions": {
             // The World's own tools take these places: its shell and files,
-            // the plan, the goal, and a sentinel or an alarm for any later
-            // wake-up (`world-senses.md`). A session asks the user in its
+            // the plan, the goal, and background jobs for deferred work.
+            // A session asks the user in its
             // answer, a colleague with `message_user` (`world-voice.md`).
             "deny": ["Bash", "PowerShell", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Grep", "Glob",
                 "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "ProposeGoal",

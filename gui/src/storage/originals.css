@@ -1,0 +1,210 @@
+.film-picture.stg-type {
+  width: 28px;
+}
+.stg-type.stg-video .fl-mark {
+  fill: currentColor;
+  stroke-width: 0.9;
+}
+.stg-type .fw-raised {
+  fill: var(--fill-strong);
+}
+.stg-selected .stg-type .fl-ink,
+.stg-store[aria-pressed="true"] .fl-ink {
+  color: var(--accent-bright);
+  fill: var(--accent-bright);
+}
+.stg-stores {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  gap: var(--space-1);
+  min-width: 0;
+  justify-content: flex-start;
+  padding-block: 2px;
+}
+.stg-store {
+  min-width: 0;
+  flex: 1;
+  max-width: 190px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px var(--space-2);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  text-align: start;
+  transition: background var(--hover) var(--ease);
+}
+.stg-store > .film-picture {
+  width: min(36%, 58px);
+}
+.stg-store > span {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.stg-store :is(span > span, small) {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stg-store:hover {
+  background: var(--fill);
+}
+.stg-store[aria-pressed="true"] {
+  background: var(--accent-wash);
+}
+.stg-file-paper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-2);
+  margin-block: var(--space-2) var(--space-4);
+}
+.stg-file-paper h2 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.stg-file-paper > .stg-acts {
+  justify-content: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.stg-file-paper .stg-acts button {
+  flex: none;
+}
+.stg-file-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(38px, 21%) minmax(0, 1fr);
+  align-items: start;
+  width: 100%;
+  max-width: 25rem;
+  margin: var(--space-2) auto;
+  --entity: clamp(56px, 9cqh, 90px);
+}
+.stg-file-route button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  width: 100%;
+  color: var(--text);
+  border-radius: var(--radius-m);
+  text-align: center;
+  padding: var(--space-2) 4px;
+  transition: background var(--hover) var(--ease);
+}
+.stg-file-route button:hover {
+  background: var(--fill);
+}
+.stg-file-route [data-preview],
+.stg-file-route .film-machine {
+  height: var(--entity);
+  width: 100%;
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+}
+.stg-file-route [data-preview] .stg-type {
+  width: 94%;
+  height: var(--entity);
+}
+.stg-file-route [data-preview] img {
+  max-width: 100%;
+  max-height: var(--entity);
+  border-radius: var(--radius-m);
+}
+.stg-file-route .stg-route {
+  width: 100%;
+  height: 16px;
+  margin-top: calc(var(--entity) * 0.5);
+}
+.stg-file-route button [dir] {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.stg-file-route button .glyph {
+  margin-left: 4px;
+  color: var(--stg-hint);
+}
+.stg-file-route [data-stg="move"] small .glyph {
+  rotate: -90deg;
+  margin: 0;
+}
+.stg-file-route button:hover .glyph {
+  color: var(--accent-bright);
+}
+.stg-no-files .stg-paths {
+  width: min(400px, 100%);
+}
+@container directory (max-width:615px) {
+  .stg-store {
+    flex-basis: 0;
+    flex-direction: column;
+    padding: 6px 2px;
+    text-align: center;
+    min-width: 0;
+    gap: 3px;
+  }
+  .stg-store > span {
+    max-width: 100%;
+    gap: 1px;
+  }
+  .stg-store > .film-picture {
+    width: 46px;
+    height: 32px;
+  }
+}
+@container storage (max-height:680px) {
+  .stg-file-route {
+    --entity: 49px;
+    margin-block: 0;
+  }
+  .stg-file-paper {
+    gap: 5px;
+    margin-block: 4px;
+  }
+  .stg-store {
+    padding-block: 4px;
+  }
+  .stg-store > .film-picture {
+    height: 27px;
+  }
+}
+@container storage (max-width: 380px) {
+  .stg-file-paper > .stg-acts {
+    gap: var(--space-2);
+  }
+  .stg-file-route {
+    --entity: 56px;
+  }
+}
+
+.stg-more-stores {
+  flex: 0 1 auto;
+  min-width: 64px;
+  justify-content: center;
+  color: var(--stg-hint);
+}
+@container directory (max-width:390px) {
+  .stg-store {
+    font-size: var(--size-under);
+  }
+  .stg-store:has(> span > span) {
+    padding-inline: 0;
+  }
+  .stg-stores {
+    gap: 2px;
+  }
+}
+@container directory (max-width:335px) {
+  .stg-store {
+    font-size: var(--size-fine);
+  }
+  .stg-store small {
+    font-size: var(--size-fine);
+  }
+}

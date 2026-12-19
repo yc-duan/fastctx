@@ -1,0 +1,40 @@
+.diagnostic-report .sheet-body {
+  width: min(600px, 100vw - 32px);
+}
+.dr-about, .dr-status {
+  margin: 0;
+  color: var(--text-2);
+  line-height: var(--leading-prose);
+  overflow-wrap: anywhere;
+}
+.dr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  min-height: 40px;
+}
+.dr-top .text-button { flex: none; }
+.dr-body {
+  display: grid;
+  min-width: 0;
+  height: clamp(138px, 42dvh, 560px);
+  background: var(--surface-code);
+  border-radius: var(--radius-m);
+}
+.dr-body .tx-lines { user-select: text; }
+.dr-status:not(:empty) {
+  margin-top: var(--space-2);
+  user-select: text;
+}
+.dr-status.wrong { color: var(--wrong); }
+.diagnostic-report .sheet-body > .sheet-foot {
+  margin-top: 0;
+  padding-top: var(--space-3);
+}
+@media (max-width: 760px) {
+  .diagnostic-report .sheet-body { width: 100%; }
+  .diagnostic-report .sheet-go, .diagnostic-report .text-button { min-height: 42px; }
+  .dr-body { height: clamp(126px, 40dvh, 434px); }
+}

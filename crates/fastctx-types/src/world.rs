@@ -86,6 +86,9 @@ pub struct MachineFacts {
     /// Retains immutable job metadata when subsequent facts omit it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub job_fact_deltas: bool,
+    /// Ended command output can be verified and collected by the owner.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collect_output: bool,
     /// Understands sentinel account settings and lifecycle calls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sentinels: bool,
@@ -120,6 +123,15 @@ pub struct MachineFacts {
     /// Answers attachment destination queries before receiving any file bytes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub attachment_places: bool,
+    /// Receives an upload directly on behalf of a separate conversation machine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub managed_files: bool,
+    /// A device may use the source's authorized replica stream.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device_history: bool,
+    /// Can decode a bounded media selection without sending the source file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_media: bool,
     /// Takes the attachments a script is sent with into its scratch before
     /// it runs (`RemoteCall::On::attachments`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

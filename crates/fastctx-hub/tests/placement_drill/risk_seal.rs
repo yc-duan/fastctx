@@ -17,37 +17,11 @@
 //! answering.
 use super::*;
 use fastctx_types::access::HubAccount;
-use fastctx_types::agent::{ModelProtocol, ModelSettings, OutputLimit};
 use fastctx_types::collab::{AgentLogin, Callee, Collab};
 use fastctx_types::goals::{Request as GoalRequest, Status, Updated, UserChange};
 use fastctx_types::risk::{PauseAsk, PauseState};
-use fastctx_types::sentinel_settings::{KeyName, Secret, Settings, SettingsReply, WriteSettings};
 use fastctx_types::{Address, Call, Reply};
 
-/// Turns goals on for the owner, its model the mock at `endpoint`.
-async fn goals_on(world: &World, endpoint: &str) -> Result<()> {
-    let account = Some(name("owner"));
-    let SettingsReply::View { view } = world.sentinel_settings(None, account.clone(), None).await? else {
-        anyhow::bail!("sentinel settings conflicted")
-    };
-    let settings = Settings {
-        sentinels: true,
-        goals: true,
-        home: Some(machine("host")),
-        model: Some(ModelSettings {
-            protocol: ModelProtocol::OpenAi,
-            endpoint: endpoint.into(),
-            model: "placement-mock".into(),
-            output_limit: OutputLimit::MaxCompletionTokens,
-        }),
-        search: None,
-    };
-    world.sentinel_settings(None, account.clone(), Some(WriteSettings { expected: view.version, settings })).await?;
-    world.sentinel_key(None, account, KeyName::Model, Some(Secret("seal-fixture-not-a-credential".into()))).await?;
-    Ok(())
-}
-
-/// The goal of the conversation `id` on the host, as it stands.
 async fn goal_of(world: &World, id: &str) -> Result<fastctx_types::goals::View> {
     match world.goal(id.parse()?, Some("host".parse()?), None, GoalRequest::Read).await? {
         Updated::Goal { view } => Ok(*view),
@@ -160,7 +134,7 @@ pub(super) async fn login_on(world: &World, base: &Path, on: &str) -> Result<Pat
     std::fs::create_dir_all(&home)?;
     std::fs::copy(base.join("codex/config.toml"), home.join("config.toml"))?;
     let agent: AgentName = "codex".parse()?;
-    world.add_agent_login(on.parse()?, agent.clone(), home.clone()).await.context("adding a mock login")?;
+    registration::add_login(world, on, &agent, &home).await?;
     world
         .change_agent_login(on.parse()?, agent, home.clone(), true, true, true, None, Some(true))
         .await
@@ -229,6 +203,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
             manages: None,
             direct: None,
             purge: false,
+            all_assists: false,
             shown: Vec::new(),
         },
     )
@@ -336,8 +311,6 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     );
 
     // The other conversation works at a goal.
-    let endpoint = std::env::args().nth(3).context("the goal model's endpoint")?;
-    goals_on(&wo, &endpoint).await?;
     let opened = match goal_of(&wo, &other).await {
         Ok(view) => {
             change_goal(

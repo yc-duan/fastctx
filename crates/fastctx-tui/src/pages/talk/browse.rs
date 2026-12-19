@@ -292,6 +292,12 @@ impl TalkPage {
                 }
             }
             KeyCode::Enter | KeyCode::Right | KeyCode::Left | KeyCode::Char(' ') => {
+                if key.code == KeyCode::Enter
+                    && let Seen::Tool { tool, .. } = self.transcript.seen(at)
+                    && let Some(page) = crate::places::command::Command::open(ctx, &self.address, tool)
+                {
+                    return Act::Push(crate::pages::Page::View(Box::new(page)));
+                }
                 let opens = match self.transcript.seen(at) {
                     Seen::Tool { .. } => true,
                     Seen::Command { row, .. } => commands::opens(row),
@@ -367,6 +373,10 @@ impl TalkPage {
         let mut keys = Vec::new();
         if let Some(at) = self.cursor {
             match self.transcript.seen(at) {
+                Seen::Tool { tool, open, .. } if matches!(tool.does, Does::Command { .. }) => {
+                    keys.push(("Enter", words.pick("命令与输出", "Command log")));
+                    keys.push(("Space", if open { words.key_fold_tool() } else { words.key_unfold_tool() }));
+                }
                 Seen::Tool { open, .. } => {
                     keys.push(("Enter", if open { words.key_fold_tool() } else { words.key_unfold_tool() }));
                 }

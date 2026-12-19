@@ -457,7 +457,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     // The origin's mock Codex login, which a mock model answers.
     let home = base.join("codex");
     let agent: AgentName = "codex".parse()?;
-    world.add_agent_login(ORIGIN.parse()?, agent.clone(), home.clone()).await.context("adding the mock login")?;
+    registration::add_login(&world, ORIGIN, &agent, &home).await?;
     world
         .change_agent_login(ORIGIN.parse()?, agent.clone(), home.clone(), true, true, true, None, Some(true))
         .await

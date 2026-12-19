@@ -80,7 +80,7 @@ pub(super) fn copy(context: &Context, table: &'static str, rows: &[Vec<Value>]) 
     scheduler::checkpoint()?;
     let (columns, keys) = columns(table);
     let owned = rows.to_vec();
-    let bytes = serde_json::to_vec(&encoded(rows))?.len();
+    let bytes = fastctx_types::json_size(&encoded(rows))?;
     let matches = context
         .target
         .write_now_then_at(

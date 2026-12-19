@@ -26,13 +26,8 @@ pub(crate) async fn lease(
     id: &ResidentId,
     origin: &Origin,
     acting: &Acting,
+    scope: HubAccount,
 ) -> Result<Lease, Failure> {
-    let location = super::location::prepare(node, id, origin, acting)
-        .await?
-        .ok_or_else(|| Failure::not_run("there is no online working computer for the evidence files"))?;
-    let scope = crate::plan::load_account(node, id, acting)
-        .await?
-        .ok_or_else(|| failure("the evidence needs one owning account"))?;
     let link = node.link_of(&scope.hub).ok_or_else(|| failure("the evidence hub is unavailable"))?;
     let owner = Address { machine: node.machine(), resident: id.clone() };
     if link.view().shared_records {
@@ -41,6 +36,16 @@ pub(crate) async fn lease(
             .ok_or_else(|| Failure::not_run("there is no eligible computer for the evidence files"))?;
         return Ok(Lease { location, scope, owner, version: 0 });
     }
+    // A legacy hub keeps the working directory in the plan's record.
+    // Preparing it writes the conversation's local receipt as well.
+    let location = {
+        let _gate = node.places.using(id.as_str()).await;
+        node.residents.active(id)?;
+        let _through = fastctx_platform::doing::held_through("goal-legacy-placement");
+        super::location::prepare(node, id, origin, acting)
+            .await?
+            .ok_or_else(|| Failure::not_run("there is no online working computer for the evidence files"))?
+    };
     let (version, place) = super::location::read_place(&link, &scope, &owner).await?;
     if place.is_none_or(|place| place.machine.as_ref() != Some(&location.machine)) {
         return Err(Failure::not_run("the working location changed before evidence preparation"));
@@ -85,28 +90,6 @@ impl Lease {
         }
     }
 }
-/// The folder of the evidence the World keeps for `owner`, which a goal's
-/// judge may read with its looks: verified to be the account's, and a plain
-/// directory.
-pub(crate) fn read_directory(
-    node: &Node,
-    scope: &HubAccount,
-    owner: &Address,
-) -> Result<Option<std::path::PathBuf>, Failure> {
-    let room = node.world.owner(&node.names(), owner);
-    let path = room.path().join("artifacts");
-    let metadata = match fastctx_platform::disk::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(failure(error)),
-    };
-    super::ownership::verify(node, room.path(), scope, owner)?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(Failure::refused("the evidence workspace is not a plain directory"));
-    }
-    Ok(Some(path))
-}
-
 pub(crate) fn validate_key(key: &str) -> Result<(), Failure> {
     if key.is_empty() || key.len() > 128 || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
         return Err(failure("invalid artifact folder key"));
@@ -116,6 +99,8 @@ pub(crate) fn validate_key(key: &str) -> Result<(), Failure> {
 pub(crate) async fn put(
     node: &Arc<Node>,
     directory: std::path::PathBuf,
+    owner: &Address,
+    account: &HubAccount,
     key: String,
     files: Vec<File>,
 ) -> Result<Location, Failure> {
@@ -134,9 +119,17 @@ pub(crate) async fn put(
         return Err(failure(format!("the evidence folder exceeds this computer's {maximum}-byte allowance")));
     }
     let target = directory.join("artifacts").join(&key);
-    let gate = node.places.using(&format!("artifact-{}-{key}", directory.to_string_lossy())).await;
+    // The deletion gate belongs to the conversation or guest room. A
+    // separate gate named after a file would not keep that room alive.
+    let room = crate::data::places::of_path(node, &directory).ok_or_else(|| failure("invalid evidence directory"))?;
+    let gate = node.places.using(&room).await;
+    if node.is_me(&owner.machine) {
+        node.residents.active(&owner.resident)?;
+    }
+    super::ownership::verify(node, &directory, account, owner)?;
     let location = Location { machine: node.machine(), path: written };
     fastctx_platform::task::spawn_blocking(move || {
+        let _gate = gate;
         if fastctx_platform::disk::is_there(&target) {
             if super::files::complete(&target, &files).map_err(failure)? {
                 return Ok(());
@@ -150,6 +143,5 @@ pub(crate) async fn put(
     })
     .await
     .map_err(failure)??;
-    drop(gate);
     Ok(location)
 }

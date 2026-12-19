@@ -5,9 +5,12 @@
 
 pub mod activity;
 pub mod agents;
+pub(crate) mod archive;
+pub(crate) mod command;
 pub mod events;
 pub mod file;
 pub mod help;
+mod inventory;
 pub mod lines;
 pub mod machines;
 pub mod me;
@@ -18,6 +21,7 @@ pub mod projects;
 pub mod reading;
 pub mod settings;
 pub mod side;
+pub(crate) mod stored;
 pub mod talks;
 mod words;
 mod words_help;
@@ -50,6 +54,7 @@ pub enum Place {
     Settings,
     /// The accounts this computer is logged in to, on each network.
     Me,
+    Memories,
 }
 
 impl Place {
@@ -60,6 +65,10 @@ impl Place {
             places.extend([Place::Projects, Place::Talks]);
         }
         places.extend([Place::Agents, Place::Activity, Place::Machines, Place::Settings, Place::Me]);
+        // Preserve the first eight keyboard shortcuts across upgrades.
+        if ctx.conversations && settings::memory_available(ctx) {
+            places.push(Place::Memories);
+        }
         places
     }
 
@@ -73,6 +82,7 @@ impl Place {
             Place::Machines => words.machines(),
             Place::Settings => words.settings(),
             Place::Me => words.me(),
+            Place::Memories => words.pick("记忆", "Memory"),
         }
     }
 
@@ -87,6 +97,7 @@ impl Place {
             Place::Machines => Page::View(Box::new(machines::MachinesPage::new())),
             Place::Settings => Page::View(Box::new(settings::SettingsPage::new())),
             Place::Me => Page::View(Box::new(me::MePage::new())),
+            Place::Memories => settings::memory(_ctx),
         }
     }
 
@@ -116,7 +127,11 @@ pub fn header(ctx: &Ctx, buffer: &mut Buffer, area: Rect, here: Place, right: &L
     let look = &ctx.look;
     let all = Place::all(ctx);
     let at = all.iter().position(|place| *place == here).unwrap_or(0);
-    let wide = |place: &Place| crate::text::width(place.name(&ctx.words)) + 2;
+    let available = buffer.area.right().saturating_sub(area.x + 2);
+    let area = Rect { width: area.width.max(available.min(156)), ..area };
+    let numbered = all.iter().map(|place| crate::text::width(place.name(&ctx.words)) + 4).sum::<usize>() + 3
+        <= area.width as usize;
+    let wide = |place: &Place| crate::text::width(place.name(&ctx.words)) + if numbered { 4 } else { 2 };
     // The places shown: from the one shown outwards, while they fit beside
     // the marks of more before and after.
     let room = (area.width as usize + 1).saturating_sub(4);
@@ -140,10 +155,16 @@ pub fn header(ctx: &Ctx, buffer: &mut Buffer, area: Rect, here: Place, right: &L
     if first > 0 {
         spans.push(Span::styled("‹ ", look.text(Role::Faint)));
     }
-    for place in &all[first..=last] {
-        let style =
-            if *place == here { look.raised(Role::Text).add_modifier(Modifier::BOLD) } else { look.text(Role::Faint) };
-        spans.push(Span::styled(format!(" {} ", place.name(&ctx.words)), style));
+    for (i, place) in all[first..=last].iter().enumerate() {
+        let active = *place == here;
+        let style = if active { look.cursor(Role::Text).add_modifier(Modifier::BOLD) } else { look.text(Role::Muted) };
+        if numbered {
+            let ink = if active { look.cursor(Role::Text) } else { look.text(Role::Faint) };
+            spans.push(Span::styled(format!(" {} ", first + i + 1), ink));
+            spans.push(Span::styled(format!("{} ", place.name(&ctx.words)), style));
+        } else {
+            spans.push(Span::styled(format!(" {} ", place.name(&ctx.words)), style));
+        }
     }
     if last + 1 < all.len() {
         spans.push(Span::styled(" ›", look.text(Role::Faint)));
@@ -157,7 +178,7 @@ pub fn header(ctx: &Ctx, buffer: &mut Buffer, area: Rect, here: Place, right: &L
     let right = if used + 4 + said <= room { right.clone() } else { Line::default() };
     paint::line(buffer, x, area.y, area.width + 1, &left, &right, false, look);
     if let Some(margin) = paint::margin_beside(area) {
-        let name = Line::from(Span::styled("Fastctx", look.text(Role::Faint)));
+        let name = Line::from(Span::styled("Fastctx", look.text(Role::Accent).add_modifier(Modifier::BOLD)));
         let width = crate::text::line_width(&name) as u16;
         crate::text::Layout::default().write_line(
             buffer,

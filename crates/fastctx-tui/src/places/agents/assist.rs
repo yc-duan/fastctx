@@ -221,7 +221,8 @@ impl AssistPage {
             manages: Some(terms.manages.unwrap_or(kept.is_some_and(reach::manages))),
             direct: terms.direct,
             purge: false,
-            shown: Vec::new(),
+            all_assists: false,
+            shown: kept.map(|entry| entry.grants.clone()).unwrap_or_default(),
         }
     }
 
@@ -401,8 +402,22 @@ impl AssistPage {
         let Some(Over::Lines(form)) = &mut self.over else { return Act::Stay };
         let lines = Lines { five_hour: form.text("five").parse().ok(), turns: form.text("turns").parse().ok() };
         form.working(ctx);
-        let changes = self
-            .assisted(ctx)
+        let rows = self.assisted(ctx);
+        let atomic = ctx.world.as_ref().is_some_and(|world| {
+            reach::assists(world, &self.key.machine, &self.key.agent, self.home.as_deref())
+                .iter()
+                .any(|(hub, _)| hub.hub == self.by.hub && hub.assist_edits)
+        });
+        if atomic && let Some(first) = rows.first() {
+            let terms = Terms { limit: limit_of(first, week), until: first.until, manages: None, direct: None };
+            let mut change = self.change(first.account.clone(), Some(first), terms, lines);
+            if let AccountChange::Assist { all_assists, shown, .. } = &mut change {
+                *all_assists = true;
+                *shown = rows.iter().flat_map(|row| row.grants.iter().cloned()).collect();
+            }
+            return self.send(vec![change]);
+        }
+        let changes = rows
             .into_iter()
             .map(|kept| {
                 let terms = Terms { limit: limit_of(kept, week), until: kept.until, manages: None, direct: None };
@@ -461,6 +476,7 @@ impl AssistPage {
                         manages: None,
                         direct: None,
                         purge: true,
+                        all_assists: false,
                         shown: shown.clone(),
                     };
                     return self.send(vec![change]);

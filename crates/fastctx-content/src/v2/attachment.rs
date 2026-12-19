@@ -1,12 +1,5 @@
-//! The kind of the files the user attached to a conversation (design
-//! §28.16, plan 3-4 group 2): one item for each attachment kept in the
-//! conversation's directory, named by the folder it is kept in. Its body is
-//! the attachment's description — name, type, size and SHA-256 — and its one
-//! object, the original, is exactly those bytes: on every device that holds
-//! the conversation, and on the hub for good. An attachment whose original
-//! is kept on another machine — a file sent on from a machine that assists
-//! — is described without it. Written by the machine the conversation lives
-//! on, which alone orders the stream.
+//! Attachments in the conversation stream describe a file. Older producers
+//! may also include an object that matches its length and digest.
 
 use super::kind::{Actor, Deletion, Holding, Import, Kind};
 use super::{Entry, KindRecord};
@@ -17,7 +10,8 @@ pub struct ConversationAttachment;
 
 /// What an attachment's body says of its original: its size and SHA-256.
 fn described(body: &[u8]) -> Result<(u64, String), String> {
-    let value: serde_json::Value = serde_json::from_slice(body).map_err(|error| format!("an attachment's description: {error}"))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(body).map_err(|error| format!("an attachment's description: {error}"))?;
     let size = value.get("size").and_then(serde_json::Value::as_u64);
     let sha256 = value.get("sha256").and_then(serde_json::Value::as_str);
     match (size, sha256) {

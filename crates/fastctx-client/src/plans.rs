@@ -69,6 +69,7 @@ impl PlanWatch {
     pub async fn next(&mut self) -> Result<Option<Metadata>, Error> {
         loop {
             match self.records.next().await? {
+                Watched::Reload => return Err(crate::Error::Unexpected("expected a plan revision".into())),
                 Watched::Current { entries } => {
                     return Ok(entries.into_iter().find(|entry| entry.key == self.owner.as_str()));
                 }

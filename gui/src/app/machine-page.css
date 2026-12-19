@@ -86,6 +86,8 @@
   gap: 2px;
 }
 
+.mp-more { display: none; }
+
 .mp-act {
   text-decoration: none;
 }
@@ -604,9 +606,7 @@
 }
 
 .mp-rows dd.code {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
 }
 
 .mp-rows dd[title] {
@@ -699,9 +699,7 @@
 }
 
 .mp-set-end .code {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
 }
 
 .mp-set-end .sep,
@@ -842,9 +840,7 @@
 .mp-net-at {
   margin: 2px 0 0;
   overflow-wrap: anywhere;
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   color: var(--text-3);
 }
 
@@ -864,9 +860,7 @@
 }
 
 .mp-disk-at {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   color: var(--text);
 }
 
@@ -1308,6 +1302,14 @@
     display: none;
   }
 
+  .mp-acts .mp-more { display: inline-grid; place-items: center; }
+  .mp-heading .mp-rename,
+  .mp-acts .mp-act:not([data-act="talk"]),
+  .mp-heading .mp-late,
+  .mp-heading .mp-former {
+    display: none;
+  }
+  .mp-heading { gap: 0; }
   .mp-name {
     font-size: var(--size-h2);
   }

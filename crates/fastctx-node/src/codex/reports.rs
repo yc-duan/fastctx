@@ -20,13 +20,27 @@ pub(super) struct Queue {
     incoming: VecDeque<(String, HostEvent)>,
     live: VecDeque<(u64, String, HostEvent)>,
     tail: Option<u64>,
+    /// Last durable position removed by this thread's consumer. Before
+    /// initialization the queue has no knowledge of its previous process.
+    acknowledged: u64,
     applied: Option<Selected>,
     scheduled: bool,
     flushing: bool,
 }
+impl Queue {
+    fn has_stored(&self) -> bool {
+        self.tail.is_none_or(|end| end > self.acknowledged)
+    }
+
+    fn occupied(&self) -> bool {
+        !self.incoming.is_empty() || !self.live.is_empty() || self.applied.is_some()
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Identity {
     Stored(u64),
+    Recorded(u64),
     Live(String),
 }
 #[derive(Clone)]
@@ -35,6 +49,33 @@ pub(super) struct Selected {
     pub event: HostEvent,
     pub applied: bool,
 }
+impl Selected {
+    pub async fn apply(
+        &mut self,
+        node: &Arc<Node>,
+        id: &fastctx_types::ResidentId,
+        thread: &str,
+        events: Vec<fastctx_types::session::SessionEvent>,
+    ) -> io::Result<()> {
+        // One host report may expand to several events. Only its final
+        // event can retire it.
+        let mut events = events.into_iter();
+        while let Some(event) = events.next() {
+            if let Identity::Stored(position) = self.identity
+                && events.len() == 0
+            {
+                let receipt = report_store::Receipt::new(thread, position);
+                if crate::turns::apply_report(node, id, event, Some(receipt)).await? {
+                    self.identity = Identity::Recorded(position);
+                }
+            } else {
+                crate::turns::apply(node, id, event).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) enum Next {
     Event(Box<Selected>),
     More,
@@ -44,6 +85,20 @@ pub(super) enum Next {
 pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool, bool) {
     let mut state = node.unclaimed.state.lock();
     let claimed = node.residents.resident_of_thread(&thread).is_some();
+    if let HostEvent::Synchronized { done, .. } = &event {
+        let queue = state.queues.get(&thread);
+        if !claimed || queue.is_some_and(|q| !q.occupied() && !q.has_stored()) {
+            if let Some(answer) = done.lock().take() {
+                let result = if queue.is_some_and(Queue::occupied) {
+                    Err("the Codex thread is not claimed yet".into())
+                } else {
+                    Ok(())
+                };
+                let _ = answer.send(result);
+            }
+            return (false, false);
+        }
+    }
     if !claimed {
         if *node.unclaimed.starting.lock() > 0 && super::durable(&event) {
             state
@@ -58,11 +113,21 @@ pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool,
         return (false, false);
     }
     let queue = state.queues.entry(thread).or_default();
-    queue.incoming.push_back((crate::speech::new_id("host-report").to_string(), event));
+    let id = crate::speech::new_id("host-report").to_string();
     let start = !queue.scheduled;
+    queue.scheduled = true;
+    // With no pending append, the existing tail orders this event. A
+    // stream of live deltas need not submit any work to the disk pool.
+    if let Some(tail) = queue.tail
+        && queue.incoming.is_empty()
+        && !super::durable(&event)
+    {
+        queue.live.push_back((tail, id, event));
+        return (false, start);
+    }
+    queue.incoming.push_back((id, event));
     let flush = !queue.flushing;
     queue.flushing = true;
-    queue.scheduled = true;
     (flush, start)
 }
 pub(super) async fn persist(node: Arc<Node>, thread: String) {
@@ -167,11 +232,22 @@ pub(super) async fn flush(node: &Arc<Node>, thread: &str) -> io::Result<()> {
 pub(super) async fn next(node: &Arc<Node>, thread: &str) -> io::Result<Next> {
     let gate = persisting(node, thread);
     let _persisting = gate.lock().await;
-    if let Some(applied) = node.unclaimed.state.lock().queues.get(thread).and_then(|queue| queue.applied.clone()) {
-        return Ok(Next::Event(Box::new(applied)));
-    }
-    let (reading, name) = (node.clone(), thread.to_string());
-    let stored = local(move || report_store::first(&reading, &name)).await?;
+    let has_stored = {
+        let state = node.unclaimed.state.lock();
+        let queue = state.queues.get(thread);
+        if let Some(applied) = queue.and_then(|q| q.applied.clone()) {
+            return Ok(Next::Event(Box::new(applied)));
+        }
+        queue.is_none_or(Queue::has_stored)
+    };
+    // Only flush appends, under this same gate. Once the last position
+    // has been acknowledged, live events need no further database read.
+    let stored = if has_stored {
+        let (reading, name) = (node.clone(), thread.to_string());
+        local(move || report_store::first(&reading, &name)).await?
+    } else {
+        None
+    };
     let mut state = node.unclaimed.state.lock();
     let queue = state.queues.entry(thread.to_string()).or_default();
     if let Some((after, id, event)) = queue.live.front()
@@ -212,6 +288,9 @@ pub(super) async fn acknowledge(node: &Arc<Node>, thread: &str, selected: &Selec
             }
             queue.live.pop_front();
         }
+        if let Identity::Stored(position) | Identity::Recorded(position) = selected.identity {
+            queue.acknowledged = position;
+        }
         queue.applied = None;
     }
     Ok(())
@@ -219,31 +298,24 @@ pub(super) async fn acknowledge(node: &Arc<Node>, thread: &str, selected: &Selec
 pub(super) fn failed(node: &Node, thread: &str) {
     if let Some(queue) = node.unclaimed.state.lock().queues.get_mut(thread) {
         queue.scheduled = false;
+        // Do not take items out of a prefix being persisted. Failed
+        // barriers become no-ops if the thread later recovers.
+        for event in queue.incoming.iter().map(|(_, e)| e).chain(queue.live.iter().map(|(_, _, e)| e)) {
+            if let HostEvent::Synchronized { done, .. } = event
+                && let Some(answer) = done.lock().take()
+            {
+                let _ = answer.send(Err("some Codex events could not be applied; see the node log".into()));
+            }
+        }
     }
 }
-pub(super) async fn empty(node: &Arc<Node>, thread: &str) -> io::Result<bool> {
-    let memory = node
-        .unclaimed
-        .state
-        .lock()
-        .queues
-        .get(thread)
-        .is_none_or(|queue| queue.incoming.is_empty() && queue.live.is_empty() && queue.applied.is_none());
-    if !memory {
-        return Ok(false);
-    }
-    if node.residents.resident_of_thread(thread).is_none() {
-        return Ok(true);
-    }
-    let (reading, name) = (node.clone(), thread.to_string());
-    local(move || report_store::first(&reading, &name).map(|row| row.is_none())).await
+
+/// An unknown thread can have reports from the previous process. An
+/// initialized queue knows every append made under its persistence lock.
+pub(super) fn needs_replay(node: &Node, thread: &str) -> bool {
+    node.unclaimed.state.lock().queues.get(thread).is_none_or(|q| q.occupied() || q.has_stored())
 }
 
 pub(super) fn pending(node: &Node, thread: &str) -> bool {
-    node.unclaimed
-        .state
-        .lock()
-        .queues
-        .get(thread)
-        .is_some_and(|queue| !queue.incoming.is_empty() || !queue.live.is_empty() || queue.applied.is_some())
+    node.unclaimed.state.lock().queues.get(thread).is_some_and(Queue::occupied)
 }

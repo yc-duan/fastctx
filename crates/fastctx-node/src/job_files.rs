@@ -24,6 +24,9 @@ struct State {
     readers: BTreeMap<PathBuf, usize>,
     directories: BTreeMap<PathBuf, usize>,
     collecting: Vec<PathBuf>,
+    // A launch finished reserving files while a reader was inspecting
+    // the room. The reader can finish, but cannot delete based on its scan.
+    changed_rooms: HashSet<PathBuf>,
 }
 
 impl Default for Files {
@@ -117,7 +120,8 @@ impl Lease {
         }
         let mut state = self.state.lock();
         let path = self.path.as_ref().expect("active lease");
-        if state.readers.iter().any(|(other, count)| overlaps(path, other) && (other != path || *count > 1))
+        if state.changed_rooms.contains(path)
+            || state.readers.iter().any(|(other, count)| overlaps(path, other) && (other != path || *count > 1))
             || state.directories.keys().any(|directory| directory.starts_with(path))
             || state.collecting.iter().any(|other| overlaps(path, other))
         {
@@ -141,6 +145,18 @@ impl Drop for Lease {
             *count -= 1;
             if *count == 0 {
                 holders.remove(path);
+                if self.directory {
+                    // Until the last creator leaves, the directory itself
+                    // vetoes collection. After it leaves, invalidate any
+                    // scan that could have missed the new job.
+                    if let Some(room) = path.parent()
+                        && state.readers.contains_key(room)
+                    {
+                        state.changed_rooms.insert(room.to_path_buf());
+                    }
+                } else {
+                    state.changed_rooms.remove(path);
+                }
                 true
             } else {
                 false

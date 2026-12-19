@@ -11,6 +11,7 @@ replies, in the shapes they read, with the types they were built with
 (`world-versions.md`).
 """
 
+import io
 import json
 import os
 from pathlib import Path
@@ -41,6 +42,8 @@ SHIPPED = {
     "v13_beta17": "e51805890c3deb6d0228cb6bd072a06f042cbfb6",
     "v13_beta25": "b38f7d21a53926e880672093e18959eff9b06b33",
     "v13_beta29": "bfb833a6839aed5762cd66d90b68252b92dd0b7f",
+    "v13_beta31": "7a6941161ffc165cb509e239d9e2744c0559cdce",
+    "v13_beta32": "6a3732b8ff885b7b303e3c8c0074595fdf37b062",
 }
 
 
@@ -75,22 +78,41 @@ def own_dependencies(revision):
     return "".join(f"{line}\n" for line in own)
 
 
+def write_changed(path, body):
+    if not path.is_file() or path.read_bytes() != body:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+
+
+def sources(revision):
+    # Read the original, unfiltered blobs in one process per revision.
+    entries = git("ls-tree", "-r", "-z", revision, "crates/fastctx-types/src").split(b"\0")
+    files = {}
+    for entry in filter(None, entries):
+        header, path = entry.split(b"\t", 1)
+        files[path.decode().removeprefix("crates/fastctx-types/")] = header.split()[2]
+    data = subprocess.check_output(["git", "cat-file", "--batch"], cwd=ROOT,
+                                   input=b"".join(oid + b"\n" for oid in files.values()))
+    stream = io.BytesIO(data)
+    for path, oid in files.items():
+        found, kind, size = stream.readline().split()
+        if found != oid or kind != b"blob":
+            raise RuntimeError(f"missing historical source {revision}:{path}")
+        body = stream.read(int(size))
+        if stream.read(1) != b"\n":
+            raise RuntimeError(f"incomplete historical source {revision}:{path}")
+        yield path, body
+
+
 def prepare():
     WORK.mkdir(parents=True, exist_ok=True)
     dependencies = []
     readers = {f"v{protocol}": revision for protocol, revision in REVISIONS.items()} | SHIPPED
     for reader, revision in readers.items():
         directory = WORK / reader
-        for file in git("ls-tree", "-r", "--name-only", revision, "crates/fastctx-types/src").decode().splitlines():
-            destination = directory / file.removeprefix("crates/fastctx-types/")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(git("show", f"{revision}:{file}"))
-        # Compile each decoder beside its unchanged historical types. Putting
-        # all serde monomorphizations in the driver scales its compiler memory
-        # with the number of protocol revisions instead of one revision.
-        with (directory / "src/lib.rs").open("a", encoding="utf-8", newline="\n") as source:
-            source.write('''
-pub fn contract_frame(value: serde_json::Value, request: bool) -> serde_json::Value {
+        # Keep the decoder beside each unmodified set of types. Write it
+        # together with lib.rs so unchanged readers stay fresh for Cargo.
+        decoder = b"""\npub fn contract_frame(value: serde_json::Value, request: bool) -> serde_json::Value {
     if request {
         serde_json::to_value(serde_json::from_value::<ipc::ClientFrame>(value).unwrap()).unwrap()
     } else {
@@ -100,13 +122,16 @@ pub fn contract_frame(value: serde_json::Value, request: bool) -> serde_json::Va
 pub fn contract_welcome(value: serde_json::Value) -> serde_json::Value {
     serde_json::to_value(serde_json::from_value::<ipc::Welcome>(value).unwrap()).unwrap()
 }
-''')
-        (directory / "Cargo.toml").write_text(f'''[package]
+"""
+        for name, content in sources(revision):
+            write_changed(directory / name, content + decoder if name == "src/lib.rs" else content)
+        reader_manifest = f'''[package]
 name = "ipc-reader-{reader}"
 version = "0.0.0"
 edition = "2024"
 [dependencies]
-{WORKSPACE}{own_dependencies(revision)}''', encoding="utf-8")
+{WORKSPACE}{own_dependencies(revision)}'''
+        write_changed(directory / "Cargo.toml", reader_manifest.encode())
         dependencies.append(f'{reader} = {{ package = "ipc-reader-{reader}", path = "{reader}" }}')
     manifest = '''[package]
 name = "ipc-historical-readers"
@@ -120,8 +145,7 @@ jiff = { version = "0.2", features = ["serde"] }
 '''
     manifest += f'fastctx-types = {{ path = {json.dumps((ROOT / "crates/fastctx-types").as_posix())} }}\n'
     manifest += "\n".join(dependencies) + "\n"
-    (WORK / "Cargo.toml").write_text(manifest, encoding="utf-8")
-    (WORK / "src").mkdir(exist_ok=True)
+    write_changed(WORK / "Cargo.toml", manifest.encode())
     source = (ROOT / "scripts/ipc-contract/readers.rs").read_text(encoding="utf-8")
     source = source.replace("COMPAT_PATH", (ROOT / "crates/fastctx-node/src/renewal_legacy.rs").as_posix())
     # Every shipped release reads with its own types: its arms come from SHIPPED,
@@ -129,16 +153,14 @@ jiff = { version = "0.2", features = ["serde"] }
     for placeholder, call in (("// SHIPPED_DECODE", "read"), ("// SHIPPED_WELCOME", "welcome")):
         assert source.count(placeholder) == 1, placeholder
         source = source.replace(placeholder, " ".join(f'"{reader}" => {call}!({reader}),' for reader in SHIPPED))
-    (WORK / "src/main.rs").write_text(source, encoding="utf-8")
+    write_changed(WORK / "src/main.rs", source.encode())
     (WORK / "Cargo.lock").write_bytes((ROOT / "Cargo.lock").read_bytes())
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("CLAUDE")}
     env["CARGO_TARGET_DIR"] = str(TARGET)
-    # Each historical reader derives serde for the whole wire contract. Build
-    # them one at a time rather than keeping four copies of that compiler work
-    # in memory; ordinary dependency compilation still has four cargo jobs.
-    build = ["cargo", "build", "--offline", "-j", "4", "--manifest-path", str(WORK / "Cargo.toml")]
-    for reader in readers:
-        subprocess.run([*build, "-p", f"ipc-reader-{reader}"], cwd=ROOT, env=env, check=True)
+    # Selecting readers separately changes dependency features and
+    # makes Cargo rebuild them in parallel when linking the final driver.
+    # Resolve once and hold only one full set of serde derives in memory.
+    build = ["cargo", "build", "--offline", "-j", "1", "--manifest-path", str(WORK / "Cargo.toml")]
     subprocess.run(build, cwd=ROOT, env=env, check=True)
     return TARGET / "debug" / ("ipc-historical-readers.exe" if os.name == "nt" else "ipc-historical-readers")
 

@@ -23,7 +23,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 RELEASES = "https://downloads.claude.ai/claude-code-releases"
-CHECKED = ["2.1.303", "2.1.310", "2.1.321", "2.1.322"]
+CHECKED = ["2.1.303", "2.1.310", "2.1.321", "2.1.322", "2.1.326", "2.1.332", "2.1.333", "2.1.346"]
 
 
 def oldest():

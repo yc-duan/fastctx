@@ -161,7 +161,17 @@ export async function specimenBook(machine: string | null, query: BookQuery, now
   const to = Date.parse(query.to);
   if (query.ask === "hours") return { kind: "hours", machine: name, hours: hoursOf(habit, from, to, now) };
   const deeds = deedsOf(habit, from, to, now).sort((a, b) => Date.parse(b.began) - Date.parse(a.began));
-  return { kind: "deeds", machine: name, deeds: deeds.slice(0, query.limit), more: deeds.length > query.limit };
+  if (!query.files) return { kind: "deeds", machine: name, deeds: deeds.slice(0, query.limit), more: deeds.length > query.limit };
+  const wanted = query.files?.path;
+  const filtered = wanted ? deeds.map((deed) => ({ ...deed, touched: (deed.touched ?? []).filter((f) => f.path === wanted) })) : deeds;
+  const ordered = filtered.filter((deed) => deed.touched?.length).sort((a,b) => Date.parse(b.ended ?? b.began) - Date.parse(a.ended ?? a.began));
+  const start = query.files.before?.number ?? 0;
+  const listed = ordered.slice(start, start + query.limit).map((deed, index) => ({ ...deed, script: "", number: start + index + 1 }));
+  const last = listed.at(-1);
+  const next = last && start + listed.length < ordered.length ? {
+    at: Date.parse(last.ended ?? last.began), number: start + listed.length, path: last.touched![0]!.path,
+  } : undefined;
+  return { kind: "deeds", machine: name, deeds: listed, more: !!next, files: next ? { next } : {} };
 }
 
 /** The machines the specimen's page asks: the lab is off. */

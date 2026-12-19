@@ -1,6 +1,7 @@
 //! Native and Bash PATH lookups stay distinct on Windows.
 
-use std::ffi::OsStr;
+mod npm;
+
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -33,11 +34,13 @@ pub fn inspect(root: &Path) -> Vec<PathCommand> {
             Some(describe(root, lookup, &entry))
         })
         .collect();
-    let codex = fastctx_platform::user_home().map_err(|error| error.to_string()).and_then(|home| {
-        let environment = std::env::vars_os().collect::<Vec<_>>();
-        let home = fastctx_hosts::codex::launch::codex_home(&home, &environment);
-        crate::codex::portable_command(&home)
-    });
+    let Ok(home) = fastctx_platform::user_home() else { return commands };
+    let environment = std::env::vars_os().collect::<Vec<_>>();
+    let home = fastctx_hosts::codex::launch::codex_home(&home, &environment);
+    if !crate::codex::uses_portable_command(&home) {
+        return commands;
+    }
+    let codex = crate::codex::portable_command(&home);
     commands.push(match codex {
         Ok(Some(entry)) => describe(root, PathLookup::Codex, &entry),
         result => PathCommand {
@@ -99,6 +102,13 @@ fn executable(path: &Path) -> bool {
     true
 }
 
+/// A published 0.x executable or one of its package launchers. Check the
+/// image bytes without starting a program from a user's search path.
+pub fn old_entry(entry: &Path) -> bool {
+    entry.is_file()
+        && resolve(entry).is_ok_and(|program| crate::upgrade::processes::classify(&program).unwrap_or(false))
+}
+
 fn resolve(entry: &Path) -> anyhow::Result<PathBuf> {
     let canonical = std::fs::canonicalize(entry)?;
     let native = if cfg!(windows) {
@@ -113,52 +123,11 @@ fn resolve(entry: &Path) -> anyhow::Result<PathBuf> {
     if native {
         return Ok(canonical);
     }
+    anyhow::ensure!(canonical.metadata()?.len() <= 256 * 1024, "the PATH wrapper is too large");
     let text = std::fs::read_to_string(&canonical)?;
     if text.contains("${0%/*}/fastctx.exe") && entry.parent().is_some_and(|parent| parent.join("fastctx.exe").is_file())
     {
         return Ok(entry.parent().expect("entry parent").join("fastctx.exe"));
     }
-    let prefix = entry.parent().ok_or_else(|| anyhow::anyhow!("PATH wrapper has no directory"))?;
-    for name in ["fastctx", "codex-fastctx"] {
-        let slash = format!("node_modules/{name}/launcher.js");
-        let backslash = slash.replace('/', "\\");
-        let direct = canonical.file_name() == Some(OsStr::new("launcher.js"))
-            && canonical.parent().is_some_and(|parent| parent.file_name() == Some(OsStr::new(name)));
-        if !direct && !text.contains(&slash) && !text.contains(&backslash) {
-            continue;
-        }
-        let package = if direct {
-            canonical.parent().expect("launcher parent").to_path_buf()
-        } else {
-            prefix.join("node_modules").join(name)
-        };
-        let metadata: serde_json::Value = serde_json::from_slice(&std::fs::read(package.join("package.json"))?)?;
-        anyhow::ensure!(metadata["bin"]["fastctx"] == "launcher.js", "npm command does not name the fastctx launcher");
-        let os = if cfg!(windows) {
-            "win32"
-        } else if cfg!(target_os = "macos") {
-            "darwin"
-        } else {
-            "linux"
-        };
-        let arch = match std::env::consts::ARCH {
-            "x86_64" => "x64",
-            "aarch64" => "arm64",
-            arch => arch,
-        };
-        let platform = format!("{os}-{arch}");
-        for parent in package.ancestors() {
-            let modules = if parent.file_name() == Some(OsStr::new("node_modules")) {
-                parent.to_path_buf()
-            } else {
-                parent.join("node_modules")
-            };
-            let binary = modules.join("@fastctx").join(&platform).join("bin").join(crate::renewal::EXECUTABLE);
-            if binary.is_file() {
-                return Ok(binary);
-            }
-        }
-        anyhow::bail!("npm launcher {} has no platform executable; its actual kernel is unknown", metadata["version"]);
-    }
-    anyhow::bail!("the PATH entry is an unrecognized wrapper; its actual kernel is unknown")
+    npm::resolve(entry, &canonical, &text)
 }

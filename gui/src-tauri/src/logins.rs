@@ -140,10 +140,11 @@ pub(crate) async fn agent_usage(
     agent_name: String,
     dir: PathBuf,
     lean: Option<bool>,
+    history: Option<String>,
 ) -> Result<fastctx_types::usage::UsageReport, String> {
     shell
         .world()
-        .agent_usage(machine(machine_name)?, agent(agent_name)?, dir, lean.unwrap_or(false))
+        .agent_usage_since(machine(machine_name)?, agent(agent_name)?, dir, lean.unwrap_or(false), history)
         .await
         .map_err(|error| error.to_string())
 }
@@ -158,6 +159,20 @@ pub(crate) async fn agent_calls(
     query: fastctx_types::usage_calls::UsageCallsQuery,
 ) -> Result<fastctx_types::usage_calls::UsageCallsPage, String> {
     shell.world().agent_calls(machine(machine_name)?, agent(agent_name)?, dir, query).await.map_err(|e| e.to_string())
+}
+
+/// One bounded part, subject to the same permissions as the visible table.
+#[fastctx_gui_command::command]
+pub(crate) async fn agent_calls_csv(
+    shell: tauri::State<'_, Shell>,
+    machine_name: String,
+    agent_name: String,
+    dir: PathBuf,
+    query: fastctx_types::usage_calls::UsageCallsQuery,
+) -> Result<fastctx_client::calls_csv::Part, String> {
+    fastctx_client::calls_csv::part(&shell.world(), machine(machine_name)?, agent(agent_name)?, dir, query)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Reads a login's limits afresh on its machine.

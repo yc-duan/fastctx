@@ -119,6 +119,9 @@ pub struct MachineLogins {
     /// (`Login::workbench`); an earlier one keeps it by account alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_login: bool,
+    /// This node can run independent, restricted Codex assignments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_codex: bool,
     /// The other agents found here, connected through their configuration
     /// alone (`world-layers.md`, 支持尽可能多的智能体), by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -166,6 +169,14 @@ pub struct AgentLogins {
     /// `folders`. Interfaces from before folders read this.
     #[serde(default)]
     pub elsewhere: Vec<LooksLike>,
+}
+
+/// Which part of a login retains an earlier reading while its refresh is retried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefreshPending {
+    Inventory,
+    Usage,
 }
 
 /// One login: a directory of an agent's own, and what is known of it.
@@ -268,12 +279,18 @@ pub struct Login {
     /// machine alone, and never by a node that does not tell it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_off: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_pending: Option<RefreshPending>,
 }
 
 /// A Claude Code login's week as its ledger reckons it, rounded to what the
 /// pages show of it: the login's record changes only where they would.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerWeek {
+    /// A current reading for the login's whole-week gauge, available
+    /// independently of the annual chart. Older nodes omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<WeekEstimate>,
     /// How far Fable came toward the whole login's line, of a hundred of the
     /// line; past a hundred once it is crossed.
     pub fable: u16,
@@ -287,6 +304,13 @@ pub struct LedgerWeek {
     /// the vendor's told it, and the week is the last seven days.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WeekEstimate {
+    pub figure: crate::usage::Usd,
+    /// Rounded for the gauge to avoid sending a changed login on every call.
+    pub spent: crate::usage::Usd,
 }
 
 /// What one account a login assists used of its week, in quota dollars,
@@ -573,6 +597,13 @@ pub enum StepState {
 pub enum ChangeEnd {
     Done {
         at: Timestamp,
+        /// The effective state after committing this login, independent
+        /// of the host's post-install check. Absent on older nodes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workbench: Option<bool>,
+        /// Cleanup failures after a successful commit.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        leftovers: Vec<String>,
         /// What stayed as the user had it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         kept: Vec<Kept>,

@@ -17,12 +17,6 @@ use fastctx_types::{Call, JobId, Reply};
 pub struct StopArgs {
     #[arg(value_name = "ID", required = true, help = fastctx_types::collab_prompt::STOP_IDS)]
     jobs: Vec<String>,
-    /// The account whose sentinels are being withdrawn.
-    #[arg(long = "as")]
-    account: Option<fastctx_types::AccountName>,
-    /// The network containing those sentinels.
-    #[arg(long)]
-    hub: Option<fastctx_types::HubName>,
     /// The machine, written the older way.
     #[arg(long, hide = true)]
     machine: Option<String>,
@@ -33,32 +27,12 @@ pub struct StopArgs {
 pub fn run(args: StopArgs) -> anyhow::Result<ExitCode> {
     let world = WorldDir::under(&fastctx_platform::fastctx_root()?);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let mut client =
-        runtime.block_on(Client::connect(&world, command_peer()?)).context("reaching this machine's node")?;
+    let peer = command_peer()?;
+    let mut client = runtime.block_on(Client::connect(&world, peer.clone())).context("reaching this machine's node")?;
+    let conversations = fastctx_client::World::new(world, peer);
     let mut failed = false;
     for named in &args.jobs {
         let began = crate::steps::began();
-        if named.starts_with("s-") {
-            let stopped = match crate::sense::stop(
-                &runtime,
-                &mut client,
-                named,
-                args.machine.as_deref(),
-                args.hub.as_ref(),
-                args.account.as_ref(),
-            ) {
-                Ok(stopped) => {
-                    tell(began, named, None, if stopped { StopHow::Stopped } else { StopHow::NotCleanly });
-                    stopped
-                }
-                Err(error) => {
-                    eprintln!("fastctx stop: {named}: {error:#}");
-                    false
-                }
-            };
-            failed |= !stopped;
-            continue;
-        }
         let stopped = match target(named, args.machine.as_deref()) {
             Ok((Target::Job(job), machine)) => match stop(&runtime, &mut client, job, machine)? {
                 Some((machine, how)) => {
@@ -68,18 +42,18 @@ pub fn run(args: StopArgs) -> anyhow::Result<ExitCode> {
                 None => false,
             },
             Ok((Target::Colleague(resident), machine)) => {
-                match runtime.block_on(client.call(Call::Stop { resident, machine, turn: None, words: None })) {
-                    Ok(Reply::Stopped { resident, stopped }) => {
+                // A late interrupt reply must not share a channel with
+                // the next job or conversation named by this command.
+                match runtime.block_on(conversations.stop(resident, machine, None, None)) {
+                    Ok((resident, stopped)) => {
                         println!("{}", fastctx_types::collab_prompt::stopped(&resident, stopped));
                         tell(began, named, None, if stopped { StopHow::Stopped } else { StopHow::AlreadyStopped });
                         true
                     }
-                    Ok(other) => anyhow::bail!("the node answered something else: {other:?}"),
-                    Err(CallError::Failed(failure)) => {
-                        eprintln!("fastctx stop: {named}: {}", failure.message);
+                    Err(error) => {
+                        eprintln!("fastctx stop: {named}: {error}");
                         false
                     }
-                    Err(error) => return Err(error.into()),
                 }
             }
             Err(error) => {

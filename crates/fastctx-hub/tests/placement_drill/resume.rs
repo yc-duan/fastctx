@@ -10,7 +10,14 @@ use fastctx_types::session::{Happened, Mark, Watched};
 
 pub(super) async fn exercise(world: &World, host: &Path, resident: &ResidentId) -> Result<()> {
     let machine: Option<fastctx_types::access::Written> = Some("host".parse()?);
-    let fresh = || Held { version: None, segments: Vec::new(), latest_first: false, since: None, marks: true };
+    let fresh = || Held {
+        version: None,
+        segments: Vec::new(),
+        text_only: false,
+        latest_first: false,
+        since: None,
+        marks: true,
+    };
     let mut first = world.watch_held(resident.clone(), machine.clone(), fresh()).await?;
     let (version, layout) = history(&mut first).await?;
     let before = last_turn(host, resident.as_str());
@@ -27,8 +34,14 @@ pub(super) async fn exercise(world: &World, host: &Path, resident: &ResidentId) 
     let before = last_turn(host, resident.as_str());
     world.talk(resident.clone(), machine.clone(), "RESUME_GAP".into()).await?;
     anyhow::ensure!(idle_after(host, resident.as_str(), before).await, "the turn no one watched did not settle");
-    let held =
-        Held { version: Some(version.clone()), segments: layout, latest_first: false, since: Some(last), marks: true };
+    let held = Held {
+        version: Some(version.clone()),
+        segments: layout,
+        text_only: false,
+        latest_first: false,
+        since: Some(last),
+        marks: true,
+    };
     let mut back = world.watch_held(resident.clone(), machine.clone(), held).await?;
     let opened = tokio::time::timeout(std::time::Duration::from_secs(60), back.next()).await;
     let resumed = matches!(opened, Ok(Ok(Some(Watched::Resumed))));

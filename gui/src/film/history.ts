@@ -105,11 +105,11 @@ export function historyFilm(words: HistoryFilmWords, shape: Shape): Built {
     reel.wash(d.x + 22, line(FOUND) - L.label * 1.15, d.w - 44, L.label * 1.75, "clay", 9300, 420, 12),
   );
   reel.mark("journal", [d.x + 30, d.y + 34], 34, "graphite", 1500);
-  reel.text([d.x + 80, d.y + 62], "q16-fixed-point.md", L.label, "ink", 1600, { mono: true });
+  reel.text([d.x + 80, d.y + 62], "q16-fixed-point.md", L.label, "ink", 1600);
   reel.line([d.x + 30, d.y + 92], [d.x + d.w - 30, d.y + 92], 2.2, "graphite", 1800, 360);
   DAYS.forEach((day, index) => {
     const at = 2400 + index * 520;
-    reel.text([d.x + 34, line(index)], day, L.label * 0.9, "graphite", at, { mono: true });
+    reel.text([d.x + 34, line(index)], day, L.label * 0.9, "graphite", at);
     reel.scribble([lineFrom, line(index) - L.label * 0.3], lineLength(index), "ink", at + 120, 420, 3);
   });
   // What was let go stays, crossed out.
@@ -140,7 +140,7 @@ export function historyFilm(words: HistoryFilmWords, shape: Shape): Built {
     reel.scribble([t.x + t.w - 248, t.y + 58], 180, "ink", 6600, 380);
     const bar = wide ? { y: t.y + 120, h: 58 } : { y: t.y + 108, h: 58 };
     reel.wash(t.x + 70, bar.y, t.w - 100, bar.h, "panel", 8000, 300, 12);
-    reel.text([t.x + 92, bar.y + bar.h * 0.66], "rg Q16 history/", L.label * 0.95, "ink", 8200, { mono: true });
+    reel.text([t.x + 92, bar.y + bar.h * 0.66], "rg Q16 history/", L.label * 0.95, "ink", 8200);
     // It goes on from what it found, and checks the step off.
     reel.scribble([t.x + 86, bar.y + bar.h + 56], t.w - 170, "ink", 10200, 560);
     reel.scribble([t.x + 86, bar.y + bar.h + 96], t.w - 230, "ink", 10700, 480);
@@ -151,7 +151,7 @@ export function historyFilm(words: HistoryFilmWords, shape: Shape): Built {
   const found: Point = wide ? [d.x + 16, line(FOUND) - L.label * 0.3] : [d.x + d.w - 20, line(FOUND) - L.label * 0.3];
   reel.dashes(bend(asked, wide ? [(asked[0] + found[0]) / 2, found[1] - 60] : [asked[0] + 70, (asked[1] + found[1]) / 2], found), 28, 3.8, "clay", 8800, 600);
   // And adds what it settled, a line of its own.
-  reel.text([d.x + 34, line(DAYS.length)], "10-08", L.label * 0.9, "graphite", 11500, { mono: true });
+  reel.text([d.x + 34, line(DAYS.length)], "10-08", L.label * 0.9, "graphite", 11500);
   reel.scribble([lineFrom, line(DAYS.length) - L.label * 0.3], lineLength(0) * 0.85, "clay", 11620, 520, 3);
 
   // A plain file on every computer, read by any vendor's model.

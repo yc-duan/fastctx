@@ -1,0 +1,37 @@
+/* Keep the principal choice on the left edge of the page. The title,
+   navigation and body stay put when the content pane scrolls. */
+.segmented.page-choices {
+  display: flex;
+  flex: none;
+  align-self: flex-start;
+  width: max-content;
+  max-width: var(--page-width);
+  margin-block: var(--space-4) var(--space-5);
+  margin-inline-start: max(var(--gutter), calc((100% - var(--page-measure)) / 2));
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+.segmented.page-choices[hidden] { display: none; }
+.page-choices > .segment {
+  flex: none;
+  white-space: nowrap;
+}
+.page-choices > .segment:focus-visible {
+  outline-offset: -2px;
+}
+
+@container (max-width: 650px) {
+  .segmented.page-choices {
+    margin-block: var(--space-2) var(--space-4);
+    width: var(--page-width);
+  }
+  .page-choices > .segment {
+    flex: 1 0 auto;
+    min-height: 36px;
+    padding-inline: clamp(6px, 2cqi, 12px);
+  }
+}
+@media (pointer: coarse) {
+  .page-choices > .segment { min-height: 38px; }
+}

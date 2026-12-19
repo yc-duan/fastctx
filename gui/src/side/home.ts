@@ -35,6 +35,7 @@ import { ONLY, onBoards } from "./board";
 import { cardHidden, cardNames, cardOrder, moveCard, onCardsChosen, openCardsMenu, type Card } from "./shown";
 import type { CollabNode, GoalShown } from "./types";
 import type { SideWords } from "./words";
+import type { RecordIssue } from "./record-watch";
 
 /** Where this device keeps the cards folded away, and whether the files'
  *  card shows their page. */
@@ -128,6 +129,7 @@ export class SideHome implements SidePage {
   private barred = false;
   private planShown: PlanShape | null = null;
   private planned = false;
+  private readonly issues = new Map<"plan" | "goal", RecordIssue>();
   private nodes: CollabNode[] = [];
   private changed: ChangedFile[] = [];
   private readonly fold = kept(FOLDED);
@@ -148,7 +150,6 @@ export class SideHome implements SidePage {
   constructor(
     private readonly words: SideWords,
     private readonly seams: HomeSeams,
-    private readonly goals: boolean,
     private readonly planPage: HTMLElement,
     /** The words of the files it changed; none where they are not shown. */
     private readonly fileWords: FilesWords | null = null,
@@ -169,6 +170,8 @@ export class SideHome implements SidePage {
       // The press that ends a card's being carried does nothing more; and
       // a page set into a card hears its own presses.
       if (performance.now() - this.carriedAt < SETTLE || target.closest(".sh-frame")) return;
+      const retry = target.closest<HTMLElement>("[data-record-retry]")?.dataset.recordRetry;
+      if (retry === "plan" || retry === "goal") return this.issues.get(retry)?.retry();
       const browse = target.closest<HTMLElement>("[data-browse]");
       if (browse) return this.browse(browse);
       const pulled = target.closest<HTMLElement>("[data-pull]");
@@ -297,6 +300,19 @@ export class SideHome implements SidePage {
   private browseMark(): string {
     const { said, drawn } = this.browseSays();
     return `<button class="icon-button sh-mark sh-browse" type="button" data-browse aria-pressed="${this.browsing}" aria-label="${escape(said)}" title="${escape(said)}">${drawn}</button>`;
+  }
+
+  issue(kind: "plan" | "goal", issue: RecordIssue | null): void {
+    if (issue) this.issues.set(kind, issue);
+    else if (!this.issues.delete(kind)) return;
+    this.draw();
+  }
+
+  private problem(kind: "plan" | "goal"): string {
+    const issue = this.issues.get(kind);
+    if (!issue) return "";
+    const label = this.words.syncFailed;
+    return `<div class="sh-sync"><details><summary>${escape(label)}</summary><p>${escape(issue.detail)}</p></details><button class="text-button" type="button" data-record-retry="${kind}">${escape(this.words.retry)}</button></div>`;
   }
 
   /** `barred`: the goal stands on its bar above the input. */
@@ -520,18 +536,20 @@ export class SideHome implements SidePage {
 
   private goalCard(now: number): string {
     const goal = this.goalShown;
-    if (!this.goals || !goal) return "";
+    const issue = this.problem("goal");
+    if (!goal) return issue ? this.card("goal", this.words.pages.goal, "", issue) : "";
     const words = this.words.goal;
     const worked = goal.worked + (goal.status === "active" ? Math.max(0, now - goal.since) : 0);
     const state = `${words.states[goal.status]}　${words.worked(worked)}`;
     const body = `<button class="sh-open sh-clamp" type="button" data-open="goal">${escape(goal.objective)}</button>`;
-    return this.card("goal", this.words.pages.goal, state, body, { waits: goal.status === "blocked", barred: this.barred });
+    return this.card("goal", this.words.pages.goal, state, issue + body, { waits: goal.status === "blocked", barred: this.barred && !issue });
   }
 
   /** The plan read whole in its card: how far it is after its name, in
    *  clay while it asks the user. */
   private planCard(): string {
-    if (!this.planned) return "";
+    const issue = this.problem("plan");
+    if (!this.planned) return issue ? this.card("plan", this.words.pages.plan, "", issue) : "";
     const words = this.words;
     const shape = this.planShown;
     let count = "";
@@ -540,7 +558,7 @@ export class SideHome implements SidePage {
     if (shape && (here >= 0 || walked > 0)) count = words.planCount((here >= 0 ? here : walked - 1) + 1, shape.stops.length);
     else if (shape?.checks.length) count = words.planCount(shape.checks.filter((check) => check.done).length, shape.checks.length);
     const asks = shape?.asks.length ? words.collab.states.waiting : "";
-    return this.card("plan", words.pages.plan, count, `<div class="sh-plan"></div>`, { waiting: asks });
+    return this.card("plan", words.pages.plan, count, issue + `<div class="sh-plan"></div>`, { waiting: asks });
   }
 
   /** The files the conversation changed: how many and by how many lines

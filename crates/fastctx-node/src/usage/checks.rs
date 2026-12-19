@@ -46,8 +46,8 @@ pub(super) struct Reckoned {
 
 /// The 7-day window of a reading as it came: when its week ends and how much
 /// of it was used, in tenths of a point.
-pub(super) fn weekly(windows: &[LimitWindow]) -> Option<(Timestamp, u32)> {
-    let weekly = window(windows, WEEK_MINUTES)?;
+pub(super) fn weekly(windows: &[LimitWindow], at: Timestamp) -> Option<(Timestamp, u32)> {
+    let weekly = window(windows, WEEK_MINUTES, at)?;
     Some((weekly.resets_at?, weekly.used_tenths))
 }
 
@@ -56,8 +56,8 @@ pub(super) fn weekly(windows: &[LimitWindow]) -> Option<(Timestamp, u32)> {
 /// was not the one kept (one said late, of a week before, is not).
 pub(super) fn read(book: &Book, reckoned: &Reckoned, weekly: Option<(Timestamp, u32)>) -> Option<u32> {
     let (end, read) = weekly.filter(|(end, _)| same(*end, reckoned.week.end))?;
-    let (_, kept) = book.readings.get(&reckoned.account)?;
-    let kept = window(kept, WEEK_MINUTES)?;
+    let (at, kept) = book.readings.get(&reckoned.account)?;
+    let kept = window(kept, WEEK_MINUTES, *at)?;
     (kept.used_tenths == read && kept.resets_at.is_some_and(|kept| same(kept, end))).then_some(read)
 }
 

@@ -12,7 +12,7 @@ export function goalSamples(english: boolean, now: number): Record<string, GoalS
 
   const goals: Record<string, GoalShown | null> = {
   none: null,
-  active: { objective, version: 2, status: "active", worked: 74 * minute, since: now - 60 * minute, sentinel: null },
+  active: { objective, version: 2, status: "active", worked: 74 * minute, since: now - 60 * minute, review: null },
   paused: { objective, version: 2, status: "paused", worked: 134 * minute, since: now - 8 * minute, paused: { by: "user", until: null } },
   quota: {
     objective,
@@ -31,7 +31,7 @@ export function goalSamples(english: boolean, now: number): Record<string, GoalS
     statement: english
       ? "Posting needs the database the comments live in. `psql` on **lab** says the role `blog` does not exist, and nothing on the machines holds its password.\n\nWhat would clear it: the role made, or its password put in `/srv/blog/.env`."
       : "发评论要用评论所在的数据库。**lab** 上 `psql` 说角色 `blog` 不存在，各台机器上都找不到它的密码。\n\n怎样能过去：建好这个角色，或者把它的密码放进 `/srv/blog/.env`。",
-    sentinel: {
+    review: {
       at: now - 26 * minute,
       sound: true,
       reason: english
@@ -50,10 +50,10 @@ export function goalSamples(english: boolean, now: number): Record<string, GoalS
       : "- **后端**：`server/comments.ts` 里的 `POST /api/comments` 与 `GET /api/comments?post=`。\n- **表单**：每篇文章下面，在 `web/Comments.tsx`。\n- **测试**：`tests/comments.spec.ts` 发一条再读回来，在 lab 上跑过了（`j-t4k2m9`）。",
   },
 };
-// The sentinel's advice on a stop it did not find sound.
+// The review's advice on a stop it did not find sound.
 goals.advised = {
   ...goals.active!,
-  sentinel: {
+  review: {
     at: now - 3 * minute,
     sound: false,
     looked: english ? "web/Comments.tsx and tests/ on lab" : "lab 上的 web/Comments.tsx 与 tests/",

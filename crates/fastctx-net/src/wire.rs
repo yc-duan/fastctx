@@ -5,15 +5,18 @@
 //! and opens a WebSocket on one of two paths: the control connection, which
 //! each member holds open for as long as its node runs, and a data
 //! connection, opened for one transfer of bytes too large for a control
-//! message. Every frame on either is one
-//! JSON value in a binary WebSocket message; after a data connection is
-//! paired, the bytes it carries follow as raw binary messages.
+//! message. Each frame is one JSON value in a binary WebSocket message.
+//! Readers can opt into independent zstd frames for large directory replies
+//! and updates. Paired data connections carry raw binary messages.
 //!
 //! A control connection opens with what it is for: a member's session,
 //! signed for with the member's key; a password login, which runs OPAQUE
 //! over the connection (`crate::login`); a login with an enrollment token
 //! (`crate::token`); opening an account on a hub that lets anyone; or one
 //! end of a data connection.
+
+mod packing;
+pub use packing::{pack_control, unpack_control};
 
 use fastctx_types::access::TownId;
 use fastctx_types::town::{AfootJob, AfootResident, ResidentNow, RunningJob};
@@ -164,6 +167,10 @@ pub enum Intent {
     Session {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replicated_records: bool,
+        /// This computer can discover a new working copy from its scoped
+        /// account-record notification without a second catalog invalidation.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replica_births: bool,
         key: PublicKey,
         proof: Signature,
         letters: Letters,
@@ -255,6 +262,10 @@ pub enum Intent {
         /// Reads account history switch changes in the machine log.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         history_switch: bool,
+        /// Resolves classic notes against the conversation's own account
+        /// even when other accounts are signed in on the same computer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        separate_notes: bool,
         /// Reads account record invalidations independently of the directory.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         account_records: bool,
@@ -279,6 +290,12 @@ pub enum Intent {
         /// in place of looking at the whole directory again.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         presence: bool,
+        /// The member can receive answer revisions separately from connection details.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        number_updates: bool,
+        /// The member accepts independent zstd frames for large control messages.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        packed_control: bool,
         /// The member reads `Down::Part`: an answer too large for one frame,
         /// in parts. One that does not is told such an answer is too large.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -599,6 +616,13 @@ pub enum Down {
         presence: crate::directory::Presence,
         rev: u64,
     },
+    /// Replaces only the visible answer revisions of an online machine.
+    /// Its revision is on the same clock as full presence reports.
+    Numbers {
+        machine: MachineName,
+        numbers: Option<fastctx_types::numbers::Numbers>,
+        rev: u64,
+    },
     /// The part `index` of `total` of the answer to the question `id`, as
     /// JSON text, when the whole is too large for one frame: put together,
     /// they are what `Told` would carry. Sent only to a member whose session
@@ -829,6 +853,8 @@ pub enum Question {
         account: AccountName,
         record_kind: String,
         watch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<fastctx_types::ResidentId>,
         following: bool,
     },
     RecordFollowing {
@@ -929,6 +955,8 @@ pub enum Question {
     LedgerWrite {
         town: TownId,
         entry: Signed,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<crate::ledger::ProjectEdit>,
     },
     /// The legacy ledger catalog. Current hubs list projects available to
     /// this member's accounts; older hubs limited it to work locations.
@@ -1018,7 +1046,16 @@ pub enum Firewall {
     Unknown { why: String },
 }
 
-/// What an account changes on its hub.
+/// The grants whose identity must still match when a quota edit commits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistEdit {
+    /// Edit an existing assistance; all fields are those of the named row.
+    One(Vec<fastctx_types::access::GrantId>),
+    /// Apply only the two common limits to every row of the login.
+    Limits(Vec<fastctx_types::access::GrantId>),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum Change {
@@ -1108,6 +1145,10 @@ pub enum Change {
         /// (`Assist::also`), so nothing born under them is lost or deleted.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         replaces: Vec<Option<std::path::PathBuf>>,
+        /// Only sent after negotiating `assist_edits`. Editing a grant
+        /// cannot re-grant a login that was withdrawn in the meantime.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<AssistEdit>,
     },
     /// The super administrator sets the plan shown for `agent`'s login
     /// `home` on `machine`, or takes it away.
@@ -1590,6 +1631,7 @@ impl Down {
         match self {
             Self::Assets { .. } => Some(Purpose::AssetSync),
             Self::Purge { .. } => Some(Purpose::ExecutionControl),
+            Self::Numbers { .. } => Some(Purpose::Observation),
             Self::AccountRecordChanged { .. }
             | Self::Ack { .. }
             | Self::Afoot { .. }

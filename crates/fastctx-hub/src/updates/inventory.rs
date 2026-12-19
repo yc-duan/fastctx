@@ -12,15 +12,26 @@ use fastctx_update::Cache;
 use crate::Hub;
 use crate::store::PackageTargets;
 
-pub(super) fn targets(hub: &Hub, name: &MachineName, report: &Report) {
+/// A reconnect normally repeats the saved targets. Check the committed
+/// view first and resolve a real change again under the catalog writer.
+pub(super) fn targets(hub: &Hub, source: &super::Reporter<'_>, report: &Report) {
+    let name = source.name;
+    let proposed = |store: &crate::store::Snapshot| {
+        let key = store.indexed().member(name)?.key;
+        let before = store.hub.package_targets.get(&key);
+        let kernel = report.target.clone().or_else(|| before.and_then(|t| t.kernel.clone()));
+        let targets = PackageTargets { kernel, app: report.app.as_ref().map(|app| app.target.clone()) };
+        if before == Some(&targets) || (before.is_none() && targets == PackageTargets::default()) {
+            return None;
+        }
+        Some((key, targets))
+    };
+    if proposed(&hub.store()).is_none() {
+        return;
+    }
     let mut store = hub.edit_store();
-    let index = hub.index_of(&store);
-    let directory = fastctx_net::directory_index::Indexed::new(&store.book.directory, &index);
-    let Some(member) = directory.member(name) else { return };
-    let key = member.key;
-    let kernel = report.target.clone().or_else(|| store.hub.package_targets.get(&key).and_then(|t| t.kernel.clone()));
-    let targets = PackageTargets { kernel, app: report.app.as_ref().map(|app| app.target.clone()) };
-    if store.hub.package_targets.get(&key) == Some(&targets) {
+    let Some((key, targets)) = proposed(&store) else { return };
+    if key != source.key || !source.current(hub) {
         return;
     }
     let before = store.hub.package_targets.insert(key, targets);

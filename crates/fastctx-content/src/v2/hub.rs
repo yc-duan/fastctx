@@ -851,6 +851,32 @@ impl Library {
         authorizer: Arc<dyn Authorizer>,
         signer: Arc<dyn HubSigner>,
     ) -> Result<Received> {
+        self.take_one(scope, frame, verifier, taking, (authorizer, signer), false)
+    }
+
+    /// Takes the hub's own publication. The caller serializes revisions
+    /// and pins authority until this commit is known to have finished.
+    pub fn publish_frame(
+        &self,
+        scope: &str,
+        frame: RawFrame,
+        verifier: &dyn Verifier,
+        taking: &Taking<'_>,
+        authorizer: Arc<dyn Authorizer>,
+        signer: Arc<dyn HubSigner>,
+    ) -> Result<Received> {
+        self.take_one(scope, frame, verifier, taking, (authorizer, signer), true)
+    }
+
+    fn take_one(
+        &self,
+        scope: &str,
+        frame: RawFrame,
+        verifier: &dyn Verifier,
+        taking: &Taking<'_>,
+        (authorizer, signer): (Arc<dyn Authorizer>, Arc<dyn HubSigner>),
+        settled: bool,
+    ) -> Result<Received> {
         let (header, records) = checked(scope, &frame, verifier)?;
         let (objects, shown) = match self.ready(scope, &frame, &header, &records, taking, signer.as_ref())? {
             Ready::Answered(received) => return Ok(received),
@@ -859,7 +885,11 @@ impl Library {
         let stream = header.stream.clone();
         let bytes = frame.body.len() + frame.header.len() + 1024 + records.len() * 64;
         let write = written(scope.to_string(), taking.period, header, frame, records, objects, shown, authorizer.clone(), signer.clone());
-        let (mut received, more) = self.database().write_now_at(Priority::Normal, bytes, write)?;
+        let (mut received, more) = if settled {
+            self.database().write_now_settled_at(Priority::Normal, bytes, write)?
+        } else {
+            self.database().write_now_at(Priority::Normal, bytes, write)?
+        };
         if more && let Received::Applied { drained, .. } = &mut received {
             self.drain_on(scope, &stream, taking.period, &authorizer, &signer, drained)?;
         }

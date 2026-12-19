@@ -1,5 +1,7 @@
-//! User originals remain on the computer that attached them.
+//! Resolve user attachments without moving originals with the conversation.
 
+pub(crate) mod cleanup;
+pub(crate) mod compatibility;
 pub(crate) mod delivered;
 pub(crate) mod destinations;
 pub(crate) mod follow;
@@ -7,9 +9,15 @@ pub(crate) mod forwarded;
 pub(crate) mod index;
 pub(crate) mod kept_here;
 pub(crate) mod lifetime;
+pub(crate) mod originals;
 mod references;
+mod registration;
+pub(crate) mod releases;
+pub(crate) mod requested;
+pub(crate) mod routing;
 pub(crate) mod sent;
-pub(crate) use references::{hand_previews, inherit, inherit_texts, preview};
+pub(crate) mod transfers;
+pub(crate) use references::{Inherited, hand_previews, inherit_envelopes, preview};
 
 use fastctx_platform::sync::Mutex;
 use std::io::{Read as _, Write as _};
@@ -142,6 +150,9 @@ pub async fn upload(
             return Box::pin(upload(node, sent, None, file, composer, source)).await;
         }
     }
+    if let Some(route) = routing::choose(node, &target, machine.as_ref()).await? {
+        return routing::upload(node, route, target, file, composer, source).await;
+    }
     if let UploadTarget::Sent { machine, target, operation, account, files_on } = target {
         let uploader = destinations::sender(node, &machine, &target, account.as_ref())?;
         node.settled_for(&uploader).await;
@@ -178,7 +189,7 @@ pub async fn upload(
             }
             destinations::owns_here(node, &uploader)?;
         }
-        return sent::upload(node, &uploader, machine, *target, operation, file, composer, source).await;
+        return sent::upload(node, &uploader, machine, *target, operation, file, composer, source, None).await;
     }
     validate_file(&file)?;
     let local = machine.is_none()
@@ -521,7 +532,8 @@ pub async fn receive(
             )
             .await;
         }
-        return sent::receive(node, from, &acting, machine, *target, operation, file, composer, resumes, stream).await;
+        return sent::receive(node, from, &acting, machine, *target, operation, file, composer, resumes, stream, None)
+            .await;
     }
     if routed {
         let operation = composer
@@ -702,7 +714,11 @@ async fn prepare(
     let directory = directory.join(id.as_str());
     fastctx_platform::disk::create_dir(&directory).map_err(failure)?;
     let owner = Address { machine: node.machine(), resident };
-    arriving_in(&directory, Attachment { id, owner, conversation: None, town, path: String::new(), file }, false)
+    arriving_in(
+        &directory,
+        Attachment { original: None, id, owner, conversation: None, town, path: String::new(), file },
+        false,
+    )
 }
 
 /// An upload arriving into `directory`, its own, for `attachment`, whose
@@ -745,7 +761,32 @@ fn arriving_in(directory: &Path, mut attachment: Attachment, resume: bool) -> Re
             Some(ext)
                 if matches!(
                     ext.as_str(),
-                    "pdf" | "docx" | "pptx" | "xlsx" | "xls" | "xlsm" | "csv" | "tsv" | "md" | "txt" | "json" | "html"
+                    "pdf"
+                        | "docx"
+                        | "pptx"
+                        | "xlsx"
+                        | "xls"
+                        | "xlsm"
+                        | "csv"
+                        | "tsv"
+                        | "md"
+                        | "txt"
+                        | "json"
+                        | "html"
+                        | "mp4"
+                        | "m4a"
+                        | "wav"
+                        | "mp3"
+                        | "webm"
+                        | "ogg"
+                        | "oga"
+                        | "aac"
+                        | "mkv"
+                        | "m4v"
+                        | "mov"
+                        | "flac"
+                        | "avi"
+                        | "opus"
                 ) =>
             {
                 format!("content.{ext}")
@@ -897,9 +938,11 @@ impl Arriving {
         if format!("{:x}", self.hash.clone().finalize()) != self.attachment.file.sha256 {
             return Err(failure("the file's SHA-256 does not match the uploaded bytes"));
         }
-        index::prepare(&self.room).map_err(failure)?;
-        if !index::admits(&self.room, &self.attachment).map_err(failure)? {
-            return Err(failure(index::FULL));
+        if self.attachment.original.is_none() {
+            index::prepare(&self.room).map_err(failure)?;
+            if !index::admits(&self.room, &self.attachment).map_err(failure)? {
+                return Err(failure(index::FULL));
+            }
         }
         self.output.take().expect("upload is open").sync_all().map_err(failure)?;
         if fastctx_platform::disk::is_there(&self.path) {
@@ -910,6 +953,7 @@ impl Arriving {
             }
             fastctx_platform::disk::remove_file(&self.temporary).map_err(failure)?;
         } else {
+            registration::stage(&self.path, &self.attachment)?;
             fastctx_platform::disk::rename(&self.temporary, &self.path).map_err(failure)?;
             self.unpublished = true;
         }
@@ -937,7 +981,11 @@ impl Arriving {
             return Err(failure(error.error));
         }
         self.unpublished = false;
-        index::put(&self.room, &self.attachment, false).map_err(failure)?;
+        if self.attachment.original.is_none() {
+            index::put(&self.room, &self.attachment, false).map_err(failure)?;
+        } else {
+            originals::stamp(&self.path, &self.attachment.file);
+        }
         Ok(self.attachment.clone())
     }
 }
@@ -1005,6 +1053,9 @@ pub async fn resolve(node: &Arc<Node>, resident: &ResidentId, attachments: &[Att
             if references::reference(&node, &resident, &attachment)?.is_some() {
                 continue;
             }
+            if attachment.original.is_some() {
+                return Err(Failure::refused("the file is not attached to this conversation"));
+            }
             let kept = kept_here(&node, &resident, &attachment)?;
             if !holds(&kept, &mut buffer)? {
                 return Err(failure(format!("{} changed after it was attached", kept.file.name)));
@@ -1026,6 +1077,9 @@ fn slot_name(attachment: &Attachment) -> Option<&str> {
 /// the one a copy placed on another machine was made from, known by its id
 /// and its file. What it gives says where the file is now.
 fn kept_here(node: &Node, resident: &ResidentId, attachment: &Attachment) -> Result<Attachment, Failure> {
+    if let Some(original) = &attachment.original {
+        return originals::local(node, original, &attachment.file);
+    }
     let unknown = || failure(format!("{} was not attached in this conversation", attachment.file.name));
     if attachment.owner.resident != *resident {
         return Err(unknown());
@@ -1119,13 +1173,16 @@ pub(crate) fn verified_original(
         return Err(failure("the uploaded original changed"));
     }
     let before = fastctx_platform::file_read::snapshot(&file, &metadata).map_err(failure)?;
+    if originals::verified(&path, &kept, &before) {
+        return Ok((crate::world::native(&path), before));
+    }
     let mut reading = (&file).take(before.size);
     let mut hash = Sha256::new();
     let mut buffer = vec![0; UPLOAD_CHUNK];
     let mut received = 0;
     loop {
         if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(failure("attachment thumbnail was cancelled"));
+            return Err(failure("attachment verification was cancelled"));
         }
         let bytes = reading.read(&mut buffer).map_err(failure)?;
         if bytes == 0 {
@@ -1138,6 +1195,7 @@ pub(crate) fn verified_original(
     if before != after || received != kept.file.size || format!("{:x}", hash.finalize()) != kept.file.sha256 {
         return Err(failure("the uploaded original changed"));
     }
+    originals::verified_now(&path, &kept, &before);
     Ok((crate::world::native(&path), before))
 }
 
@@ -1184,6 +1242,8 @@ pub async fn place(
         let (kept, referenced) = fastctx_platform::task::spawn_blocking(move || {
             if let Some(kept) = references::reference(&working, &id, &attachment)? {
                 Ok::<_, Failure>((kept, true))
+            } else if attachment.original.is_some() {
+                Err(Failure::refused("the file is not attached to this conversation"))
             } else {
                 kept_here(&working, &id, &attachment).map(|kept| (kept, false))
             }
@@ -1191,7 +1251,11 @@ pub async fn place(
         .await
         .map_err(failure)??;
         if referenced {
-            if assisting && !kept.is_image() {
+            if let Some(original) = &kept.original {
+                if !node.serves(&acting, &original.account.hub, &original.account.account) {
+                    return Err(Failure::refused("this file belongs to a different account"));
+                }
+            } else if assisting && !kept.is_image() {
                 destinations::validate_original(node, &acting, &kept)?;
             }
             given.push(kept);

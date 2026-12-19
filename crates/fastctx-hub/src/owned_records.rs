@@ -10,7 +10,6 @@ mod registration;
 pub(crate) use registration::birth_kept;
 pub(crate) use registration::identity as conversation_identity;
 mod replicas;
-mod sentinels;
 pub(crate) mod submission;
 
 use crate::{
@@ -29,6 +28,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(crate) struct Access {
     pub actor: AccountName,
+    pub actor_opened: Timestamp,
     pub conversation: Conversation,
 }
 
@@ -89,7 +89,7 @@ pub(crate) fn check(
     opened: Timestamp,
     access: &Access,
 ) -> Result<(), String> {
-    let directory = &store.book.directory;
+    let directory = &store.indexed();
     let resident = access.conversation.address.resident.as_str();
     let identity = (owner.clone(), opened, resident.to_string());
     let (current, live, reads) = {
@@ -104,10 +104,7 @@ pub(crate) fn check(
     if !current {
         return Err("this conversation was deleted".into());
     }
-    directory.authorize(&access.actor, Action::ActFor(from)).map_err(|error| error.to_string())?;
-    if directory.member(from).is_none_or(|member| member.key != *key) {
-        return Err("the record reader's device was replaced".into());
-    }
+    account_records::check(store, from, key, &access.actor, access.actor_opened)?;
     // A body's conversation outlives its opener's account (§29, 2.6).
     if owner != &access.conversation.account || !live {
         return Err("the record's owning account was replaced".into());
@@ -119,7 +116,7 @@ pub(crate) fn check(
 }
 
 pub(crate) fn scoped_body(kind: &str) -> bool {
-    matches!(kind, "goal_text" | "goal_history" | "goal_writes" | "sentinel")
+    matches!(kind, "goal_text" | "goal_history" | "goal_writes")
 }
 
 pub(crate) fn record_key(conversation: &Conversation, kind: &str, key: &str) -> Result<(), String> {
@@ -133,7 +130,6 @@ pub(crate) fn record_key(conversation: &Conversation, kind: &str, key: &str) -> 
         "goal_text" => key.starts_with("t-"),
         "goal_history" => key.starts_with("h-"),
         "goal_writes" => key.starts_with("w-"),
-        "sentinel" => key.parse::<fastctx_types::SentinelId>().is_ok(),
         _ => false,
     };
     if allowed { Ok(()) } else { Err("this key is not a record of that conversation".into()) }
@@ -147,19 +143,20 @@ fn registered(hub: &Hub, machine: &fastctx_types::MachineName) -> bool {
 
 fn resolve(hub: &Hub, actor: &AccountName, address: &Address) -> Result<(Access, Timestamp), String> {
     let store = hub.store();
-    let directory = &store.book.directory;
+    let directory = &store.indexed();
     // Read as the index has it: the opener as it opened the conversation,
     // gone or not for a body's (§29, 2.6).
     let (conversation, opened) = hub.account_records.owners.lock().resolve(directory, actor, address)?;
-    Ok((Access { actor: actor.clone(), conversation }, opened))
+    let actor_opened = directory.account(actor).ok_or("the record reader's account is no longer available")?.opened;
+    Ok((Access { actor: actor.clone(), actor_opened, conversation }, opened))
 }
 
 /// Whether the member that asks is still the device it was, acting for the
 /// account it names.
 fn acts_for(hub: &Hub, from: &MachineName, key: &PublicKey, account: &AccountName) -> Result<(), String> {
     let store = hub.store();
-    store.book.directory.authorize(account, Action::ActFor(from)).map_err(|error| error.to_string())?;
-    if store.book.directory.member(from).is_none_or(|member| member.key != *key) {
+    store.indexed().authorize(account, Action::ActFor(from)).map_err(|error| error.to_string())?;
+    if store.indexed().member(from).is_none_or(|member| member.key != *key) {
         return Err("the record reader's device was replaced".into());
     }
     Ok(())
@@ -239,23 +236,18 @@ pub(crate) async fn ask(
             let store = hub.store();
             let identity =
                 (access.conversation.account.clone(), opened, access.conversation.address.resident.to_string());
-            let allowed = hub.account_records.owners.lock().reads(
-                &store.book.directory,
-                &reader,
-                &identity,
-                &access.conversation,
-            );
+            let allowed =
+                hub.account_records.owners.lock().reads(&store.indexed(), &reader, &identity, &access.conversation);
             Response::Authorization { allowed }
         }
         Request::PlanHead { resident, conversation } => {
             plans::head(hub, &from, &key, &account, &resident, conversation.as_ref()).await?
         }
-        Request::Sentinels => Response::Sentinels { registrations: sentinels::list(hub, &from, &key, &account).await? },
+        Request::Sentinels => Response::Sentinels { registrations: Vec::new() },
         Request::Replicas => Response::Replicas { catalog: replicas::catalog(hub, &from, &key, &account).await? },
         Request::List => {
-            let store = hub.store();
-            let directory = &store.book.directory;
-            let conversations = hub.account_records.owners.lock().readable(directory, &account);
+            let listed = listing(hub, &account).await?;
+            let conversations = listed.into_iter().map(|(c, _)| c).collect();
             Response::Conversations { conversations }
         }
         Request::Resolve { conversation } => match resolve(hub, &account, &conversation) {
@@ -270,8 +262,9 @@ pub(crate) async fn ask(
             match &request {
                 RecordRequest::List { kind }
                     if kind == fastctx_types::history::RECORD_KIND
-                        || matches!(kind.as_str(), "goal_text" | "goal_history" | "goal_writes" | "sentinel") => {}
-                RecordRequest::Read { kind, key }
+                        || matches!(kind.as_str(), "goal_text" | "goal_history" | "goal_writes") => {}
+                RecordRequest::ReadOnce { kind, key }
+                | RecordRequest::Read { kind, key }
                 | RecordRequest::Write { kind, key, .. }
                 | RecordRequest::Delete { kind, key, .. } => record_key(&access.conversation, kind, key)?,
                 _ => return Err("this kind of record cannot be listed through a conversation".into()),
@@ -350,6 +343,20 @@ pub(crate) async fn ask(
     Ok(Told::OwnedRecords { response })
 }
 
+/// A body can outlive its owner. Resolve frozen memberships on a storage
+/// worker after releasing the ownership index.
+async fn listing(hub: &Arc<Hub>, account: &AccountName) -> Result<Vec<(Conversation, Timestamp)>, String> {
+    let (hub, account) = (hub.clone(), account.clone());
+    crate::readers::blocking(move || {
+        let store = hub.store();
+        let directory = store.indexed();
+        let candidates = hub.account_records.owners.lock().listing(&directory, &account);
+        candidates.visible(&directory, &account)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn revisions(
     hub: &Arc<Hub>,
@@ -411,7 +418,7 @@ pub(crate) fn hint<L: fastctx_net::authorization::Lookup + ?Sized>(
 /// Legacy account-only plan requests cannot silently create a second co-owned plan.
 pub(crate) fn legacy_plan(
     hub: &Hub,
-    directory: &fastctx_net::directory::Directory,
+    directory: &fastctx_net::directory_index::Indexed<'_>,
     account: &AccountName,
     resident: &str,
 ) -> Result<(), String> {
@@ -420,8 +427,7 @@ pub(crate) fn legacy_plan(
     if owners.of_record(account, opened, fastctx_types::plan::KIND, resident).is_some() {
         return Ok(());
     }
-    if owners.readable(directory, account).iter().any(|conversation| conversation.address.resident.as_str() == resident)
-    {
+    if owners.named(directory, account, resident).next().is_some() {
         return Err("update this client to access a shared conversation's plan".into());
     }
     Ok(())
@@ -429,6 +435,13 @@ pub(crate) fn legacy_plan(
 
 /// A birth, move or deletion invalidates catalogs without disclosing the removed identity.
 pub(crate) fn notify(hub: &Hub, conversation: &Conversation) {
+    invalidate_catalogs(hub, conversation, false);
+}
+
+/// An account-record hint was queued with the creation under the same
+/// storage gate. Moves and deletions still need the anonymous invalidation,
+/// including for readers who can no longer be told the record's name.
+fn invalidate_catalogs(hub: &Hub, conversation: &Conversation, birth: bool) {
     let recipients: Vec<_> = {
         let store = hub.store();
         let directory = store.indexed();
@@ -439,7 +452,10 @@ pub(crate) fn notify(hub: &Hub, conversation: &Conversation) {
             .collect()
     };
     for machine in recipients {
-        let supported = hub.sessions().get(&machine).is_some_and(|session| session.replicated_records);
+        let supported = hub
+            .sessions()
+            .get(&machine)
+            .is_some_and(|session| session.replicated_records && (!birth || !session.replica_births));
         if supported {
             hub.tell(&machine, fastctx_net::wire::Down::ReplicasChanged);
         }

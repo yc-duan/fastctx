@@ -14,8 +14,11 @@ pub fn brief(ctx: &Ctx, status: &Result<Status, String>, width: usize) -> Vec<Ro
     let notes: Vec<String> = match status {
         Err(error) => vec![error.clone()],
         Ok(status) => {
-            let others: Vec<&PathCommand> =
-                status.commands.iter().filter(|command| command.is_world != Some(true)).collect();
+            let others: Vec<&PathCommand> = status
+                .commands
+                .iter()
+                .filter(|command| command.is_world != Some(true) || command.legacy_unapply)
+                .collect();
             let mut notes = Vec::new();
             if !others.is_empty() {
                 let who: Vec<&str> = others.iter().map(|command| words.program_lookup(command)).collect();

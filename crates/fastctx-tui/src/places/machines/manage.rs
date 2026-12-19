@@ -293,11 +293,14 @@ impl MachinePage {
                 let Some(Ok(accounts)) = &self.copies else { return Act::Stay };
                 let Some(of) = accounts.get(at) else { return Act::Stay };
                 let switch = if of.on { words.machine_copies_to_used() } else { words.machine_copies_to_all() };
-                let items = vec![
-                    Item::new(switch, 0),
-                    Item::new(words.machine_copies_auto(), 1),
-                    Item::new(words.machine_copies_clear(), 2).grave(),
-                ];
+                let mut items = if of.selection.is_some() {
+                    vec![Item::new(words.here_data(), 3)]
+                } else {
+                    vec![Item::new(switch, 0), Item::new(words.machine_copies_auto(), 1)]
+                };
+                if of.paused_bytes > 0 {
+                    items.push(Item::new(words.machine_copies_clear(), 2).grave());
+                }
                 let title = format!("{} · {}", words.machine_copies(), of.account);
                 self.over = Some(Over::Copies(at, Menu::new(title, items)));
             }
@@ -677,6 +680,7 @@ impl MachinePage {
                     let Some(of) = accounts.get(at).cloned() else { return Act::Stay };
                     self.over = None;
                     let ask = match choice {
+                        3 => return crate::places::settings::storage::for_device(ctx, &of),
                         0 => CopiesAsk::Set { hub: of.hub, account: of.account, on: !of.on, auto: false },
                         1 => CopiesAsk::Set { hub: of.hub, account: of.account, on: of.on, auto: true },
                         _ => CopiesAsk::Clear { hub: of.hub, account: of.account, apply: false, only: None },

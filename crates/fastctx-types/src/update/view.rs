@@ -93,6 +93,9 @@ pub struct VersionChoice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct View {
     pub hub: String,
+    /// The hub's connection floor, independent of its editable update policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum_client: Option<String>,
     pub stable: Option<Manifest>,
     pub beta: Option<Manifest>,
     pub releases: Vec<Manifest>,

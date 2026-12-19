@@ -195,6 +195,10 @@ pub enum AccountChange {
         /// the one ended; refused where it is other grants now.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         shown: Vec<crate::access::GrantId>,
+        /// Change only the five-hour and concurrency limits for the exact
+        /// set of grants shown for this login. Requires `assist_edits`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all_assists: bool,
     },
     /// The plan shown for one login of an agent on `machine`, set by the
     /// hub's super administrator on a login that names none (a Claude Code
@@ -410,6 +414,15 @@ pub struct Dissolution {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HubAccounts {
+    /// The hub supports grant-bound edits and atomic common limits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assist_edits: bool,
+    /// The hub enforces account-private automatic memory and fences its writer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic_memory: bool,
+    /// Independent workbench Codex tasks and their private result records.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_codex: bool,
     pub hub: HubId,
     pub name: HubName,
     /// The hub's own addresses, as it publishes them: what another device
@@ -825,6 +838,9 @@ pub struct ActingSeen {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSeen {
+    /// Never reuse a collection when a project is deleted and recreated by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<crate::access::TownId>,
     pub name: TownName,
     pub owner: AccountName,
     pub granted: Vec<AccountName>,

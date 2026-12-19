@@ -183,8 +183,6 @@ pub(super) async fn read_limits(
     }
     if agent.as_str() == crate::antigravity::HOST {
         crate::antigravity::limits::read(node, &dir).await?;
-        super::snapshot::ask(node);
-        super::snapshot::refresh(node).await;
         return super::here(node).await;
     }
     if agent.as_str() != "codex" {

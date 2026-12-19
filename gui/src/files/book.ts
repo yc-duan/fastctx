@@ -18,7 +18,7 @@ export function bookChanges(answer: BookAnswer, from: number, rows?: RowsOf): Fi
     if (at < from) continue;
     for (const touched of deed.touched ?? []) {
       changes.push({
-        id: `${answer.machine}\n${deed.job}\n${deed.began}\n${touched.path}`,
+        id: `${answer.machine}\n${deed.number ?? deed.job}\n${deed.began}\n${touched.path}`,
         at,
         machine: answer.machine,
         path: touched.path,

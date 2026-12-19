@@ -262,6 +262,10 @@ impl Words {
     }
 
     /// Something asked of the conversation was not done, and why.
+    pub(crate) fn stop_unconfirmed(&self) -> &'static str {
+        self.pick("尚未确认本轮是否已停止", "No confirmation that this turn stopped")
+    }
+
     pub(crate) fn talk_not_done(&self, why: &str) -> String {
         match self.lang {
             Lang::Zh => format!("未能完成：{why}"),
@@ -419,6 +423,13 @@ impl Words {
         self.pick("标准", "Standard")
     }
 
+    pub(crate) fn model_compaction(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("手动压缩用 {name}，闲置压缩暂停"),
+            Lang::En => format!("Manual compaction uses {name}, idle compaction paused"),
+        }
+    }
+
     pub(crate) fn model_too_long(&self) -> &'static str {
         self.pick("此对话已超出该模型的上下文", "This conversation is longer than its context")
     }
@@ -490,6 +501,20 @@ impl Words {
 
     pub(crate) fn key_fork_here(&self) -> &'static str {
         self.pick("从这里分叉", "fork from here")
+    }
+
+    pub(crate) fn queue_returned(&self, returned: Option<fastctx_types::composer::Returned>) -> &'static str {
+        match returned {
+            Some(fastctx_types::composer::Returned::NotRecorded) => self.pick("未送达", "Not delivered"),
+            _ => self.queue_unobserved(),
+        }
+    }
+
+    pub(crate) fn queue_review(&self) -> &'static str {
+        self.pick(
+            "核对退回的消息，按 Enter 重新发送，按 e 编辑",
+            "Review the returned message. Enter resends it, e edits it.",
+        )
     }
 
     pub(crate) fn queue_waits(&self) -> &'static str {
@@ -809,18 +834,11 @@ impl Words {
                 "同事的目标变了，这段对话等待的事随之改变",
                 "The colleague's goal changed what this conversation waits for",
             ),
-            GoalFact::ReviewExhausted => self.pick(
-                "已连续送出两条观测的建议，这次停下照准",
-                "Two of the watcher's suggestions in a row were given; this stop stands",
-            ),
-            GoalFact::ReviewFailed => self.pick(
-                "目标的观测三次都未能判断这次停下",
-                "The goal's watcher could not judge this stop in three tries",
-            ),
-            GoalFact::Unreviewed => self.pick(
-                "这个目标没有观测核查，这次停下留给你看",
-                "No watcher checks this goal; this stop is left for you to look at",
-            ),
+            GoalFact::ReviewExhausted => {
+                self.pick("已连续给出两次复核建议，保留此次停止", "This stop stands after two consecutive suggestions")
+            }
+            GoalFact::ReviewFailed => self.pick("目标复核连续三次未完成", "Goal review failed three times"),
+            GoalFact::Unreviewed => self.pick("此次停止未经独立复核", "This stop stands without an independent review"),
             GoalFact::RetryLimit => self.pick(
                 "目标在这台电脑在线时连续出错六小时，已设为阻碍",
                 "The goal failed for six hours while this computer was online, and is blocked",
@@ -831,7 +849,7 @@ impl Words {
             GoalFact::QuotaUnknown => {
                 self.pick("宿主尚未确认可以正常使用额度", "The host has not confirmed that ordinary usage is allowed")
             }
-            GoalFact::Advice => self.pick("目标的观测给了一条建议", "The goal's watcher made a suggestion"),
+            GoalFact::Advice => self.pick("Codex 复核后给出了建议", "Codex suggested a next step"),
             GoalFact::Stopped => {
                 return match self.lang {
                     Lang::Zh => format!("上一轮出错停下（{category}），重新开始"),

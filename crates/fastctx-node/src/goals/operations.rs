@@ -1,6 +1,7 @@
 //! Serialize a local decision, compare it at the account, then apply the authoritative context.
 
 use super::{
+    accepted::{self, Record},
     intents::{self, Intent, Phase},
     records::Exchanged,
     state, words,
@@ -25,7 +26,16 @@ async fn loaded(
     resident: &Address,
     account: &HubAccount,
 ) -> Result<(View, super::archive::Storage), Failure> {
-    let (mut view, storage) = by_id(node, &resident.resident, account).await?;
+    let record = by_id(node, &resident.resident, account).await?;
+    checked(node, resident, record).await
+}
+
+/// Check the address and overlay any local stop at the time of use.
+pub(super) async fn checked(
+    node: &Arc<Node>,
+    resident: &Address,
+    (mut view, storage): Record,
+) -> Result<Record, Failure> {
     if view.goal.as_ref().is_some_and(|goal| !super::same(node, &goal.resident, resident)) {
         return Err(Failure::new(words::CONVERSATION_CHANGED));
     }
@@ -62,12 +72,18 @@ pub(crate) async fn by_id(
     Ok((View { account: account.clone(), version, goal, pending: None }, storage))
 }
 
-pub(crate) async fn call(
+#[derive(Default)]
+pub(super) struct Origin {
+    pub turn: Option<String>,
+    pub issued: Option<super::submission::Issued>,
+}
+
+pub(super) async fn call(
     node: &Arc<Node>,
     resident: Address,
     account: HubAccount,
     author: Author,
-    turn: Option<String>,
+    origin: Origin,
     request: Request,
 ) -> Result<Updated, Failure> {
     if matches!(request, Request::Read) {
@@ -93,10 +109,10 @@ pub(crate) async fn call(
         return Ok(Updated::History { page: history.map(Box::new) });
     }
     let gate = crate::control_queue::gate(node, &resident.resident);
-    let _action = gate.lock().await;
-    let place = if node.is_me(&resident.machine) { resident.resident.to_string() } else { resident.key() };
-    let _place = node.places.using(&place).await;
-    call_held(node, resident, account, author, turn, request).await
+    let (_action, _place, initial) =
+        accepted::acquire(node, &gate, &resident, accepted::Purpose::Change(&account)).await;
+    let initial = initial.and_then(|record| record.ok_or_else(|| Failure::not_run(words::CONVERSATION_CHANGED)));
+    change(node, resident, account, author, origin, request, initial).await
 }
 
 /// `call` for a caller that already holds the conversation's action gate and
@@ -107,13 +123,23 @@ pub(crate) async fn call_held(
     node: &Arc<Node>,
     resident: Address,
     account: HubAccount,
-    mut author: Author,
+    author: Author,
     turn: Option<String>,
     request: Request,
 ) -> Result<Updated, Failure> {
-    if matches!(request, Request::Read) {
-        return read(node, &resident, &account).await.map(|view| Updated::Goal { view: Box::new(view) });
-    }
+    let initial = loaded(node, &resident, &account).await;
+    change(node, resident, account, author, Origin { turn, issued: None }, request, initial).await
+}
+
+async fn change(
+    node: &Arc<Node>,
+    resident: Address,
+    account: HubAccount,
+    mut author: Author,
+    origin: Origin,
+    mut request: Request,
+    initial: Result<Record, Failure>,
+) -> Result<Updated, Failure> {
     if node.is_me(&resident.machine) {
         node.residents.active(&resident.resident)?;
         // A goal is worked at by turns the World starts: only a conversation
@@ -129,16 +155,27 @@ pub(crate) async fn call_held(
         return Err(Failure::not_run(words::ACCOUNT_CHANGED));
     }
     let operation = match &request {
-        Request::Change { operation, .. } | Request::Mark { operation, .. } => operation,
+        Request::Change { operation, .. } | Request::Mark { operation, .. } => operation.clone(),
         Request::Read | Request::History { .. } | Request::Past => unreachable!(),
     };
     if operation.is_empty() {
         return Err(Failure::not_run(fastctx_types::goals::words::NO_OPERATION));
     }
+    let existing = intents::read(&directory, &operation).await.map_err(failure)?;
+    // A resident's command does not name a version. Replays use the same
+    // precondition and input hash as the original attempt.
+    if matches!(author, Author::Resident { .. })
+        && let Request::Change { expected, .. } = &mut request
+    {
+        *expected = match &existing {
+            Some(intent) => intent.expected,
+            None => initial.as_ref().map_err(Clone::clone)?.0.version,
+        };
+    }
     let input_hash = fastctx_hands::files::content_hash(
         &serde_json::to_vec(&(&request, &author, crate::record_access::current())).map_err(failure)?,
     );
-    if let Some(mut intent) = intents::read(&directory, operation).await.map_err(failure)? {
+    if let Some(mut intent) = existing {
         if intent.input_hash != input_hash {
             return Err(Failure::not_run(fastctx_types::goals::words::REUSED_OPERATION));
         }
@@ -156,13 +193,19 @@ pub(crate) async fn call_held(
     {
         return Err(Failure::not_run(words::USE_PAUSED));
     }
-    let current = read(node, &resident, &account).await?;
+    let (current, storage) = initial?;
+    let Origin { turn, issued } = origin;
+    // A receipt above wins even when its original turn has ended. New
+    // effects, however, still belong to the initiating turn and goal.
+    if matches!(&author, Author::Resident{address} if super::same(node,address,&resident)) {
+        authorize_current(node, &resident.resident, &current, turn.as_deref(), issued.as_ref()).await?;
+    }
     let mut proposed = current.goal.clone();
     let at = Timestamp::now();
     if let Request::Change { change, .. } = &request {
         super::colleagues::authorize(node, &resident, current.goal.as_ref(), &mut author, change)?;
     }
-    let change = state::Change { operation, author: author.clone(), turn, at };
+    let change = state::Change { operation: &operation, author: author.clone(), turn, at };
     match &request {
         Request::Change { expected, change: requested, .. } => {
             if *expected != current.version {
@@ -178,6 +221,8 @@ pub(crate) async fn call_held(
                 _ => None,
             };
             if let Some(goal) = &replaced {
+                // The previous goal must be archived before replacing it.
+                let _through = fastctx_platform::doing::held_through("goal-archive");
                 super::past::keep(node, goal, at).await?;
                 if matches!(requested, UserChange::Open { .. }) {
                     proposed = None;
@@ -246,7 +291,7 @@ pub(crate) async fn call_held(
     }
     super::scope::keep_at(&directory, &account).await.map_err(failure)?;
     let mut intent = Intent {
-        operation: operation.clone(),
+        operation,
         resident: resident.clone(),
         input_hash,
         access: crate::record_access::current(),
@@ -258,16 +303,23 @@ pub(crate) async fn call_held(
     };
     intents::keep(node, &directory, &intent).await.map_err(failure)?;
     super::recovery::schedule(node, resident);
-    finish(node, &mut intent).await
+    commit(node, &mut intent, Some((current, storage))).await
 }
 
 /// The caller holds the conversation's action gate; providers must not reacquire it.
 pub(crate) async fn finish(node: &Arc<Node>, intent: &mut Intent) -> Result<Updated, Failure> {
-    let access = matches!(intent.phase, Phase::Prepared).then(|| intent.access.clone()).flatten();
-    crate::record_access::within(access, finish_inner(node, intent)).await
+    commit(node, intent, None).await
 }
 
-async fn finish_inner(node: &Arc<Node>, intent: &mut Intent) -> Result<Updated, Failure> {
+async fn commit(node: &Arc<Node>, intent: &mut Intent, initial: Option<Record>) -> Result<Updated, Failure> {
+    // A prepared intent, its account CAS and the local receipt must stay
+    // ordered with a stop, deletion and recovery of this same operation.
+    let _through = fastctx_platform::doing::held_through("goal-write");
+    let access = matches!(intent.phase, Phase::Prepared).then(|| intent.access.clone()).flatten();
+    crate::record_access::within(access, finish_inner(node, intent, initial)).await
+}
+
+async fn finish_inner(node: &Arc<Node>, intent: &mut Intent, initial: Option<Record>) -> Result<Updated, Failure> {
     let directory = node.world.owner(&node.names(), &intent.resident);
     if let Phase::Conflict { current } = intent.phase {
         return Ok(Updated::Conflict { current });
@@ -275,7 +327,10 @@ async fn finish_inner(node: &Arc<Node>, intent: &mut Intent) -> Result<Updated, 
     if !intent.phase.pending() {
         return read(node, &intent.resident, &intent.account).await.map(|view| Updated::Goal { view: Box::new(view) });
     }
-    let (mut current, storage) = loaded(node, &intent.resident, &intent.account).await?;
+    let (mut current, storage) = match initial {
+        Some(read) => read,
+        None => loaded(node, &intent.resident, &intent.account).await?,
+    };
     if matches!(intent.phase, Phase::Prepared) {
         let recorded = if let Some(goal) = &current.goal {
             goal.operation == intent.operation
@@ -301,9 +356,6 @@ async fn finish_inner(node: &Arc<Node>, intent: &mut Intent) -> Result<Updated, 
             intents::keep(node, &directory, intent).await.map_err(failure)?;
             return Ok(Updated::Conflict { current: current.version });
         } else {
-            if intent.proposed.as_ref().is_some_and(|goal| goal.retired.is_none()) {
-                crate::account_features::require_goals(node, &intent.account).await?;
-            }
             let body = match &intent.proposed {
                 Some(goal) => Some(
                     super::archive::encode(node, &intent.account, goal, &intent.operation, intent.expected, storage)
@@ -338,7 +390,7 @@ async fn finish_inner(node: &Arc<Node>, intent: &mut Intent) -> Result<Updated, 
     }
     let Phase::Accepted { version } = intent.phase else { unreachable!() };
     if crate::record_access::current().is_some() {
-        return Box::pin(crate::record_access::within(None, finish_inner(node, intent))).await;
+        return Box::pin(crate::record_access::within(None, finish_inner(node, intent, None))).await;
     }
     if current.version.is_none_or(|current| current < version) {
         return Err(Failure::new(fastctx_types::goals::words::LOST_REVISION));
@@ -356,17 +408,6 @@ async fn finish_inner(node: &Arc<Node>, intent: &mut Intent) -> Result<Updated, 
     if node.is_me(&intent.resident.machine) && !node.residents.is_deleting(&intent.resident.resident) {
         apply(node, &intent.resident.resident, &current).await?;
     }
-    // A goal cleared, completed or retired with its conversation (archived,
-    // removed) takes its sentinel with it; ending one already gone does
-    // nothing, so a replay is harmless.
-    if node.is_me(&intent.resident.machine)
-        && current
-            .goal
-            .as_ref()
-            .is_none_or(|goal| goal.status == fastctx_types::goals::Status::Complete || goal.retired.is_some())
-    {
-        crate::sentinels::goal_seams::retire(node, intent.account.clone(), intent.resident.clone());
-    }
     intent.phase = if current.version == Some(version) {
         Phase::Applied { version }
     } else {
@@ -377,7 +418,7 @@ async fn finish_inner(node: &Arc<Node>, intent: &mut Intent) -> Result<Updated, 
     Ok(Updated::Goal { view: Box::new(current) })
 }
 
-pub(crate) async fn apply(node: &Arc<Node>, resident: &ResidentId, view: &View) -> Result<(), Failure> {
+pub(super) async fn apply(node: &Arc<Node>, resident: &ResidentId, view: &View) -> Result<(), Failure> {
     super::replies::remember(node, resident, view).await.map_err(failure)?;
     if let Some(goal) = &view.goal {
         super::reports::keep(node, goal).await?;
@@ -419,4 +460,50 @@ pub(crate) async fn bounded<T>(future: super::records::Reply<'_, T>) -> Result<T
 
 fn failure(error: impl std::fmt::Display) -> Failure {
     Failure::new(error.to_string())
+}
+
+async fn authorize_current(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    view: &View,
+    turn: Option<&str>,
+    issued: Option<&super::submission::Issued>,
+) -> Result<(), Failure> {
+    let stale = || Failure::not_run("the goal or conversation changed after this command began");
+    if view.pending.is_some() {
+        return Err(stale());
+    }
+    if let Some(turn) = turn {
+        let current = node.residents.now(id).ok_or_else(stale)?;
+        if current.turn.as_deref().or(current.last_turn.as_deref()) != Some(turn) {
+            return Err(stale());
+        }
+        let (node, id, turn) = (node.clone(), id.clone(), turn.to_owned());
+        if fastctx_platform::task::blocking(move || crate::stops::requested_turn(&node, &id, &turn))
+            .await
+            .map_err(failure)?
+        {
+            return Err(stale());
+        }
+    }
+    if let Some(issued) = issued {
+        if issued.version.is_some() && issued.goal.as_deref() != view.goal.as_ref().map(|goal| goal.id.as_str()) {
+            return Err(stale());
+        }
+        if view.goal.as_ref().is_some_and(|goal| {
+            goal.decisions.iter().any(|decision| {
+                decision.at >= issued.at
+                    && matches!(
+                        decision.kind.as_str(),
+                        "paused" | "resumed" | "opened" | "edited" | "completed" | "blocked"
+                    )
+            }) || (goal.status != fastctx_types::goals::Status::Active && goal.changed_at >= issued.at)
+        }) {
+            return Err(stale());
+        }
+        if view.goal.is_none() && view.version != issued.version && issued.version.is_some() {
+            return Err(stale());
+        }
+    }
+    Ok(())
 }

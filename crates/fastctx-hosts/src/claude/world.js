@@ -75,6 +75,7 @@ __FASTCTX_CONTROLS__
 __FASTCTX_CHANNEL__
 __FASTCTX_COMMANDS__
 __FASTCTX_NATIVE_GOAL__
+__FASTCTX_NATIVE_PROMPT__
 __FASTCTX_ASSISTED__
 __FASTCTX_ACCOUNT_AGENTS__
 __FASTCTX_SELECTION__
@@ -107,6 +108,8 @@ function conversation(sessionId, previous) {
     turn: null,
     hostProcess: null,
     registration: null,
+    promptMode: 'idle',
+    promptScheduled: false,
     // Submissions Claude Code took, oldest first, each waiting for its turn.
     accepted: [],
     // Rows of this plugin's prompts kept since the last turn started.
@@ -401,16 +404,9 @@ function handed($, context, deliveries, turn, how) {
   return event($, context, 'handed', { deliveries: deliveries.map((delivery) => delivery.id), turn, how })
 }
 
-// Submits words as a new turn, with `beside` kept as a row just before its
-// prompt. Returns those of them Claude Code did not take, to be held again.
-//
-// Which turn takes them is not read from any text: Claude Code keeps the
-// prompt as a row stamped with this plugin as its origin, and finishes every
-// `session.append` hook on a turn's rows before it starts that turn. So the
-// turn that starts after such a row is the one that took it (`entered`,
-// `startTurn`), whether the prompt began its turn at once or waited behind a
-// running one. Until then nothing else is submitted, so a submission is one
-// turn of its own and the order of rows is the order of submissions.
+// A submission is the only one in flight until a row and its turn take
+// it. A running turn can take its own prompt directly (promptKept).
+// Returns the deliveries the host did not take.
 async function submit($, context, deliveries, prompt, beside = []) {
   if (context.closed || context.submitting.length > 0 || context.accepted.length > 0) return deliveries
   context.submitting.push(...deliveries)
@@ -427,17 +423,15 @@ async function submit($, context, deliveries, prompt, beside = []) {
     for (const delivery of deliveries) {
       await $.fs.write(context.dir + '/attempts/' + delivery.id, JSON.stringify({ at: stamp(), turn: context.turn, state: 'submitting' }))
     }
-    // What rides with the next turn goes in just before the prompt that
-    // starts it: this plugin's own prompt reaches none of its own hooks.
-    await accountAgentsBeforeSubmit($, context)
-    // What rides with it did not go in: tried once more before the prompt
-    // goes without it (`plain`), so the turn after a stop hears of it.
-    if (!(await alongBefore($, context, beside)) && (beside.length > 0 || !context.plain)) {
-      context.plain = true
-      context.unsettled = true
-      return await refused(deliveries)
+    if (prompt.wait !== false) {
+      await accountAgentsBeforeSubmit($, context)
+      if (!(await alongBefore($, context, beside)) && (beside.length > 0 || !context.plain)) {
+        context.plain = true
+        context.unsettled = true
+        return await refused(deliveries)
+      }
+      besideKept = true
     }
-    besideKept = true
     // Its row and turn can come before the call answers.
     context.accepted.push(deliveries)
     accepted = true
@@ -480,23 +474,18 @@ async function submit($, context, deliveries, prompt, beside = []) {
   }
 }
 
-// A row of a prompt this plugin submitted was kept; the next turn takes it.
-function entered(context) {
-  context.entered += 1
-}
-
 // Says that `acceptedTurn` took what was submitted.
 async function submitted($, context, deliveries, acceptedTurn) {
   const report = handed($, context, deliveries, acceptedTurn, 'submitted')
-  await within($, Promise.all([report, ...deliveries.map((delivery) => receipt($, context, delivery, 'submitted', acceptedTurn))]))
+  const receipts = async () => {
+    for (const delivery of deliveries) await receipt($, context, delivery, 'submitted', acceptedTurn)
+  }
+  await within($, Promise.all([report, receipts()]))
 }
 
-// Hands everything held to the model in one new turn: the last of the
-// user's own words start it, as the user's, and the rest, the World's
-// telling and the user's earlier words, is one row just before them, each in
-// the order it came, so the model reads them all in the one request. With
-// none of the user's, the World's telling is the prompt. What does not go
-// in is held again, before anything held since.
+// Start one turn with what is ready. Keep notices in their own voice
+// and put the user's words in the prompt. A failed submission goes back
+// ahead of anything that arrived in the meantime.
 async function flush($, context) {
   if (context.closed || context.busy || waiting(context)) return
   // What rides with the next turn starts none: it waits for one.
@@ -512,13 +501,15 @@ async function flush($, context) {
     return flush($, context)
   }
   const taken = !context.plain ? ready : own.length > 0 ? [own[0]] : ready
-  const start = own.length > 0 ? taken.filter((delivery) => delivery.as_user === true).pop() : null
-  const beside = start === null ? [] : taken.filter((delivery) => delivery !== start)
-  const prompt = start === null ? { text: taken.map(framed).join('\n\n') } : { text: asTyped(start.text), asUser: true }
+  const users = taken.filter((delivery) => delivery.as_user === true)
+  const beside = users.length ? taken.filter((delivery) => delivery.as_user !== true) : []
+  const prompt = users.length ? userPrompt(users) : { text: taken.map(framed).join('\n\n') }
   for (const delivery of taken) context.held.splice(context.held.indexOf(delivery), 1)
   const back = await submit($, context, taken, prompt, beside)
   context.held.unshift(...back)
+  if (back.length) retry($, context)
   late($, context, taken.filter((delivery) => !back.includes(delivery)))
+  promptAtStep($, context)
 }
 
 // Tells the node of words that waited in a running turn past the end of one
@@ -563,7 +554,7 @@ function alongNext(context, beside = []) {
   const stopped = context.toldStopped
   context.toldStopped = []
   const texts = [...(stopped.length > 0 ? [framed({ text: STOPPED })] : []), ...along.map(framed),
-    ...beside.map((delivery) => (delivery.as_user === true ? earlierFramed(delivery) : framed(delivery)))]
+    ...beside.map(framed)]
   const keep = () => {
     context.held.unshift(...along)
     context.toldStopped.unshift(...stopped)
@@ -789,6 +780,8 @@ async function looked($, context) {
     let delivery = null
     try {
       delivery = JSON.parse(await $.fs.read(context.dir + '/inbox/' + name))
+      // A prior node may have handed over this fact before it became passive.
+      if (!delivery.as_user && /^delivery-failed-[0-9a-f]{20}$/.test(delivery.id)) delivery.along = delivery.id
       if (delivery.text_parts !== undefined) {
         delivery.text = ''
         for (let index = 0; index < delivery.text_parts; index++) {
@@ -828,9 +821,12 @@ async function looked($, context) {
     // rides with the next turn waits for one.
     context.held.push(delivery)
     context.handled.add(name)
-    if (context.busy) context.since.set(delivery.id, context.ended)
+    if (context.busy && (delivery.as_user !== true || context.promptMode !== 'idle')) {
+      context.since.set(delivery.id, context.ended)
+    }
   }
   if (context.busy) {
+    promptAtStep($, context)
     // Read after the running step's opening came, before its next request:
     // it still goes in there, not one step or a whole turn later.
     if (read.length > 0 && context.open) {
@@ -976,6 +972,7 @@ async function startSession($, context) {
   await $.fs.write(context.dir + '/receipts/.created', '')
   await $.fs.write(context.dir + '/session.json', JSON.stringify(registration))
   context.registration = registration
+  context.promptMode = promptMode(registration.version)
   await observeModels($, context)
   // What already waits when the session starts again is handed over, not
   // skipped: a closed session's answers are what it should see on return.
@@ -1042,6 +1039,9 @@ async function startTurn($, context, e, next) {
   // what this turn takes (`submit`).
   const took = context.accepted.splice(0, context.entered)
   context.entered = 0
+  // A running submission may have become this turn's prompt when the
+  // previous turn was interrupted. It has not taken the stop notice yet.
+  if (took.length > 0 && context.toldStopped.length > 0) await alongBefore($, context)
   // So did what rode in beside its prompt (`alongPrompt`).
   const along = context.alongTaken.splice(0, context.alongTaken.length)
   if (along.length > 0) took.push(along)
@@ -1053,6 +1053,7 @@ async function startTurn($, context, e, next) {
   context.stopTaken = []
   // The choices this turn runs with are read before its first step.
   await startControlTurn($, e)
+  promptAtStep($, context)
   return next(e)
 }
 
@@ -1316,7 +1317,8 @@ async function openOnce($, context) {
   if (await stopping($, context)) return
   const acceptedTurn = context.turn
   if (!context.busy || acceptedTurn === null) return
-  const deliveries = context.held.filter((delivery) => !afterStop(context, delivery))
+  const deliveries = context.held.filter((delivery) => !afterStop(context, delivery) &&
+    (delivery.as_user !== true || context.promptMode === 'append'))
   if (deliveries.length === 0) return
   const selected = new Set(deliveries)
   for (let i = context.held.length - 1; i >= 0; i--) if (selected.has(context.held[i])) context.held.splice(i, 1)
@@ -1673,9 +1675,10 @@ export function register(on) {
     const shown = e.agentId === undefined ? context.shown : agentPresentation(context, e.agentId)
     const reported = e.agentId === undefined ? reports($, context) : agentReports(reports($, context), e.agentId)
     const result = await shown.append(reported, e, next)
-    if (e.agentId === undefined && e.door === 'prompt' && result.deny === undefined && !context.appending
-      && e.origin?.kind === 'plugin' && e.origin.name === $.plugin.name) entered(context)
-    if (e.agentId === undefined && result.deny === undefined) await kept($, context, result.message)
+    if (e.agentId === undefined && result.deny === undefined) {
+      await promptKept($, context, e, result.message)
+      await kept($, context, result.message)
+    }
     if (state !== null && result.deny === undefined && ['user', 'assistant', 'attachment', 'system'].includes(result.message.type)) {
       state.lastRawUuid = result.uuid
       state.checkpoints.last_raw_uuid = result.uuid

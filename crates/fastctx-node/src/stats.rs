@@ -337,22 +337,6 @@ pub(crate) async fn gpus() -> Vec<Gpu> {
     GPUS.lock().as_ref().map(|(_, gpus)| gpus.clone()).unwrap_or_default()
 }
 
-/// As `gpus`, waiting as long as their tool takes: for a look at what the
-/// machine has (`inspect`), which says it once rather than every moment.
-pub(crate) async fn gpus_read() -> Vec<Gpu> {
-    if let Some((at, gpus)) = &*GPUS.lock()
-        && at.elapsed() < GPU_FOR
-    {
-        return gpus.clone();
-    }
-    if GPU_TOOL.get() == Some(&false) {
-        return Vec::new();
-    }
-    let gpus = read_gpus().await;
-    *GPUS.lock() = Some((Instant::now(), gpus.clone()));
-    gpus
-}
-
 async fn read_gpus() -> Vec<Gpu> {
     let read = fastctx_platform::task::spawn_blocking(|| {
         let mut command = std::process::Command::new("nvidia-smi");

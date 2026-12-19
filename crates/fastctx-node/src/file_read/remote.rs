@@ -24,12 +24,13 @@ pub(crate) async fn serve(
 pub(crate) async fn serve_attachment(
     node: &Arc<Node>,
     link: &Arc<fastctx_net::link::Link>,
+    acting: fastctx_types::access::Acting,
     attachment: fastctx_types::attachments::AttachmentSource,
     range: FileRange,
     read: u64,
     stream: Stream,
 ) -> Result<RemoteReply, Failure> {
-    let mut parts = super::start_attachment(node.clone(), attachment, range);
+    let mut parts = super::attachment_for(node.clone(), Some(acting), attachment, range);
     send(link, &node.machine(), &mut parts, read, stream).await
 }
 

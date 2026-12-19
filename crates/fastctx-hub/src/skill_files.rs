@@ -93,7 +93,7 @@ pub(crate) async fn ask(
             Request::Read { name } => {
                 let record = read(&slot, &records, skills::KIND, &name)?;
                 if record.as_ref().is_some_and(|record| record.metadata.deleted) {
-                    crate::record_subscriptions::deleted(&hub, &from, &account, skills::KIND, &name);
+                    crate::record_subscriptions::deleted(&hub, &from, &key, &account, skills::KIND, &name);
                 }
                 let mut body = skill(&record)?;
                 if let Some(skill) = &mut body {
@@ -186,7 +186,7 @@ pub(crate) async fn ask(
                     .sum::<usize>();
                 let held = total;
                 for change in &changes {
-                    let bytes = serde_json::to_vec(change).map_err(|error| error.to_string())?.len();
+                    let bytes = fastctx_types::json_size(change).map_err(|error| error.to_string())?;
                     if bytes > fastctx_types::skill_files::ENCODED_LIMIT {
                         return Err("the encoded skill folder or index exceeds 8 MiB".into());
                     }
@@ -250,7 +250,7 @@ pub(crate) fn commit(
     let bytes = serde_json::to_vec(&changes).map_err(|error| error.to_string())?;
     let (publishing, writer, who, key) = (hub.clone(), from.clone(), account.clone(), *key);
     fastctx_platform::publish_checked(&path, &bytes, fastctx_platform::Permissions::Private, true, || {
-        let store = publishing.edit_store();
+        let store = publishing.catalog.for_publication();
         account_records::check(&store, &writer, &key, &who, opened).map_err(std::io::Error::other)?;
         Ok(store)
     })

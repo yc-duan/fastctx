@@ -173,14 +173,16 @@ async fn shape(server: &AppServer, thread: &str) -> Result<(Value, Option<u64>),
     let answer = server.request("thread/read", json!({"threadId": thread, "includeTurns": false})).await?;
     let updated = answer["thread"]["updatedAt"].clone();
     let end = match server.ask("thread/timeline/list", json!({"threadId": thread, "limit": 1})).await {
-        Ok(page) => page["data"].as_array().and_then(|data| data.iter().filter_map(|entry| entry["position"].as_u64()).max()),
+        Ok(page) => {
+            page["data"].as_array().and_then(|data| data.iter().filter_map(|entry| entry["position"].as_u64()).max())
+        }
         Err(_) => None,
     };
     Ok((updated, end))
 }
 
 /// One reading past `seam`, as `tail` describes.
-async fn once(
+pub(super) async fn once(
     server: &AppServer,
     thread: &str,
     running: Option<&str>,
@@ -207,7 +209,15 @@ async fn once(
     };
     let Some(read) = read else {
         // Not begun yet: nothing but its title.
-        return Ok(Ok(Tail { events: history::title(metadata), whole, since: None, seam: Seam::default(), settled: None, kept: false, through: None }));
+        return Ok(Ok(Tail {
+            events: history::title(metadata),
+            whole,
+            since: None,
+            seam: Seam::default(),
+            settled: None,
+            kept: false,
+            through: None,
+        }));
     };
     // One page of a settled turn listed again, the turns in turn; a turn is
     // compared once its last page is in.
@@ -222,7 +232,8 @@ async fn once(
         }
         match server.ask("thread/items/list", params).await {
             Ok(page) => {
-                let data = page.get("data").and_then(Value::as_array).ok_or("thread/items/list answered without data")?;
+                let data =
+                    page.get("data").and_then(Value::as_array).ok_or("thread/items/list answered without data")?;
                 let folded = data.iter().fold(from.map_or(0, |from| from.folded), fold);
                 match page.get("nextCursor").and_then(Value::as_str) {
                     Some(cursor) => {
@@ -238,9 +249,13 @@ async fn once(
             // page at a time — a turn whose cursors outlive no reading is
             // compared all the same, and the turns after it in their turn.
             Err(Unanswered::Rpc { .. }) if from.is_some() => {
-                let whole = history::pages(server, "thread/items/list", json!({"threadId": thread, "turnId": turn, "sortDirection": "asc", "limit": ITEMS_PAGE}))
-                    .await
-                    .map_err(|error| error.to_string())?;
+                let whole = history::pages(
+                    server,
+                    "thread/items/list",
+                    json!({"threadId": thread, "turnId": turn, "sortDirection": "asc", "limit": ITEMS_PAGE}),
+                )
+                .await
+                .map_err(|error| error.to_string())?;
                 if whole.iter().fold(0, fold) != *digest {
                     return Ok(Err(Restart::Changed(turn.clone())));
                 }
@@ -282,7 +297,15 @@ async fn kept(
         for event in history::title(metadata) {
             keeping.event(event)?;
         }
-        return Ok(Ok(Tail { events: Vec::new(), whole: true, since: None, seam: Seam::default(), settled: None, kept: true, through: None }));
+        return Ok(Ok(Tail {
+            events: Vec::new(),
+            whole: true,
+            since: None,
+            seam: Seam::default(),
+            settled: None,
+            kept: true,
+            through: None,
+        }));
     };
     let created = super::seconds(metadata.get("createdAt"));
     // As a whole reading has it: a voice session open at the thread's start.
@@ -310,7 +333,15 @@ async fn kept(
         keeping.event(event)?;
     }
     let (next, settled) = advance(seam, &turns, &digests, running, accept, true);
-    Ok(Ok(Tail { events: Vec::new(), whole: true, since: None, seam: Seam { rotation: seam.rotation, paging: None, ..next }, settled, kept: true, through: None }))
+    Ok(Ok(Tail {
+        events: Vec::new(),
+        whole: true,
+        since: None,
+        seam: Seam { rotation: seam.rotation, paging: None, ..next },
+        settled,
+        kept: true,
+        through: None,
+    }))
 }
 
 /// What `whole_entries` lists, kept in `keeping` as it comes: when each item
@@ -319,7 +350,11 @@ async fn kept(
 /// not list, its item entries whole and the timeline made of them and its
 /// turns. With the voice session open at the timeline's start. None before
 /// the thread's first words.
-async fn kept_entries(server: &AppServer, thread: &str, keeping: &mut dyn Keeping) -> Result<Option<(Option<String>, BTreeMap<String, u64>)>, String> {
+async fn kept_entries(
+    server: &AppServer,
+    thread: &str,
+    keeping: &mut dyn Keeping,
+) -> Result<Option<(Option<String>, BTreeMap<String, u64>)>, String> {
     // Whether it has begun, as its turns tell: the turns themselves are
     // listed again a page at a time only where the timeline is made of
     // them, so that none is held through the reading.
@@ -330,7 +365,10 @@ async fn kept_entries(server: &AppServer, thread: &str, keeping: &mut dyn Keepin
         Ok(_) => {}
         Err(Unanswered::Rpc { code: -32600, message, data })
             if data.is_null()
-                && message == format!("thread {thread} is not materialized yet; thread/turns/list is unavailable before first user message") =>
+                && message
+                    == format!(
+                        "thread {thread} is not materialized yet; thread/turns/list is unavailable before first user message"
+                    ) =>
         {
             return Ok(None);
         }
@@ -341,26 +379,35 @@ async fn kept_entries(server: &AppServer, thread: &str, keeping: &mut dyn Keepin
     let mut whole_items = false;
     loop {
         let mut digests: BTreeMap<String, u64> = BTreeMap::new();
-        history::each_page(server, "thread/items/list", json!({"threadId": thread, "sortDirection": "asc", "limit": ITEMS_PAGE}), &mut |entry| {
-            if let Some(turn) = entry["turnId"].as_str() {
-                let running = digests.entry(turn.to_string()).or_insert(0);
-                *running = fold(*running, &entry);
-            }
-            if let (Some(turn), Some(id)) = (entry["turnId"].as_str(), entry["item"]["id"].as_str()) {
-                keeping.time(turn, id, Timing::of(&entry))?;
-            }
-            if whole_items {
-                keeping.item(&entry["turnId"].to_string(), entry)?;
-            }
-            Ok(())
-        })
+        history::each_page(
+            server,
+            "thread/items/list",
+            json!({"threadId": thread, "sortDirection": "asc", "limit": ITEMS_PAGE}),
+            &mut |entry| {
+                if let Some(turn) = entry["turnId"].as_str() {
+                    let running = digests.entry(turn.to_string()).or_insert(0);
+                    *running = fold(*running, &entry);
+                }
+                if let (Some(turn), Some(id)) = (entry["turnId"].as_str(), entry["item"]["id"].as_str()) {
+                    keeping.time(turn, id, Timing::of(&entry))?;
+                }
+                if whole_items {
+                    keeping.item(&entry["turnId"].to_string(), entry)?;
+                }
+                Ok(())
+            },
+        )
         .await
         .map_err(|error| error.to_string())?;
         if whole_items {
             ordinary_kept(server, turns.clone(), keeping).await?;
             return Ok(Some((None, digests)));
         }
-        match history::each_page(server, "thread/timeline/list", json!({"threadId": thread}), &mut |entry| keeping.entry(entry)).await {
+        match history::each_page(server, "thread/timeline/list", json!({"threadId": thread}), &mut |entry| {
+            keeping.entry(entry)
+        })
+        .await
+        {
             Ok(voice) => return Ok(Some((voice, digests))),
             // The 0.160 timeline RPC excludes archived threads, and a Codex
             // may refuse it otherwise or not have it at all; its ordinary
@@ -422,24 +469,40 @@ struct Read {
 
 /// The whole timeline; none before the thread's first words.
 async fn whole_entries(server: &AppServer, thread: &str) -> Result<Option<Read>, String> {
-    let turns = match history::pages(server, "thread/turns/list", json!({"threadId":thread,"sortDirection":"asc","itemsView":"notLoaded"})).await {
+    let turns = match history::pages(
+        server,
+        "thread/turns/list",
+        json!({"threadId":thread,"sortDirection":"asc","itemsView":"notLoaded"}),
+    )
+    .await
+    {
         Ok(turns) => turns,
         Err(Unanswered::Rpc { code: -32600, message, data })
             if data.is_null()
-                && message == format!("thread {thread} is not materialized yet; thread/turns/list is unavailable before first user message") =>
+                && message
+                    == format!(
+                        "thread {thread} is not materialized yet; thread/turns/list is unavailable before first user message"
+                    ) =>
         {
             return Ok(None);
         }
         Err(error) => return Err(error.to_string()),
     };
-    let items = history::pages(server, "thread/items/list", json!({"threadId": thread, "sortDirection": "asc", "limit": ITEMS_PAGE}))
-        .await
-        .map_err(|error| error.to_string())?;
-    let (mut timeline, voice, canonical) = match history::pages_with_voice(server, "thread/timeline/list", json!({"threadId": thread})).await {
-        Ok((timeline, voice)) => (timeline, voice, true),
-        Err(Unanswered::Rpc { code: -32600 | -32601, .. }) => (history::ordinary_timeline(&turns, &items), None, false),
-        Err(error) => return Err(error.to_string()),
-    };
+    let items = history::pages(
+        server,
+        "thread/items/list",
+        json!({"threadId": thread, "sortDirection": "asc", "limit": ITEMS_PAGE}),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    let (mut timeline, voice, canonical) =
+        match history::pages_with_voice(server, "thread/timeline/list", json!({"threadId": thread})).await {
+            Ok((timeline, voice)) => (timeline, voice, true),
+            Err(Unanswered::Rpc { code: -32600 | -32601, .. }) => {
+                (history::ordinary_timeline(&turns, &items), None, false)
+            }
+            Err(error) => return Err(error.to_string()),
+        };
     onward::canonical(&mut timeline);
     Ok(Some(Read { timeline, items, voice, canonical }))
 }
@@ -447,7 +510,12 @@ async fn whole_entries(server: &AppServer, thread: &str) -> Result<Option<Read>,
 /// The timeline from the start of `turn` on, read back from the newest
 /// entry, and the items of its turns; none when the turn does not begin
 /// where it did.
-async fn window_entries(server: &AppServer, thread: &str, turn: &str, position: Option<u64>) -> Result<Option<Option<Read>>, String> {
+async fn window_entries(
+    server: &AppServer,
+    thread: &str,
+    turn: &str,
+    position: Option<u64>,
+) -> Result<Option<Option<Read>>, String> {
     let mut timeline = Vec::new();
     let mut params = json!({"threadId": thread, "limit": PAGE});
     let found = loop {
@@ -459,7 +527,10 @@ async fn window_entries(server: &AppServer, thread: &str, turn: &str, position: 
         let Some(Value::Array(data)) = page.get_mut("data").map(Value::take) else {
             return Err("thread/timeline/list answered without data".into());
         };
-        let begins = data.iter().find(|entry| entry["type"] == "turnStarted" && entry["turnId"] == turn).and_then(|entry| entry["position"].as_u64());
+        let begins = data
+            .iter()
+            .find(|entry| entry["type"] == "turnStarted" && entry["turnId"] == turn)
+            .and_then(|entry| entry["position"].as_u64());
         timeline.extend(data);
         if let Some(begins) = begins {
             break Some(begins);
@@ -536,9 +607,13 @@ fn turns_of(timeline: &[Value]) -> Vec<String> {
 
 /// Every item entry of `turn`, in order.
 async fn turn_items(server: &AppServer, thread: &str, turn: &str) -> Result<Vec<Value>, String> {
-    history::pages(server, "thread/items/list", json!({"threadId": thread, "turnId": turn, "sortDirection": "asc", "limit": ITEMS_PAGE}))
-        .await
-        .map_err(|error| error.to_string())
+    history::pages(
+        server,
+        "thread/items/list",
+        json!({"threadId": thread, "turnId": turn, "sortDirection": "asc", "limit": ITEMS_PAGE}),
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// The digest of a turn's item entries as listed: each folded in, in order,

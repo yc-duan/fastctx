@@ -42,6 +42,7 @@ mod book_edit;
 mod book_rows;
 pub(crate) use book_edit::BookEdit;
 mod conflicts;
+mod control;
 mod counts;
 mod format;
 mod hub_rows;
@@ -320,7 +321,7 @@ pub struct Removed {
 }
 
 /// Where one member's letters stand.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Letters {
     /// The member's numbering of its own letters, and the last of them the
     /// hub holds.
@@ -483,6 +484,7 @@ pub struct Store {
     /// The bodies' members, kept as the directory has them at each save.
     pub(crate) bodies: Option<Arc<crate::assets::bodies::Bodies>>,
     pub(crate) published: Option<Arc<arc_swap::ArcSwap<Snapshot>>>,
+    pub(crate) publishing: Arc<fastctx_platform::sync::RwLock<()>>,
     pub(crate) post: Option<Arc<crate::post::Post>>,
     previous: Option<Arc<Snapshot>>,
     pub(crate) book_edit: BookEdit,
@@ -755,6 +757,7 @@ impl Store {
             witness: None,
             bodies: None,
             published: None,
+            publishing: Arc::default(),
             post: None,
             previous: None,
             book_edit: BookEdit::Full,
@@ -1062,77 +1065,6 @@ impl Store {
     pub fn save_hub(&mut self) -> io::Result<()> {
         self.hub_rows.save(&self.metadata.shelf, &self.metadata.hub)?;
         self.publish(false, true, false);
-        Ok(())
-    }
-
-    pub fn save_book(&mut self) -> io::Result<()> {
-        self.renew_shares()?;
-        let edit = std::mem::take(&mut self.book_edit);
-        let changes = rows::Changes { bodies: self.body_changes(&edit)?, ..rows::Changes::default() };
-        let edit = self.book_rows.save_with(&self.metadata.shelf, &mut self.metadata.book, changes, &edit)?;
-        self.metadata.book_saves += 1;
-        self.witness_control()?;
-        self.publish_edit(true, false, false, &edit);
-        Ok(())
-    }
-
-    /// The chain head a control fact just committed reaches the witness and
-    /// the disk before the fact is published or anyone answered.
-    fn witness_control(&self) -> io::Result<()> {
-        let Some(witness) = &self.witness else { return Ok(()) };
-        let latest = self.metadata.shelf.0.read_now(crate::assets::chain::latest).map_err(io::Error::other)?;
-        match latest {
-            Some((seq, head)) => witness.advanced(seq, &head),
-            None => Ok(()),
-        }
-    }
-
-    /// Commits settings and their audit records together, including a batch
-    /// of arrangements. Neither durable baseline advances on failure.
-    /// Bodies' members as the directory about to be saved has them, where an
-    /// edit may have changed them (design §6.2): a whole save, or one of the
-    /// shares or the machines; an account's own edit keeps who it is.
-    fn body_changes(&self, edit: &BookEdit) -> io::Result<Vec<crate::assets::bodies::BodyChange>> {
-        match &self.bodies {
-            Some(bodies) if edit.may_change_bodies() => bodies.changes(&self.book.directory),
-            _ => Ok(Vec::new()),
-        }
-    }
-
-    /// New shares waiting, and those whose basis this directory no longer
-    /// has, wait at a revision of this save (design §6.3).
-    fn renew_shares(&mut self) -> io::Result<()> {
-        // This save takes the chain's next number.
-        let seq = self
-            .metadata
-            .shelf
-            .0
-            .read_now(crate::assets::chain::latest)
-            .map_err(io::Error::other)?
-            .map_or(0, |(seq, _)| seq)
-            + 1;
-        if crate::shares::renew(&mut self.book.directory, seq) {
-            self.book_edit = BookEdit::Full;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn save_hub_and_book(&mut self) -> io::Result<()> {
-        self.renew_shares()?;
-        let mut changes = rows::Changes { bodies: self.body_changes(&self.book_edit)?, ..rows::Changes::default() };
-        let next = self.hub_rows.stage(&self.metadata.hub, &mut changes)?;
-        let edit = std::mem::take(&mut self.book_edit);
-        let edit = match self.book_rows.save_with(&self.metadata.shelf, &mut self.metadata.book, changes, &edit) {
-            Ok(edit) => edit,
-            Err(error) => {
-                self.hub_rows.lost();
-                return Err(error);
-            }
-        };
-        self.hub_rows.committed(next);
-        self.metadata.book_saves += 1;
-        self.witness_control()?;
-        self.publish_edit(true, true, false, &edit);
         Ok(())
     }
 

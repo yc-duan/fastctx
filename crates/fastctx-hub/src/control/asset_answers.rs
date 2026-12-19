@@ -10,12 +10,12 @@ use fastctx_net::wire::{Down, Told};
 use fastctx_types::MachineName;
 use fastctx_types::assets::{Push, Reply, Request};
 
+use crate::Hub;
 use crate::assets::pace;
 use crate::assets::serve::{Room, Whole};
 use crate::assets::work;
 use crate::origin::Origin;
 use crate::outq::Outq;
-use crate::{Hub, Out};
 
 type Answered = (Result<Reply, String>, Vec<(MachineName, Push)>, Option<work::Turn>);
 
@@ -50,20 +50,23 @@ pub(super) async fn answer(hub: &Arc<Hub>, out: &Outq, origin: &Origin, id: u64,
         }
         _ => (answer, None, pushes, work),
     };
-    let (whole, unchanged) = (pace::whole(&answer), pace::unchanged(&answer));
-    let answer = answer.map(|reply| Told::Assets { reply });
-    // The answer's turn at the hub's work is held until it is queued.
-    if let Ok((bytes, as_made)) = out.send_counted(Out::Frame(Down::Told { id, answer }))
-        && as_made
-    {
-        if unchanged {
-            pace::told_unchanged();
+    let output = out.clone();
+    fastctx_platform::task::blocking(move || {
+        let _work = work;
+        let (whole, unchanged) = (pace::whole(&answer), pace::unchanged(&answer));
+        let answer = answer.map(|reply| Told::Assets { reply });
+        if let Ok((bytes, as_made)) = output.answer(id, answer)
+            && as_made
+        {
+            if unchanged {
+                pace::told_unchanged();
+            }
+            if let (Some(facts), Some(turn)) = (whole, turn) {
+                turn.gave(facts, bytes, Instant::now());
+            }
         }
-        if let (Some(facts), Some(turn)) = (whole, turn) {
-            turn.gave(facts, bytes, Instant::now());
-        }
-    }
-    drop(work);
+    })
+    .await;
     tell(hub, pushes);
 }
 
@@ -80,17 +83,23 @@ async fn asked(
     most: Option<usize>,
     by: Instant,
 ) -> Option<Answered> {
+    let kind = work::Kind::of(&request);
     let turn = tokio::select! {
-        turn = hub.assets.work.turn_by(&origin.name, by) => turn,
+        biased;
         () = out.closed() => return None,
+        turn = hub.assets.work.turn_by(&origin.name, kind, by) => turn,
     };
     let turn = match turn {
         Ok(turn) => turn,
         Err(why) => return Some((Err(why), Vec::new(), None)),
     };
     let origin = origin.clone();
-    let (answer, pushes) = hub
-        .blocking(move |hub| crate::assets::answering::answer(&hub, &origin, request, Room::Control, whole, most))
+    let (answer, pushes, turn) = hub
+        .blocking(move |hub| {
+            turn.began();
+            let (reply, pushes) = crate::assets::answering::answer(&hub, &origin, request, Room::Control, whole, most);
+            (reply, pushes, turn)
+        })
         .await;
     Some((answer, pushes, Some(turn)))
 }

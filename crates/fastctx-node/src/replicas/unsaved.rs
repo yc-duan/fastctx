@@ -46,25 +46,20 @@ pub(crate) fn keep(world: &WorldDir, id: &str, file: &Path, text: &[u8]) -> io::
     Ok(path)
 }
 
-/// Moves what stands at `standing`, a file or a whole folder, aside into
-/// what is kept for the copy `id` as `name`, as it is: in a folder of its own
-/// made now, so that it is kept as long as what is written there. Where that
-/// is on another volume, it is moved beside where it stood instead, under a
-/// name scans leave alone. Nothing is copied or removed. Where it went.
+/// Move a whole entry into a fresh directory. Cross-volume moves are
+/// handled at the source, so partially copied trees never replace a save.
 pub(crate) fn set_aside(world: &WorldDir, id: &str, standing: &Path, name: &str) -> io::Result<PathBuf> {
     let _ = prune(world);
     let directory = folder(world, id);
     fastctx_platform::ensure_private_dir(&directory)?;
     let holder = directory.join(stamped(name));
-    fastctx_platform::ensure_private_dir(&holder)?;
+    fastctx_platform::disk::create_dir(&holder)?;
     let path = holder.join(name);
-    if fastctx_platform::disk::rename(standing, &path).is_ok() {
-        return Ok(path);
+    if let Err(error) = fastctx_platform::disk::rename(standing, &path) {
+        let _ = fastctx_platform::disk::remove_dir(&holder);
+        return Err(error);
     }
-    let _ = fastctx_platform::disk::remove_dir(&holder);
-    let beside = standing.with_file_name(format!(".fastctx-kept-{}.tmp", jiff::Timestamp::now().as_nanosecond()));
-    fastctx_platform::disk::rename(standing, &beside)?;
-    Ok(beside)
+    Ok(path)
 }
 
 /// Lets go of what is kept aside for the copy `id`.

@@ -360,25 +360,25 @@ impl Database {
         // takes the place of. A hook not put on fails the opening: the
         // connection may keep a hook whose state was freed.
         let ending = if shape.fold_inside {
-            checkpointer::inside(path, kept.keeper.clone())
+            checkpointer::inside(path, &metrics.readings, kept.keeper.clone())
         } else {
-            let logged = metrics.readings.log_pages;
             checkpointer::install(
                 &mut connection,
                 path,
                 shape.checkpoint_pages.unwrap_or(1000),
-                logged,
+                &metrics.readings,
                 kept.keeper.clone(),
             )?
         };
-        let (queue, measurements, noticed, file, relaxed) =
-            (writes.clone(), metrics.clone(), damage.clone(), path.to_path_buf(), unsettled.clone());
+        let idle = ending.idle(shape.fold_inside);
+        let (queue, measurements, noticed, relaxed) =
+            (writes.clone(), metrics.clone(), damage.clone(), unsettled.clone());
         std::thread::Builder::new().name(writer::thread_name(path)).spawn(move || {
             // Dropped as the writer ends, unwinding too, after its connection
             // and with it the last checkpoint: the thread that folded the log
             // beside it is gone, then the file's keeper is let go.
             let _ending = ending;
-            writer::run(connection, queue, measurements, noticed, file, relaxed, guard);
+            writer::run(connection, queue, measurements, noticed, idle, relaxed, guard);
         })?;
         Ok(Self(Arc::new(Inner {
             writes,
@@ -718,7 +718,19 @@ impl Database {
         write: impl FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
         committed: impl FnOnce(&T) + Send + 'static,
     ) -> Result<T> {
-        self.commit_now(priority, bytes, true, write, committed)
+        self.commit_now(priority, bytes, true, ANSWER, write, committed)
+    }
+
+    /// A single publisher must not admit another revision while the first
+    /// one can still commit. Let it retain the receipt past the ordinary
+    /// RPC deadline, with a bounded allowance for a stalled disk.
+    #[track_caller]
+    pub fn write_serialized_now<T: Send + 'static>(
+        &self,
+        bytes: usize,
+        write: impl FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.commit_now(Priority::Normal, bytes, true, ANSWER * 3, write, |_| {})
     }
 
     /// Commits as `write_now_at` does without waiting for the disk: the
@@ -733,7 +745,7 @@ impl Database {
         bytes: usize,
         write: impl FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.commit_now(priority, bytes, false, write, |_| {})
+        self.commit_now(priority, bytes, false, ANSWER, write, |_| {})
     }
 
     /// Commits each of `writes` in order and durably, as `write_now_at`
@@ -858,6 +870,7 @@ impl Database {
                 priority,
                 64,
                 true,
+                ANSWER,
                 |db| {
                     let version: u32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
                     db.pragma_update(None, "user_version", version)?;
@@ -874,6 +887,7 @@ impl Database {
         priority: Priority,
         bytes: usize,
         durable: bool,
+        receipt_limit: Duration,
         write: impl FnOnce(&rusqlite::Connection) -> Result<T> + Send + 'static,
         committed: impl FnOnce(&T) + Send + 'static,
     ) -> Result<T> {
@@ -897,7 +911,7 @@ impl Database {
                     let _ = send.send(result);
                 }),
             )?;
-            blocking::wait(receive, ANSWER).ok_or_else(unknown)?.map_err(|_| unknown())?
+            blocking::wait(receive, receipt_limit).ok_or_else(unknown)?.map_err(|_| unknown())?
         })
     }
 

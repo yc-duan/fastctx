@@ -62,21 +62,15 @@ pub(crate) fn permitted(node: &Node, route: &Route) -> Result<(), String> {
     if view.account(&route.head.owner).is_none_or(|owner| owner.opened != route.head.opened) {
         return Err("the replica's owning account was replaced or removed".into());
     }
-    let allowed = match &route.head.document {
-        Document::History { scope, .. } => {
-            node.replicas.state.folders.lock().values().any(|folder| {
-                folder.account.hub == route.account.hub && state::scope_key(&folder.scope) == state::scope_key(scope)
-            }) && scope_allowed(
-                node,
-                &Folder { account: route.account.clone(), scope: scope.clone(), path: route.path.clone() },
-            )
+    let folder = {
+        let folders = node.replicas.state.folders.lock();
+        match &route.head.document {
+            Document::History { scope, .. } => folders.scope(&route.account.hub, scope),
+            Document::Plan { owner } => folders.plan(&route.account.hub, &route.head.owner, owner),
         }
-        Document::Plan { owner } => node.replicas.state.folders.lock().values().any(|folder| {
-            folder.account.hub == route.account.hub
-                && matches!(&folder.scope, Scope::Conversation { conversation } if &conversation.address == owner)
-                && scope_allowed(node, folder)
-        }),
+        .cloned()
     };
+    let allowed = folder.as_ref().is_some_and(|folder| scope_allowed(node, folder));
     if allowed { Ok(()) } else { Err("this computer no longer keeps this record".into()) }
 }
 
@@ -106,16 +100,14 @@ pub(crate) fn save_now(
     let _publication = node.replicas.state.publication.read();
     let route = Route::from(copy);
     permitted(node, &route)?;
-    if node.replicas.state.routes.lock().get(&copy.id()).is_none_or(|current| current.epoch != copy.epoch) {
-        return Err("this document copy was withdrawn while its operation was in progress".into());
-    }
-    let changed = node
-        .replicas
-        .state
-        .routes
-        .lock()
-        .get(&copy.id())
-        .is_none_or(|before| before.head != route.head || before.path != route.path);
+    let id = copy.id();
+    let changed = {
+        let routes = node.replicas.state.routes.lock();
+        let Some(current) = routes.get(&id).filter(|current| current.epoch == copy.epoch) else {
+            return Err("this document copy was withdrawn while its operation was in progress".into());
+        };
+        current.head != route.head || current.path != route.path
+    };
     let mut kept = copy.clone();
     // An edit already accepted or queued stays durable when history is paused.
     if publish && super::sync::enabled(node, &copy.account, &copy.head.document) {
@@ -131,8 +123,7 @@ pub(crate) fn save_now(
     if let Some(warning) = state::save(&node.world, &kept).map_err(|error| error.to_string())? {
         node.log.line(warning);
     }
-    node.replicas.state.relocated(copy);
-    node.replicas.state.routes.lock().insert(copy.id(), route);
+    node.replicas.state.relocated(id, route);
     drop(_publication);
     if changed {
         crate::context::invalidations::document(node, &copy.account.hub, &copy.head.document);
@@ -154,26 +145,17 @@ fn project(node: &Node, copy: &Copy, previous: Option<&Text>) -> Result<Option<P
     // Other programs write the file, and what they write is taken in; on a
     // machine shared whole it is read-only (`super::intake`).
     let readonly = super::intake::shared_whole(node, &copy.account.hub);
-    let published = super::files::publish_as(&copy.path, &text, copy.projected.as_ref(), previous, readonly)
-        .map_err(|error| error.to_string())?;
-    // What another program wrote there and was not taken in before the
-    // latest version went over it is kept, never lost.
-    if let Some(raced) = published.raced {
-        let said = match super::intake::keep_aside(&node.world, &copy.id(), &copy.path, &raced) {
-            Ok(kept) => format!(
-                "{}: written by another program as the latest version was written over it; what was written is kept at {}",
-                copy.path.display(),
-                kept.display()
-            ),
-            Err(error) => format!(
-                "{}: written by another program as the latest version was written over it, and could not be kept: {error}",
-                copy.path.display()
-            ),
-        };
+    let published = super::files::publish_as(&copy.path, &text, copy.projected.as_ref(), previous, readonly, &mut |bytes| {
+        let kept = super::intake::keep_aside(&node.world, &copy.id(), &copy.path, bytes)?;
+        let said = format!(
+            "{}: written by another program as the latest version was written over it; what was written is kept at {}",
+            copy.path.display(), kept.display()
+        );
         node.log.line(format_args!("{said}"));
-        node.replicas.told.push(&copy.head.document, said);
-    }
-    Ok(Some(published.projected))
+        node.replicas.told.push(copy, said);
+        Ok(())
+    }).map_err(|error| error.to_string())?;
+    Ok(Some(published))
 }
 
 /// Whether the document is of a conversation of this machine that no longer
@@ -294,13 +276,7 @@ pub(crate) fn folder_now(node: &Node, folder: Folder) -> Result<(), String> {
     if let Some(warning) = state::save_folder(&node.world, &folder).map_err(|error| error.to_string())? {
         node.log.line(warning);
     }
-    let mut folders = node.replicas.state.folders.lock();
-    folders.retain(|path, existing| {
-        path == &folder.path
-            || existing.account.hub != folder.account.hub
-            || state::scope_key(&existing.scope) != state::scope_key(&folder.scope)
-    });
-    folders.insert(folder.path.clone(), folder);
+    node.replicas.state.folders.lock().insert(folder);
     Ok(())
 }
 

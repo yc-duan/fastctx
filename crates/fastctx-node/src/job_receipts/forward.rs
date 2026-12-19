@@ -151,7 +151,11 @@ async fn forward_one(node: &Arc<Node>, path: &Path) -> io::Result<bool> {
         let (asking, destination) = (node.clone(), destination.clone());
         task::blocking(move || crate::facts::completion_receipts(&asking, &destination)).await
     };
-    if !receipts {
+    if receipts.is_none() && sending.consumption.is_some() {
+        retry(node, path, "waiting for the owner's completion receipt capability".into()).await?;
+        return Ok(false);
+    }
+    if !receipts.unwrap_or(false) {
         let whole = sending
             .delivery
             .as_ref()

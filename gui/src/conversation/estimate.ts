@@ -31,6 +31,8 @@ export function estimate(block: Block, line: number, chars: number, acts: number
     return height;
   };
   switch (block.kind) {
+    case "brief":
+      return Math.max(170, 90 + block.brief.steps.length * Math.max(30, line));
     case "activity-group":
       return 28;
     case "heard":

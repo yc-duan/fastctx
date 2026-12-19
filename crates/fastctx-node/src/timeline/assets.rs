@@ -1487,7 +1487,8 @@ fn body_small(encoded: &[u8]) -> Body {
 /// and that object's bytes (put only when the record is written).
 pub(super) fn body(event: &SessionEvent, encoded: Vec<u8>) -> Result<Body, Failure> {
     let stored = super::stored::form(event);
-    if stored.is_none() && encoded.len() < RECORD_BYTES {
+    let media = stored.is_some() || super::stored::media(event);
+    if !media && encoded.len() < RECORD_BYTES {
         return Ok(body_small(&encoded));
     }
     // The likeness is of the event as the host told it, whichever form is
@@ -1503,6 +1504,7 @@ pub(super) fn body(event: &SessionEvent, encoded: Vec<u8>) -> Result<Body, Failu
     body.extend_from_slice(
         &serde_json::to_vec(&serde_json::json!({
             "bytes": kept.len(),
+            "reading": !media && super::stored::reading(event),
             "slim": preview::preview(shown),
             "likeness": super::identity::likeness_of(event, &told),
         }))

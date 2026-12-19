@@ -15,7 +15,7 @@ import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { figures, fileRow } from "../files/changed";
 import { commonFolder, tally, within, type ChangedFile } from "../files/model";
-import { FileTree, type Listing } from "../files/tree";
+import { FileTree, type ListDirectory } from "../files/tree";
 import type { ViewTab } from "../files/view";
 import type { FilesWords } from "../files/words";
 import { msOf } from "../motion";
@@ -27,7 +27,7 @@ export interface SideFilesSeams {
   /** The machine the conversation's agent lives on: not said on its rows. */
   machine: string;
   /** A folder's listing on a machine; none where machines cannot list. */
-  list: ((machine: string, path: string) => Promise<Listing>) | null;
+  list: ListDirectory | null;
   /** A machine's home: where its tree starts when the conversation names
    *  no folder there. */
   home(machine: string): Promise<string | null>;
@@ -281,7 +281,7 @@ export class SideFiles implements SidePage {
         const browse = this.seams.browse ? `<button class="icon-button sf-root-go" type="button" data-machine="${escape(machine.name)}" aria-label="${escape(words.side.browse)}" title="${escape(words.side.browse)}">${glyph("expand", 16)}</button>` : "";
         section.innerHTML = `<div class="sf-root-top"><button class="sf-root-head" type="button" aria-expanded="${!shut}"><span class="sh-turn">${glyph("chevron", 18)}</span>${glyph("machine", 16)}<b>${escape(machine.name)}</b><span><bdi></bdi></span></button>${browse}</div><div class="sh-fold${shut ? "" : " open"}"><div class="sh-fold-inner"></div></div>`;
         const going = section.querySelector<HTMLElement>(".sf-root-go");
-        const tree = new FileTree({ words, list: list ? (path) => list(machine.name, path) : null, chosen: (path) => this.seams.open(machine.name, path, null), detail: this.seams.detail });
+        const tree = new FileTree({ words, list: list ? (path, cursor, live) => list(machine.name, path, cursor, live) : null, chosen: (path) => this.seams.open(machine.name, path, null), detail: this.seams.detail });
         tree.changed(this.files.filter((file) => file.machine === machine.name));
         section.querySelector(".sh-fold-inner")!.append(tree.element);
         holder.append(section);
@@ -290,7 +290,7 @@ export class SideFiles implements SidePage {
           named.textContent = folder ?? "";
           named.parentElement!.title = folder ?? "";
           if (going) going.dataset.folder = folder ?? "";
-          tree.show(folder, list === null ? "changed" : "all");
+          tree.show(folder, list === null || !folder ? "changed" : "all");
         };
         this.trees.set(key, { machine: machine.name, tree });
         // Its folder is said in its head at once; its tree is read once it

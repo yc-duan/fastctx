@@ -55,7 +55,8 @@ pub(crate) fn publish(
 /// Whether the record `kind` `key` is one of the conversation `resident`'s
 /// documents: its plan, or a page of its history.
 pub(crate) fn documents_of(kind: &str, key: &str, resident: &str) -> bool {
-    (kind == fastctx_types::plan::KIND && key == resident)
+    (matches!(kind, fastctx_types::plan::KIND | fastctx_types::background::BRIEF | fastctx_types::background::REVIEW)
+        && key == resident)
         || (kind == fastctx_types::history::RECORD_KIND
             && key.strip_prefix(resident).is_some_and(|suffix| suffix.starts_with('/')))
 }
@@ -182,6 +183,8 @@ pub(crate) fn settle(
             conversation: super::storage::record_conversation(&record),
         },
     );
+    account.project_summary(&record);
+    slot.transition.project(&record);
     Ok(Settled::Published)
 }
 

@@ -143,7 +143,13 @@ fn now(hub: &Hub) -> serde_json::Value {
         // The threads' rules broken, by kind and place (`fastctx_platform::conduct`).
         "violations": fastctx_platform::conduct::total(),
         "violated": fastctx_platform::conduct::snapshot(),
-        // How long tasks waited for a thread on each runtime (`fastctx_platform::task::watch`).
+        // Account and asset work, then the control transport, by operation.
+        // The same histogram bounds apply to all timings (`fastctx_platform::task::watch`).
+        "requests": {
+            "bounds_us": readings.bounds_us,
+            "timings": readings.timings.iter().filter(|t| t.name.starts_with("hub.control.") || t.name.starts_with("hub.read.") || t.name.starts_with("hub.assets.") || t.name.starts_with("hub.answer.")).collect::<Vec<_>>(),
+            "counts": readings.counts.iter().filter(|c| c.name.starts_with("hub.control.") || c.name.starts_with("hub.read.") || c.name.starts_with("hub.assets.")).collect::<Vec<_>>(),
+        },
         "runtime": readings.timings.iter().filter(|timing| timing.name.starts_with("runtime.hub")).collect::<Vec<_>>(),
         // Successions asked after, answered as unchanged, given whole and
         // put off by their device's pace (`assets::pace`).

@@ -17,6 +17,17 @@ mod status;
 pub use status::*;
 mod withdrawal;
 
+/// The oldest client that can connect to this hub. Older nodes repeatedly
+/// request entire succession proofs, even when no evidence changed.
+pub const MINIMUM_CLIENT: &str = "1.0.1-beta.31";
+
+/// Admission uses release ordering, independently of the network's update advice.
+pub fn supports_client(version: &str) -> bool {
+    static FLOOR: std::sync::LazyLock<semver::Version> =
+        std::sync::LazyLock::new(|| semver::Version::parse(MINIMUM_CLIENT).expect("valid client minimum"));
+    release(version).is_some_and(|v| v >= *FLOOR)
+}
+
 /// The first release accepting selected versions and remote update settings.
 pub const ASKED_SINCE: &str = "1.0.1-beta.3";
 

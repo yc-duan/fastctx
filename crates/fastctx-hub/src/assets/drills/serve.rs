@@ -944,7 +944,7 @@ fn asks_behind_the_gate() {
     let Reply::Sealed { why, .. } = ask(&store, &m1, &k1, open(vec![])).unwrap() else { panic!("sealed at start") };
     assert!(why.contains("each time it starts"), "{why}");
     {
-        let mut held = assets.seal_held();
+        let mut held = assets.opening();
         crate::assets::Assets::openable(&held).unwrap();
         *held = None;
     }
@@ -966,7 +966,7 @@ fn asks_behind_the_gate() {
     assert!(matches!(ask(&store, &m1, &k1, take).unwrap(), Reply::Sealed { .. }), "nothing of assets once sealed");
     // A hub sealed only as it started that is shown it was put back seals
     // for its recovery: the super administrator no longer opens it (AI04).
-    *assets.seal_held() = None;
+    *assets.opening() = None;
     assets.seal_at_start();
     assert!(assets.sealed().is_some_and(|why| crate::assets::Assets::is_start_seal(&why)));
     let Reply::Sealed { why, .. } = ask(&store, &m1, &k1, open(vec![fake])).unwrap() else { panic!("sealed") };
@@ -1217,7 +1217,7 @@ fn bodies_outlive_their_machine() {
     };
     assert!(why.contains("keyring lacks"), "escalated: {why}");
     assert!(crate::assets::Assets::openable(&assets.seal_held()).is_err(), "not opened as an ordinary start");
-    *assets.seal_held() = None;
+    *assets.opening() = None;
     assert!(
         matches!(ask(&store, &m3, &k3, pinned(vec![legit])).unwrap(), Reply::Sealed { .. }),
         "the keyring's own successor: put back to before a rotation"

@@ -275,7 +275,7 @@ async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     fastctx_platform::task::spawn_blocking(move || -> std::io::Result<()> {
         super::local::prepare_hold(&directory)?;
         intents::prepare(&directory)?;
-        let bytes = serde_json::to_vec(&saving)?.len() + serde_json::to_vec(&next)?.len();
+        let bytes = fastctx_types::json_size(&saving)? + fastctx_types::json_size(&next)?;
         crate::records::write_then_at(
             &directory,
             fastctx_storage::Priority::Interactive,

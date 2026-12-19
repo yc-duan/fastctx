@@ -48,6 +48,19 @@ fn directory(node: &Node, to: &ResidentId) -> PathBuf {
 
 /// Returns only after this node can recover the accepted letter on restart.
 pub(crate) fn keep(node: &Arc<Node>, to: &ResidentId, delivery: Delivery, owed: Owed) -> io::Result<()> {
+    keep_if(node, to, delivery, owed, 0, |_| Ok(true))
+}
+
+/// A conditional receipt settles its source and queues the notice in
+/// one database write. Wake the queue only after a successful commit.
+pub(crate) fn keep_if(
+    node: &Arc<Node>,
+    to: &ResidentId,
+    delivery: Delivery,
+    owed: Owed,
+    extra: usize,
+    accept: impl FnOnce(&crate::records::Rows<'_>) -> fastctx_storage::Result<bool> + Send + 'static,
+) -> io::Result<()> {
     if !node.residents.knows(to) {
         if node.residents.deleted(to).is_some() {
             return Ok(());
@@ -58,17 +71,38 @@ pub(crate) fn keep(node: &Arc<Node>, to: &ResidentId, delivery: Delivery, owed: 
     let path = directory.join(format!("{}.json", delivery.id));
     let at = delivery.at;
     let entry = Entry { to: to.clone(), delivery, owed, order: 0, decision: Default::default(), released: None };
-    match items::enqueue(&path, serde_json::to_vec(&entry)?, Some(at))? {
-        items::Enqueued::Inserted => {}
-        items::Enqueued::Finished => return Ok(()),
-        items::Enqueued::Existing(bytes) => {
-            let prior: Entry = serde_json::from_slice(&bytes)?;
-            if prior.to != entry.to || prior.delivery.notice != entry.delivery.notice || prior.owed != entry.owed {
-                return Err(io::Error::other("the accepted letter changed under the same identity"));
+    let bytes = serde_json::to_vec(&entry)?;
+    let queued = items::change(&path, bytes.len() + 64 + extra, move |rows, family, key| {
+        if !accept(rows)? {
+            return Ok(false);
+        }
+        match items::enqueue_in(rows, family, key, &bytes, Some(at))? {
+            items::Enqueued::Inserted => {}
+            items::Enqueued::Finished => return Ok(false),
+            items::Enqueued::Existing(bytes) => {
+                let prior: Entry = crate::records::decode(&bytes)?;
+                // A retry after upgrading can add job coordinates to an older
+                // failure. The accepted notice and its original identity win.
+                let mut notice = entry.delivery.notice;
+                if let Notice::World {
+                    fact: fastctx_types::residents::WorldFact::DeliveryFailed { job: None, .. }, ..
+                } = prior.delivery.notice
+                    && let Notice::World {
+                        fact: fastctx_types::residents::WorldFact::DeliveryFailed { job, .. }, ..
+                    } = &mut notice
+                {
+                    *job = None;
+                }
+                if prior.to != entry.to || prior.delivery.notice != notice || prior.owed != entry.owed {
+                    return Err(fastctx_storage::Error::new("the accepted letter changed under the same identity"));
+                }
             }
         }
+        Ok(true)
+    })?;
+    if queued {
+        wake(node, to);
     }
-    wake(node, to);
     Ok(())
 }
 

@@ -1,26 +1,35 @@
-// What the World keeps on this machine, and deleting it: the JSON form of
-// `fastctx_types::data` (the settings page 本机数据, `fastctx data`). Each
-// machine manages only its own; the request never goes to another machine.
+// Storage preferences and the file directory belong to an account.
+// A disk inventory or a cache removal acts only on this device.
 
+import type { Conversation, Directory, History, StorageAnswer, StorageRequest } from "./storage";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentName, MachineName, Timestamp } from "./wire";
 
 /** `kept`: what was last measured, at once (`unmeasured` while nothing was);
  *  an earlier node measures. */
 export type DataCall =
+  | { do: "storage"; hub: string | null; account: string | null; request: StorageRequest }
+  | { do: "histories"; hub: string | null; account: string | null; after: string | null }
+  | { do: "clear_scratch"; rooms: ScratchKey[] }
+  | { do: "clear_copies"; hub: string; account: string; apply: boolean; only: CopyHeld[] | null }
   | { do: "list"; kept?: boolean }
   | { do: "delete"; names: string[] }
   | { do: "output_days"; days: number | null }
+  | { do: "guest_days"; days: number }
   | { do: "clear_cache" }
   | { do: "copies" }
   | { do: "set_copies"; hub: string; account: string; on: boolean; auto?: boolean }
   | { do: "app_opened"; hub: string; account: string; opened: number };
 
 export type DataReply =
-  | { data: "cache_cleared"; bytes: number }
+  | { data: "storage"; answer: StorageAnswer }
+  | { data: "histories"; page: Directory<Conversation> }
+  | { data: "scratch_cleared"; results: Deletion[] }
+  | ({ data: "cleared" } & Cleared)
   | ({ data: "listed" } & Space)
   | { data: "unmeasured" }
   | { data: "deleted"; deletions: Deletion[] }
+  | { data: "guest_days"; days: number }
   | { data: "output_days"; days: number; output_retention?: string }
   | { data: "cache_cleared"; bytes: number }
   | { data: "copies"; accounts: CopiesOf[] };
@@ -33,6 +42,7 @@ export interface CopiesOf {
   /** When the account was opened, in milliseconds. */
   opened: number;
   on: boolean;
+  selection?: {device:string; history:History; pinned:number; archive:boolean};
   /** What set it so: `owner` (pinned), `app` (the application came to the
    *  front there lately) or `used` (not: only what is read there is kept). */
   source?: string;
@@ -73,7 +83,30 @@ export type CopiesAnswer = { copies: "report"; accounts: CopiesOf[] } | ({ copie
 /** The days full command output may be kept for, to choose from. */
 export const OUTPUT_DAYS = [1, 3, 7, 14, 30];
 
+export interface ScratchKey {
+  room: string;
+  stamp: string;
+}
+
+export interface Temporary {
+  key: ScratchKey;
+  changed: string | null;
+  bytes: number;
+  title: string;
+  guest: boolean;
+  busy: boolean;
+}
+
 export interface Space {
+  local?: {
+    available: number | null;
+    originals: number;
+    library: number;
+    scratch: number;
+    guest_days?: number;
+    rooms: Temporary[];
+    issues: string[];
+  };
   machine: MachineName;
   at: Timestamp;
   root: string;

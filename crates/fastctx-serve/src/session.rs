@@ -19,6 +19,7 @@ use serde_json::Value;
 mod lifetime;
 #[cfg(test)]
 mod listing;
+pub(crate) mod media;
 
 use crate::answer::{self, Answer};
 use crate::protocol::{CLIENT_INFO, VERSION_KEY};
@@ -51,7 +52,7 @@ pub struct Session {
     conversation: Option<ResidentId>,
     /// The residents this session's calls belong to, by Codex thread; calls
     /// with no thread share the entry for `None`.
-    residents: tokio::sync::Mutex<HashMap<Option<String>, Arrival>>,
+    residents: Mutex<HashMap<Option<String>, ArrivalSlot>>,
     /// Who the calls of each thread were, kept when the connection to the
     /// node breaks, so the session arrives again as the same resident.
     were: Mutex<HashMap<Option<String>, ResidentId>>,
@@ -68,6 +69,8 @@ pub struct Session {
     /// Whether the host is to be told in a while to list the tools again.
     relisting: std::sync::atomic::AtomicBool,
 }
+
+type ArrivalSlot = Arc<tokio::sync::Mutex<Option<Arrival>>>;
 
 struct Arrival {
     whereabouts: Whereabouts,
@@ -96,7 +99,7 @@ impl Session {
             host_process: fastctx_platform::host_process::parent_identity().ok(),
             resident,
             conversation,
-            residents: tokio::sync::Mutex::new(HashMap::new()),
+            residents: Mutex::new(HashMap::new()),
             were: Mutex::new(HashMap::new()),
             starting: Arc::new(tokio::sync::Mutex::new(())),
             lifetime_reported: Mutex::new(None),
@@ -146,7 +149,7 @@ impl Session {
             host_process: self.host_process.clone(),
             resident: self.resident.clone(),
             conversation: self.conversation.clone(),
-            residents: tokio::sync::Mutex::new(HashMap::new()),
+            residents: Mutex::new(HashMap::new()),
             were: Mutex::new(HashMap::new()),
             starting: Arc::new(tokio::sync::Mutex::new(())),
             lifetime_reported: Mutex::new(None),
@@ -734,27 +737,28 @@ impl Session {
             };
         }
         let thread = meta.and_then(|meta| meta.get("threadId")).and_then(Value::as_str).map(str::to_string);
+        let slot = self.residents.lock().entry(thread.clone()).or_default().clone();
+        // Waiting for a turn can be cancelled. Once the arrival connection
+        // is in use, finish its exchange even if the caller leaves.
+        let owned = slot.lock_owned().await;
         let session = self.clone();
-        // A tool cancellation does not end its session's arrival connection.
-        // Finish this read-only probe/registration even if that caller leaves.
-        tokio::spawn(async move { session.arrival(host, thread).await })
+        tokio::spawn(async move { session.arrival(host, thread, owned).await })
             .await
             .map_err(|error| format!("checking the session's arrival: {error}"))?
     }
 
-    async fn arrival(self: &Arc<Self>, host: Host, thread: Option<String>) -> Result<Whereabouts, String> {
-        let mut residents = self.residents.lock().await;
-        if let Some(mut known) = residents.remove(&thread) {
-            // Check the arrival connection itself before trusting presence. A detached
-            // EOF watcher can run after this call has already reached a replacement node.
-            match known.client.call(Call::Machines { resident: None, login: None, thread: None, scratch: false }).await
-            {
-                Ok(Reply::Machines { .. }) => {
-                    let whereabouts = known.whereabouts.clone();
-                    residents.insert(thread, known);
-                    return Ok(whereabouts);
-                }
-                Err(CallError::Broken(_)) => {}
+    async fn arrival(
+        self: &Arc<Self>,
+        host: Host,
+        thread: Option<String>,
+        mut slot: tokio::sync::OwnedMutexGuard<Option<Arrival>>,
+    ) -> Result<Whereabouts, String> {
+        if let Some(known) = slot.as_mut() {
+            let probe = Call::Machines { resident: None, login: None, thread: None, scratch: false, probe: true };
+            match known.client.call(probe).await {
+                // An older service answers a probe with its machine list.
+                Ok(Reply::Done | Reply::Machines { .. }) => return Ok(known.whereabouts.clone()),
+                Err(CallError::Broken(_)) => *slot = None,
                 Err(error) => return Err(error.to_string()),
                 Ok(other) => return Err(format!("the node answered something else: {other:?}")),
             }
@@ -784,7 +788,7 @@ impl Session {
                 // The connection the resident arrived on stays open for as
                 // long as the session lives; if the node closes it, as when
                 // it restarts, the next call arrives again.
-                residents.insert(thread, Arrival { whereabouts: whereabouts.clone(), client });
+                *slot = Some(Arrival { whereabouts: whereabouts.clone(), client });
                 Ok(whereabouts)
             }
             Ok(other) => Err(format!("the node answered something else: {other:?}")),
@@ -847,6 +851,7 @@ impl Session {
             login: self.login(&host),
             thread,
             scratch: true,
+            probe: false,
         });
         let answered = match deadline {
             Some(deadline) => {
@@ -855,7 +860,7 @@ impl Session {
             None => asked.await,
         };
         match answered {
-            Ok(Reply::Machines { here, others, groups, collab, mut scratch, speaks, asker, sentinels }) => {
+            Ok(Reply::Machines { here, others, groups, collab, mut scratch, speaks, asker, media, .. }) => {
                 if !client.scratch_locations {
                     scratch = here
                         .iter()
@@ -864,7 +869,7 @@ impl Session {
                         .map(|name| (name, Err(fastctx_types::scratch::words::OLD_NODE.into())))
                         .collect();
                 }
-                Ok(Some(crate::tools::Machines { here, others, groups, collab, scratch, speaks, asker, sentinels }))
+                Ok(Some(crate::tools::Machines { here, others, groups, collab, scratch, speaks, asker, media }))
             }
             Ok(other) => Err(format!("the node answered something else: {other:?}")),
             Err(error) => Err(error.to_string()),
@@ -924,10 +929,10 @@ impl Session {
                 let Ok(mut changes) = client.watch_tools(Call::WatchTools { resident: watched }).await else { return };
                 // What changed while no node was watched is told now.
                 if !first {
-                    output.send(&crate::tools::list_changed());
+                    output.send(&crate::tools::list_changed()).await;
                 }
                 while changes.next().await.is_ok() {
-                    output.send(&crate::tools::list_changed());
+                    output.send(&crate::tools::list_changed()).await;
                 }
             });
             *watching = Some((resident, task));
@@ -962,11 +967,12 @@ impl Session {
         if self.relisting.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return;
         }
-        let (session, output) = (self.clone(), output.clone());
+        let (session, alive) = (Arc::downgrade(self), output.delayed());
         tokio::spawn(async move {
             tokio::time::sleep(LIST_AGAIN).await;
+            let (Some(session), Some(output)) = (session.upgrade(), alive()) else { return };
             session.relisting.store(false, std::sync::atomic::Ordering::Release);
-            output.send(&crate::tools::list_changed());
+            output.send(&crate::tools::list_changed()).await;
         });
     }
 

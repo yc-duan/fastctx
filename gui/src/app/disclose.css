@@ -219,7 +219,6 @@
 }
 
 .dc-commands code {
-  font-family: var(--font-code);
   font-size: var(--size-fine);
   color: var(--text-2);
   overflow-wrap: anywhere;
@@ -259,22 +258,6 @@
   font-size: var(--size-text);
 }
 
-/* Pressed: its steps along the foot, ticked off as they are taken, then
-   the stamp beside the button. */
-.dc-foot .dc-steps {
-  flex: 1;
-  flex-direction: row;
-  flex-wrap: wrap;
-  column-gap: var(--space-4);
-  width: auto;
-  min-width: 0;
-}
-
-.dc-foot .dc-stamp {
-  margin: 0;
-  font-size: var(--size-text);
-}
-
 .dc-stamp .agent-change-stampmark {
   width: 22px;
   height: 22px;
@@ -287,13 +270,7 @@
 }
 
 @media (max-width: 760px) {
-  .dc-foot {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-
-  .dc-undo,
-  .dc-foot .dc-steps {
-    flex-basis: 100%;
+  .dc-foot :is(.sheet-go, .text-button, .removal-button) {
+    min-height: 42px;
   }
 }

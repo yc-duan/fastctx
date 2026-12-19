@@ -99,13 +99,14 @@ pub async fn open(
 /// ledger, and for a version of the project's record the machines it spans
 /// from then on, including on behalf of a device into a project that does not
 /// span it. Returns once the hub accepted the entry (`write_for`).
-pub async fn write(
+pub async fn write_project(
     node: &Arc<Node>,
     town: &TownName,
     files: Vec<(String, Vec<u8>)>,
-    machines: Option<Vec<MachineName>>,
+    machines: Vec<MachineName>,
+    edit: Option<ledger::ProjectEdit>,
 ) -> Result<(), Failure> {
-    write_for(node, town, files, machines, None).await
+    write_for(node, town, files, Some(machines), None, edit).await
 }
 
 /// An entry the hub accepted, and whether this machine has taken it yet:
@@ -122,7 +123,7 @@ pub(crate) async fn write_accepted(
     files: Vec<(String, Vec<u8>)>,
     machines: Option<Vec<MachineName>>,
 ) -> Result<Accepted, Failure> {
-    accept_for(node, town, files, machines, None).await
+    accept_for(node, town, files, machines, None, None).await
 }
 
 pub(crate) async fn write_memory(
@@ -131,7 +132,7 @@ pub(crate) async fn write_memory(
     files: Vec<File>,
     account: Option<fastctx_types::AccountName>,
 ) -> Result<(), Failure> {
-    write_for(node, town, files.into_iter().map(|file| (file.path, file.bytes.0)).collect(), None, account).await
+    write_for(node, town, files.into_iter().map(|file| (file.path, file.bytes.0)).collect(), None, account, None).await
 }
 
 /// Writes an entry: written once the hub accepted it. Taking it here comes
@@ -144,8 +145,9 @@ async fn write_for(
     files: Vec<(String, Vec<u8>)>,
     machines: Option<Vec<MachineName>>,
     account: Option<fastctx_types::AccountName>,
+    edit: Option<ledger::ProjectEdit>,
 ) -> Result<(), Failure> {
-    if let Err(failure) = accept_for(node, town, files, machines, account).await?.taken {
+    if let Err(failure) = accept_for(node, town, files, machines, account, edit).await?.taken {
         node.log.line(format_args!(
             "project {town}: its hub accepted an entry; this machine has not taken it yet: {failure}"
         ));
@@ -159,6 +161,7 @@ async fn accept_for(
     files: Vec<(String, Vec<u8>)>,
     machines: Option<Vec<MachineName>>,
     account: Option<fastctx_types::AccountName>,
+    edit: Option<ledger::ProjectEdit>,
 ) -> Result<Accepted, Failure> {
     for (path, _) in &files {
         ledger::check_path(path).map_err(Failure::new)?;
@@ -180,7 +183,7 @@ async fn accept_for(
                     link.history_write(&account, &place.town, signed).await
                 }
                 Some(account) => link.memory_write(&account, &place.town, signed).await,
-                None => link.ledger_write(&place.town, signed).await,
+                None => link.ledger_submit(&place.town, signed, edit).await,
             }
             .map_err(Failure::new)?;
             let taken = if link.view().member_keeps_project(&link.view().me, &place.town) {

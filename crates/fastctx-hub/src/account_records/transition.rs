@@ -1,0 +1,167 @@
+//! The first memory assignment is also the cutover from classic notes.
+//! The settings record is authoritative. The in-memory bit only projects
+//! it onto the old directory switch for clients that predate memory.
+
+use super::{memories::Access, storage};
+use fastctx_net::{authorization::Action, memories};
+use fastctx_types::{
+    AccountName,
+    memories::{Intake, KIND, SETTINGS, STATUS, Settings, Stage, Status},
+};
+use jiff::Timestamp;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+
+#[derive(Default)]
+pub(crate) struct Transition {
+    hidden: AtomicBool,
+    writers: Arc<RwLock<()>>,
+}
+
+impl Transition {
+    pub fn hidden(&self) -> bool {
+        self.hidden.load(Ordering::Acquire)
+    }
+
+    pub fn project(&self, record: &fastctx_types::account_records::Record) -> bool {
+        if record.metadata.kind != KIND || record.metadata.key != SETTINGS || record.metadata.deleted {
+            return false;
+        }
+        // Even a paused migration owns this account's choice. Restoring
+        // an old switch would let a legacy client write into its sources.
+        !self.hidden.swap(true, Ordering::AcqRel)
+    }
+
+    pub fn editing(&self) -> Result<OwnedRwLockReadGuard<()>, String> {
+        let guard = self.writers.clone().try_read_owned().map_err(|_| "memory settings are being changed")?;
+        if self.hidden() {
+            return Err("classic notes are no longer editable for this account; the originals can be exported".into());
+        }
+        Ok(guard)
+    }
+
+    pub fn switching(&self) -> Result<OwnedRwLockWriteGuard<()>, String> {
+        self.writers.clone().try_write_owned().map_err(|_| "a classic note is being saved; try again".into())
+    }
+}
+
+pub(crate) fn editing(hub: &crate::Hub, actor: &AccountName) -> Result<OwnedRwLockReadGuard<()>, String> {
+    let store = hub.store();
+    let user = store.indexed().account(actor).ok_or("the notes account no longer exists")?;
+    hub.account_records.account(actor, user.opened).transition.editing()
+}
+
+pub(super) fn active_note(records: &storage::Account, row: &storage::Entry) -> bool {
+    !row.metadata.deleted
+        && row.history.as_ref().is_some_and(|v| !v.retired && !v.deleted)
+        && row.metadata.key.split_once('/').is_some_and(|(resident, _)| {
+            !records
+                .entries
+                .get(&(fastctx_types::owned_records::KIND.into(), resident.into()))
+                .is_some_and(|entry| entry.metadata.deleted)
+        })
+}
+
+impl Access<'_> {
+    pub(super) fn intake(&self, check_prior: bool) -> Result<Intake, String> {
+        let store = self.hub.store();
+        let index = store.indexed();
+        let account =
+            index.account(self.account).filter(|a| a.opened == self.opened).ok_or("the memory account changed")?;
+        let mut notes = self
+            .records
+            .of_kind(fastctx_types::history::RECORD_KIND)
+            .filter(|row| active_note(self.records, row))
+            .count();
+        let plans = self.records.of_kind(fastctx_types::plan::KIND).filter(|row| !row.metadata.deleted).count();
+        let mut projects = 0;
+        for batch in index.projects_by_account(self.account).chunks(64) {
+            let ledgers = self.hub.ledgers.lock();
+            for &at in batch {
+                let id = &index.all.projects[at].town;
+                if index.authorize(self.account, Action::Project(id)).is_err() {
+                    continue;
+                }
+                // The hub opens every existing ledger at startup. A new
+                // project acquires its first ledger on its first commit.
+                let count = ledgers.towns.get(id).map_or(0, |ledger| ledger.history.live_count());
+                if count != 0 {
+                    projects += 1;
+                    notes += count;
+                }
+            }
+        }
+        let used_classic = account.history
+            || notes != 0
+            || (check_prior && crate::store::log_store::used_classic(&store.shelf.0, self.account, self.opened)?);
+        Ok(Intake { notes: notes.try_into().unwrap_or(u32::MAX), plans: plans as u32, projects, used_classic })
+    }
+
+    pub(super) fn settings(&self, value: &mut serde_json::Value) -> Result<(), String> {
+        let prior = self.records.entries.get(&(KIND.into(), SETTINGS.into())).filter(|e| !e.metadata.deleted);
+        let store = self.hub.store();
+        let now = Timestamp::now();
+        let finishing = value["finish_import"].as_bool() == Some(true);
+        let mut next: Settings = serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
+        next.validate()?;
+        if next.on {
+            let machine = memories::runner(&store.book.directory, self.account, &next.runner.device)
+                .ok_or("choose a private computer owned by this account")?;
+            next.runner.machine = machine.name.clone();
+        }
+        if let Some(prior) = prior {
+            let mut old: Settings = serde_json::from_value(storage::read(&self.slot.path(KIND, SETTINGS))?.body)
+                .map_err(|e| e.to_string())?;
+            next.since = if old.on || !next.on { old.since } else { now };
+            if finishing {
+                // A rename preserves membership. Re-enrollment does not.
+                old.runner.machine = memories::runner(&store.book.directory, self.account, &old.runner.device)
+                    .ok_or("the original migration computer is no longer available")?
+                    .name
+                    .clone();
+                let status: Status = serde_json::from_value(storage::read(&self.slot.path(KIND, STATUS))?.body)
+                    .map_err(|e| e.to_string())?;
+                if !old.on
+                    || old.import.is_none()
+                    || !next.on
+                    || old.runner != next.runner
+                    || next.runner.machine != *self.from
+                    || status.settings != prior.metadata.version
+                    || status.import != old.import
+                    || !status.import_complete
+                    || status.remaining != 0
+                    || status.stage != Stage::Ready
+                {
+                    return Err("the first memory migration is not complete".into());
+                }
+                next = old;
+                next.import = None;
+                next.requested = None;
+            } else if let Some(started) = old.import {
+                // Reconfiguration must not skip the remaining original documents.
+                next.import = Some(started);
+            } else if next.import.is_some() {
+                return Err("the first migration has already finished".into());
+            }
+        } else {
+            if !next.on || finishing {
+                return Err("choose a Codex login before enabling memory".into());
+            }
+            let notes = self.intake(false)?.notes;
+            if notes != 0 && next.import.is_none() {
+                return Err("migrate existing classic notes before enabling memory".into());
+            }
+            if next.import.is_some() && notes == 0 {
+                return Err("no classic notes remain to migrate; refresh memory settings".into());
+            }
+            next.since = now;
+            next.import = next.import.map(|_| now);
+            next.requested = None;
+        }
+        *value = serde_json::to_value(next).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}

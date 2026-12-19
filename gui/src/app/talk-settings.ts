@@ -1,27 +1,19 @@
-// The settings of the workbench's conversations (`world-gui.md`, 接入与工作台):
-// what the account gives every agent working for it (its skills, its MCP
-// servers), each agent's own (the model it begins a conversation on, and
-// its prompt, a step in from its card), history and model collaboration.
-// They reach only the conversations Fastctx holds, never an agent that is
-// only connected, so they stand in the sidebar's workbench group as one
-// place, its parts on tabs; connecting agents is the agents page's alone.
-// The tab last open is kept on this device. History's tab is there only
-// where the build offers history (`preview.ts`).
+// Settings shared by workbench conversations. Memory has its own
+// workbench page, independently of the last settings tab visited.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { HostPrefs } from "./host-prefs";
-import { HISTORY } from "./preview";
 import { link, type Place } from "./places";
 import type { Page } from "./shell";
 import { effect } from "./signals";
 import type { Store } from "./store";
 import type { TalkSettingsWords } from "./talk-settings-words";
 
-export type SettingsTab = "skills" | "mcp" | "models" | "history" | "collab";
+export type SettingsTab = "skills" | "mcp" | "models" | "tasks" | "collab";
 export type Host = "claude" | "codex";
 
-const TABS: SettingsTab[] = ["skills", "mcp", "models", ...(HISTORY ? (["history"] as const) : []), "collab"];
+const TABS: SettingsTab[] = ["skills", "mcp", "models", "tasks", "collab"];
 const HOSTS: Host[] = ["claude", "codex"];
 const KEPT_TAB = "talk.settings";
 
@@ -30,8 +22,8 @@ export function settingsTabOf(place: Place): SettingsTab | null {
   if (place.kind === "agents" && (place.section === "skills" || place.section === "mcp")) return place.section;
   if (place.kind === "agents" && (place.tab === "prefs" || place.section === "prompt")) return "models";
   if (place.kind === "subagents" || place.kind === "prompt") return "models";
+  if (place.kind === "feature" && place.feature === "tasks") return "tasks";
   if (place.kind === "feature" && (place.feature === "collaboration" || place.feature === "conversations")) return "collab";
-  if (place.kind === "feature" && place.feature === "history") return "history";
   return null;
 }
 
@@ -43,8 +35,8 @@ export function settingsPlace(tab: SettingsTab): Place {
       return { kind: "agents", machine: null, section: tab };
     case "models":
       return { kind: "agents", machine: null, section: "claude", tab: "prefs" };
-    case "history":
-      return { kind: "feature", feature: "history" };
+    case "tasks":
+      return { kind: "feature", feature: "tasks" };
     case "collab":
       return { kind: "feature", feature: "collaboration" };
   }
@@ -61,8 +53,8 @@ export function keptSettings(): Place {
   return settingsPlace("models");
 }
 
-/** The head of one part of the settings: their name and the tabs, then
- *  whatever the part's own page sets beside its name in place of it. */
+/** Keep the page title and actions in the window head. Section navigation
+ *  stays aligned with the page content across all settings views. */
 export function settingsHead(
   head: (title: string, actions?: string) => string,
   words: TalkSettingsWords,
@@ -73,17 +65,24 @@ export function settingsHead(
   } catch {
     // Kept for this visit only.
   }
-  const tabs = `<nav class="segmented cset-tabs" data-tab-group="talk-settings" aria-label="${escape(words.title)}">${TABS.map(
-    (tab) =>
-      `<a class="segment${tab === current ? " chosen" : ""}" href="${link(settingsPlace(tab))}"${tab === current ? ' aria-current="page"' : ""}>${escape(words.tabs[tab])}</a>`,
-  ).join("")}</nav>`;
-  return (title, actions) => head(`<h1 class="page-title">${escape(words.title)}</h1>${tabs}${title.replace(/<h1 class="page-title[^"]*">[\s\S]*?<\/h1>/, "")}`, actions);
+  const tabs = TABS.map((tab) => {
+    const name = escape(words.tabs[tab]);
+    const abbreviation = words.short[tab];
+    const label = abbreviation ? `<span class="cset-full">${name}</span><span class="cset-short">${escape(abbreviation)}</span>` : name;
+    return `<a class="segment${tab === current ? " chosen" : ""}" href="${link(settingsPlace(tab))}" aria-label="${name}"${tab === current ? ' aria-current="page"' : ""}>${label}</a>`;
+  }).join("");
+  const full = escape(words.title);
+  const heading = `<h1 class="page-title cset-title" aria-label="${full}"><span class="cset-long-title">${full}</span><span class="cset-narrow-title">${escape(words.narrowTitle)}</span></h1>`;
+  const nav = `<nav class="segmented cset-tabs" data-tab-group="talk-settings" aria-label="${full}">${tabs}</nav>`;
+  return (title, actions) => head(heading + title.replace(/<h1 class="page-title[^"]*">[\s\S]*?<\/h1>/, ""), actions)
+    + `<div class="cset-rail">${nav}</div>`;
 }
 
 export interface ModelPrefsOptions {
   store: Store;
   words: TalkSettingsWords;
   head(title: string, actions?: string): string;
+  initial: Host;
   make(agent: Host): HostPrefs;
 }
 
@@ -103,15 +102,27 @@ export class ModelPrefsPage implements Page {
     this.element.className = "agents-page cset-models";
     this.element.innerHTML = `${settingsHead(options.head, words, "models")("")}
       <div class="cset-cards scroller">${HOSTS.map(
-        (agent) => `<section class="cset-card" data-agent="${agent}">
+        (agent) => `<section class="cset-card" data-agent="${agent}"${agent === options.initial ? " data-first" : ""}>
           <header class="cset-card-head">
             <span class="cset-card-mark" aria-hidden="true">${glyph(agent, 22)}</span>
-            <h2 class="cset-card-name">${escape(words.agents[agent])}</h2>
+            <h2 class="cset-card-name" tabindex="-1">${escape(words.agents[agent])}</h2>
+            <button type="button" class="cset-jump" data-reach="${agent === "claude" ? "codex" : "claude"}">
+              ${escape(words.agents[agent === "claude" ? "codex" : "claude"])}${glyph("chevron", 14)}
+            </button>
             <span class="cset-card-account"></span>
             <span class="cset-card-status"></span>
           </header>
         </section>`,
       ).join("")}</div>`;
+    const cards = this.element.querySelector<HTMLElement>(".cset-cards")!;
+    cards.addEventListener("click", (event) => {
+      const agent = (event.target as HTMLElement).closest<HTMLElement>("[data-reach]")?.dataset.reach;
+      if (agent !== "codex" && agent !== "claude") return;
+      const section = cards.querySelector<HTMLElement>(`[data-agent="${agent}"]`)!;
+      section.querySelector<HTMLElement>(".cset-card-name")!.focus({ preventScroll: true });
+      const top = cards.scrollTop + section.getBoundingClientRect().top - cards.getBoundingClientRect().top;
+      cards.scrollTo({ top, behavior: document.documentElement.hasAttribute("data-reduced") ? "instant" : "smooth" });
+    });
     this.prefs = HOSTS.map((agent) => {
       const prefs = options.make(agent);
       const card = this.element.querySelector<HTMLElement>(`.cset-card[data-agent="${agent}"]`)!;

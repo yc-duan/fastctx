@@ -5,11 +5,29 @@ use serde::{Deserialize, Serialize};
 
 use crate::Node;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Attempt {
     pub version: Option<String>,
     pub delay: fastctx_update::retry::Retry,
     pub failed: Option<Failed>,
+}
+
+impl Attempt {
+    pub(super) fn delay_for(&self, failure: &Failed) -> Option<&fastctx_update::retry::Retry> {
+        (self.version.as_deref() == Some(&failure.version)).then_some(&self.delay)
+    }
+}
+
+/// A manual or background download satisfied the waiting step. Keep the
+/// intent until the interface acknowledges the installation.
+pub(super) fn downloaded(node: &Node, version: &str, target: &str) {
+    let mut held = node.updates.held.lock();
+    if held.attempt.version.as_deref() == Some(version)
+        && held.attempt.failed.as_ref().is_some_and(|f| f.version == version && f.target == target)
+        && held.attempt.delay.next.take().is_some()
+    {
+        save(node, &held.attempt);
+    }
 }
 
 pub(super) fn save(node: &Node, attempt: &Attempt) {

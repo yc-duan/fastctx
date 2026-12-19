@@ -41,7 +41,19 @@ pub(super) fn refresh(current: &Goal, handles: &[WaitHandle]) -> Option<Decision
     }
     let mut waiting = Vec::new();
     let mut received = false;
+    let mut retired = false;
     for existing in &current.runtime.waiting {
+        // Older releases kept untyped ids. Dropping a retired wait is
+        // not a receipt and cannot reset the consecutive-advice limit.
+        if existing.kind == Some(WaitKind::Sentinel)
+            || (existing.kind.is_none()
+                && existing.id.strip_prefix("s-").is_some_and(|s| {
+                    s.len() == 16 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+                }))
+        {
+            retired = true;
+            continue;
+        }
         if existing.kind != Some(WaitKind::Colleague) || existing.completion.is_none() {
             waiting.push(existing.clone());
             continue;
@@ -82,5 +94,10 @@ pub(super) fn refresh(current: &Goal, handles: &[WaitHandle]) -> Option<Decision
     }) {
         goal.runtime.pending = None;
     }
-    Some(Decision { goal, kind: "waiting_changed", reason: words::WAITING_CHANGED.into() })
+    Some(Decision {
+        goal,
+        kind: "waiting_changed",
+        reason: if retired { "An earlier observation ended when Fastctx was updated." } else { words::WAITING_CHANGED }
+            .into(),
+    })
 }

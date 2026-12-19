@@ -256,13 +256,6 @@ fn marks(path: &Path, id: &ResidentId) -> bool {
         .is_some_and(|mark| mark["owner"]["resident"].as_str() == Some(id.as_str()))
 }
 
-/// Whether the directory of a conversation deleted here holds nothing but
-/// what copies made again of it: it is not one to show.
-pub(crate) fn left_of_copies(world: &WorldDir, id: &ResidentId) -> std::io::Result<bool> {
-    let path = world.conversation(id).path().to_path_buf();
-    Ok(!through_link(world, &path)? && copies_only(&path, id)?.is_some())
-}
-
 /// Whether `path`, or a folder above it below the World, is a link: nothing
 /// is taken away through one.
 fn through_link(world: &WorldDir, path: &Path) -> std::io::Result<bool> {

@@ -12,6 +12,8 @@ impl RemoteCall {
             if &address.machine == here { address.resident.to_string() } else { address.to_string() }
         };
         match self {
+            Self::CollectOutput { capture } => Some(format!("{}@{from}", capture.resident)),
+            Self::MemorySource { request } => Some(request.resident().to_string()),
             Self::Timeline { request } => Some(request.resident().to_string()),
             Self::Composer { resident, .. }
             | Self::Plan { resident, .. }

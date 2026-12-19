@@ -1,0 +1,41 @@
+/* Stills inherit the same ink as the projected film. HTML supplies the
+   readable words and pointer targets around each object. */
+.film-picture {
+  display: block;
+  flex: none;
+  pointer-events: none;
+  max-width: 100%;
+  height: auto;
+}
+.film-join {
+  width: 100%;
+  height: 18px;
+}
+.fm-traveller {
+  opacity: 0;
+}
+:root:not([data-reduced]) .film-path:focus-visible .fm-traveller {
+  animation: fm-travel var(--travel) var(--ease-in-out);
+}
+@media (hover: hover) {
+  :root:not([data-reduced]) .film-path:hover .fm-traveller {
+    animation: fm-travel var(--travel) var(--ease-in-out);
+  }
+}
+@keyframes fm-travel {
+  0% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  20%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(92px);
+  }
+}
+[data-theme="ink-black"] .fm-question .fl-ink {
+  fill: var(--on-bubble);
+}

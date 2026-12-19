@@ -34,6 +34,17 @@ You must begin every `exec` script with this exact first line, every time:
 fastctx answers are long, and without that line you see only their first part. Put any other setting, such as `yield_time_ms`, into that same line.
 ";
 
+/// Login guidance is also read by background sessions without a shell.
+/// Keep their tools distinct from those offered in user conversations.
+pub(crate) const WORKBENCH: &str = r#"## Fastctx
+
+When Fastctx `run` is available, it is your shell and file interface. Use one `on MACHINE` per script, including on this computer. Its description lists the machines and shows how to read and edit files.
+
+For Fastctx calls in Codex Code Mode, begin the `exec` script with this line so its full output fits. Include any other settings on the same line.
+
+    // @exec: {"max_output_tokens": 60000}
+"#;
+
 /// The block of guidance for a host's sessions; `codex` adds what only a
 /// Codex session needs.
 pub fn guidance(codex: bool) -> String {

@@ -138,9 +138,8 @@ impl Egress {
     }
 }
 
-/// What `frame` is, as the hub's health names it. A part of an answer too
-/// large for one frame is named by the answer it is of, as its queue knew
-/// it (`crate::outq::Outq::part_kind`).
+/// The health counter for a frame. Reply parts carry their original
+/// counter from the time the reply was encoded.
 pub(crate) fn kind(frame: &Down) -> &'static str {
     match frame {
         Down::Welcome { .. } => "welcome",
@@ -179,6 +178,7 @@ pub(crate) fn kind(frame: &Down) -> &'static str {
         Down::PackageProgress { .. } => "package_progress",
         Down::Cancelled { .. } => "cancelled",
         Down::Presence { .. } => "presence",
+        Down::Numbers { .. } => "numbers",
         Down::Part { .. } => "part",
         Down::View { .. } => "view",
     }
@@ -279,6 +279,9 @@ fn records(base: &'static str, response: &account_records::Response) -> &'static
     use account_records::Response;
     let (done, kind) = match response {
         Response::Read { record } => ("read", record.as_ref().map(|record| record.metadata.kind.as_str())),
+        Response::MemoryIntake { .. } => ("intake", Some(fastctx_types::memories::KIND)),
+        Response::FilePage { .. } => ("page", Some(fastctx_types::storage::FILE_KIND)),
+        Response::Released => ("released", Some(fastctx_types::storage::FILE_KIND)),
         Response::Listed { entries } => ("listed", entries.first().map(|entry| entry.kind.as_str())),
         Response::Written { metadata } => ("written", Some(metadata.kind.as_str())),
         Response::Conflict { current } => ("conflict", current.as_ref().map(|current| current.kind.as_str())),

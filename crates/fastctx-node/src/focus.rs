@@ -45,14 +45,15 @@ pub(crate) async fn folders(
     machine: Option<Written>,
     path: Option<String>,
     cursor: Option<String>,
+    include_files: bool,
 ) -> Result<Folders, Failure> {
     let here = node.machine();
     let Some(target) = machine.filter(|machine| !node.is_here(machine)) else {
         node.authorize_here(acting)?;
-        return folders_here(here, path, cursor).await;
+        return folders_here(here, path, cursor, include_files).await;
     };
     match node
-        .call(acting, &target, Purpose::Hands, RemoteCall::Folders { path, cursor })
+        .call(acting, &target, Purpose::Hands, RemoteCall::Folders { path, cursor, include_files })
         .await
         .map_err(|failure| Failure::new(failure.to_string()))??
     {
@@ -65,10 +66,17 @@ pub(crate) async fn folders_here(
     machine: MachineName,
     path: Option<String>,
     cursor: Option<String>,
+    include_files: bool,
 ) -> Result<Folders, Failure> {
-    task::spawn_blocking(move || fastctx_hands::folders::list_page(machine, path.as_deref(), cursor.as_deref()))
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?
+    task::spawn_blocking(move || {
+        if include_files {
+            fastctx_hands::folders::entries(machine, path.as_deref(), cursor.as_deref())
+        } else {
+            fastctx_hands::folders::list_page(machine, path.as_deref(), cursor.as_deref())
+        }
+    })
+    .await
+    .map_err(|error| Failure::new(error.to_string()))?
 }
 
 /// What each folder of this machine holds, read within `within`: each

@@ -1,0 +1,222 @@
+/* The navigation stays above the scroll area even on short windows. */
+.login-page {
+  container: network-entry / inline-size;
+}
+.login-page .welcome {
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--space-5) var(--space-8);
+  scroll-padding-block: var(--space-5);
+}
+.login-page .welcome > * {
+  flex: none;
+  min-width: 0;
+}
+.login-page .welcome-hero:not([hidden]),
+.login-page .welcome-hero[hidden] + .welcome-body {
+  margin-block-start: auto;
+}
+.login-page .welcome-here {
+  margin-block-end: auto;
+  padding-top: var(--space-4);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.login-page .welcome-here:empty {
+  padding: 0;
+}
+.login-page .welcome-hero {
+  text-align: center;
+  margin-bottom: var(--space-6);
+}
+.login-page .welcome-title,
+.login-page :is(.login-form, .code-form, .create-form) .welcome-form-title {
+  font: 400 var(--size-title)/var(--leading-heading) var(--font-emphasis);
+  margin: 0;
+  text-wrap: balance;
+  color: var(--text-strong);
+}
+.login-page .welcome-lede {
+  max-width: 32em;
+  margin: var(--space-2) auto 0;
+  line-height: var(--leading-prose);
+  color: var(--text-2);
+  text-wrap: balance;
+}
+.login-page .welcome-ways {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.login-page .welcome-way {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto 1fr;
+  align-items: start;
+  padding: var(--space-5);
+  column-gap: var(--space-1);
+  row-gap: var(--space-1);
+}
+.login-page .welcome-way:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.login-page .welcome-way .film-picture {
+  grid-column: 1 / -1;
+  width: 164px;
+  margin: var(--space-1) auto var(--space-4);
+}
+.login-page .welcome-way-title {
+  align-self: center;
+  line-height: var(--leading-heading);
+}
+.login-page .welcome-way-what {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  color: var(--text-2);
+  line-height: var(--leading-ui);
+  text-wrap: balance;
+}
+.login-page .welcome-way > .glyph {
+  align-self: center;
+  grid-column: 2;
+  grid-row: 2;
+  rotate: -90deg;
+  color: var(--text-2);
+}
+.login-page .welcome-way:is(:hover,:focus-visible) > .glyph {
+  color: var(--accent);
+}
+.nw-signal {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+:root:not([data-reduced]) .welcome-way:is(:hover,:focus-visible) .nw-signal {
+  animation: nw-connect var(--glide) var(--ease);
+}
+@keyframes nw-connect {
+  0% { transform: translate(-13px,9px); }
+  70% { transform: translate(20px,-12px); opacity: 1; }
+  85% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+.nw-form-intro {
+  display: flex;
+  gap: var(--space-5);
+  align-items: center;
+  margin-bottom: var(--space-4);
+}
+.nw-form-intro > .film-picture {
+  width: 26%;
+  max-width: 148px;
+}
+.nw-form-intro .welcome-form-what {
+  color: var(--text-2);
+  margin: var(--space-2) 0 0;
+  text-wrap: balance;
+}
+.login-page .field-label { color: var(--text-2); }
+.login-page .welcome-form { --field: var(--fill); }
+.login-page :is(.sheet-go, .login-tabs .segment) { min-height: 38px; }
+.login-page .welcome-here .welcome-legacy { color: var(--text-2); }
+.login-page .login-tabs {
+  margin: var(--space-4) 0 0;
+}
+.login-page .reach-chips {
+  gap: var(--space-1) var(--space-2);
+}
+.login-page .welcome-foot {
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.login-page .welcome-foot .login-ways {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+.login-page .login-way {
+  color: var(--text-2);
+  height: auto;
+  min-height: 36px;
+  line-height: var(--leading-ui);
+  text-align: start;
+}
+.login-page .sheet-note {
+  overflow-wrap: anywhere;
+}
+.login-page[data-login="scan"] .welcome > * {
+  max-width: 26em;
+}
+.nw-scan {
+  margin: 0 auto var(--space-5);
+  width: min(84%, 258px, 45dvh);
+}
+:root:not([data-reduced]) .nw-beam {
+  animation: nw-read var(--glide) var(--ease) both;
+}
+@keyframes nw-read {
+  0% { transform: translateY(-20px); opacity: 0; }
+  64% { transform: translateY(15px); opacity: 1; }
+}
+.scan-form .scan-code {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+  align-items: center;
+  width: 100%;
+  min-height: 50px;
+  border-radius: var(--radius-l);
+  margin-block: var(--space-3) 0;
+}
+.scan-form .welcome-foot { margin-top: var(--space-2); }
+.scan-form .welcome-foot .login-ways { justify-content: center; margin: 0; }
+.scan-form .welcome-foot > span:empty { display: none; }
+.login-page :is(.login-form,.code-form) { max-width: 460px; margin: auto; }
+
+@container network-entry (min-width: 670px) {
+  .login-page[data-login="choose"] .welcome:has(.welcome-way:nth-child(3)) {
+    --board: min(var(--column), 100% - 2 * var(--gutter));
+  }
+  .login-page .welcome-ways:has(.welcome-way:nth-child(3)) {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+  }
+}
+@container network-entry (max-width: 669px) {
+  .login-page .welcome-ways { grid-template-columns: minmax(0,1fr); gap: var(--space-3); }
+  .login-page .welcome-way {
+    grid-template-columns: min(26%, 120px) minmax(0,1fr) auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: var(--space-3);
+    padding: var(--space-4);
+  }
+  .login-page .welcome-way .film-picture {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    width: 100%;
+    margin: 0;
+  }
+  .login-page .welcome-way-what { grid-column: 2; grid-row: 2; }
+  .login-page .welcome-way > .glyph { grid-column: 3; grid-row: 1 / 3; }
+  .login-page .login-way { min-height: var(--touch-target); white-space: normal; }
+  .login-page .reach-port input { width: 5em; }
+  .login-page .nw-form-intro > .film-picture { width: 22%; }
+}
+@container network-entry (max-width: 450px) {
+  .login-page .field-pair { grid-template-columns: minmax(0,1fr); }
+}
+@media (pointer: coarse) {
+  .login-page :is(.sheet-go, .login-tabs .segment, .reach-chip, .field input) {
+    min-height: var(--touch-target);
+  }
+}
+@media (max-height: 720px) {
+  .login-page .create-form .field { margin-top: var(--space-3); }
+  .login-page .nw-form-intro { margin-bottom: 0; }
+}
+@media (max-height: 580px) {
+  .login-page .welcome { padding-block: var(--space-3) var(--space-4); }
+  .login-page .nw-scan { width: min(178px,42dvh); }
+}
+
+.login-page .welcome-lede span { white-space: nowrap; }

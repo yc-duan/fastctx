@@ -29,9 +29,9 @@ use super::items::{Applying, FLOOR, IS, apply_answered, unrefer, written};
 use super::objects::present;
 use super::reads::Entry;
 use super::scopes::held;
+use crate::Result;
 use crate::error::invalid;
 use crate::record::{Record, State, pack, unpack};
-use crate::Result;
 use fastctx_storage::Priority;
 use fastctx_storage::rusqlite::types::Value;
 use fastctx_storage::rusqlite::{Connection, OptionalExtension, params, params_from_iter};
@@ -149,7 +149,8 @@ fn newest(
 ) -> fastctx_storage::Result<(Vec<Entry>, bool)> {
     // Below `before` as a plain bound, which SQLite seeks in the index, not
     // one it walks to from the last item (`reads::seek`).
-    let mut values = vec![Value::Integer(stream), Value::Integer(holding), Value::Integer(IS), Value::Integer(items as i64 + 1)];
+    let mut values =
+        vec![Value::Integer(stream), Value::Integer(holding), Value::Integer(IS), Value::Integer(items as i64 + 1)];
     let below = match before {
         Some((place, item)) => {
             values.extend([Value::Blob(place.clone()), Value::Blob(item.clone())]);
@@ -191,10 +192,7 @@ fn want(db: &Connection, scope: i64, key: &str, entries: &[Entry]) -> fastctx_st
     for entry in entries {
         for object in &entry.objects {
             if present(db, &object.hash)?.is_none() {
-                db.prepare_cached("INSERT OR IGNORE INTO wanted (hash, size, role, priority, hint) VALUES (?1, ?2, 'record', 1, ?3)")?
-                    .execute(params![&object.hash[..], object.size as i64, key])?;
-                db.prepare_cached("INSERT OR IGNORE INTO wanted_in (scope, hash) VALUES (?1, ?2)")?
-                    .execute(params![scope, &object.hash[..]])?;
+                super::demand::consider(db, scope, key, entry.kind, &entry.body, object, 1)?;
             }
         }
     }
@@ -228,7 +226,13 @@ fn hide_unstood(
         // than walking to it from the first item for every batch
         // (`reads::seek`): past where the batch before ended — which was at
         // `low` or after it — else from `low`; before `high`.
-        let mut values = vec![Value::Integer(stream), Value::Integer(holding), Value::Integer(IS), Value::Integer(through as i64), Value::Integer(limit)];
+        let mut values = vec![
+            Value::Integer(stream),
+            Value::Integer(holding),
+            Value::Integer(IS),
+            Value::Integer(through as i64),
+            Value::Integer(limit),
+        ];
         let mut bounds = String::new();
         let mut bound = |values: &mut Vec<Value>, relation: &str, (place, item): &(Vec<u8>, Vec<u8>)| {
             values.extend([Value::Blob(place.clone()), Value::Blob(item.clone())]);
@@ -247,7 +251,8 @@ fn hide_unstood(
              WHERE stream = ?1 AND holding = ?2 AND state = ?3 AND revision < ?4{bounds}
              ORDER BY place, item LIMIT ?5"
         ))?;
-        let rows = statement.query_map(params_from_iter(values), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
+        let rows = statement
+            .query_map(params_from_iter(values), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?;
         rows.collect::<std::result::Result<Vec<_>, _>>()?
     };
     let full = rows.len() as i64 == limit;
@@ -341,7 +346,16 @@ fn installing(db: &Connection, stream: i64) -> fastctx_storage::Result<Option<In
         })
         .optional()?;
     let Some((scope, holding, next, head, remade, low, standing, after)) = row else { return Ok(None) };
-    Ok(Some(Installing { scope, holding, next: next as u64, head, remade, low, standing: unpack_standing(&standing)?, after }))
+    Ok(Some(Installing {
+        scope,
+        holding,
+        next: next as u64,
+        head,
+        remade,
+        low,
+        standing: unpack_standing(&standing)?,
+        after,
+    }))
 }
 
 /// One covered run of a stream a light device holds (`coverage`).
@@ -405,6 +419,7 @@ impl Library {
     /// stream is not here. On a hub's owner library.
     pub fn window(&self, scope: &str, stream: &str, items: usize, bytes: usize) -> Result<Option<Window>> {
         let generation = self.generation()?;
+        let hub = self.0.hub;
         let (key, name) = (scope.to_string(), stream.to_string());
         Ok(self.database().read_now(move |db| {
             // The head and the items as of one moment (AL05).
@@ -418,12 +433,17 @@ impl Library {
             else {
                 return Ok(None);
             };
-            let head: [u8; 32] = head.unwrap_or_else(|| vec![0; 32]).try_into().map_err(|_| invalid("a malformed stream head"))?;
-            let (total, remade): (i64, i64) = db
-                .prepare_cached("SELECT bytes, remade FROM stream_changes WHERE stream = ?1")?
-                .query_row([stream_id], |row| Ok((row.get(0)?, row.get(1)?)))
-                .optional()?
-                .unwrap_or((0, 0));
+            let head: [u8; 32] =
+                head.unwrap_or_else(|| vec![0; 32]).try_into().map_err(|_| invalid("a malformed stream head"))?;
+            // Only a hub maintains the aggregate of frame bytes and rebuilds.
+            let (total, remade): (i64, i64) = if hub {
+                db.prepare_cached("SELECT bytes, remade FROM stream_changes WHERE stream = ?1")?
+                    .query_row([stream_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?
+                    .unwrap_or((0, 0))
+            } else {
+                (0, 0)
+            };
             let (entries, more) = newest(db, stream_id, holding, None, items.max(1), bytes)?;
             let low = more.then(|| entries.last().map(|last| (last.order.clone(), last.item.clone()))).flatten();
             Ok(Some(Window {
@@ -440,26 +460,17 @@ impl Library {
         })?)
     }
 
-    /// How many times each stream of `scope` was made again, as its changes
-    /// say (`stream_changes.remade`); a stream never made again is absent.
-    /// On a hub's owner library.
-    pub fn remade_of(&self, scope: &str) -> Result<std::collections::BTreeMap<String, u64>> {
-        let key = scope.to_string();
-        Ok(self.database().read_now(move |db| {
-            let Some((scope_id, _, Some(_))) = held(db, &key)? else { return Ok(Default::default()) };
-            let mut statement = db.prepare_cached(
-                "SELECT s.name, c.remade FROM streams s JOIN stream_changes c ON c.stream = s.id WHERE s.scope = ?1 AND c.remade > 0",
-            )?;
-            let rows = statement.query_map([scope_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64)))?;
-            Ok(rows.collect::<std::result::Result<_, _>>()?)
-        })?)
-    }
-
     /// Up to `limit` items of `stream` of `scope` below `before` (its order
     /// key and identity), newest first, of at most `OLDER_BYTES` of bodies,
     /// as they stand now, with the sequence the stream is at; none when it
     /// is not here. On a hub's owner library.
-    pub fn older(&self, scope: &str, stream: &str, before: Option<(Vec<u8>, Vec<u8>)>, limit: usize) -> Result<Option<Older>> {
+    pub fn older(
+        &self,
+        scope: &str,
+        stream: &str,
+        before: Option<(Vec<u8>, Vec<u8>)>,
+        limit: usize,
+    ) -> Result<Option<Older>> {
         let (key, name) = (scope.to_string(), stream.to_string());
         Ok(self.database().read_now(move |db| {
             // The head and the items as of one moment (AL05).
@@ -480,7 +491,15 @@ impl Library {
                 .unwrap_or(0);
             let (entries, more) =
                 newest(db, stream_id, holding, before.as_ref(), limit.clamp(1, super::reads::PAGE), OLDER_BYTES)?;
-            Ok(Some(Older { scope: key, stream: name, through: next as u64, before, entries, more, remade: remade as u64 }))
+            Ok(Some(Older {
+                scope: key,
+                stream: name,
+                through: next as u64,
+                before,
+                entries,
+                more,
+                remade: remade as u64,
+            }))
         })?)
     }
 
@@ -508,7 +527,13 @@ impl Library {
         self.install_window_until(window, holding, false, Some(batches))
     }
 
-    fn install_window_until(&self, window: Window, holding: i64, again: bool, stop: Option<usize>) -> Result<Installed> {
+    fn install_window_until(
+        &self,
+        window: Window,
+        holding: i64,
+        again: bool,
+        stop: Option<usize>,
+    ) -> Result<Installed> {
         let bytes = window.entries.iter().map(|entry| entry.body.len() + 256).sum::<usize>() + 4096;
         let begun = self.database().write_now_at(Priority::Normal, bytes, move |db| {
             let Some((scope_id, state, Some(held_in))) = held(db, &window.scope)? else {
@@ -638,7 +663,15 @@ impl Library {
                 // is until it is read again.
                 db.prepare_cached("DELETE FROM coverage WHERE stream = ?1 AND (holding != ?2 OR remade != ?3)")?
                     .execute(params![stream, installing.holding, installing.remade])?;
-                cover(db, stream, installing.holding, installing.remade, installing.low.as_ref(), None, installing.next)?;
+                cover(
+                    db,
+                    stream,
+                    installing.holding,
+                    installing.remade,
+                    installing.low.as_ref(),
+                    None,
+                    installing.next,
+                )?;
                 db.prepare_cached("DELETE FROM installing WHERE stream = ?1")?.execute([stream])?;
                 Ok(true)
             })?;
@@ -677,8 +710,9 @@ impl Library {
             if withheld {
                 return Ok(OlderTaken::Stale);
             }
-            let reclaimed: i64 =
-                db.prepare_cached("SELECT reclaimed FROM streams WHERE id = ?1")?.query_row([stream], |row| row.get(0))?;
+            let reclaimed: i64 = db
+                .prepare_cached("SELECT reclaimed FROM streams WHERE id = ?1")?
+                .query_row([stream], |row| row.get(0))?;
             if reclaimed as u64 > asked {
                 return Ok(OlderTaken::Stale);
             }
@@ -686,13 +720,17 @@ impl Library {
             // here: what it shows absent or present says nothing of this
             // index (§29 3.3).
             let other: bool = db
-                .prepare_cached("SELECT EXISTS (SELECT 1 FROM coverage WHERE stream = ?1 AND holding = ?2 AND remade != ?3)")?
+                .prepare_cached(
+                    "SELECT EXISTS (SELECT 1 FROM coverage WHERE stream = ?1 AND holding = ?2 AND remade != ?3)",
+                )?
                 .query_row(params![stream, holding, older.remade as i64], |row| row.get(0))?;
             if other {
                 return Ok(OlderTaken::Stale);
             }
-            let began: Option<i64> =
-                db.prepare_cached("SELECT floor FROM retention WHERE stream = ?1")?.query_row([stream], |row| row.get(0)).optional()?;
+            let began: Option<i64> = db
+                .prepare_cached("SELECT floor FROM retention WHERE stream = ?1")?
+                .query_row([stream], |row| row.get(0))
+                .optional()?;
             if began.is_some_and(|began| (older.through as i64) < began) {
                 return Ok(OlderTaken::Before);
             }
@@ -705,7 +743,11 @@ impl Library {
             }
             // Whole over its keys as it was answered: from its last down to
             // the first when nothing is below, up to what it is below.
-            let low = if older.more { older.entries.last().map(|last| (last.order.clone(), last.item.clone())) } else { None };
+            let low = if older.more {
+                older.entries.last().map(|last| (last.order.clone(), last.item.clone()))
+            } else {
+                None
+            };
             if older.more && low.is_none() {
                 return Ok(OlderTaken::Taken);
             }

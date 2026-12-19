@@ -23,15 +23,20 @@ export class ProfileDefaults {
 
   constructor(private readonly calls: ProfileCalls) {}
 
+  clear(): void {
+    this.kept.clear();
+  }
+
   /** What `login`'s preferences name for `agent`, or null while they are
    *  read or where its node or hub keeps none. */
   of(login: Login | null, agent: string): AccountDefaults | null {
     if (!login) return null;
-    const key = keyOf(login.hubName, login.account);
+    const key = keyOf(login.hub, login.account);
     const held = this.kept.get(key);
     if (!held || Date.now() - held.at > FRESH_MS) {
-      this.kept.set(key, { at: Date.now(), profile: held?.profile ?? null });
-      void this.read(login, key);
+      const target = { at: Date.now(), profile: held?.profile ?? null };
+      this.kept.set(key, target);
+      void this.read(login, key, target);
     }
     const kind = agentKind(agent);
     // An account's preferences name models for Claude Code and Codex alone.
@@ -45,7 +50,9 @@ export class ProfileDefaults {
 
   /** What this device just wrote for an account. */
   saved(hub: string, account: string, profile: Profile): void {
-    this.kept.set(keyOf(hub, account), { at: Date.now(), profile });
+    const key = keyOf(hub, account);
+    if ((this.kept.get(key)?.profile?.version ?? -1) > profile.version) return;
+    this.kept.set(key, { at: Date.now(), profile });
     for (const redraw of this.redraws) redraw();
   }
 
@@ -55,9 +62,11 @@ export class ProfileDefaults {
     return () => this.redraws.delete(redraw);
   }
 
-  private async read(login: Login, key: string): Promise<void> {
+  private async read(login: Login, key: string, target: object): Promise<void> {
     try {
       const view = await this.calls.read(login.hubName, login.account);
+      // A preference saved while an old read was pending already won.
+      if (this.kept.get(key) !== target) return;
       this.kept.set(key, { at: Date.now(), profile: view.kept ? view.profile : null });
     } catch {
       // An older node or hub keeps none: the device's own memory stands.
@@ -67,7 +76,7 @@ export class ProfileDefaults {
   }
 }
 
-/** Calls name an account by its hub's name. */
+/** Cache by stable hub id, independent of its display name. */
 function keyOf(hub: string, account: string): string {
   return `${hub}/${account}`;
 }

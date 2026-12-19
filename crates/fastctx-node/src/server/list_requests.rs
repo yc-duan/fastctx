@@ -5,8 +5,8 @@ use fastctx_types::ipc::Failure;
 
 pub(super) fn check(call: &Call) -> Result<(), Failure> {
     match call {
-        Call::Look { ids } => strings("detail IDs", ids, 64, 256, fastctx_types::contract::LOOK_REQUEST_BYTES),
-        Call::WorldNow { known } | Call::WatchWorld { known } => {
+        Call::Look { ids, .. } => strings("detail IDs", ids, 64, 256, fastctx_types::contract::LOOK_REQUEST_BYTES),
+        Call::WorldNow { known, .. } | Call::WatchWorld { known } => {
             strings("known machines", known, 16_384, 512, 4 * 1024 * 1024)
         }
         Call::Stats { seen: Some(seen), .. } => seen.check().map_err(Failure::not_run),

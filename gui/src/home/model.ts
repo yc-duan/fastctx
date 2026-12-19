@@ -6,8 +6,8 @@ import type { JobOwner, MachineWho, ResidentNow, TownSummary, WhoFor, Writer } f
  *  the World answered (`home/since.ts`). */
 export type Happening =
   | { kind: "file_action"; at: Timestamp; who: Address; town: TownName | null; hand: string; paths: string; result: string }
-  | { kind: "turn_ended"; at: Timestamp; who: Address; town: TownName | null; how: string; reason: string | null; said: string | null }
-  | { kind: "job_ended"; at: Timestamp; job: string; machine: MachineName; owner: JobOwner; town: TownName | null; how: string }
+  | { kind: "turn_ended"; at: Timestamp; who: Address; town: TownName | null; how: string; reason: string | null; said: string | null; compacted?: boolean }
+  | { kind: "job_ended"; at: Timestamp; job: string; account?: import("../world/accounts").HubAccount; machine: MachineName; owner: JobOwner; town: TownName | null; how: string }
   | { kind: "asked"; at: Timestamp; who: Address; colleague: Address; town: TownName | null; label: string }
   | { kind: "arrived"; at: Timestamp; who: Address; town: TownName | null; agent: string }
   | { kind: "moved"; at: Timestamp; who: Address; town: TownName | null; from: TownName | null; to: TownName | null }
@@ -29,6 +29,7 @@ export interface Away {
   unasked: Unasked[];
   /** The World could not be asked at all. */
   trouble: string | null;
+  pending?: boolean;
 }
 
 /** The homepage's assembled view, not a serialized WorldWho or NodesReply. */

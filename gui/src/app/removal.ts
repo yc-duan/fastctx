@@ -18,7 +18,7 @@ import { groupOf, type RemovalGroup, type RemovalWords } from "./removal-words";
 /** What the page needs of the shell to remove fastctx here. */
 export interface Removing {
   plan(everything: boolean): Promise<RemovalPlan>;
-  run(everything: boolean, onEvent: (event: RemovalEvent) => void): Promise<void>;
+  run(reviewed: RemovalPlan, onEvent: (event: RemovalEvent) => void): Promise<{ ready: boolean; error: string | null }>;
   finish(everything: boolean): Promise<void>;
 }
 
@@ -30,8 +30,8 @@ type State =
   | { at: "unlisted"; everything: boolean; why: string }
   | { at: "plan"; plan: RemovalPlan; armed: boolean; typed: string; open: boolean }
   | { at: "running"; plan: RemovalPlan; results: Map<string, Result> }
-  | { at: "finished"; plan: RemovalPlan; results: Map<string, Result>; left: { kind: string; what: string; where: string | null; why: string }[]; error: string | null }
-  | { at: "finishing"; plan: RemovalPlan; error: string | null };
+  | { at: "finished"; ready: boolean; finishError: string | null; plan: RemovalPlan; results: Map<string, Result>; left: { kind: string; what: string; where: string | null; why: string }[]; error: string | null }
+  | { at: "finishing" };
 
 const ORDER: RemovalGroup[] = ["start", "agents", "hub", "program", "data", "hubs"];
 
@@ -82,6 +82,14 @@ export class RemovalSection {
     this.act(everything ? "erase" : "keep", this.host);
   }
 
+  /** Discard an abandoned confirmation, including an outstanding preview.
+   *  After removal the package handoff still belongs to the original mode. */
+  leave(): void {
+    if (this.state.at === "running" || this.state.at === "finishing" || (this.state.at === "finished" && this.state.ready)) return;
+    this.state = { at: "choose" };
+    this.draw();
+  }
+
   private nameTyped(state: Extract<State, { at: "plan" }>): boolean {
     return !(state.plan.everything && state.plan.hub) || state.typed.trim() === state.plan.hub.name;
   }
@@ -94,22 +102,30 @@ export class RemovalSection {
         const everything = act === "erase";
         if (state.at === "running" || state.at === "finished" || state.at === "finishing") return;
         if ((state.at === "plan" && state.plan.everything === everything) || (state.at === "planning" && state.everything === everything)) return;
-        this.state = { at: "planning", everything };
+        const pending = { at: "planning", everything } as const;
+        this.state = pending;
         this.draw();
         this.seam.plan(everything).then(
           (plan) => {
-            if (this.state.at !== "planning" || this.state.everything !== everything) return;
+            if (this.state !== pending) return;
             this.state = { at: "plan", plan, armed: false, typed: "", open: false };
             this.draw();
           },
           (error: unknown) => {
-            if (this.state.at !== "planning" || this.state.everything !== everything) return;
+            if (this.state !== pending) return;
             this.state = { at: "unlisted", everything, why: String(error) };
             this.draw();
           },
         );
         return;
       }
+      case "retry":
+        if (state.at === "unlisted" || (state.at === "finished" && !state.ready)) {
+          const everything = state.at === "finished" ? state.plan.everything : state.everything;
+          this.state = { at: "choose" };
+          this.choose(everything);
+        }
+        return;
       case "list":
         if (state.at === "plan") {
           state.open = !state.open;
@@ -117,8 +133,7 @@ export class RemovalSection {
         }
         return;
       case "cancel":
-        this.state = { at: "choose" };
-        this.draw();
+        this.leave();
         return;
       case "go":
         if (state.at !== "plan" || !this.nameTyped(state)) return;
@@ -131,11 +146,13 @@ export class RemovalSection {
         this.run(state.plan);
         return;
       case "finish":
-        if (state.at !== "finished") return;
-        this.state = { at: "finishing", plan: state.plan, error: null };
+        if (state.at !== "finished" || !state.ready) return;
+        this.state = { at: "finishing" };
+        this.working(true);
         this.draw();
         this.seam.finish(state.plan.everything).catch((error: unknown) => {
-          if (this.state.at === "finishing") this.state.error = String(error);
+          this.state = { ...state, finishError: String(error) };
+          this.working(false);
           this.draw();
         });
         return;
@@ -151,7 +168,7 @@ export class RemovalSection {
     this.draw();
     let left: { kind: string; what: string; where: string | null; why: string }[] = [];
     this.seam
-      .run(plan.everything, (event) => {
+      .run(plan, (event) => {
         if ("left" in event) {
           left = event.left;
           return;
@@ -159,12 +176,9 @@ export class RemovalSection {
         results.set(event.step, { result: event.result, why: event.why });
         this.tick(event.step);
       })
-      .then(
-        () => ({ error: null }),
-        (error: unknown) => ({ error: String(error) }),
-      )
-      .then(({ error }) => {
-        this.state = { at: "finished", plan, results, left, error };
+      .catch((error: unknown) => ({ ready: false, error: String(error) }))
+      .then(({ ready, error }) => {
+        this.state = { at: "finished", plan, results, left, ready, error, finishError: null };
         this.working(false);
         this.draw();
       });
@@ -190,7 +204,9 @@ export class RemovalSection {
   private draw(): void {
     const { words } = this;
     const state = this.state;
-    const step = state.at === "choose" ? 0 : state.at === "planning" || state.at === "unlisted" || state.at === "plan" ? 1 : state.at === "running" ? 2 : 3;
+    const step = state.at === "choose" ? 0
+      : state.at === "planning" || state.at === "unlisted" || state.at === "plan" ? 1
+      : state.at === "running" || (state.at === "finished" && (!state.ready || state.finishError)) ? 2 : 3;
     this.drawing = true;
     try {
       this.host.innerHTML = `${progressSteps(words.stages, step, words.title)}<div class="removal-stage${step === 0 ? " choosing" : ""}">${this.body()}</div>`;
@@ -207,17 +223,19 @@ export class RemovalSection {
     const { words } = this;
     const state = this.state;
     const back = `<button class="text-button" type="button" data-removal="cancel">${escape(words.back)}</button>`;
+    const retry = `<button class="text-button" type="button" data-removal="retry">${escape(words.recheck)}</button>`;
     switch (state.at) {
       case "choose":
         return `<div class="welcome-ways removal-ways">${this.way(false)}${this.way(true)}</div>`;
       case "planning":
-        return `${this.chosen(state.everything)}<p class="removal-said">${escape(words.planning)}</p>`;
+        return `${this.chosen(state.everything)}<p class="removal-said">${escape(words.planning)}</p><div class="removal-go">${back}</div>`;
       case "unlisted":
-        return `${this.chosen(state.everything)}<p class="removal-said removal-wrong" title="${escape(state.why)}">${escape(words.failed(state.why))}</p><div class="removal-go">${back}</div>`;
+        return `${this.chosen(state.everything)}<p class="removal-said removal-wrong" title="${escape(state.why)}">${escape(words.failed(state.why))}</p><div class="removal-go">${back}${retry}</div>`;
       case "plan": {
         const { plan } = state;
         const admin = plan.steps.some((step) => step.admin);
         const hub = plan.everything && plan.hub;
+        const backup = plan.keeps.find((item) => item.kind === "settings-backup");
         // The full list takes the overview's place, so the step keeps its
         // height and its foot.
         const overview = state.open
@@ -227,6 +245,7 @@ export class RemovalSection {
               ${plan.keeps.length ? this.column(words.stays, plan.keeps, "stays") : ""}
             </div>
             ${hub ? `<p class="removal-warn">${escape(words.hubWarn(plan.hub!.name))}</p>` : ""}
+            ${backup ? `<p class="removal-note">${escape(words.leftWhy[backup.kind] ?? backup.what)}${backup.where ? `<br><code>${escape(backup.where)}</code>` : ""}</p>` : ""}
             ${plan.other ? `<p class="removal-note">${escape(words.other(plan.other.path, plan.other.version))}</p>` : ""}`;
         return `${this.chosen(plan.everything)}<div class="removal-plan${this.risen ? " risen" : ""}">
           ${overview}
@@ -242,27 +261,42 @@ export class RemovalSection {
       case "running":
         return `${this.tally(words.running, state.results.size, state.plan.steps.length)}<div class="removal-frame">${this.list(state.plan.steps, state.results)}</div>`;
       case "finished": {
-        const failed = state.left.length > 0 || state.error !== null || [...state.results.values()].some((r) => r.result === "failed");
+        const failed = !state.ready || state.error !== null || [...state.results.values()].some((r) => r.result === "failed");
+        const error = state.finishError ?? state.error;
+        const message = state.finishError ? words.finishFailed
+          : error?.includes("the removal list changed") ? words.reviewChanged : error ? words.failedRun(error) : "";
+        const next = state.ready
+          ? `<span class="removal-admin">${escape(words.finishWhat)}</span><button class="removal-button" type="button" data-removal="finish">${escape(state.finishError ? words.retry : words.finish)}</button>`
+          : retry;
         return `${this.tally(failed ? words.left : words.allDone, state.results.size, state.plan.steps.length, failed)}
-          ${state.error ? `<p class="removal-said removal-wrong" title="${escape(state.error)}">${escape(words.failedRun(state.error))}</p>` : ""}
+          ${error ? `<p role="alert" class="removal-said removal-wrong" title="${escape(error)}">${escape(message)}</p>` : ""}
           <div class="removal-frame">
-            ${
-              state.left.length
-                ? `<ul class="removal-left">${state.left
-                    .map((item) => `<li><span>${escape(this.words.kinds[item.kind] ?? item.what)}</span>${item.where ? `<code>${escape(item.where)}</code>` : ""}<span class="removal-why" title="${escape(item.why)}">${escape(this.words.leftWhy[item.kind] ?? this.words.unfinished)}</span></li>`)
-                    .join("")}</ul>`
-                : ""
-            }
+            ${this.remaining(state)}
             ${this.list(state.plan.steps, state.results)}
           </div>
-          <div class="removal-go">
-            <span class="removal-admin">${escape(words.finishWhat)}</span>
-            <button class="removal-button" type="button" data-removal="finish">${escape(words.finish)}</button>
-          </div>`;
+          <div class="removal-go">${next}</div>`;
       }
       case "finishing":
-        return `<p class="removal-said${state.error ? " removal-wrong" : ""}"${state.error ? ` title="${escape(state.error)}"` : ""}>${escape(state.error ? words.failedRun(state.error) : words.finishing)}</p>`;
+        return `<p class="removal-said">${escape(words.finishing)}</p>`;
     }
+  }
+
+  private remaining({ plan, left, results, ready }: Extract<State, { at: "finished" }>): string {
+    if (!left.length) return "";
+    const key = (item: { kind: string; where: string | null }) => JSON.stringify([item.kind, item.where]);
+    const outcomes = new Map(plan.steps.map((step) => [key(step), results.get(step.id)]));
+    const stays = new Set(plan.keeps.map(key));
+    const rows = left.map((item) => {
+      const outcome = outcomes.get(key(item));
+      const problem = outcome && outcome.result !== "done";
+      const kept = stays.has(key(item));
+      const reason = problem ? outcome.why || item.why
+        : kept && ["app", "data", "hub-data"].includes(item.kind) ? this.words.retained
+        : item.kind === "removal-records" && !ready ? this.words.unfinished
+        : this.words.leftWhy[item.kind] ?? item.why;
+      return `<li${problem ? ' class="removal-wrong"' : ""}><span>${escape(this.words.kinds[item.kind] ?? item.what)}</span>${item.where ? `<code>${escape(item.where)}</code>` : ""}<span class="removal-why" title="${escape(item.why)}">${escape(reason)}</span></li>`;
+    });
+    return `<ul class="removal-left">${rows.join("")}</ul>`;
   }
 
   /** One of the two ways, as a slip with its drawing. */
@@ -292,7 +326,9 @@ export class RemovalSection {
     const groups = new Map<RemovalGroup, RemovalItem[]>();
     for (const item of items) {
       const group = groupOf(item.kind);
-      groups.set(group, [...(groups.get(group) ?? []), item]);
+      const groupItems = groups.get(group);
+      if (groupItems) groupItems.push(item);
+      else groups.set(group, [item]);
     }
     const chips = ORDER.filter((group) => groups.has(group))
       .map((group) => {

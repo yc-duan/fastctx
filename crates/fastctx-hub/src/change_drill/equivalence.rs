@@ -100,6 +100,7 @@ fn make_fixture(dir: &Path, seed: u64) -> anyhow::Result<()> {
             account: super::account(next() as usize % (machines / 2)),
             jobs: None,
             pending: None,
+            basis: None,
         }));
     }
     let at = Timestamp::from_second(1_700_000_000)?;
@@ -164,6 +165,8 @@ fn make_fixture(dir: &Path, seed: u64) -> anyhow::Result<()> {
     };
     Store::create(dir, &hub, &certificate, &secrets.to_bytes(), &book)?;
     let mut store = Store::open(dir)?;
+    // Initialize once so both copies start with identical grant IDs.
+    crate::assists::grant_kept(&mut store)?;
     let mover = store.book.directory.members[0].key;
     let members = store.book.directory.members.iter().map(|member| (member.name.clone(), true)).collect();
     store.moves.push(crate::moving::Incoming {

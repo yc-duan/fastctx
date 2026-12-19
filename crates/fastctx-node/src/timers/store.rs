@@ -1,7 +1,7 @@
 //! SQL owns timer generations and their due index. Only active claims and a
 //! disk-failure backoff live in memory; no registry lock covers storage work.
 //! A timer stays until it fires or is cancelled, or its conversation is
-//! deleted; a sentinel's until the sentinel acknowledges it.
+//! deleted.
 
 use crate::records::{self, Source};
 use fastctx_platform::sync::Mutex;
@@ -21,8 +21,7 @@ const FAMILY: &str = "timers";
 const UNREADABLE: &str = "timers-unread";
 static SET_ASIDE: std::sync::LazyLock<&'static fastctx_platform::readings::Counter> =
     std::sync::LazyLock::new(|| fastctx_platform::readings::counter("timers.set_aside"));
-/// The most timers one owner's list gives: a sentinel or a conversation
-/// keeps a few, and one that kept more is shown the first of them.
+/// The most timers shown for one conversation.
 const OWNED: usize = 4096;
 use super::claims::Claims;
 
@@ -105,7 +104,7 @@ impl Store {
             let result = records::write_at(
                 &store.directory,
                 Priority::Interactive,
-                serde_json::to_vec(&timer)?.len(),
+                fastctx_types::json_size(&timer)?,
                 move |rows| {
                     if super::headers::get(rows, &timer.id, false)?
                         .is_some_and(|old| old.owner.as_ref() != Some(&timer.owner))

@@ -133,6 +133,7 @@ impl Source {
                     .iter()
                     .map(|block| match block {
                         Content::Text(text) => text.clone(),
+                        Content::Sample { mime, .. } => format!("({mime} sample)"),
                         Content::Image { mime, .. } => format!("({mime} image, shown with the answer)"),
                     })
                     .collect::<Vec<_>>()
@@ -189,7 +190,13 @@ pub fn assemble(
     let source = Source::for_answer(world, answer);
     let note_cost = units(&source.note);
     let header = first_line_cost(&answer.content);
-    let minimum = cost(&answer.content).min(if header + note_cost <= whole { header + note_cost } else { note_cost });
+    // A cursor must never advance past a frame or a sound that was cut
+    // to make room for a notice. Media pages reserve space for notices.
+    let minimum = if answer.content.iter().any(|b| matches!(b, Content::Sample { .. })) {
+        cost(&answer.content)
+    } else {
+        cost(&answer.content).min(if header + note_cost <= whole { header + note_cost } else { note_cost })
+    };
     // The body may need one newline before whatever is delivered with it;
     // delivered texts end their own.
     let mut left =

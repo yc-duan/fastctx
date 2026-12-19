@@ -9,7 +9,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(crate) struct Sources {
     generation: u64,
-    held: HashMap<(Written, String), Held>,
+    held: HashMap<(Written, String), (Written, Held)>,
 }
 pub(crate) enum Held {
     Local { _client: Client },
@@ -51,18 +51,32 @@ impl World {
         decoding: Decoding,
     ) -> Result<LinesReply, Error> {
         let generation = self.line_sources.lock().generation;
-        let selected = machine.clone();
-        let (reply, held) = if let Some(device) = self.device() {
-            let machine = machine.ok_or_else(|| Error::Other("choose the machine holding the text file".into()))?;
-            let (reply, lease) = device.open_lines(machine, path, decoding).await?;
-            (reply, Held::Remote { _lease: lease })
+        // The viewer keeps the same (executor, source) through reads, searches
+        // and close. The lease pins the endpoint that actually opened it.
+        let mut destination = machine.clone();
+        let archive = decoding.output().and_then(|(_, archive)| archive).and_then(|archive| {
+            let selected = machine.as_ref()?;
+            (archive.executor == selected.name && archive.owner.machine != selected.name)
+                .then(|| Written { name: archive.owner.machine.clone(), hub: selected.hub.clone() })
+        });
+        let mut direct = decoding.clone();
+        let actual = match &mut direct {
+            Decoding::Immutable { decoding, .. } => decoding.as_mut(),
+            inner => inner,
+        };
+        if let Decoding::Output { archive, .. } = actual {
+            *archive = None;
+        }
+        let (reply, held) = if let Some(home) = archive {
+            match self.connect_lines(machine.clone(), path.clone(), direct).await {
+                Ok(opened) => opened,
+                Err(original) => {
+                    destination = Some(home);
+                    self.connect_lines(destination.clone(), path, decoding).await.map_err(|_| original)?
+                }
+            }
         } else {
-            let mut client = self.connect().await?;
-            let reply = client.call(Call::Lines { machine, request: Request::Open { path, decoding } }).await?;
-            let Reply::Lines(reply) = reply else {
-                return Err(Error::Unexpected("line source".into()));
-            };
-            (reply, Held::Local { _client: client })
+            self.connect_lines(machine.clone(), path, direct).await?
         };
         let Answer::Opened { source, .. } = &reply.result else {
             return Err(Error::Unexpected("opened line source".into()));
@@ -71,8 +85,30 @@ impl World {
         if sources.generation != generation {
             return Err(Error::Other("the page owning this line source closed while it opened".into()));
         }
-        sources.held.insert((selected.unwrap_or_else(|| reply.machine.clone().into()), source.clone()), held);
+        let requested = machine.unwrap_or_else(|| reply.machine.clone().into());
+        let endpoint = destination.unwrap_or_else(|| requested.clone());
+        sources.held.insert((requested, source.clone()), (endpoint, held));
         Ok(reply)
+    }
+
+    async fn connect_lines(
+        &self,
+        machine: Option<Written>,
+        path: String,
+        decoding: Decoding,
+    ) -> Result<(LinesReply, Held), Error> {
+        if let Some(device) = self.device() {
+            let machine = machine.ok_or_else(|| Error::Other("choose the machine holding the text file".into()))?;
+            let (reply, lease) = device.open_lines(machine, path, decoding).await?;
+            Ok((reply, Held::Remote { _lease: lease }))
+        } else {
+            let mut client = self.connect().await?;
+            let reply = client.call(Call::Lines { machine, request: Request::Open { path, decoding } }).await?;
+            let Reply::Lines(reply) = reply else {
+                return Err(Error::Unexpected("line source".into()));
+            };
+            Ok((reply, Held::Local { _client: client }))
+        }
     }
 
     /// Read, find, or await a growth notification. Cancellation drops the
@@ -89,7 +125,7 @@ impl World {
         let kept = {
             let sources = self.line_sources.lock();
             match sources.held.get(&(machine.clone(), source.clone())) {
-                Some(Held::Kept { cache, key, closed }) => Some((cache.clone(), key.clone(), closed.subscribe())),
+                Some((_, Held::Kept { cache, key, closed })) => Some((cache.clone(), key.clone(), closed.subscribe())),
                 _ => None,
             }
         };
@@ -104,17 +140,17 @@ impl World {
             }
             return self.kept_lines(cache, key, machine, request).await;
         }
-        if !self.line_sources.lock().held.contains_key(&(machine.clone(), source.clone())) {
+        let Some(destination) = self.line_sources.lock().destination(&machine, source) else {
             if closing {
                 return Ok(LinesReply { machine: machine.name, result: Answer::Closed });
             }
             return Err(Error::Other("this World does not own the line source".into()));
-        }
+        };
         let id = source.clone();
         if let Request::Read { source, start, count } = request {
             return self.read_lines(machine, source, start, count).await;
         }
-        let answer = self.call(Call::Lines { machine: Some(machine.clone()), request }).await;
+        let answer = self.call(Call::Lines { machine: Some(destination), request }).await;
         if closing {
             self.line_sources.lock().held.remove(&(machine, id));
         }
@@ -126,6 +162,10 @@ impl World {
 }
 
 impl Sources {
+    pub(crate) fn destination(&self, machine: &Written, source: &str) -> Option<Written> {
+        self.held.get(&(machine.clone(), source.into())).map(|(at, _)| at.clone())
+    }
+
     pub(crate) fn remove(&mut self, machine: &Written, source: &str) {
         self.held.remove(&(machine.clone(), source.to_string()));
     }
@@ -144,7 +184,7 @@ impl Sources {
             return Err(Error::Other("the page owning this line source closed while it opened".into()));
         }
         let (closed, _) = tokio::sync::watch::channel(());
-        self.held.insert((machine, source), Held::Kept { cache, key, closed });
+        self.held.insert((machine.clone(), source), (machine, Held::Kept { cache, key, closed }));
         Ok(())
     }
 }

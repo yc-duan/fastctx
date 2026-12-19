@@ -7,7 +7,7 @@
    otherwise; marks are the sidebar's. */
 
 .front-page {
-  --front-width: min(100% - 2 * var(--gutter), 1080px);
+  --front-width: var(--page-width);
   container-type: inline-size;
   position: relative;
   display: flex;
@@ -15,8 +15,6 @@
   height: 100%;
 }
 
-/* Here the head carries the way back to the sidebar and the choice of
-   view, above the drawing. */
 .front-page > .page-head {
   position: relative;
   z-index: 1;
@@ -36,14 +34,6 @@
   flex-direction: column;
 }
 
-/* The page's two views, chosen in its head: what needs the user now,
-   under the drawing; what came back lately and is at work. */
-.front-views {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
 /* Nothing waits: one quiet line under the drawing, centred beneath it. A
    quiet line's own flex row and padding (`.front-quiet`) give way here. */
 .front-quiet.front-calm {
@@ -55,14 +45,7 @@
   flex: none;
   position: relative;
   width: var(--front-width);
-  height: clamp(170px, 26dvh, 260px);
-  margin: var(--space-2) auto 0;
-}
-
-.front-map > .machine-map {
-  position: absolute;
-  inset: 0;
-  min-height: 0;
+  margin: var(--space-2) auto var(--space-3);
 }
 
 /* The board. Its edges fade, so what scrolls slips under the drawing
@@ -111,6 +94,20 @@
   }
 }
 
+@container (min-width: 641px) {
+  .front-body:has(.front-map:not([hidden])) {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .front-body:has(.front-map:not([hidden])) .front-board {
+    flex: none;
+    margin-top: var(--space-4);
+    overflow: visible;
+    mask-image: none;
+  }
+}
+
 .front-part + .front-part {
   margin-top: var(--space-8);
 }
@@ -133,7 +130,17 @@
   margin-top: var(--space-6);
 }
 
+.front-title {
+  color: var(--text-strong);
+  font-size: var(--size-h2);
+  font-family: var(--font-emphasis);
+  letter-spacing: normal;
+}
+
 .front-count {
+  color: var(--text-3);
+  font-size: var(--size-text);
+  font-family: var(--font-reading);
   font-variant-numeric: tabular-nums;
 }
 
@@ -186,8 +193,9 @@
 
 .front-card-link {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  padding: 12px var(--space-4) 12px var(--space-3);
+  padding: var(--space-4) var(--space-5);
   color: inherit;
   text-decoration: none;
   border-radius: inherit;
@@ -244,8 +252,7 @@
 }
 
 .front-ask.code .front-ask-text {
-  font-family: var(--font-code);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   color: var(--text-2);
 }
 
@@ -389,7 +396,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 4px var(--space-3);
   border-radius: var(--radius-m);
   color: inherit;
@@ -456,11 +463,13 @@
 }
 
 .front-job {
-  display: flex;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
   align-items: center;
-  gap: 9px;
-  min-height: 32px;
-  padding: 3px var(--space-3);
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-m);
   color: inherit;
   text-decoration: none;
@@ -481,31 +490,50 @@
 }
 
 .front-command {
-  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-code);
   font-size: var(--size-text);
-  color: var(--text-2);
+  color: var(--text);
 }
 
-.front-job .front-device {
-  margin-left: auto;
-}
-
-.front-whose {
-  flex: none;
-  display: inline-flex;
+.front-job-meta {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
-  padding: 1px 7px 1px 5px;
-  border-radius: var(--radius-full);
-  background: var(--fill);
-  font-size: var(--size-text);
+  gap: 3px var(--space-2);
+  font-size: var(--size-fine);
+  color: var(--text-3);
+}
+
+.front-job-meta span { overflow-wrap: anywhere; }
+.front-job-meta span:last-child { margin-left: auto; }
+.front-job-stop.icon-button { width: 40px; height: 40px; }
+.front-jobs .jobs-confirm {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  scroll-margin-block: var(--space-6);
+}
+
+.front-jobs .jobs-confirm > span {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+
+.front-more {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) auto;
+  min-height: 42px;
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-m);
   color: var(--text-2);
 }
+
+.front-more:hover { background: var(--fill); }
 
 /* Nothing in a part: a quiet line, and the way to begin where nobody works. */
 .front-quiet {
@@ -620,7 +648,7 @@ button.front-begin-link:hover {
   }
 
   .front-map {
-    height: clamp(220px, 36dvh, 320px);
+    margin: var(--space-2) auto;
   }
 
   .front-board {

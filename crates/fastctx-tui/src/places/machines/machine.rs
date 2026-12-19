@@ -403,8 +403,12 @@ impl MachinePage {
                 )),
                 Some(Ok(accounts)) => {
                     for (at, of) in accounts.iter().enumerate() {
-                        let mut said =
-                            if of.on { words.machine_copies_all() } else { words.machine_copies_used() }.to_string();
+                        let mut said = match &of.selection {
+                            Some(selection) => words.history_range(selection.history),
+                            None => {
+                                if of.on { words.machine_copies_all() } else { words.machine_copies_used() }.to_string()
+                            }
+                        };
                         if of.paused_scopes > 0 {
                             said = format!(
                                 "{said} · {}",

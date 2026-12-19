@@ -106,11 +106,12 @@ async fn facts(assets: &Assets, hub: &HubId, link: &Link) -> Result<SyncReport, 
     let library = &assets.library;
     let (theirs, device) = (hub.as_str().to_string(), assets.device());
     let stays = kept_here(link);
+    let paused = assets.copies.paused_now().iter().cloned().collect::<Vec<_>>();
     let (feeds, unpulled, lacking, unsent) = blocking(library, move |library| {
         Ok((
             library.feeds_of(&theirs)?,
             library.unpulled_of(&theirs)?,
-            library.lacking_of(&theirs)?,
+            library.lacking_except(&theirs, u64::MAX, &paused)?,
             library.unsent_of(&theirs, &device, stays)?,
         ))
     })

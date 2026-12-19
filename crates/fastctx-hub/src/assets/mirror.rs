@@ -1,5 +1,5 @@
 //! The hub's account records in the asset library (design §28.17, §15): a
-//! conversation's plan, notes, goals and sentinels go into streams the hub
+//! conversation's plan, notes and goals go into streams the hub
 //! orders in the conversation's scope, an account's skills and settings into
 //! its records' scope, from where every device holding that scope takes them
 //! as a replica. A record whose scope is described is taken into the library
@@ -8,6 +8,8 @@
 //! a conversation the hub has not described yet, one on a machine of an
 //! earlier release — is written into the library as the scope is described,
 //! and all of them once after the hub starts.
+
+pub(crate) mod topics;
 
 use super::Assets;
 use super::scopes;
@@ -68,7 +70,11 @@ pub(super) type Fitted = (Vec<u8>, Vec<ObjectRef>, Option<fastctx_content::v2::L
 /// `body` as it goes in a record: as it is, or, larger than a body holds,
 /// as its one object with what is said of it — its metadata — in the body.
 pub(super) fn fitted(library: &fastctx_content::v2::Library, body: Vec<u8>) -> Result<Fitted, String> {
-    if body.len() <= BODY_MOST {
+    fit(library, body, BODY_MOST)
+}
+
+fn fit(library: &fastctx_content::v2::Library, body: Vec<u8>, limit: usize) -> Result<Fitted, String> {
+    if body.len() <= limit {
         return Ok((body, Vec::new(), None));
     }
     let metadata =
@@ -182,6 +188,9 @@ pub(crate) fn account_scope(assets: &Assets, account: &AccountName, opened: jiff
 fn placed(record: &Record) -> Option<(Option<String>, &'static str, String, u16)> {
     let (kind, key) = (record.metadata.kind.as_str(), record.metadata.key.as_str());
     Some(match kind {
+        fastctx_types::background::BRIEF => {
+            (Some(key.to_owned()), ConversationPlan::STREAM, kind.into(), ConversationPlan::KIND)
+        }
         fastctx_types::plan::KIND => {
             (Some(key.to_string()), ConversationPlan::STREAM, "plan".into(), ConversationPlan::KIND)
         }
@@ -189,7 +198,7 @@ fn placed(record: &Record) -> Option<(Option<String>, &'static str, String, u16)
             let (resident, name) = key.split_once('/')?;
             (Some(resident.to_string()), ConversationHistory::STREAM, name.into(), ConversationHistory::KIND)
         }
-        "goal" | "goal_past" => (Some(key.to_string()), ConversationGoal::STREAM, kind.into(), ConversationGoal::KIND),
+        "goal" | "goal_past" | fastctx_types::background::REVIEW => (Some(key.to_string()), ConversationGoal::STREAM, kind.into(), ConversationGoal::KIND),
         "sentinel" => {
             let resident = record.body["definition"]["owner"]["resident"].as_str()?;
             (Some(resident.to_string()), ConversationSentinel::STREAM, key.into(), ConversationSentinel::KIND)
@@ -197,7 +206,12 @@ fn placed(record: &Record) -> Option<(Option<String>, &'static str, String, u16)
         fastctx_types::skills::KIND | fastctx_types::skills::INDEX_KIND => {
             (None, AccountSkill::STREAM, format!("{kind}/{key}"), AccountSkill::KIND)
         }
-        fastctx_types::sentinel_settings::RECORD_KIND | fastctx_types::placement::KIND => {
+        "sentinel-settings"
+        | fastctx_types::background::SETTINGS
+        | fastctx_types::memories::KIND
+        | fastctx_types::placement::KIND
+        | fastctx_types::storage::KIND
+        | fastctx_types::storage::FILE_KIND => {
             (None, AccountSettings::STREAM, format!("{kind}/{key}"), AccountSettings::KIND)
         }
         _ => return None,
@@ -212,10 +226,16 @@ pub(crate) fn mirrored(kind: &str) -> bool {
             | fastctx_types::history::RECORD_KIND
             | "goal"
             | "goal_past"
+            | fastctx_types::background::SETTINGS
+            | fastctx_types::background::BRIEF
+            | fastctx_types::background::REVIEW
             | "sentinel"
+            | fastctx_types::memories::KIND
             | fastctx_types::skills::KIND
             | fastctx_types::skills::INDEX_KIND
-            | fastctx_types::sentinel_settings::RECORD_KIND
+            | fastctx_types::storage::KIND
+            | fastctx_types::storage::FILE_KIND
+            | "sentinel-settings"
             | fastctx_types::placement::KIND
     )
 }
@@ -326,6 +346,15 @@ pub(crate) enum NotTaken {
 /// when they cannot be. Every one at the same scope and stream, so they are
 /// taken together. Call on a thread that may block.
 pub(crate) fn take_first(assets: &Assets, places: &[Place], records: &[Record]) -> Result<(), NotTaken> {
+    take_first_if(assets, places, records, || Ok(()))
+}
+
+fn take_first_if<G>(
+    assets: &Assets,
+    places: &[Place],
+    records: &[Record],
+    verify: impl FnOnce() -> Result<G, String>,
+) -> Result<(), NotTaken> {
     let Some(first) = places.first() else { return Ok(()) };
     if places.iter().any(|place| place.key() != first.key() || place.stream != first.stream) {
         return Err(NotTaken::Refused("records written together go into one stream of one scope".into()));
@@ -358,7 +387,7 @@ pub(crate) fn take_first(assets: &Assets, places: &[Place], records: &[Record]) 
             record: Item { item: place.item.clone(), order: place.item.clone(), state: State::Is { body, objects } },
         });
     }
-    apply(assets, &first.scope, &library, first.stream, taken).map_err(NotTaken::Unknown)
+    apply_checked(assets, &first.scope, &library, first.stream, taken, false, verify)
 }
 
 /// A sentinel's home, kept for good: where it lived may begin its stream of
@@ -412,6 +441,22 @@ pub(super) fn apply(
     stream: &str,
     records: Vec<KindRecord>,
 ) -> Result<(), String> {
+    apply_checked(assets, scope, library, stream, records, false, || Ok(()))
+        .map_err(|error| match error {
+            NotTaken::Refused(why) | NotTaken::Unknown(why) => why,
+        })
+}
+
+fn apply_checked<G>(
+    assets: &Assets,
+    scope: &scopes::Scope,
+    library: &fastctx_content::v2::Library,
+    stream: &str,
+    records: Vec<KindRecord>,
+    single: bool,
+    verify: impl FnOnce() -> Result<G, String>,
+) -> Result<(), NotTaken> {
+    use NotTaken::{Refused, Unknown};
     if records.is_empty() {
         return Ok(());
     }
@@ -420,32 +465,36 @@ pub(super) fn apply(
     // taken: none seals it in between (AS03).
     let seal = assets.seal_held();
     if let Some(why) = seal.as_deref() {
-        return Err(format!("the hub is sealed: {why}"));
+        return Err(Refused(format!("the hub is sealed: {why}")));
     }
     let scope_key = scope.descriptor.scope.as_str();
-    let error = |error: fastctx_content::Error| error.to_string();
-    under_key_in_use(assets, scope, library, stream)?;
+    let error = |error: fastctx_content::Error| Refused(error.to_string());
+    under_key_in_use(assets, scope, library, stream).map_err(Refused)?;
     let frames = library.hub_frames(scope_key, stream, records, &Service(assets.keys())).map_err(error)?;
-    let period = library.holding(scope_key).map_err(error)?.ok_or("the scope is not held here")?;
+    if single && frames.len() != 1 {
+        return Err(Refused("too many topics for a single atomic memory edit".into()));
+    }
+    let period = library.holding(scope_key).map_err(error)?
+        .ok_or_else(|| Refused("the scope is not held here".into()))?;
     let anything = |_: &ObjectRef| true;
     let nothing = |_: &[u8; 32]| false;
     let taking = Taking { period, readable: &anything, proven: &nothing };
+    // Build objects and frames before pinning authority. As with a grant,
+    // the seal precedes the catalog. Nothing has been accepted on refusal.
+    let authority = verify().map_err(Refused)?;
     for frame in frames {
-        match library.take(scope_key, frame, &Keyed, &taking, super::serve::kinds(), assets.signer()).map_err(error)? {
+        match library.publish_frame(scope_key, frame, &Keyed, &taking, super::serve::kinds(), assets.signer())
+            .map_err(|error| Unknown(error.to_string()))? {
             Received::Applied { .. } => {}
             Received::Rejected { why, .. } => {
-                return Err(format!("the hub refused its own frame of {stream} in {scope_key}: {why}"));
+                return Err(Unknown(format!("the hub refused its own frame of {stream} in {scope_key}: {why}")));
             }
-            _ => return Err(format!("the hub did not apply its own frame of {stream} in {scope_key}")),
+            _ => return Err(Unknown(format!("the hub did not apply its own frame of {stream} in {scope_key}"))),
         }
     }
+    drop(authority);
     assets.changed(scope.owner.clone(), scope_key);
-    let next = library
-        .streams(scope_key)
-        .map_err(error)?
-        .into_iter()
-        .find(|(name, _)| name == stream)
-        .map_or(0, |(_, next)| next);
+    let next = library.stream_next(scope_key, stream).map_err(|e| Unknown(e.to_string()))?.unwrap_or(0);
     drop(seal);
     assets.moved_by_hub(&scope.owner, scope_key, stream, next);
     Ok(())
@@ -470,12 +519,8 @@ fn under_key_in_use(
     if orderer == current || !assets.keys().holds(&orderer) {
         return Ok(());
     }
-    let (next, head) = library
-        .standing(scope_key)
-        .map_err(error)?
-        .into_iter()
-        .find(|(name, _, _)| name == stream)
-        .map_or((0, [0; 32]), |(_, sequence, head)| (sequence + 1, head));
+    let (next, head) = library.stream_cursor(scope_key, stream).map_err(error)?
+        .map_or((0, [0; 32]), |(sequence, head)| (sequence + 1, head));
     let successor =
         fastctx_content::v2::Successor { device: current, key: current, kind: fastctx_content::v2::EpochKind::Source };
     let cutoff = fastctx_content::v2::Cutoff { next, head };
@@ -638,9 +683,13 @@ pub(crate) async fn everything(hub: std::sync::Arc<crate::Hub>) {
 fn placed_account(entry: &crate::account_records::storage::Entry) -> bool {
     matches!(
         entry.metadata.kind.as_str(),
-        fastctx_types::skills::KIND
+        fastctx_types::memories::KIND
+            | fastctx_types::background::SETTINGS
+            | fastctx_types::skills::KIND
             | fastctx_types::skills::INDEX_KIND
-            | fastctx_types::sentinel_settings::RECORD_KIND
+            | fastctx_types::storage::KIND
+            | fastctx_types::storage::FILE_KIND
+            | "sentinel-settings"
             | fastctx_types::placement::KIND
     )
 }
@@ -649,7 +698,7 @@ fn placed_account(entry: &crate::account_records::storage::Entry) -> bool {
 fn of_conversation(entry: &crate::account_records::storage::Entry, resident: &str) -> bool {
     let key = entry.metadata.key.as_str();
     match entry.metadata.kind.as_str() {
-        fastctx_types::plan::KIND | "goal" | "goal_past" => key == resident,
+        fastctx_types::plan::KIND | "goal" | "goal_past" | fastctx_types::background::BRIEF | fastctx_types::background::REVIEW => key == resident,
         fastctx_types::history::RECORD_KIND => key.split_once('/').is_some_and(|(of, _)| of == resident),
         "sentinel" => entry.conversation.as_deref() == Some(resident),
         _ => false,

@@ -7,9 +7,9 @@
 //! what the hub lists the device may hold is installed under the hub's word
 //! and nothing else, and a scope it may hold no more is let go.
 
+use super::sources::{self, Source};
 use super::tiers::{self, Hold, RECENT_BEHIND, RECENT_BYTES, Tier};
 use super::{REVOKED, Replica, SEALED, blocking};
-use fastctx_content::ObjectRef;
 use fastctx_content::v2::{
     Backfilled, Header, Holder, Imported, Installed, Network, RawFrame, Signed, Verifier, Window, hub_orders,
 };
@@ -30,9 +30,7 @@ const RECORDS_A_TURN: u64 = 2048;
 pub(super) async fn ask(replica: &Replica, link: &Arc<Link>, request: Request) -> Result<Reply, String> {
     match link.assets(request).await? {
         Reply::Revoked { scope } => {
-            replica.note_revoked(&scope);
-            let (key, device) = (scope.clone(), replica.device());
-            blocking(&replica.library, move |library| library.revoke_keeping(&key, &device)).await?;
+            blocking(&replica.library, replica.close(scope.clone())).await?;
             Err(format!("{REVOKED}{scope}"))
         }
         // Sealed, the hub gives nothing until it is opened: said as such,
@@ -79,6 +77,8 @@ pub(super) async fn discover(
     network: &Network,
 ) -> Result<Option<BTreeSet<String>>, String> {
     let library = &replica.library;
+    let (revoked, device) = (replica.revoked.clone(), replica.device());
+    let before = blocking(library, move |lib| revoked.before_listing(lib, &device)).await?;
     let mut listed = BTreeSet::new();
     let (mut after, mut basis, mut unsettled) = (None, None::<String>, false);
     loop {
@@ -98,19 +98,36 @@ pub(super) async fn discover(
             if read.scope != held.scope || read.hub != hub.as_str() {
                 return Err(format!("the hub listed another scope than {}", held.scope));
             }
-            listed.insert(held.scope.clone());
-            let (scope, fact) = (held.scope.clone(), held.descriptor.fact.0);
-            let here = blocking(library, move |library| library.held_listing(&scope)).await?;
-            if here.as_ref().map(|listing| listing.description.as_slice()) != Some(fact.as_slice()) {
-                let (network, scope, revision) = (network.clone(), held.scope.clone(), read.seq as i64);
-                blocking(library, move |library| library.install_on(&network, &scope, fact, revision)).await?;
-            }
+            let (scope, fact, network) = (held.scope.clone(), held.descriptor.fact.0, network.clone());
             let holds = held.holds.join("\n");
-            let readers = serde_json::json!({ "of": held.readers, "frozen": held.frozen }).to_string();
-            let kept = here.as_ref().map(|listing| (listing.allowed.as_deref(), listing.readers.as_deref()));
-            if kept != Some((Some(holds.as_str()), Some(readers.as_str()))) {
-                let scope = held.scope.clone();
-                blocking(library, move |library| library.allow(&scope, &holds, &readers)).await?;
+            let readers = serde_json::json!({ "of": held.readers,"frozen":held.frozen }).to_string();
+            let revoked = replica.revoked.clone();
+            let installed = blocking(library, move |lib| {
+                let current = lib.held_listing(&scope)?;
+                let install = current.as_ref().map(|v| v.description.as_slice()) != Some(fact.as_slice());
+                let allow = install
+                    || current
+                        .as_ref()
+                        .is_none_or(|v| v.allowed.as_deref() != Some(&holds) || v.readers.as_deref() != Some(&readers));
+                if !allow && !revoked.contains(&scope) {
+                    return Ok(true);
+                }
+                revoked.install(&scope, before, || {
+                    if install {
+                        lib.install_on(&network, &scope, fact, read.seq as i64)?;
+                    }
+                    if allow {
+                        lib.allow(&scope, &holds, &readers)?;
+                    }
+                    Ok(())
+                })
+            })
+            .await?;
+            if installed {
+                listed.insert(held.scope);
+            } else {
+                replica.call_whole(hub);
+                unsettled = true;
             }
         }
         // A device keeps no listing between passes: where one goes on from
@@ -169,6 +186,9 @@ pub(super) async fn pull(
     holding: i64,
 ) -> Result<bool, String> {
     let library = &replica.library;
+    if replica.revoked(scope) {
+        return Err(format!("{REVOKED}{scope}"));
+    }
     let Reply::Streams { streams, withheld } =
         ask(replica, link, Request::Streams { scope: scope.to_string() }).await?
     else {
@@ -341,7 +361,30 @@ pub(super) async fn hold(
     next: u64,
     remade: bool,
 ) -> Result<bool, String> {
-    match tiers::hold(replica.tier(), stream) {
+    if replica.skips(hub, scope, stream) || matches!(stream, "output" | "artifacts") {
+        return Ok(false);
+    }
+    let managed = link.view().storage;
+    if managed && sources::direct(link, scope, stream) {
+        // Older sources remain readable through the normal page API. A hub
+        // that no longer stores the stream cannot supply a newer window.
+        let Some(source) = Source::find(replica, link, scope, stream).await? else { return Ok(false) };
+        let Some(head) = source.head(replica, link, stream).await? else { return Ok(false) };
+        if stream == "timeline" && here == 0 && head.window && head.next > RECENT_BEHIND {
+            here = source.window(replica, link, holding).await?;
+        }
+        let more = frames(replica, link, scope, stream, holding, here, head.next, u64::MAX, Some(&source))
+            .await?
+            .unwrap_or(true);
+        return if !more && stream == "timeline" {
+            backfill(replica, link, scope, stream, holding, Some(&source)).await
+        } else {
+            Ok(more)
+        };
+    }
+    let complete = managed && fastctx_types::assets::of_conversation(scope);
+    let tier = if complete { Tier::Whole } else { replica.tier() };
+    match tiers::hold(tier, stream) {
         // Described only: asked for as it is read.
         Hold::Metadata => return Ok(false),
         // Far behind, or its window of an earlier making: the window, anew.
@@ -354,26 +397,23 @@ pub(super) async fn hold(
     }
     // A recent stream close behind by count, catching up by its frames as
     // far as its bytes allow: past them, its window, then on from there.
-    let most = if tiers::hold(replica.tier(), stream) == Hold::Recent { RECENT_BYTES } else { u64::MAX };
-    let more = match frames(replica, link, scope, stream, holding, here, next, most).await? {
+    let most = if tiers::hold(tier, stream) == Hold::Recent { RECENT_BYTES } else { u64::MAX };
+    let more = match frames(replica, link, scope, stream, holding, here, next, most, None).await? {
         Some(more) => more,
         None => {
             let at = window(replica, hub, link, key, scope, stream, holding, false).await?;
             let (scope_text, stream_text) = (scope.to_string(), stream.to_string());
             let here = match at {
                 Some(head) => head,
-                None => blocking(&replica.library, move |library| library.streams(&scope_text))
-                    .await?
-                    .into_iter()
-                    .find(|(name, _)| *name == stream_text)
-                    .map_or(here, |(_, next)| next),
+                None => blocking(&replica.library, move |library| library.stream_next(&scope_text, &stream_text))
+                    .await?.unwrap_or(here),
             };
-            frames(replica, link, scope, stream, holding, here, next, u64::MAX).await?.unwrap_or(true)
+            frames(replica, link, scope, stream, holding, here, next, u64::MAX, None).await?.unwrap_or(true)
         }
     };
     // Holding whole, what is below a window taken before comes too (PH03).
-    if replica.tier() == Tier::Whole && !more {
-        return backfill(replica, link, scope, stream, holding).await;
+    if tier == Tier::Whole && !more {
+        return backfill(replica, link, scope, stream, holding, None).await;
     }
     Ok(more)
 }
@@ -419,21 +459,30 @@ async fn window(
 }
 
 /// An item of a hub's answer as the library takes it.
-pub(super) fn entry(entry: wire::Entry) -> Result<fastctx_content::v2::Entry, String> {
-    Ok(fastctx_content::v2::Entry {
-        item: entry.item.0,
-        order: entry.order.0,
-        revision: entry.revision,
-        kind: entry.kind,
-        schema: entry.schema,
-        body: entry.body.0,
-        objects: entry
-            .objects
-            .into_iter()
-            .map(|(hash, size)| Ok(ObjectRef { hash: hash.array().ok_or("an object's hash is 32 bytes")?, size }))
-            .collect::<Result<_, String>>()?,
-        local: 0,
-    })
+pub(super) use crate::history_window::entry;
+
+async fn batch(
+    replica: &Replica,
+    link: &Arc<Link>,
+    scope: &str,
+    stream: &str,
+    at: u64,
+    source: Option<&Source>,
+) -> Result<Vec<wire::Frame>, String> {
+    if let Some(source) = source {
+        let frames = source.frames(replica, link, stream, at).await?;
+        if frames.is_empty() {
+            return Err(format!("the source has no frame of {stream} from {at}"));
+        }
+        return Ok(frames);
+    }
+    let request =
+        Request::Frames { scope: scope.to_owned(), stream: stream.to_owned(), from: at, limit: FRAMES_AT_ONCE };
+    let Reply::Frames { mut frames, ticket } = ask(replica, link, request).await? else {
+        return Err("the hub did not give frames".into());
+    };
+    bring(link, ticket, &mut frames).await?;
+    Ok(frames)
 }
 
 /// Takes the frames of `stream` of `scope` from `at` towards `next`, at most
@@ -449,17 +498,13 @@ async fn frames(
     mut at: u64,
     next: u64,
     most: u64,
+    source: Option<&Source>,
 ) -> Result<Option<bool>, String> {
     let library = &replica.library;
     let from = at;
     let mut spent = 0u64;
     while at < next {
-        let request =
-            Request::Frames { scope: scope.to_string(), stream: stream.to_string(), from: at, limit: FRAMES_AT_ONCE };
-        let Reply::Frames { mut frames, ticket } = ask(replica, link, request).await? else {
-            return Err("the hub did not give frames".into());
-        };
-        bring(link, ticket, &mut frames).await?;
+        let frames = batch(replica, link, scope, stream, at, source).await?;
         if frames.is_empty() {
             break;
         }
@@ -519,22 +564,25 @@ async fn backfill(
     scope: &str,
     stream: &str,
     holding: i64,
+    source: Option<&Source>,
 ) -> Result<bool, String> {
     let library = &replica.library;
     let (scope_text, stream_text) = (scope.to_string(), stream.to_string());
-    let Some(begun) =
-        blocking(library, move |library| library.begin_backfill(&scope_text, &stream_text, holding)).await?
+    let from_source = source.is_some();
+    let Some(begun) = blocking(library, move |library| {
+        if from_source {
+            crate::history_window::start(library, &scope_text, holding)
+        } else {
+            library.begin_backfill(&scope_text, &stream_text, holding)
+        }
+    })
+    .await?
     else {
         return Ok(false);
     };
     let mut at = begun.at;
     while at < begun.through {
-        let request =
-            Request::Frames { scope: scope.to_string(), stream: stream.to_string(), from: at, limit: FRAMES_AT_ONCE };
-        let Reply::Frames { mut frames, ticket } = ask(replica, link, request).await? else {
-            return Err("the hub did not give frames".into());
-        };
-        bring(link, ticket, &mut frames).await?;
+        let frames = batch(replica, link, scope, stream, at, source).await?;
         if frames.is_empty() {
             return Err(format!("{stream} of {scope}: the hub gave no frames below its window from {at}"));
         }

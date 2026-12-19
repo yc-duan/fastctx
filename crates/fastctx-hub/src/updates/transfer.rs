@@ -75,6 +75,17 @@ pub(crate) async fn serve(
             return;
         }
     };
+    let _transfer = match hub.packages.begin() {
+        Ok(Some(transfer)) => transfer,
+        Ok(None) => {
+            refuse(&mut socket, Refusal::ShuttingDown).await;
+            return;
+        }
+        Err(error) => {
+            refuse(&mut socket, Refusal::Broken { reason: format!("reserving the package transfer: {error}") }).await;
+            return;
+        }
+    };
     let _serving = super::inventory::Serving::new(&hub, &me, Held { version: version.clone(), target: target.clone() });
     let (cache, handing) = {
         let updates = hub.updates.lock();
@@ -129,6 +140,8 @@ pub(crate) async fn serve(
         tokio::time::sleep_until(at + std::time::Duration::from_secs(120)).await;
         Err("the member did not acknowledge the complete package within 120 seconds".to_string())
     };
+    let mut sent_bytes = from.min(size);
+    let mut stage = "waiting for a download slot";
     let writer = async {
         // Its turn among the members being handed packages, said to be
         // alive while it waits.
@@ -140,20 +153,25 @@ pub(crate) async fn serve(
                 () = tokio::time::sleep(HEARTBEAT) => put(&mut sink, &pulse, fastctx_net::pulse::ping(&pulse)).await?,
             }
         };
+        stage = "sending the package size";
         let said = serde_json::to_string(&Sized { size }).expect("a size serializes");
         put(&mut sink, &pulse, WsMessage::Text(said.into())).await?;
         // As many bytes to a message as the member's line takes.
         let mut pace = fastctx_net::data::Pace::default();
         let mut buffer = vec![0; fastctx_net::data::CHUNK];
         loop {
+            stage = "reading the hub's package";
             let read = file.read(&mut buffer[..pace.chunk()]).await.map_err(|error| error.to_string())?;
             if read == 0 {
                 break;
             }
             let began = std::time::Instant::now();
+            stage = "writing the package to the member";
             put(&mut sink, &pulse, WsMessage::Binary(buffer[..read].to_vec().into())).await?;
+            sent_bytes += read as u64;
             pace.wrote(read, began.elapsed());
         }
+        stage = "waiting for the member's receipt";
         let _ = body_sent.send(tokio::time::Instant::now());
         loop {
             tokio::time::sleep(HEARTBEAT).await;
@@ -177,13 +195,18 @@ pub(crate) async fn serve(
         }
     };
     let ended: Result<(), String> = tokio::select! {
-        ended = reader => ended,
-        ended = writer => ended,
+        ended = reader => ended.map_err(|why| format!("receiving from member: {why}")),
+        ended = writer => {
+            let sent: Result<(), String> = ended;
+            sent.map_err(|why| format!("sending from hub: {why}"))
+        },
         ended = receipt => ended,
     };
     match ended {
         Ok(()) => hub.log.line(format_args!("{me} took {target} of {version} from the hub")),
-        Err(why) => hub.log.line(format_args!("{me} did not take {target} of {version}: {why}")),
+        Err(why) => hub
+            .log
+            .line(format_args!("{me} did not take {target} of {version}: {stage} at {sent_bytes}/{size} bytes: {why}")),
     }
 }
 

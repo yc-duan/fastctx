@@ -1,6 +1,8 @@
 //! Request details are local financial records; conversation ownership is a separate check.
+mod window;
+
 use super::ledger;
-use super::tail::{Read, Tail};
+use super::tail::Tail;
 use crate::Node;
 use crate::admission::seen::Looker;
 use fastctx_types::ResidentId;
@@ -65,6 +67,7 @@ struct Day {
     /// How far its file has been read.
     tail: Tail,
     calls: Vec<Call>,
+    order: Vec<usize>,
 }
 
 /// One call, with what a query selects it by; the rest stays in its line.
@@ -90,6 +93,7 @@ struct Call {
     output: u64,
     observed: bool,
     fable: bool,
+    credits: bool,
 }
 
 /// Values met many times, each kept once.
@@ -124,21 +128,19 @@ impl Index {
     /// Brings the day's calls up to what its file holds now.
     fn refresh(&mut self, file: &Path) -> io::Result<()> {
         let mut day = self.days.remove(file).unwrap_or_default();
-        let rows = match day.tail.read(file)? {
-            Read::Same => {
-                self.days.insert(file.to_path_buf(), day);
-                return Ok(());
-            }
-            Read::Gone => return Ok(()),
-            Read::Grew(rows) => rows,
-            Read::Whole(rows) => {
+        let exists = day.tail.visit(file, |next| {
+            if let Some((line, row)) = next {
+                self.add(&row, line, &mut day.calls)?;
+            } else {
                 day.calls.clear();
-                rows
+                day.order.clear();
             }
-        };
-        for (line, entry) in &rows {
-            self.add(entry, *line, &mut day.calls)?;
+            Ok(())
+        })?;
+        if !exists {
+            return Ok(());
         }
+        day.arrange();
         self.days.insert(file.to_path_buf(), day);
         Ok(())
     }
@@ -151,6 +153,7 @@ impl Index {
         let identity = identity(entry)?;
         let at = entry.usage_at();
         for (item, (who, usage)) in uses.into_iter().enumerate() {
+            let credits = usage.credits();
             let Some(detail) = usage.call else { continue };
             let acting = match self.acting.iter().position(|known| *known == detail.acting) {
                 Some(known) => known,
@@ -174,10 +177,15 @@ impl Index {
                 outcome: detail.outcome,
                 named: detail.source != CallSource::Background || detail.observed,
                 usd: usage.usd.map_or(0, |usd| usd.0),
-                input: usage.tokens.input + usage.tokens.cache_read + usage.tokens.cache_write,
-                output: usage.tokens.output,
+                input: usage
+                    .tokens
+                    .input
+                    .saturating_add(usage.tokens.cache_read)
+                    .saturating_add(usage.tokens.cache_write),
+                output: usage.tokens.output.saturating_add(usage.tokens.reasoning),
                 observed: detail.observed,
                 fable,
+                credits,
             });
         }
         Ok(())
@@ -246,6 +254,7 @@ fn row(cursor: CallCursor, who: Option<HubAccount>, usage: ledger::Use, detail: 
     let named = detail.source != CallSource::Background || detail.observed;
     UsageCall {
         cursor,
+        fast: usage.fast,
         who,
         model: named.then_some(usage.model),
         effort: detail.effort.filter(|_| named),
@@ -315,15 +324,64 @@ pub(super) fn calls_in(
             files.retain(|file| file.file_stem().and_then(|s| s.to_str()).is_none_or(|day| day <= last.as_str()));
         }
         let mut owns: HashMap<u32, bool> = HashMap::new();
-        let mut found: Vec<(Timestamp, [u8; 32], Found)> = Vec::new();
-        // What the rows selected add up to, where the query counts them.
-        let mut sum = UsageCallsSum::default();
+        let mut selected = window::Page::new(query);
+        let mut pending: HashMap<PathBuf, Vec<window::Hit>> = HashMap::new();
+        for entry in balances {
+            let at = entry.usage_at();
+            if !in_range(at) || query.before.as_ref().is_some_and(|cursor| at > cursor.at) {
+                continue;
+            }
+            let digest = identity(&entry)?;
+            for (item, (who, usage)) in entry.uses().into_iter().enumerate() {
+                if only.is_some_and(|only| who.as_ref() != Some(only)) {
+                    continue;
+                }
+                let Some(detail) = usage.call.clone() else { continue };
+                let id = key(&digest, item);
+                let owns = looker.sees(node, &detail.acting);
+                let made = row(CallCursor { at, key: hex(&id) }, who, usage, detail, owns);
+                pending.entry(ledger::day_file(path, at)).or_default().push((at, id, Found::Made(Box::new(made))));
+            }
+        }
+        // A live balance can fall on a day with no settled rows.
+        if pending.keys().any(|path| !files.contains(path)) {
+            files.extend(pending.keys().cloned());
+            files.sort_unstable_by(|a, b| b.cmp(a));
+            files.dedup();
+        }
         for (at_file, file) in files.iter().enumerate() {
             index.refresh(file)?;
+            let mut balances = pending.remove(file).unwrap_or_default();
+            window::sort(&mut balances);
+            balances.retain_mut(|(at, key, found)| {
+                let Found::Made(made) = found else { unreachable!() };
+                made.cursor.key = hex(key);
+                let shown = Shown {
+                    at: *at,
+                    key,
+                    who: made.who.as_ref(),
+                    model: made.model.as_deref(),
+                    source: made.source,
+                    outcome: made.outcome,
+                    conversation: made.conversation.as_ref(),
+                    turn: made.turn.as_deref(),
+                };
+                if !shown.selected(query) {
+                    return false;
+                }
+                if numbered {
+                    tally(&mut selected.sum, made.usd.map_or(0, |value| value.0), false, None);
+                }
+                true
+            });
             if let Some(kept) = index.days.get(file) {
-                for call in &kept.calls {
-                    if !in_range(call.at) {
-                        continue;
+                for call in kept.entries(query) {
+                    if call.at < since || selected.full() {
+                        break;
+                    }
+                    selected.before(&mut balances, call);
+                    if selected.full() {
+                        break;
                     }
                     let who = index.who.get(call.who).as_ref();
                     if only.is_some_and(|only| who != Some(only)) {
@@ -343,73 +401,20 @@ pub(super) fn calls_in(
                         turn: index.turns.get(call.turn).as_deref().filter(|_| sees),
                     };
                     if shown.selected(query) {
-                        tally(&mut sum, call.usd, call.fable, call.observed.then_some((call.input, call.output)));
-                        found.push((
-                            call.at,
-                            call.key,
-                            Found::Kept { file: at_file, line: call.line, item: call.item },
-                        ));
+                        selected.record(call, at_file);
                     }
                 }
             }
-            for entry in balances.iter().filter(|row| ledger::day_file(path, row.at()) == *file) {
-                if !in_range(entry.usage_at()) {
-                    continue;
-                }
-                let mut digest = None;
-                for (item, (who, usage)) in entry.uses().into_iter().enumerate() {
-                    if only.is_some_and(|only| who.as_ref() != Some(only)) {
-                        continue;
-                    }
-                    let Some(detail) = usage.call.clone() else { continue };
-                    let made = match digest {
-                        Some(made) => made,
-                        None => {
-                            let made = identity(entry)?;
-                            digest = Some(made);
-                            made
-                        }
-                    };
-                    let key = key(&made, item);
-                    let owns = looker.sees(node, &detail.acting);
-                    let made = row(CallCursor { at: entry.usage_at(), key: hex(&key) }, who, usage, detail, owns);
-                    let shown = Shown {
-                        at: made.cursor.at,
-                        key: &key,
-                        who: made.who.as_ref(),
-                        model: made.model.as_deref(),
-                        source: made.source,
-                        outcome: made.outcome,
-                        conversation: made.conversation.as_ref(),
-                        turn: made.turn.as_deref(),
-                    };
-                    if shown.selected(query) {
-                        let tokens = made
-                            .tokens
-                            .as_ref()
-                            .map(|tokens| (tokens.input + tokens.cache_read + tokens.cache_write, tokens.output));
-                        tally(
-                            &mut sum,
-                            made.usd.map_or(0, |usd| usd.0),
-                            made.model.as_deref().is_some_and(fastctx_hosts::claude::pricing::is_fable),
-                            tokens,
-                        );
-                        found.push((made.cursor.at, key, Found::Made(Box::new(made))));
-                    }
-                }
-            }
-            // Paged by a cursor, the days older than a page's worth are left unread.
-            if !numbered && found.len() > size {
+            selected.rest(balances);
+            if selected.full() {
                 break;
             }
         }
-        found.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
-        let total = found.len();
-        let start = query.page.map_or(0, |page| (page as usize).saturating_mul(size).min(total));
-        let more = total - start > size;
+        let more = selected.more();
+        let window::Page { rows: found, total, sum, .. } = selected;
         let mut rows = Vec::new();
         let mut opened: HashMap<usize, io::BufReader<std::fs::File>> = HashMap::new();
-        for (at, key, found) in found.into_iter().skip(start).take(size) {
+        for (at, key, found) in found {
             rows.push(match found {
                 Found::Made(made) => *made,
                 Found::Kept { file, line, item } => {

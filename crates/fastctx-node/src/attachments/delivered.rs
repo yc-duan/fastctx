@@ -49,7 +49,7 @@ fn keep(directory: &ConversationDir, group: Vec<(NoticeId, Vec<Attachment>)>) ->
     if group.is_empty() {
         return Ok(());
     }
-    let bytes = serde_json::to_vec(&group)?.len();
+    let bytes = fastctx_types::json_size(&group)?;
     records::write_at(directory, fastctx_storage::Priority::Interactive, bytes, move |rows| {
         for (id, attachments) in group {
             rows.put(FAMILY, id.as_str(), &attachments)?;
@@ -57,6 +57,22 @@ fn keep(directory: &ConversationDir, group: Vec<(NoticeId, Vec<Attachment>)>) ->
         Ok(())
     })
 }
+/// Read a single delivery without accumulating the conversation's files.
+pub(crate) fn one(directory: &ConversationDir, wanted: &NoticeId) -> io::Result<Option<Attachment>> {
+    prepare(directory)?;
+    records::read(directory, |rows| {
+        let mut after = 0;
+        loop {
+            let page = rows.page::<Vec<Attachment>>(FAMILY, after, 64)?;
+            let Some(last) = page.last() else { return Ok(None) };
+            after = last.0;
+            if let Some(file) = page.into_iter().flat_map(|(_, files)| files).find(|file| file.id == *wanted) {
+                return Ok(Some(file));
+            }
+        }
+    })
+}
+
 pub(crate) fn all(directory: &ConversationDir) -> io::Result<Vec<Attachment>> {
     prepare(directory)?;
     records::read(directory, |rows| {

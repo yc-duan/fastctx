@@ -224,6 +224,12 @@ impl Form {
         self.note = Some((said.into(), false));
     }
 
+    /// Focus the next field and show a non-error instruction.
+    pub fn hint_at(&mut self, id: &str, hint: impl Into<String>) {
+        self.focus_on(id);
+        self.say(hint);
+    }
+
     /// What sending the form does is now `finish`.
     pub fn finish_as(&mut self, finish: impl Into<String>) {
         self.finish = finish.into();
@@ -239,11 +245,15 @@ impl Form {
     /// Says what is wrong with the answer in `id`, and puts the keys on it;
     /// the form stands to be sent again.
     pub fn wrong(&mut self, id: &str, why: impl Into<String>) {
+        self.focus_on(id);
+        self.working = false;
+        self.note = Some((why.into(), true));
+    }
+
+    fn focus_on(&mut self, id: &str) {
         if let Some(at) = self.fields.iter().position(|field| field.id == id) {
             self.focus = at;
         }
-        self.working = false;
-        self.note = Some((why.into(), true));
     }
 
     pub fn paste(&mut self, text: &str) {

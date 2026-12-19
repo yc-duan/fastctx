@@ -23,6 +23,7 @@ mod before;
 mod file_rows;
 pub mod follow;
 mod latest;
+mod measurement;
 mod steady;
 
 pub use latest::{holds_any, read_context};
@@ -39,6 +40,9 @@ pub struct Transcript {
     pub context_tail: Option<String>,
     pub context_times: Vec<Timestamp>,
     pub context_messages: Vec<Value>,
+    /// Committed plugin prompts carried as attachments, outside the message
+    /// array that defines Claude Code's checkpoint indices.
+    pub delivered_prompts: Vec<String>,
     /// An idle native fork may close a trailing user summary without a model request.
     pub synthetic_tail: bool,
     pub events: Vec<SessionEvent>,
@@ -411,6 +415,16 @@ pub fn read_agent(path: &Path, agent: &str) -> io::Result<Transcript> {
     read_rows(path, &[], Some(agent), &HashSet::new(), false, Output::Context)
 }
 
+/// Visit one agent's events in projection order without retaining its
+/// messages or the model context. Discard partial output on interruption.
+pub fn visit_agent(
+    path: &Path,
+    agent: &str,
+    take: &mut dyn FnMut(SessionEvent) -> io::Result<()>,
+) -> io::Result<Transcript> {
+    read_rows(path, &[], Some(agent), &HashSet::new(), false, Output::History(take))
+}
+
 /// How many problems a reading keeps word for word; past them it counts
 /// how many more (`Transcript::problems_omitted`).
 pub const PROBLEMS_KEPT: usize = 100;
@@ -721,10 +735,12 @@ fn read_rows_in<L: Keep>(
     output: Output<'_>,
 ) -> io::Result<Transcript> {
     let began = fastctx_platform::file_read::snapshot(&file, &file.metadata()?)?;
+    let reading = measurement::Reading::start(began.size, began.size);
     let mut reader = BufReader::with_capacity(1 << 20, steady::Hashed::new((&file).take(began.size)));
     let mut scanned = Scanned::with(rows, 0, 0, super::titles::Titles::default(), Vec::new(), 0);
     scan(&mut reader, agent, true, &mut scanned, None)?;
     scanned.rows.scanned()?;
+    reading.sample();
     if !partial && let Some(why) = scanned.refused() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, why.to_string()));
     }
@@ -1209,6 +1225,7 @@ pub(crate) fn project_rows(
         context_tail: None,
         context_times: Vec::new(),
         context_messages: Vec::new(),
+        delivered_prompts: Vec::new(),
         synthetic_tail: false,
         events: Vec::new(),
         problems,
@@ -1403,7 +1420,21 @@ pub(crate) fn project_rows(
     if matches!(output, Output::Context | Output::ContextOnly) {
         for &index in &context_order {
             let row = rows.row(index as usize)?;
-            if !native_visible(&row)? || !super::context::projected(&row.value) {
+            if !native_visible(&row)? {
+                continue;
+            }
+            if row.kind() == Some("attachment") && matches!(output, Output::ContextOnly) {
+                let attachment = &row.value["attachment"];
+                if attachment["type"] == "queued_command"
+                    && attachment["origin"]["kind"] == "plugin"
+                    && attachment["origin"]["name"] == super::PLUGIN
+                    && attachment["origin"]["asUser"] == true
+                    && let Some(prompt) = attachment["prompt"].as_str()
+                {
+                    transcript.delivered_prompts.push(prompt.to_owned());
+                }
+            }
+            if !super::context::projected(&row.value) {
                 continue;
             }
             if let Some(uuid) = row.value["uuid"].as_str() {

@@ -8,7 +8,7 @@ use crate::{
 use fastctx_types::{
     agents::{AgentHome, Fact, Integration},
     ipc::Failure,
-    logins::{Found, Login},
+    logins::{Found, Login, RefreshPending},
 };
 use std::{path::Path, sync::Arc, time::Instant};
 
@@ -22,28 +22,22 @@ pub(super) async fn one(
     agent: &'static str,
     dir: &Path,
     found: Found,
+    prior: Option<&Login>,
     deadline: Instant,
 ) -> Result<Login, Failure> {
     let dir_owned = dir.to_path_buf();
-    let (ctx, location, kept) = (context.clone(), dir_owned.clone(), record.clone());
-    let (integration, known) = read(node, deadline, "reading the login's connection state", move || {
+    let (ctx, location, kept, reading) = (context.clone(), dir_owned.clone(), record.clone(), node.clone());
+    let (integration, known, workbench) = read(node, deadline, "reading the login's connection state", move || {
         let integration = logins::standing(&ctx, logins::host(agent)?, &location).map_err(Failure::new)?;
         let known = kept.of(agent).logins.iter().find(|login| crate::homes::same_dir(&login.dir, &location)).cloned();
-        Ok((integration, known))
+        let workbench = integration == Integration::In
+            && logins::workbench::is_open(&reading, &fastctx_types::access::Acting::Here, agent, Some(&location));
+        Ok((integration, known, workbench))
     })
     .await?;
-    let (reading, kept, dir) = (node.clone(), record.clone(), dir_owned.clone());
-    let limits = read(node, deadline, "reading the login's usage", move || {
-        Ok(if agent == "codex" {
-            logins::limits::of(&reading, &kept, &dir)
-        } else {
-            logins::claude_limits(&reading, &dir)
-        })
-    })
-    .await
-    .unwrap_or_else(|error| Fact::failed(error.message));
+    let prior = prior.filter(|old| old.identity.as_ref() == known.as_ref().map(|one| &one.identified));
+    let mut incomplete = false;
     let (reading, dir, saved) = (node.clone(), dir_owned.clone(), known.clone());
-    let mut program_failure = None;
     let launcher = match read(node, deadline, "finding the login's program", move || {
         Ok(logins::program::now(&reading, agent, &dir, saved.as_ref()))
     })
@@ -52,13 +46,15 @@ pub(super) async fn one(
         Ok(launcher) => launcher,
         Err(error) => {
             failure(node, "program", &error);
-            program_failure = Some(error.message);
-            None
+            incomplete = true;
+            prior.and_then(|login| login.launcher.clone())
         }
     };
     let (models, model_edits) = if agent == "codex" {
         (known.as_ref().map(|login| login.models.clone()).unwrap_or_default(), None)
     } else {
+        incomplete |= aliases.is_none();
+        let fallback = if aliases.is_none() { prior.map(|old| old.models.clone()) } else { None };
         let (dir, kept) = (dir_owned.clone(), record.clone());
         match read(node, deadline, "assembling Claude models", move || {
             let edits = logins::models::edits(&kept, &dir);
@@ -69,6 +65,7 @@ pub(super) async fn one(
                         &edits,
                     )
                 })
+                .or(fallback)
                 .unwrap_or_default();
             Ok((models, Some(edits)))
         })
@@ -77,7 +74,8 @@ pub(super) async fn one(
             Ok(models) => models,
             Err(error) => {
                 failure(node, "Claude models", &error);
-                (Vec::new(), None)
+                incomplete = true;
+                prior.map(|old| (old.models.clone(), old.model_edits.clone())).unwrap_or_default()
             }
         }
     };
@@ -92,16 +90,16 @@ pub(super) async fn one(
             Ok(accepted) => Some(accepted),
             Err(error) => {
                 failure(node, "Claude consent", &error);
-                None
+                incomplete = true;
+                prior.and_then(|old| old.unattended)
             }
         }
     } else {
         None
     };
     let (reading, dir, kept) = (node.clone(), dir_owned.clone(), record.clone());
-    let (workbench, drift, auto_title, week, swing) = read(node, deadline, "reading login preferences", move || {
+    let (drift, auto_title, week, swing) = read(node, deadline, "reading login preferences", move || {
         Ok((
-            logins::workbench::is_open(&reading, &fastctx_types::access::Acting::Here, agent, Some(&dir)),
             logins::refresh::of(&reading, agent, &dir),
             agent == "codex" && !kept.codex.untitled.iter().any(|known| crate::homes::same_dir(known, &dir)),
             crate::usage::week(&reading, agent, &dir),
@@ -110,30 +108,16 @@ pub(super) async fn one(
     })
     .await
     .unwrap_or_else(|error| {
-        (
-            false,
-            Some(fastctx_types::logins::Drift::Changed {
-                location: dir_owned.display().to_string(),
-                reason: error.message,
-            }),
-            false,
-            None,
-            None,
-        )
+        failure(node, "preferences", &error);
+        incomplete = true;
+        prior.map(|old| (old.drift.clone(), old.auto_title, old.week, old.swing)).unwrap_or_default()
     });
-    let program_unreadable = program_failure.is_some();
-    let drift = program_failure
-        .map(|reason| fastctx_types::logins::Drift::Changed {
-            location: dir_owned.display().to_string(),
-            reason: format!("reading the login's program failed: {reason}"),
-        })
-        .or(drift);
-    Ok(Login {
+    let mut login = Login {
         dir: dir_owned.clone(),
         default: found == Found::Default,
         found,
         identity: known.map(|login| login.identified),
-        limits,
+        limits: prior.map(|old| old.limits.clone()).unwrap_or_else(|| Fact::unavailable("not read yet")),
         programs: if found == Found::Default {
             (0..record.of(agent).programs.len() as u32).collect()
         } else {
@@ -151,11 +135,16 @@ pub(super) async fn one(
         model_edits,
         idle_compaction: None,
         change: None,
-        drift: if integration == Integration::In || program_unreadable { drift } else { None },
-        workbench: integration == Integration::In && workbench,
-        ledger: None,
+        // An earlier registration may also contain edits that need a
+        // reviewed takeover before this login can be brought up to date.
+        drift: if matches!(integration, Integration::In | Integration::Old) { drift } else { None },
+        workbench,
+        ledger: prior.and_then(|old| old.ledger.clone()),
         mine: None,
         pauses: Vec::new(),
         auto_off: false,
-    })
+        refresh_pending: incomplete.then_some(RefreshPending::Inventory),
+    };
+    super::quota::refresh(node, record, agent, &mut login, deadline).await;
+    Ok(login)
 }

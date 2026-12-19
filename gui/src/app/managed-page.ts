@@ -114,7 +114,7 @@ export class ManagedPage implements Page {
     const service = this.service;
     if (service.kind === "kept") return "";
     if (service.kind === "command") {
-      return `<div class="managed-slip"><span>${escape(words.keepCommand)}</span><pre class="mono">${escape(service.command)}</pre></div>`;
+      return `<div class="managed-slip"><span>${escape(words.keepCommand)}</span><pre>${escape(service.command)}</pre></div>`;
     }
     const keeping = service.kind === "keeping";
     return `<div class="managed-slip"><span>${escape(words.unkept)}</span><button class="text-button" type="button" data-act="keep"${keeping ? " disabled" : ""}>${escape(keeping ? words.keeping : words.keep)}</button></div>`;

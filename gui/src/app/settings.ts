@@ -3,12 +3,13 @@
 // on this device. Choices take effect at once and are kept on this device;
 // the language takes effect as the interface starts again.
 
+import { Diagnostics, diagnosticsRow } from "./diagnostics";
+import { RetainedJobs } from "./retained-jobs";
+import { morph } from "./morph";
 import { ProxyRow, type ProxySeam } from "./proxy-row";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
-import { redrawKeepingFocus } from "./focus";
-import { chooseMotion, chosenMotion, motions, type Motion } from "../motion";
-import { chooseSize, chooseTheme, chosenSize, chosenTheme, DEFAULT_SIZE, textSizes, themes, type Theme } from "../theme";
+import { appearance } from "./appearance";
 import type { KeptNow, Legacy, Setup, WorldNow } from "../world/bridge";
 import type { Renewing } from "./renewal";
 import { UpdateLine } from "./update-line";
@@ -16,11 +17,7 @@ import type { Updates } from "./updates";
 import type { UpdateViewWords } from "./update-view-words";
 import type { UpdateWords } from "./update-words";
 import { PhoneRow, type PhoneSeam } from "./phone";
-import { CopyRow, type CopySeam } from "./phone-copy";
-import { desktopAvailable } from "../world/desktop";
-import { chooseNotifying, notifying } from "./presence";
 import type { Page } from "./shell";
-import { bytesSaid } from "./data-page";
 import { effect } from "./signals";
 import type { Store } from "./store";
 import type { SettingsWords } from "./words";
@@ -41,9 +38,6 @@ import { workbenchShown } from "./workbench-shown";
 export interface SettingsOptions {
   store: Store;
   words: SettingsWords;
-  /** The account's rows: on the workbench, where the settings of what it
-   *  brings are (`world-layers.md`). */
-  account(): string;
   removalWords: RemovalWords;
   head(title: string, actions?: string): string;
   language: "zh" | "en";
@@ -61,8 +55,6 @@ export interface SettingsOptions {
     removal?: RemovalSheet | undefined;
     /** Which World it runs, and putting a new one in place. */
     renewing: Renewing;
-    /** How much World keeps on this computer, in bytes. */
-    dataSize?(): Promise<number>;
     /** The proxy it reaches its hubs through. */
     proxy?: ProxySeam;
   } | undefined;
@@ -72,8 +64,6 @@ export interface SettingsOptions {
   updates?: { updates: Updates; words: UpdateWords; view: UpdateViewWords; open(): void } | undefined;
   /** This is an Android phone: what it lets the World do in the background. */
   phone?: PhoneSeam | undefined;
-  /** This is an Android phone: how much of the World it keeps on itself. */
-  copy?: CopySeam | undefined;
   /** Whether calls are wanted changed, for where calls are made by more
    *  than the page. */
   notifyChanged?(on: boolean): void;
@@ -120,6 +110,11 @@ export class SettingsPage implements Page {
   private stop: () => void;
   private stopLook: () => void;
   private updateLine: UpdateLine | null = null;
+  private diagnostics?: Diagnostics;
+  private retained?: RetainedJobs;
+  private phone?: PhoneRow;
+  private deviceHtml = "";
+  private disposed = false;
   private device: HTMLElement;
   /** This computer's name: the way to its page, and renaming it there. */
   private name: HTMLElement;
@@ -138,11 +133,14 @@ export class SettingsPage implements Page {
     for (const button of this.element.querySelectorAll<HTMLElement>(".st-tab")) {
       const chosen = button.dataset.tab === tab;
       button.setAttribute("aria-selected", String(chosen));
+      button.classList.toggle("chosen", chosen);
       button.tabIndex = chosen ? 0 : -1;
     }
     for (const pane of this.element.querySelectorAll<HTMLElement>(".st-pane")) pane.hidden = pane.dataset.pane !== tab;
-    this.element.querySelector<HTMLElement>(".st-sheet")?.classList.toggle("first", tab === TABS[0]);
     this.element.querySelector<HTMLElement>(".st-sheet")?.scrollTo({ top: 0 });
+    this.phone?.show(tab === "device");
+    if (tab === "device" && this.options.computer) this.retained ??= new RetainedJobs(this.element.querySelector("[data-retained]")!);
+    this.updateLine?.show(tab === "device");
     if (!kept) return;
     try {
       localStorage.setItem(TAB_KEY, tab);
@@ -158,15 +156,18 @@ export class SettingsPage implements Page {
     this.element.className = "settings-page";
     this.element.innerHTML = `
       ${options.head(`<h1 class="page-title">${escape(words.title)}</h1>`)}
-      <div class="st-tabs" role="tablist" aria-label="${escape(words.title)}">${TABS.map((tab) => `<button class="st-tab" type="button" role="tab" id="st-tab-${tab}" aria-controls="st-pane-${tab}" data-tab="${tab}">${escape(words[tab])}</button>`).join("")}</div>
+      <div class="st-tabs page-choices segmented" role="tablist" aria-label="${escape(words.title)}">${TABS.map((tab) => `<button class="st-tab segment" type="button" role="tab" id="st-tab-${tab}" aria-controls="st-pane-${tab}" data-tab="${tab}">${escape(words[tab])}</button>`).join("")}</div>
       <div class="settings st-room"><div class="st-sheet scroller">
         <section class="st-pane" id="st-pane-look" role="tabpanel" aria-labelledby="st-tab-look" data-pane="look"><div class="look"></div></section>
-        <section class="st-pane settings-device" id="st-pane-device" role="tabpanel" aria-labelledby="st-tab-device" data-pane="device"><dl class="facts settings-mode"></dl><dl class="facts settings-name" hidden></dl><dl class="facts device"></dl><dl class="facts settings-app" hidden></dl><dl class="facts settings-service" hidden></dl>${options.computer ? `<dl class="facts settings-data"><dt>${escape(words.data)}</dt><dd><a class="settings-link" href="#/data"><span class="settings-data-size">${escape(words.dataOpen)}</span>${glyph("chevron", 14)}</a></dd></dl>` : ""}<dl class="facts settings-phone" hidden></dl><dl class="facts settings-copy" hidden></dl>${options.computer ? `<div class="st-removal"><button class="text-button danger-text settings-uninstall" type="button" data-uninstall>${glyph("logout", 16)}<span>${escape(options.removalWords.open)}</span></button></div>` : ""}</section>
+        <section class="st-pane settings-device" id="st-pane-device" role="tabpanel" aria-labelledby="st-tab-device" data-pane="device"><dl class="facts settings-name" hidden></dl><dl class="facts device"></dl><dl class="facts settings-app" hidden></dl><dl class="facts settings-service" hidden></dl><dl class="facts settings-phone" hidden></dl>${diagnosticsRow()}${options.computer ? `<dl class="facts" data-retained hidden></dl><div class="st-removal"><button class="text-button danger-text settings-uninstall" type="button" data-uninstall>${glyph("logout", 16)}<span>${escape(options.removalWords.open)}</span></button></div>` : ""}</section>
         <section class="st-pane settings-keys" id="st-pane-keys" role="tabpanel" aria-labelledby="st-tab-keys" data-pane="keys"><dl class="facts keys">${words.keyList
           .map(([keys, what]) => `<dt>${keys.split(" ").map((key) => `<kbd>${escape(key)}</kbd>`).join(" ")}</dt><dd>${escape(what)}</dd>`)
           .join("")}</dl></section>
       </div></div>`;
-    this.showTab(keptTab());
+    this.element.querySelector("[data-report]")!.addEventListener("click", () => {
+      this.diagnostics ??= new Diagnostics();
+      this.diagnostics.open();
+    });
     const tabs = this.element.querySelector<HTMLElement>(".st-tabs")!;
     tabs.addEventListener("click", (event) => {
       const tab = (event.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab as Tab | undefined;
@@ -175,19 +176,14 @@ export class SettingsPage implements Page {
     // The arrow keys go from tab to tab, as a row of tabs does.
     tabs.addEventListener("keydown", (event) => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      const at = TABS.indexOf(this.tab);
-      const next = TABS[(at + (event.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length]!;
+      const visible = TABS.filter((tab) => tabs.querySelector<HTMLElement>(`[data-tab="${tab}"]`)?.getClientRects().length);
+      const at = visible.indexOf(this.tab);
+      if (at < 0) return;
+      const next = visible[(at + (event.key === "ArrowRight" ? 1 : visible.length - 1)) % visible.length]!;
       event.preventDefault();
       this.showTab(next, true);
       tabs.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus();
     });
-    void options.computer?.dataSize?.().then(
-      (bytes) => {
-        const size = this.element.querySelector(".settings-data-size");
-        if (size) size.textContent = bytesSaid(bytes);
-      },
-      () => {},
-    );
     this.device = this.element.querySelector<HTMLElement>(".device")!;
     this.name = this.element.querySelector<HTMLElement>(".settings-name")!;
     // The proxy to the hubs follows the computer's name.
@@ -209,8 +205,8 @@ export class SettingsPage implements Page {
         updates.open,
       );
     }
-    if (options.phone) new PhoneRow(this.element.querySelector<HTMLElement>(".settings-phone")!, words, options.phone);
-    if (options.copy) new CopyRow(this.element.querySelector<HTMLElement>(".settings-copy")!, words, options.copy);
+    if (options.phone) this.phone = new PhoneRow(this.element.querySelector<HTMLElement>(".settings-phone")!, words, options.phone);
+    this.showTab(keptTab());
     const computer = options.computer;
     if (computer) {
       // Uninstalling is a dialog of its own: the two ways, what each takes
@@ -222,50 +218,20 @@ export class SettingsPage implements Page {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-service]");
       if (button && !button.disabled) this.keep();
     });
-    this.element.addEventListener("click", (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-choice]");
-      if (!button) return;
-      const value = button.dataset.value!;
-      switch (button.dataset.choice) {
-        case "theme":
-          chooseTheme(value ? (value as Theme) : null);
-          break;
-        case "size":
-          // The standard size is the default: chosen, nothing is kept.
-          chooseSize(value && value !== DEFAULT_SIZE ? value : null);
-          break;
-        case "motion":
-          chooseMotion(value as Motion);
-          break;
-        case "language":
-          options.chooseLanguage(value as "zh" | "en");
-          return;
-        case "notify":
-          chooseNotifying(value === "on");
-          options.notifyChanged?.(value === "on");
-          break;
-        case "workbench":
-          // Drawn again as the switch says, below.
-          workbenchShown.choose(value === "on", options.store.world.peek());
-          return;
-      }
-      redrawKeepingFocus(this.element, () => this.drawLook());
-    });
+    this.stopLook = appearance(this.element.querySelector<HTMLElement>(".look")!, options);
     this.stop = effect(() => {
       const world = options.store.world.get();
       workbenchShown.on.get();
-      this.element.querySelector(".settings-mode")!.innerHTML = options.account();
       this.drawName(world);
       this.drawDevice(world, options.store.clock.get());
-    });
-    // The workbench's row follows its switch, which also turns itself on.
-    this.stopLook = effect(() => {
-      workbenchShown.on.get();
-      redrawKeepingFocus(this.element, () => this.drawLook());
     });
   }
 
   leave(): void {
+    this.disposed = true;
+    this.phone?.show(false);
+    this.diagnostics?.close();
+    this.retained?.close();
     this.stop();
     this.stopLook();
     this.updateLine?.leave();
@@ -278,8 +244,8 @@ export class SettingsPage implements Page {
     if (this.renaming) return;
     const here = machinesOf(world).find((machine) => machine.here);
     const renaming = this.options.renaming;
-    this.name.hidden = !here || !world;
-    if (!here || !world) return;
+    this.name.hidden = !here || !world || !!this.options.phone;
+    if (!here || !world || this.options.phone) return;
     const former = formerNames(world, here);
     const renamable = !!renaming && !!renamerOf(here, world, async () => {}, renaming.here);
     const formerly = former.length && renaming ? ` title="${escape(renaming.words.formerly(former))}"` : "";
@@ -291,7 +257,7 @@ export class SettingsPage implements Page {
     const html = `<dt>${escape(this.options.words.machine)}</dt><dd class="settings-name-value">${name}</dd>${
       renamable ? `<dd class="sd-act"><button class="text-button quiet-button" type="button" data-rename>${escape(renaming!.words.rename)}</button></dd>` : ""
     }`;
-    if (this.name.innerHTML !== html) this.name.innerHTML = html;
+    if (this.name.innerHTML !== html) morph(this.name, html);
   }
 
   private rename(): void {
@@ -329,7 +295,7 @@ export class SettingsPage implements Page {
 
   private askService(): void {
     const computer = this.options.computer;
-    if (!computer) return;
+    if (!computer || this.disposed) return;
     computer.setup().then(
       (setup) => {
         this.setup = setup;
@@ -392,31 +358,10 @@ export class SettingsPage implements Page {
     }`;
   }
 
-  private drawLook(): void {
-    const { words, language } = this.options;
-    const row = (kind: string, label: string, choices: [string, string][], chosen: string, said?: string) =>
-      `<div class="choice-row" role="radiogroup" aria-label="${escape(label)}"><span class="choice-label"${said ? ` title="${escape(said)}"` : ""}>${escape(label)}</span><div class="choice-options">${choices
-        .map(
-          ([value, name]) =>
-            `<button type="button" class="choice${value === chosen ? " chosen" : ""}" role="radio" aria-checked="${value === chosen}" data-choice="${kind}" data-value="${escape(value)}">${escape(name)}</button>`,
-        )
-        .join("")}</div></div>`;
-    this.element.querySelector(".look")!.innerHTML = [
-      row("theme", words.theme, [["", words.system], ...themes.map((theme): [string, string] => [theme, words.themes[theme]])], chosenTheme() ?? ""),
-      row("size", words.textSize, textSizes.map((size): [string, string] => [size, words.sizes[size]!]), chosenSize() ?? DEFAULT_SIZE),
-      row("motion", words.motion, motions.map((motion): [string, string] => [motion, words.motions[motion]]), chosenMotion()),
-      row("language", words.language, [["zh", "中文"], ["en", "English"]], language),
-      row("workbench", words.workbench, [["on", words.workbenchOn], ["off", words.workbenchOff]], workbenchShown.on.peek() ? "on" : "off", words.workbenchWhat),
-      // Only where the shell can call the user from outside the window.
-      desktopAvailable() || this.options.phone
-        ? row("notify", words.notify, [["on", words.notifyOn], ["off", words.notifyOff]], notifying() ? "on" : "off")
-        : "",
-    ].join("");
-  }
-
   private drawDevice(world: WorldNow | null, now: Date): void {
     const { words } = this.options;
     if (!world) {
+      this.deviceHtml = "";
       this.device.innerHTML = `<p class="quiet">${escape(words.notInShell)}</p>`;
       return;
     }
@@ -445,9 +390,13 @@ export class SettingsPage implements Page {
     });
     // The version is said once, by the local service's own row below; a
     // computer's name has its own row above.
-    this.device.innerHTML = [
+    const html = [
       ...(this.options.phone ? [`<dt>${escape(words.phoneName)}</dt><dd>${escape(world.here)}</dd>`] : []),
       ...(hubs.length ? hubs : [`<dt>${escape(words.link)}</dt><dd>${escape(words.alone)}</dd>`]),
     ].join("");
+    if (html !== this.deviceHtml) {
+      morph(this.device, html);
+      this.deviceHtml = html;
+    }
   }
 }

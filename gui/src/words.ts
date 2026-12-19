@@ -200,6 +200,7 @@ export interface Words {
   notStoppedYet: string;
   /** A stop that could not be asked for. */
   turnNotStopped(why: string): string;
+  stopUnconfirmed: string;
   uncertain(why: string): string;
   sending: string;
   context(percent: number): string;
@@ -347,22 +348,10 @@ export interface Words {
   stillRunning: string;
   /** Before a job is stopped by the user, and when it could not be. */
   stopJobAsk: string;
-  /** A sentinel the conversation left: withdrawing it, and how it stands. */
-  withdrawSentinel: string;
-  withdrawSentinelAsk: string;
-  sentinelPhase(phase: "starting" | "watching" | "satisfied" | "unable" | "withdrawn" | "unavailable"): string;
   /** Why a watcher woke, the first line of one of its turns. */
   woke(why: WokeWhy): string;
-  /** When a sentinel next wakes its conversation, and every time it will. */
-  sentinelWakeAt(at: number, now: number): string;
-  sentinelWakes(times: string[]): string;
   notStopped: string;
   cancel: string;
-  /** A job's output opened under its row. */
-  jobOutput(command: string): string;
-  jobOutputLoading: string;
-  jobOutputFailed(why: string): string;
-  jobOver: string;
   /** A job running on a machine for so long. */
   jobRunning(job: string, machine: string, lasted: string): string;
   minutes(n: number): string;
@@ -486,6 +475,9 @@ export const zh: Words = {
     notTaken: "已暂停，上一条未发送",
     unsure: "送达状态未知",
     sendNow: "引导",
+    sendAgain: "重新发送",
+    returned: "上轮中断，未送达的消息已退回。",
+    unconfirmed: "无法确认这条消息是否送到，请核对后再发送。",
     sendNowTitle: "立即发送，不等本轮结束",
     edit: "编辑",
     save: "保存",
@@ -572,14 +564,14 @@ export const zh: Words = {
       standing_remind: "目标仍开着，这次停下没有留下能叫醒它的东西",
       standing_unwoken: "一直挂着的目标连续两次停下、没有留下能叫醒它的东西，已暂停",
       waiting_changed: "同事的目标变了，这段对话等待的事随之改变",
-      review_exhausted: "已连续送出两条哨兵的建议，这次停下照准",
-      review_failed: "目标的哨兵三次都未能判断这次停下",
-      unreviewed: "这个目标没有哨兵核查，这次停下留给你看",
+      review_exhausted: "已连续给出两次复核建议，保留此次停止",
+      review_failed: "目标复核连续三次未完成",
+      unreviewed: "未进行独立复核，已保留此次停止",
       retry_limit: "目标在这台机器在线时连续出错六小时，已设为阻碍",
       quota_recovered: "额度暂停已结束，目标继续",
       quota_unknown: "宿主尚未确认可以正常使用额度",
       stopped: `上一轮出错停下（${category}），重新开始`,
-      advice: "目标的哨兵给了一条建议",
+      advice: "Codex 给出了复核建议",
     })[fact],
   goalMore: "详情",
   rewound: (files) => (files ? "已回退到本轮之前" : "已回退到本轮之前，改动的文件未还原"),
@@ -615,6 +607,7 @@ export const zh: Words = {
   stopAgain: "再次停止",
   notStoppedYet: "本轮尚未停止",
   turnNotStopped: () => "停止失败",
+  stopUnconfirmed: "尚未确认本轮是否已停止",
   uncertain: () => "送达状态未知",
   sending: "发送中",
   context: (percent) => `上下文 ${percent}%`,
@@ -658,7 +651,7 @@ export const zh: Words = {
     commandsRun: (n) => `${n} 条命令`,
     moreCommands: (n) => `等 ${n} 条`,
     looks: { machines: "机器", working: "在做的事", projects: "项目", plan: "计划", goal: "目标", accounts: "账号", usage: (of) => `${of} 的用法` },
-    world: { wait: "等待", stop: "停止", enter: "进入", plan: "更新", sense: "盯着", look: "查看" },
+    world: { wait: "等待", stop: "停止", enter: "进入", plan: "更新", look: "查看" },
     thePlan: "计划",
     goal: {
       complete: { verb: "完成", object: "目标", said: "目标完成了" },
@@ -686,7 +679,6 @@ export const zh: Words = {
     notCopied: (n) => `${n} 个未复制`,
     inBackground: "在后台继续",
     entered: "已进入此项目",
-    watching: "有变化时唤醒",
     looked: (n) => `查看 ${n} 次`,
     errors: (n) => `${n} 个错误`,
     warnings: (n) => `${n} 个警告`,
@@ -820,11 +812,6 @@ export const zh: Words = {
   },
   stillRunning: "运行中",
   stopJobAsk: "停止此命令？智能体将收到手动停止的通知。",
-  withdrawSentinel: "撤销",
-  withdrawSentinelAsk: "撤销这项观测？",
-  sentinelPhase: (phase) =>
-    ({ starting: "启动中", watching: "观测中", satisfied: "已成立", unable: "无法观测", withdrawn: "已撤销", unavailable: "暂不可达" })[phase],
-  sentinelWakeAt: (at, now) => wakeTime(at, now, "zh-CN", "明天"),
   woke: (why) =>
     ({
       started: "首次观测",
@@ -834,13 +821,8 @@ export const zh: Words = {
       withdrawn: "观测已撤销",
       review: "目标已停，复核一次",
     })[why.kind],
-  sentinelWakes: (times) => `定时唤醒对话：${times.join("、")}`,
   notStopped: "停止失败",
   cancel: "取消",
-  jobOutput: (command) => `${command} 的输出`,
-  jobOutputLoading: "正在读取…",
-  jobOutputFailed: (why) => known(why, zhProblems) ?? "无法读取输出",
-  jobOver: "已结束",
   jobRunning: (job, machine, lasted) => `${job}　${machine}　${lasted}`,
   minutes: (n) => (n < 1 ? "不到 1 分钟" : `${n} 分钟`),
   hours: (hours, minutes) => (minutes ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`),
@@ -902,13 +884,16 @@ export const en: Words = {
     notTaken: "Paused, last one not sent",
     unsure: "Delivery unknown",
     sendNow: "Guide",
+    sendAgain: "Resend",
+    returned: "Turn interrupted. Review unsent messages before resending.",
+    unconfirmed: "Delivery could not be confirmed. Check the conversation before resending.",
     sendNowTitle: "Send now without waiting for this turn",
     edit: "Edit",
     save: "Save",
     cancel: "Cancel",
     remove: "Remove",
     reorder: "Drag to reorder (or Alt+↑↓)",
-    files: (count) => `${count} files`,
+    files: (count) => count === 1 ? "1 file" : `${count} files`,
     empty: "Queue is empty",
     queue: "Add to queue",
     paused: "Paused",
@@ -990,14 +975,14 @@ export const en: Words = {
       standing_remind: "The goal stands, and this stop left nothing to wake it",
       standing_unwoken: "The standing goal stopped twice with nothing to wake it, and is paused",
       waiting_changed: "The colleague's goal changed what this conversation waits for",
-      review_exhausted: "Two of the sentinel's suggestions in a row were given; this stop stands",
-      review_failed: "The goal's sentinel could not judge this stop in three tries",
-      unreviewed: "No sentinel checks this goal; this stop is left for you to look at",
+      review_exhausted: "This stop stands after two consecutive suggestions",
+      review_failed: "Goal review failed three times",
+      unreviewed: "This stop stands without an independent review",
       retry_limit: "The goal failed for six hours while this machine was online, and is blocked",
       quota_recovered: "The usage pause is over; the goal goes on",
       quota_unknown: "The host has not confirmed that ordinary usage is allowed",
       stopped: `The last turn stopped on an error (${category}); starting again`,
-      advice: "The goal's sentinel made a suggestion",
+      advice: "The Codex reviewer made a suggestion",
     })[fact],
   goalMore: "Details",
   rewound: (files) => (files ? "Back to before this turn" : "Back to before this turn; changed files were not restored"),
@@ -1033,6 +1018,7 @@ export const en: Words = {
   stopAgain: "Stop again",
   notStoppedYet: "Not stopped yet",
   turnNotStopped: () => "Could not stop",
+  stopUnconfirmed: "No confirmation that this turn stopped",
   uncertain: () => "Delivery unknown",
   sending: "Sending",
   context: (percent) => `Context ${percent}%`,
@@ -1076,7 +1062,7 @@ export const en: Words = {
     commandsRun: (n) => `${n} command${n === 1 ? "" : "s"}`,
     moreCommands: (n) => `and ${n} more`,
     looks: { machines: "the machines", working: "what is working", projects: "the projects", plan: "the plan", goal: "the goal", accounts: "the accounts", usage: (of) => `how to use ${of}` },
-    world: { wait: "Waited for", stop: "Stopped", enter: "Entered", plan: "Updated", sense: "Watching", look: "Looked at" },
+    world: { wait: "Waited for", stop: "Stopped", enter: "Entered", plan: "Updated", look: "Looked at" },
     thePlan: "the plan",
     goal: {
       complete: { verb: "Completed", object: "the goal", said: "The goal is complete" },
@@ -1106,7 +1092,6 @@ export const en: Words = {
     notCopied: (n) => `${n} not copied`,
     inBackground: "Goes on in the background",
     entered: "Works in this project from now on",
-    watching: "Wakes the conversation when it happens",
     looked: (n) => `${n} look${n === 1 ? "" : "s"}`,
     errors: (n) => `${n} error${n === 1 ? "" : "s"}`,
     warnings: (n) => `${n} warning${n === 1 ? "" : "s"}`,
@@ -1240,11 +1225,6 @@ export const en: Words = {
   },
   stillRunning: "Still under way",
   stopJobAsk: "Stop this command? The agent will be told you stopped it.",
-  withdrawSentinel: "Withdraw",
-  withdrawSentinelAsk: "Withdraw this watcher?",
-  sentinelPhase: (phase) =>
-    ({ starting: "starting", watching: "watching", satisfied: "found", unable: "unable to watch", withdrawn: "withdrawn", unavailable: "unreachable" })[phase],
-  sentinelWakeAt: (at, now) => wakeTime(at, now, "en-US", "tomorrow"),
   woke: (why) =>
     ({
       started: "First look",
@@ -1254,13 +1234,8 @@ export const en: Words = {
       withdrawn: "Withdrawn",
       review: "The goal stopped; a review",
     })[why.kind],
-  sentinelWakes: (times) => `Wakes the conversation at ${times.join(", ")}`,
   notStopped: "Could not stop it",
   cancel: "Cancel",
-  jobOutput: (command) => `Output of ${command}`,
-  jobOutputLoading: "Reading…",
-  jobOutputFailed: (why) => known(why, enProblems) ?? "Could not read the output",
-  jobOver: "Ended",
   jobRunning: (job, machine, lasted) => `${job} on ${machine}, ${lasted}`,
   minutes: (n) => (n < 1 ? "under a minute" : `${n} min`),
   hours: (hours, minutes) => (minutes ? `${hours} h ${minutes} min` : `${hours} h`),
@@ -1355,19 +1330,6 @@ function clock(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return seconds % 60 ? `${minutes}m ${seconds % 60}s` : `${minutes}m`;
   return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${Math.floor(minutes / 60)}h`;
-}
-
-/** A time of day as a sentinel will wake at it: the day too where it is
- *  not today. */
-function wakeTime(at: number, now: number, locale: string, tomorrow: string): string {
-  const day = new Date(at);
-  const time = day.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  const days = Math.floor((at - start.getTime()) / 86_400_000);
-  if (days === 0) return time;
-  if (days === 1) return `${tomorrow} ${time}`;
-  return `${day.toLocaleDateString(locale, { month: "short", day: "numeric" })} ${time}`;
 }
 
 /** Tokens as the hosts count them in a line: 640 tokens, 1.2k tokens. */

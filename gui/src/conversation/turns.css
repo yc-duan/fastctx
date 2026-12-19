@@ -432,6 +432,17 @@
   width: 14px;
 }
 
+.notice-line.failed .notice-said,
+.command-line .notice-said {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-ui);
+}
+
+.notice-line :is(.notice-mark, .notice-open > .glyph) {
+  flex: none;
+}
+
 /* The goal, in the notices' quiet voice under its flag in the pen's clay:
    where it was set, the goal itself under the line, as written, its first
    lines in the quoted ink; how it stands later, a line of its own. */
@@ -656,38 +667,41 @@
    colour of what went wrong, with the reason as it was given beneath, to be
    read and copied. */
 .start-failed {
-  margin-top: calc(-1 * var(--space-1));
-  padding-top: 12px;
-  position: relative;
-  font-size: var(--size-text);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  background: var(--bg-elevated);
   line-height: var(--leading-ui);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
-.start-failed::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 8px;
-  background: var(--wrong);
-  opacity: 0.5;
-  -webkit-mask: var(--pen-rule-2) 0 50% / 100% 100% no-repeat;
-  mask: var(--pen-rule-2) 0 50% / 100% 100% no-repeat;
+.start-pending {
+  margin: 0;
+  color: var(--text-2);
 }
 
 .start-failed-said {
   margin: 0;
-  font-family: var(--font-reading);
-  font-style: italic;
+  font-family: var(--font-emphasis);
   color: var(--wrong);
 }
 
-.start-failed-why {
+.start-failed-why,
+.start-failed details {
   margin: var(--space-1) 0 0;
-  color: var(--text-3);
-  overflow-wrap: anywhere;
-  user-select: text;
+}
+
+.start-failed summary {
+  width: fit-content;
+  padding: var(--space-1) 0;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.start-failed details p {
+  margin: var(--space-1) 0 0;
+  white-space: pre-wrap;
 }
 
 /* Words sent, rising from the input to their place (`flight.ts`): above

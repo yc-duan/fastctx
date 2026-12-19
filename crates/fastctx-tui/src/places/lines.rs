@@ -2,6 +2,7 @@
 //! it changes: what a command writes while it runs, or a file. A long one
 //! is read from its end; the lines before are read when asked for.
 
+mod seek;
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent};
@@ -22,7 +23,10 @@ use crate::{paint, text};
 
 /// The most lines read at once: the text's end, or the lines before those
 /// held.
-const KEEP: u64 = 5_000;
+const FILE_LINES: u64 = 5_000;
+/// Logs, unlike files, support random access and server-side search.
+/// Fetch several screens so the first paint needs only one round trip.
+const KEEP: u64 = 192;
 
 /// The most lines asked of the machine in one call.
 const CHUNK: u64 = 1_000;
@@ -42,7 +46,13 @@ enum Came {
         extent: Extent,
     },
     /// The lines that come before those held.
-    Earlier(Result<Vec<String>, String>),
+    Earlier {
+        source: String,
+        first: usize,
+        serial: u64,
+        result: Result<Vec<String>, String>,
+    },
+    Located(seek::Located),
     Failed(String),
 }
 
@@ -53,12 +63,15 @@ pub struct LinesPage {
     path: String,
     decoding: Decoding,
     viewer: Option<Viewer>,
+    tail: Option<Viewer>,
+    jump: Option<seek::Jump>,
     /// What the machine holds open for the page, let go as it closes.
     source: Option<String>,
     extent: Option<Extent>,
     failed: Option<String>,
     /// The view stays at the end while the text grows.
     follow: bool,
+    cursor: seek::Cursor,
     reading_earlier: bool,
     /// Said at the foot: what was done, or what went wrong.
     said: Option<(String, bool)>,
@@ -77,7 +90,12 @@ async fn read(
     while at < start + count {
         let ask = (start + count - at).min(CHUNK);
         let request = Request::Read { source: source.to_string(), start: at, count: ask };
-        let lines::Result::Lines { lines, .. } = world.lines(machine.clone(), request).await?.result else { break };
+        let lines::Result::Lines { start: got, lines, .. } = world.lines(machine.clone(), request).await?.result else {
+            return Err(fastctx_client::Error::Unexpected("expected lines from the requested range".into()));
+        };
+        if got != at {
+            return Err(fastctx_client::Error::Unexpected("the source returned a different range".into()));
+        }
         if lines.is_empty() {
             break;
         }
@@ -89,8 +107,16 @@ async fn read(
 
 impl LinesPage {
     /// What the command `job` wrote, on the machine it runs on.
-    pub fn output(crumbs: Vec<String>, machine: Written, path: String, job: JobId) -> Self {
-        Self::new(crumbs, machine, path, Decoding::Output { job })
+    pub fn output(
+        crumbs: Vec<String>,
+        machine: Written,
+        path: String,
+        job: JobId,
+        owner: Option<&fastctx_types::Address>,
+    ) -> Self {
+        let archive =
+            owner.map(|owner| Box::new(lines::OutputArchive { owner: owner.clone(), executor: machine.name.clone() }));
+        Self::new(crumbs, machine, path, Decoding::Output { job, archive })
     }
 
     /// The file `path` on `machine`.
@@ -106,17 +132,29 @@ impl LinesPage {
             path,
             decoding,
             viewer: None,
+            tail: None,
+            jump: None,
             source: None,
             extent: None,
             failed: None,
             follow,
+            cursor: seek::Cursor::default(),
             reading_earlier: false,
             said: None,
         }
     }
 
+    pub(super) fn immutable(&mut self, content: fastctx_types::session::Fingerprint, policy: Option<String>) {
+        self.decoding =
+            Decoding::Immutable { content, policy, annotation: None, decoding: Box::new(self.decoding.clone()) };
+    }
+
+    pub(super) fn complete(&self) -> bool {
+        self.extent.as_ref().is_some_and(|extent| extent.complete)
+    }
+
     fn is_output(&self) -> bool {
-        matches!(self.decoding, Decoding::Output { .. })
+        self.decoding.output().is_some()
     }
 }
 
@@ -138,7 +176,7 @@ impl View for LinesPage {
                         continue;
                     }
                 };
-                let mut first = extent.length.saturating_sub(KEEP);
+                let mut first = extent.length.saturating_sub(if grows { KEEP } else { FILE_LINES });
                 match read(&world, &machine, &source, first, extent.length - first).await {
                     Ok(lines) => {
                         let opened = Came::Opened {
@@ -152,9 +190,12 @@ impl View for LinesPage {
                         }
                     }
                     Err(error) => {
+                        let _ = world.lines(machine.clone(), Request::Close { source }).await;
                         if !tell.tell(Came::Failed(error.to_string())) {
                             return;
                         }
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        continue;
                     }
                 }
                 // Told each time it changes, until it is whole or the
@@ -165,7 +206,11 @@ impl View for LinesPage {
                     let lines::Result::Changed { extent: now, first_changed_line } = reply.result else { break };
                     // A text that only grows is read on from where it
                     // changed; a file rewritten is read anew.
-                    let from = if grows { first_changed_line.max(first) } else { now.length.saturating_sub(KEEP) };
+                    let from = if grows {
+                        first_changed_line.max(first).max(now.length.saturating_sub(KEEP))
+                    } else {
+                        now.length.saturating_sub(FILE_LINES)
+                    };
                     let Ok(lines) = read(&world, &machine, &source, from, now.length.saturating_sub(from)).await else {
                         break;
                     };
@@ -211,7 +256,14 @@ impl View for LinesPage {
     fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
         match *came {
+            Came::Located(located) => self.located(ctx, located),
             Came::Opened { source, first, lines, extent } => {
+                self.cursor.invalidate();
+                self.cursor.last = None;
+                self.reading_earlier = false;
+                self.jump = None;
+                self.tail = None;
+                self.said = None;
                 self.failed = None;
                 self.source = Some(source);
                 self.extent = Some(extent);
@@ -227,8 +279,8 @@ impl View for LinesPage {
                         } else {
                             Viewer::new(&self.path, &lines.join("\n"))
                         };
-                        if self.follow {
-                            viewer.end(ctx);
+                        if output {
+                            viewer.bound(KEEP as usize, None);
                         }
                         self.viewer = Some(viewer);
                     }
@@ -237,27 +289,38 @@ impl View for LinesPage {
             Came::Grew { from, lines, extent } => {
                 self.extent = Some(extent);
                 if let Some(viewer) = &mut self.viewer {
-                    viewer.grow(from, lines);
-                    if self.follow {
-                        viewer.end(ctx);
-                    }
+                    let live = if self.follow { viewer } else { self.tail.get_or_insert_with(|| viewer.output_copy()) };
+                    live.grow(from, lines);
+                    live.bound(KEEP as usize, None);
                 }
             }
-            Came::Earlier(Ok(lines)) => {
+            Came::Earlier { source, first, serial, result } => {
+                if self.source.as_ref() != Some(&source) || self.cursor.serial != serial {
+                    return Act::Stay;
+                }
                 self.reading_earlier = false;
                 self.said = None;
-                if let Some(viewer) = &mut self.viewer {
-                    viewer.earlier(lines);
+                match result {
+                    Ok(lines) => {
+                        if let Some(viewer) = &mut self.viewer
+                            && viewer.first() == first
+                        {
+                            viewer.earlier(lines);
+                        }
+                    }
+                    Err(why) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
                 }
-            }
-            Came::Earlier(Err(why)) => {
-                self.reading_earlier = false;
-                self.said = Some((crate::problem::said(&ctx.words, &why), true));
             }
             Came::Failed(why) => {
-                if self.viewer.is_none() {
-                    self.failed = Some(why);
-                }
+                self.viewer = None;
+                self.source = None;
+                self.extent = None;
+                self.failed = Some(why);
+                self.cursor.invalidate();
+                self.cursor.last = None;
+                self.reading_earlier = false;
+                self.tail = None;
+                self.jump = None;
             }
         }
         Act::Stay
@@ -265,7 +328,27 @@ impl View for LinesPage {
 
     fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
         let words = &ctx.words;
+        if !self.typing()
+            && matches!(
+                key.code,
+                KeyCode::Home
+                    | KeyCode::End
+                    | KeyCode::PageUp
+                    | KeyCode::PageDown
+                    | KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Char('g' | 'G' | 'k' | 'j' | ' ' | 'b' | '/' | ':' | 'n' | 'N')
+            )
+        {
+            self.cursor.invalidate();
+            self.reading_earlier = false;
+            self.jump = None;
+        }
+        if let Some(act) = self.seek(ctx, &key) {
+            return act;
+        }
         let typing = self.typing();
+        self.said = None;
         if let Some(viewer) = &mut self.viewer
             && let Read::Took = viewer.key(ctx, &key)
         {
@@ -274,9 +357,10 @@ impl View for LinesPage {
             if !typing {
                 match key.code {
                     KeyCode::End | KeyCode::Char('G') => self.follow = true,
-                    KeyCode::Up | KeyCode::PageUp | KeyCode::Home | KeyCode::Char('k' | 'b' | 'g') => {
-                        self.follow = false
-                    }
+                    KeyCode::Up
+                    | KeyCode::PageUp
+                    | KeyCode::Home
+                    | KeyCode::Char('k' | 'b' | 'g' | '/' | ':' | 'n' | 'N') => self.follow = false,
                     _ => {}
                 }
             }
@@ -293,11 +377,12 @@ impl View for LinesPage {
                 self.reading_earlier = true;
                 self.said = Some((words.lines_reading().to_string(), false));
                 let (machine, source) = (self.machine.clone(), source.clone());
-                let start = first.saturating_sub(KEEP);
+                let start = first.saturating_sub(FILE_LINES);
+                let serial = self.cursor.invalidate();
                 return Act::Ask(Ask::new(move |world| async move {
-                    Came::Earlier(
-                        read(&world, &machine, &source, start, first - start).await.map_err(|error| error.to_string()),
-                    )
+                    let result =
+                        read(&world, &machine, &source, start, first - start).await.map_err(|error| error.to_string());
+                    Came::Earlier { source, first: first as usize, serial, result }
                 }));
             }
             KeyCode::Char('y') => {
@@ -317,12 +402,30 @@ impl View for LinesPage {
     fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
         let look = &ctx.look;
         let words = &ctx.words;
-        let parts = paint::frame(area);
+        let mut parts = paint::frame(area);
+        // Long logs use the terminal's full width rather than the measure
+        // of a prose column. Keep the gutter and status aligned.
+        if self.is_output() {
+            let column = |part: Rect| Rect::new(area.x + 2, part.y, area.width.saturating_sub(4), part.height);
+            parts.header = column(parts.header);
+            parts.body = column(parts.body);
+            parts.note = column(parts.note);
+            parts.footer = column(parts.footer);
+        }
         // How the text stands: still written or whole, and how long it is.
         let mut facts = Vec::new();
         if let Some(extent) = &self.extent {
             if self.is_output() {
-                facts.push(if extent.complete { words.lines_over() } else { words.lines_running() }.to_string());
+                facts.push(
+                    if extent.complete {
+                        words.lines_over()
+                    } else if self.follow {
+                        words.pick("跟随中", "Following")
+                    } else {
+                        words.lines_running()
+                    }
+                    .to_string(),
+                );
             }
             facts.push(words.lines_count(extent.length));
         }
@@ -332,8 +435,22 @@ impl View for LinesPage {
         let mut keys: Vec<(&str, &str)> = Vec::new();
         match &mut self.viewer {
             Some(viewer) => {
+                viewer.measure(body);
+                if self.follow {
+                    viewer.end(ctx);
+                } else if let Some(jump) = self.jump.take() {
+                    viewer.locate(ctx, jump.line, jump.found);
+                }
                 viewer.draw(ctx, frame, body);
                 keys.extend(viewer.keys(ctx));
+                keys.push(("← →", words.pick("横移", "Pan")));
+                if self.cursor.last.is_some() {
+                    keys.push(("n/N", words.pick("下处/上处", "Next/previous")));
+                }
+                if !self.follow && (self.tail.is_some() || self.extent.as_ref().is_some_and(|extent| !extent.complete))
+                {
+                    keys.push(("G", words.pick("跟随", "Follow")));
+                }
                 if viewer.first() > 0 {
                     keys.push(("p", words.lines_earlier()));
                 }

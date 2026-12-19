@@ -348,6 +348,7 @@ pub fn greeting(identity: &Identity, binding: &[u8; 32], position: Letters, addr
             profiles: true,
             machine_updates: true,
             history_switch: true,
+            separate_notes: false,
             account_records: false,
             record_keys: false,
             skill_files: false,
@@ -356,11 +357,14 @@ pub fn greeting(identity: &Identity, binding: &[u8; 32], position: Letters, addr
             left: None,
             cancels: true,
             presence: true,
+            number_updates: false,
+            packed_control: false,
             parts: true,
             call_details: true,
             view_deltas: !identity.controller,
             asset_seals: true,
             replicated_records: true,
+            replica_births: false,
         },
     }
 }

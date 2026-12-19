@@ -1,0 +1,301 @@
+.agent-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: var(--space-4);
+  row-gap: var(--row-gap);
+  font-size: var(--body-size);
+  /* A level in is one small step, as in the sidebar. */
+  --ap-pad: var(--space-2);
+  --ap-step: 18px;
+  --ap-icon: calc(15px * var(--icon-scale));
+}
+
+/* In whole pixels where the system can round. */
+@supports (width: round(nearest, 1px, 1px)) {
+  .agent-picker {
+    --ap-icon: round(nearest, calc(15px * var(--icon-scale)), 1px);
+  }
+}
+
+.agent-group {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-1);
+  padding: 0 var(--ap-pad);
+  font-family: var(--font-reading);
+  font-weight: 400;
+  font-size: var(--size-fine);
+  color: var(--text-3);
+}
+
+.agent-picker > .agent-hold:first-child > .agent-group {
+  margin-top: 0;
+}
+
+.agent-group > span { order: 1; }
+
+.agent-group::after {
+  content: "";
+  flex: 1;
+  height: 8px;
+  background: var(--pen-rule);
+  -webkit-mask: var(--pen-rule-1) 0 50% / 100% 100% no-repeat;
+  mask: var(--pen-rule-1) 0 50% / 100% 100% no-repeat;
+}
+
+/* A group, a person and a machine only gather rows: the rows stand on the
+   table's own columns. */
+.agent-hold,
+.agent-host,
+.agent-people {
+  display: contents;
+}
+
+/* A machine, or a person: the icon, the name, what follows it, and at the
+   end the arrow that says it opens. */
+.agent-machine,
+.agent-person {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 var(--space-2) 0 calc(var(--ap-pad) + var(--depth, 0) * var(--ap-step));
+  border-radius: var(--radius-m);
+  font-size: var(--body-size);
+  color: var(--text-strong);
+  font-family: var(--font-emphasis);
+  text-align: left;
+  transition: background-color var(--hover) var(--ease);
+}
+
+button.agent-machine:hover,
+.agent-person:hover {
+  background: var(--fill);
+}
+
+/* Plex Serif's lowercase sits low in its line: the icon comes down to meet
+   it. */
+.agent-icon {
+  position: relative;
+  top: 1.5px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--ap-icon);
+  height: var(--ap-icon);
+  margin-right: var(--space-2);
+  color: var(--text-2);
+}
+
+.agent-icon .glyph {
+  width: var(--ap-icon);
+  height: var(--ap-icon);
+}
+
+.agent-face {
+  display: grid;
+  place-items: center;
+  width: var(--ap-icon);
+  height: var(--ap-icon);
+  border-radius: var(--radius-full);
+  background: var(--fill-strong);
+  color: var(--text-2);
+  font-size: calc(var(--ap-icon) * 0.6);
+  line-height: 1;
+}
+
+.agent-machine-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-machine-note {
+  flex: none;
+  margin-left: var(--space-2);
+  color: var(--text-3);
+  white-space: nowrap;
+  font-family: var(--font-reading);
+  font-size: var(--size-fine);
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Away: its icon and name go grey together. */
+.agent-machine.offline {
+  color: var(--text-3);
+}
+
+.agent-machine.offline .agent-icon {
+  color: var(--text-3);
+  opacity: 0.6;
+}
+
+.agent-arrow {
+  flex: none;
+  display: grid;
+  margin-left: auto;
+  padding-left: var(--space-2);
+  color: var(--text-3);
+  --turn: -90deg;
+  rotate: var(--turn);
+  transition: --turn var(--expand) var(--expand-easing);
+}
+
+.open > .agent-arrow {
+  --turn: 0deg;
+}
+
+/* What a machine or a person holds slides in under it and out again: the
+   height is carried by the grid, so nothing is measured, and what is shut
+   is out of the way of the keyboard. While something typed is looked for,
+   all is open. */
+.agent-fold {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--expand) var(--expand-easing);
+}
+
+.agent-fold.shut {
+  grid-template-rows: 0fr;
+}
+
+.agent-fold-inner {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--row-gap);
+  align-content: start;
+  min-height: 0;
+  overflow: hidden;
+}
+
+
+/* One mark is enough for the program. A check identifies the actual
+   login selected for the draft when browsing this program. */
+.agent-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  grid-template-areas: "login limits tick" "note limits tick";
+  align-items: center;
+  column-gap: var(--space-3);
+  min-height: 38px;
+  padding: var(--space-1) var(--ap-pad) var(--space-1) calc(var(--ap-pad) + var(--depth, 1) * var(--ap-step));
+  border-radius: var(--radius-m);
+  text-align: start;
+  color: var(--text);
+  font-size: var(--body-size);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  transition: background-color var(--hover) var(--ease);
+}
+.agent-row:not(:has(.agent-row-note)) { grid-template-areas: "login limits tick"; }
+.agent-row:hover:not(:disabled) { background: var(--fill); }
+.agent-row.chosen, .agent-row.chosen:hover:not(:disabled) {
+  color: var(--text-strong);
+  background: var(--accent-wash);
+}
+.agent-tick { grid-area: tick; display: flex; color: var(--accent-bright); }
+.agent-row:disabled { color: var(--text-3); cursor: default; }
+.agent-row-lead {
+  grid-area: login;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
+  min-width: 0;
+}
+.agent-row-who { min-width: 0; }
+.agent-row-plan, .agent-row-note { color: var(--text-3); font-size: var(--size-fine); }
+.agent-row-plan:not(.directory) { margin-left: auto; }
+.agent-row-note { grid-area: note; }
+.agent-row-note.caution { color: var(--caution); }
+.agent-row-note.credits { color: var(--accent-bright); }
+.agent-row-limits {
+  grid-area: limits;
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: var(--space-1) var(--space-3);
+  color: var(--text-3);
+  font-size: var(--size-fine);
+}
+.agent-limit {
+  display: inline-grid;
+  grid-template-columns: auto minmax(2.5em, 3em) minmax(2.9em, auto);
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.agent-limit-track {
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--bar-track);
+  overflow: hidden;
+}
+.agent-limit-track > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--pen-graphite);
+}
+.agent-limit-track > i:not(.empty) { min-width: 1px; }
+.agent-limit-used { text-align: end; color: var(--text-2); white-space: nowrap; }
+.agent-limit.high .agent-limit-track > i { background: var(--accent); }
+.agent-limit.high .agent-limit-used { color: var(--accent-bright); }
+.agent-limit.spent .agent-limit-track > i { background: var(--wrong); }
+.agent-limit.spent .agent-limit-used { color: var(--wrong); }
+.agent-row-limits.grouped {
+  flex-direction: column;
+  align-items: stretch;
+  max-width: 16em;
+}
+.agent-row-limits.grouped .agent-limit {
+  grid-template-columns: minmax(0, 1fr) 4em minmax(2.9em, auto);
+}
+.agent-row-limits.grouped .agent-limit-name { text-align: end; }
+.agent-none {
+  grid-column: 1 / -1;
+  padding: var(--space-5) var(--space-2);
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.agent-none span { display: block; margin-top: var(--space-1); font-size: var(--size-fine); }
+.agent-picker + .pop-section { margin-top: var(--space-2); }
+@container logins (max-width: 30em) {
+  .agent-picker { --ap-step: 14px; }
+  .agent-person, .agent-machine { min-height: 40px; }
+  .agent-row, .agent-row:not(:has(.agent-row-note)) {
+    min-height: var(--touch-target);
+    padding-block: var(--space-2);
+    grid-template-columns: minmax(0, 1fr) 16px;
+    grid-template-areas: "login tick" "limits limits" "note note";
+    column-gap: var(--space-2);
+    align-content: center;
+  }
+  .agent-row-lead { align-items: baseline; }
+  .agent-row-note, .agent-row-limits { margin-top: var(--space-1); }
+  .agent-row-limits { justify-content: start; }
+  .agent-limit { flex: 1 1 7.1em; grid-template-columns: auto minmax(1.2em, 1fr) minmax(2.9em, auto); }
+  .agent-row-limits.grouped { max-width: none; }
+  .agent-row-limits.grouped .agent-limit { flex: auto; grid-template-columns: minmax(0, auto) minmax(1.2em, 1fr) minmax(2.9em, auto); }
+  .agent-row-limits.grouped .agent-limit-name { text-align: start; }
+}
+@container logins (max-width: 20em) {
+  .agent-picker { --ap-step: 10px; }
+  .agent-row { column-gap: var(--space-1); }
+  .agent-row-limits { gap: var(--space-1) var(--space-2); }
+  .agent-limit { gap: 4px; }
+  .agent-machine-note { white-space: normal; overflow-wrap: anywhere; }
+}

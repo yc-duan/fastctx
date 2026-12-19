@@ -272,16 +272,17 @@ pub(crate) async fn update_install(
         )
         .await?;
     }
+    // Every failure after the installation marker, including a vanished
+    // manifest or a withdrawn release, must release the active attempt.
     #[cfg(target_os = "android")]
-    {
+    let installed = async {
         ask(&shell, UpdateCall::State).await?.check_release(&version).map_err(|problem| problem.why)?;
-        let installed = crate::android::install_package(&app, kept.path.clone()).await;
-        installation_outcome(&shell, &state, &version, &installed).await;
-        installed
+        crate::android::install_package(&app, kept.path.clone()).await
     }
+    .await;
     #[cfg(desktop)]
-    {
-        let manifest = [state.offer.as_ref(), state.chosen.as_ref()]
+    let installed = async {
+        let manifest = [state.available.as_ref(), state.offer.as_ref(), state.chosen.as_ref()]
             .into_iter()
             .flatten()
             .chain(
@@ -292,12 +293,13 @@ pub(crate) async fn update_install(
             .find(|manifest| manifest.version == version)
             .ok_or("the new version's manifest is not known here")?;
         let package = manifest.package(&target).ok_or("the new version has no package for this computer")?;
-        let installed = desktop::install(&app, &shell, &version, &target, package, std::path::Path::new(&kept.path))
+        desktop::install(&app, &shell, &version, &target, package, std::path::Path::new(&kept.path))
             .await
-            .map(|()| true);
-        installation_outcome(&shell, &state, &version, &installed).await;
-        installed
+            .map(|()| true)
     }
+    .await;
+    installation_outcome(&shell, &state, &version, &installed).await;
+    installed
 }
 
 async fn installation_outcome(shell: &Shell, state: &State, version: &str, outcome: &Result<bool, String>) {
@@ -307,8 +309,8 @@ async fn installation_outcome(shell: &Shell, state: &State, version: &str, outco
     use fastctx_types::update::{FailureReason, Problem, Stage};
     let stage = match outcome {
         Err(why) => Stage::Failed { version: version.into(), problem: Problem::new(FailureReason::Other, why.clone()) },
-        Ok(false) => Stage::Ready { version: version.into() },
-        Ok(true) => return,
+        Ok(true) if !cfg!(target_os = "android") => return,
+        Ok(_) => Stage::Ready { version: version.into() },
     };
     let _ = once(shell, UpdateCall::Progress { stage }).await;
 }

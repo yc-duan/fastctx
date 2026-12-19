@@ -28,7 +28,7 @@ pub(super) fn spec(node: &Node, about: &About) -> ThreadSpec {
         config: native_tools(
             &node.fastctx,
             &env,
-            &["run", "ask_colleague", "message_colleague"],
+            &["run", "read_media", "ask_colleague", "message_colleague"],
             fastctx_hands::run::window::BUDGET,
         ),
         name: None,
@@ -89,7 +89,7 @@ pub(crate) fn left(node: &Arc<Node>, id: &ResidentId) {
 }
 
 fn observe(node: &Arc<Node>, id: &ResidentId) {
-    if !node.sentinels.native_watches.lock().insert(id.clone()) {
+    if !node.native_watches.lock().insert(id.clone()) {
         return;
     }
     let (node, id) = (node.clone(), id.clone());
@@ -136,11 +136,11 @@ fn observe(node: &Arc<Node>, id: &ResidentId) {
                 };
                 match result {
                     Ok(()) => break,
-                    Err(error) => crate::sentinels::report(&node, &format!("native lifetime {id}"), Some(error)),
+                    Err(error) => node.log.line(format_args!("watching the native session for {id}: {error}")),
                 }
                 tokio::time::sleep(again.next()).await;
             }
-            node.sentinels.native_watches.lock().remove(&id);
+            node.native_watches.lock().remove(&id);
             left(&node, &id);
         }
     });

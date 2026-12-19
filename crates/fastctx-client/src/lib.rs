@@ -15,15 +15,20 @@
 pub mod account_records;
 mod address;
 pub mod again;
+pub mod archive;
 mod artifact_sink;
 pub mod attachments;
+pub mod background;
 pub mod cache;
+pub mod calls_csv;
 mod collab;
 mod collaboration;
 pub mod composer;
 pub mod conversation;
 mod data;
 pub mod device;
+pub mod diagnostics;
+mod export_file;
 pub mod features;
 pub mod file_read;
 mod file_search;
@@ -31,8 +36,18 @@ mod frozen_lines;
 mod frozen_output;
 pub mod goals;
 pub mod history;
+#[cfg(feature = "replica")]
+pub mod history_cache;
+#[cfg(feature = "replica")]
+pub mod history_index;
+#[cfg(feature = "replica")]
+pub mod history_storage;
 mod history_switch;
+#[cfg(feature = "replica")]
+pub mod history_window;
 pub mod host;
+mod interaction;
+mod job;
 mod layers;
 mod line_rows;
 mod lines;
@@ -40,6 +55,7 @@ mod lines_read;
 mod local_watch;
 mod management;
 pub mod mcp_relay;
+pub mod memories;
 pub mod memory;
 mod originals;
 pub mod plans;
@@ -47,9 +63,9 @@ mod profile;
 #[cfg(feature = "replica")]
 pub mod records_copy;
 pub mod renewal;
-mod sentinels;
 pub mod shown;
 mod skills;
+pub mod storage;
 mod submission;
 mod thumbnail;
 mod timeline;
@@ -143,7 +159,6 @@ pub struct Client {
     pub watch_many: bool,
     pub composer_documents: bool,
     pub scratch_locations: bool,
-    pub sentinels: bool,
     pub goal_commands: bool,
     pub goal_set: bool,
     pub collaboration_watch: bool,
@@ -218,7 +233,7 @@ impl Client {
                 watch_many,
                 composer_documents,
                 scratch_locations,
-                sentinels,
+                sentinels: _,
                 goal_commands,
                 goal_set,
                 collaboration_watch,
@@ -241,7 +256,6 @@ impl Client {
                 watch_many,
                 composer_documents,
                 scratch_locations,
-                sentinels,
                 goal_commands,
                 goal_set,
                 collaboration_watch,
@@ -279,7 +293,7 @@ impl Client {
                 mismatch: None,
             });
         }
-        match Self::connect(world, peer.clone()).await {
+        match Self::introduce(world, &peer).await {
             // The service's node is on its way while a node holds the World,
             // opening its endpoint once it has looked at what the last one
             // left, or while a successor waits to take it from one handing it
@@ -299,7 +313,7 @@ impl Client {
                         return Err(ConnectError::KeptByService { endpoint });
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                    match Self::connect(world, peer.clone()).await {
+                    match Self::introduce(world, &peer).await {
                         Err(ConnectError::NoNode { .. }) => {}
                         connected => return connected,
                     }
@@ -309,7 +323,7 @@ impl Client {
                 let started = start_node(world, program, &peer)
                     .map_err(|error| ConnectError::Io { endpoint: endpoint.clone(), error })?;
                 loop {
-                    match Self::connect(world, peer.clone()).await {
+                    match Self::introduce(world, &peer).await {
                         Err(ConnectError::NoNode { .. }) => {}
                         connected => return connected,
                     }
@@ -321,7 +335,7 @@ impl Client {
                         None => false,
                     };
                     if !alive {
-                        match Self::connect(world, peer.clone()).await {
+                        match Self::introduce(world, &peer).await {
                             Err(ConnectError::NoNode { .. }) => {
                                 match fastctx_platform::FileLock::try_acquire(&world.node_lock()) {
                                     // Another starter owns the World and is still
@@ -345,6 +359,33 @@ impl Client {
                 }
             }
             connected => connected,
+        }
+    }
+
+    /// The service can retire a temporary node after accepting a connection
+    /// but before answering Hello. Only retry introductions. No application
+    /// request has been sent yet.
+    async fn introduce(world: &WorldDir, peer: &Peer) -> Result<Self, ConnectError> {
+        use std::io::ErrorKind;
+        let started = tokio::time::Instant::now();
+        loop {
+            match Self::connect(world, peer.clone()).await {
+                Err(ConnectError::Io { error, .. })
+                    if matches!(peer, Peer::Command { .. })
+                        && matches!(
+                            error.kind(),
+                            ErrorKind::BrokenPipe
+                                | ErrorKind::ConnectionReset
+                                | ErrorKind::ConnectionAborted
+                                | ErrorKind::UnexpectedEof
+                        )
+                        && started.elapsed() < SERVICE_RESTART
+                        && (world.node_service().exists() || successor_waiting(world)) =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                answer => return answer,
+            }
         }
     }
 
@@ -389,22 +430,6 @@ impl Client {
         if !self.goal_runtime && matches!(call, Call::Goal { .. } | Call::GoalCommand { .. }) {
             let why =
                 if offered { fastctx_types::goals::words::OLDER_NODE } else { fastctx_types::goals::words::UNOFFERED };
-            return Err(CallError::Failed(Failure::not_run(why)));
-        }
-        if !self.sentinels
-            && matches!(
-                call,
-                Call::SentinelSettings { .. }
-                    | Call::SentinelKey { .. }
-                    | Call::SentinelTry { .. }
-                    | Call::Sentinel { .. }
-            )
-        {
-            let why = if offered {
-                format!("upgrade {} to use sentinels", self.machine)
-            } else {
-                fastctx_types::sentinel_words::UNOFFERED.to_string()
-            };
             return Err(CallError::Failed(Failure::not_run(why)));
         }
         if !self.goal_commands

@@ -2,7 +2,8 @@
 // until its receipt arrives, including retries and removal during transfer.
 
 import type { ComposerSession, ComposerSessionState, ComposerDocument } from "./composer";
-import type { AttachWords, Attached } from "./attach";
+import { transferText, type AttachWords, type Attached } from "./attach";
+import { picture, type SelectedFile, type Progress } from "../world/page-upload";
 import type { Attachment } from "../world/attachments";
 import type { ComposerAttachmentAdded, ComposerUpdated } from "../world/composer";
 import { viewAttached } from "./attached-pictures";
@@ -14,6 +15,9 @@ const reason = (error: unknown): string => String(error instanceof Error ? error
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
 
 interface Upload {
+  sent: number;
+  checking: boolean;
+  abort: AbortController;
   key: string;
   name: string;
   size: number | null;
@@ -25,18 +29,12 @@ interface Upload {
   error: string | null;
   removed: boolean;
   detaching: boolean;
-  begin: (() => Promise<ComposerAttachmentAdded>) | null;
-  first?: (() => Promise<unknown>) | undefined;
+  begin: ((progress: Progress, signal: AbortSignal) => Promise<ComposerAttachmentAdded>) | null;
   file: File | null;
   flight?: Promise<void>;
 }
 
-/** Where a file other than an image goes for an assisting agent. */
-export interface AssistantFiles {
-  assisting(): boolean;
-  place(): string | null;
-  nowhere: string;
-}
+import type { PickedFile } from "../world/storage";
 
 export class NodeTray {
   readonly element: HTMLUListElement;
@@ -52,7 +50,6 @@ export class NodeTray {
     private readonly session: ComposerSession,
     private readonly document: ComposerDocument,
     private readonly failed: Failed,
-    private readonly assistantFiles: AssistantFiles | null = null,
     private readonly changed: () => void = () => {},
     private readonly openText: ((attachment: Attachment) => void) | null = null,
   ) {
@@ -71,6 +68,7 @@ export class NodeTray {
         if (upload) void this.send(upload);
       } else if (upload) {
         upload.removed = true;
+        upload.abort.abort();
         this.draw();
       } else if (button.dataset.remove) {
         void this.detach(button.dataset.remove);
@@ -89,30 +87,22 @@ export class NodeTray {
 
   get count(): number { return this.items().length; }
   get uploading(): boolean { return this.items().some((item) => item.state !== "ready"); }
-  get files(): number { return this.items().filter((item) => !item.image).length; }
-  get placing(): boolean { return !!this.assistantFiles?.assisting() && this.files > 0; }
-  get chosen(): string | null { return this.placing ? this.draft()?.files_on ?? this.assistantFiles!.place() : null; }
-
-  settle(): void {
-    const chosen = this.chosen;
-    if (chosen === null || chosen === (this.draft()?.files_on ?? null)) return;
-    this.session.setFilesOn(chosen, this.document).catch((error: unknown) => this.failed(reason(error), this.words.failed(reason(error))));
+  addStored(picked:PickedFile):void {
+    const {name,size,media_type}=picked.entry.file.file;
+    this.start(name,size,media_type.startsWith("image/")||IMAGE.test(name),null,()=>this.session.attachStored(picked,this.document));
   }
 
-  addFiles(files: Iterable<File>): void {
+  addFiles(files: Iterable<SelectedFile>): void {
     for (const file of files) {
       const image = file.type.startsWith("image/") || IMAGE.test(file.name);
-      const placed = this.placed(image);
-      if (placed === null) continue;
-      this.start(file.name || this.words.attach, file.size, image, image ? URL.createObjectURL(file) : null,
-        () => this.session.attachFile(file, this.document), placed, undefined, file);
+      this.start(file.name || this.words.attach, file.size, image, image ? picture(file) : null,
+        (progress, signal) => this.session.attachFile(file, this.document, progress, signal), undefined,
+        "document" in file ? undefined : file);
     }
   }
 
   async addText(file: File): Promise<void> {
-    const placed = this.placed(false);
-    if (placed === null) throw new Error(this.words.imagesOnly);
-    const upload = this.start(file.name, file.size, false, null, () => this.session.attachFile(file, this.document), placed, undefined, file);
+    const upload = this.start(file.name, file.size, false, null, (progress, signal) => this.session.attachFile(file, this.document, progress, signal), undefined, file);
     await upload.flight;
     if (upload.removed || upload.error) throw new Error(upload.error ?? "the text attachment was removed");
   }
@@ -121,44 +111,27 @@ export class NodeTray {
     for (const path of paths) {
       const name = path.split(/[\\/]/).pop() ?? path;
       const image = IMAGE.test(name);
-      const placed = this.placed(image);
-      if (placed === null) continue;
-      this.start(name, null, image, null, () => this.session.attachPath(path, () => {}, this.document), placed);
+      this.start(name, null, image, null, (progress) => this.session.attachPath(path, progress, this.document));
     }
   }
 
   /** Takes files held locally while this shared input was opening. */
   adopt(held: readonly Attached[]): void {
     for (const item of held) {
-      const placed = this.placed(item.image);
-      if (placed === null) {
-        if (item.preview) URL.revokeObjectURL(item.preview);
-        continue;
-      }
       const source = item.source;
       const receipt = source ? null : item.ref as Attachment;
-      const begin = source?.kind === "bytes" ? () => this.session.attachFile(source.file, this.document)
-        : source?.kind === "path" ? () => this.session.attachPath(source.path, () => {}, this.document)
+      const begin = source?.kind === "stored" ? ()=>this.session.attachStored(source.picked,this.document)
+        : source?.kind === "bytes" ? (progress: Progress, signal: AbortSignal) => this.session.attachFile(source.file, this.document, progress, signal)
+        : source?.kind === "path" ? (progress: Progress) => this.session.attachPath(source.path, progress, this.document)
         : async () => ({ attachment: receipt!, updated: { Ok: await this.session.attach(receipt!, this.document) } });
-      this.start(item.name, item.size, item.image, item.preview, begin, placed, receipt?.id, source?.kind === "bytes" ? source.file : undefined);
+      this.start(item.name, item.size, item.image, item.preview, begin, receipt?.id, source?.kind === "bytes" && !("document" in source.file) ? source.file : undefined);
     }
-  }
-
-  private placed(image: boolean): (() => Promise<unknown>) | null | undefined {
-    if (image || !this.assistantFiles?.assisting()) return undefined;
-    const kept = this.draft()?.files_on ?? null;
-    const place = kept ?? this.assistantFiles.place();
-    if (place === null) {
-      this.failed("", this.words.imagesOnly);
-      return null;
-    }
-    return place === kept ? undefined : () => this.session.setFilesOn(place, this.document);
   }
 
   private start(name: string, size: number | null, image: boolean, preview: string | null,
-    begin: () => Promise<ComposerAttachmentAdded>, first?: () => Promise<unknown>, attachment?: string, file?: File): Upload {
-    const upload: Upload = { key: crypto.randomUUID(), name, size, image, preview, operation: null,
-      attachment: attachment ?? null, settled: false, error: null, removed: false, detaching: false, begin, first, file: file ?? null };
+    begin: (progress: Progress, signal: AbortSignal) => Promise<ComposerAttachmentAdded>, attachment?: string, file?: File): Upload {
+    const upload: Upload = { sent: 0, checking: false, abort: new AbortController(), key: crypto.randomUUID(), name, size, image, preview, operation: null,
+      attachment: attachment ?? null, settled: false, error: null, removed: false, detaching: false, begin, file: file ?? null };
     this.uploads.set(upload.key, upload);
     this.draw();
     void this.send(upload);
@@ -177,16 +150,17 @@ export class NodeTray {
   private async perform(upload: Upload): Promise<void> {
     upload.error = null;
     try {
-      if (upload.first) {
-        await upload.first();
-        upload.first = undefined;
-      }
       if (upload.removed && !upload.operation) { this.forget(upload); this.draw(); return; }
       let done: Promise<ComposerAttachmentAdded | ComposerUpdated>;
       if (upload.operation) done = this.session.retryOperation(upload.operation);
       else {
         const before = new Set(this.session.state.operations.map((one) => one.id));
-        done = upload.begin!();
+        done = upload.begin!((bytes, hashing) => {
+          if (upload.removed || upload.settled || this.closed) return;
+          upload.sent = bytes;
+          upload.checking = !!hashing;
+          this.progress();
+        }, upload.abort.signal);
         upload.operation = this.session.state.operations.find((one) => !before.has(one.id))?.id ?? null;
       }
       this.draw(this.session.state);
@@ -268,7 +242,9 @@ export class NodeTray {
       if (operation?.status === "failed" && operation.broken) return { state: "sending" as const, fact: this.words.resuming, retry: null, why: operation.error?.message ?? null };
       const why = operation?.status === "failed" ? operation.error?.message : upload?.error ?? error;
       return why != null ? { state: "failed" as const, fact: this.words.failed(why), retry: upload?.key ?? null, why }
-        : { state: "sending" as const, fact: this.words.sending, retry: null, why: null };
+        : { state: "sending" as const, retry: null, why: null,
+            fact: upload ? transferText(this.words, upload.checking, upload.sent, upload.size) : this.words.sending,
+            progress: upload?.size ? 100 * upload.sent / upload.size : null };
     };
     const open = (file: File | null | undefined) => file?.type.startsWith("text/plain")
       ? () => { void import("./text-preview").then(({ previewText }) => previewText(file, this.words.text)); } : undefined;
@@ -290,6 +266,17 @@ export class NodeTray {
         key: one.key, name: one.name, image: one.image, preview: one.preview, open: open(one.file), ...uploading(one, null), remove: one.key,
       })),
     ];
+  }
+
+  private painting = false;
+
+  private progress(): void {
+    if (this.painting) return;
+    this.painting = true;
+    requestAnimationFrame(() => {
+      this.painting = false;
+      if (!this.closed) this.rows.draw(this.items());
+    });
   }
 
   /** Removal requested here finishes before its editor or session closes. */

@@ -26,8 +26,7 @@
 
 .uv-ruler {
   position: relative;
-  max-width: 1080px;
-  margin: var(--space-2) 0 var(--space-1);
+  margin: var(--space-2) auto var(--space-1);
 }
 
 .uv-ruler svg {
@@ -162,6 +161,9 @@
 
 .uv-policy-item {
   display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: var(--space-2);
 }
@@ -210,7 +212,7 @@
 
 /* The list in the update view: what it runs, its mark, its switch. */
 .ml-list.updates .ml-row {
-  grid-template-columns: 16px minmax(180px, 380px) 96px minmax(180px, 1fr) 0 52px 16px;
+  grid-template-columns: 16px minmax(12em, 1.5fr) minmax(7em, .8fr) minmax(9em, 1fr) 0 52px 16px;
 }
 
 .ml-list.updates .ml-name .ml-count {
@@ -295,7 +297,9 @@
 /* A phone: one line a machine, the machine on the left, its mark in a
    column of its own on the right; what it runs is held, its switch is in
    how they update. */
-@container ml (max-width: 520px) {
+@container ml (max-width: 42em) {
+  .ml-list.updates .ml-pick { display: none; }
+  .ml-list.updates .ml-name { grid-area: name; }
   .ml-list.updates .ml-row,
   .ml-list.updates .ml-fold {
     grid-template-columns: minmax(0, 1fr) 104px;
@@ -303,6 +307,8 @@
     min-height: 48px;
     padding: 0 var(--space-3);
   }
+
+  .ml-list.updates.selecting .ml-pick { display: grid; grid-area: pick; --shown: 1; }
 
   .ml-list.updates.selecting .ml-row,
   .ml-list.updates.selecting .ml-fold {
@@ -343,4 +349,18 @@
   .uv-policy {
     gap: var(--space-3);
   }
+}
+
+@container ml (max-width: 22em) {
+  .ml-list.updates .ml-row, .ml-list.updates .ml-fold {
+    grid-template-columns: minmax(0, 1fr) 5.3em;
+    padding-inline: 2px;
+    column-gap: 5px;
+  }
+  .ml-list.updates.selecting .ml-row, .ml-list.updates.selecting .ml-fold {
+    grid-template-columns: 16px minmax(0,1fr) 5.3em;
+  }
+  .ml-list.updates .ml-name { gap: 5px; }
+  .ml-list.updates .uv-mark { gap: 4px; }
+  .ml-list.updates .uv-meter { width: 100%; }
 }

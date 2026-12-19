@@ -37,7 +37,7 @@ use fastctx_types::data::{Deletion, DeletionOutcome};
 use fastctx_types::layout::Kind;
 use fastctx_types::residents::{About, Activity};
 
-use super::space::Measured;
+use super::paths::Measured;
 use crate::Node;
 
 /// Why a conversation was not deleted.
@@ -235,7 +235,7 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
             "{job}, a command it started, still runs here; stop it first (fastctx stop {job})"
         )));
     }
-    let bytes = measured.records.bytes + measured.output.bytes + measured.host.bytes;
+    let bytes = measured.local_bytes + measured.host_bytes;
     let Kind::Home(id) = &kind else {
         // Its activity here goes with it, and nothing told of it later is taken.
         crate::activity_book::seal(node, name)
@@ -278,7 +278,7 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
         let mut host_kept = 0;
         if let Some(about) = crate::forks::retained(&directory).map_err(|error| Stop::Failed(error.to_string()))? {
             if crate::forks::has_dependents(node, id).map_err(|error| Stop::Failed(error.to_string()))? {
-                host_kept = measured.host.bytes;
+                host_kept = measured.host_bytes;
             } else {
                 host(node, &about, &measured).await.map_err(|stopped| stopped.stop)?;
                 fastctx_platform::owned_directory::delete(&directory.path().join(crate::forks::RETAINED_HOST))
@@ -306,7 +306,7 @@ async fn delete_inner(node: &Arc<Node>, name: &str, still: Option<Still>) -> Res
         ));
     }
     if resident.about.host.agent.as_str() == "claude" && !resident.about.world_managed() {
-        for exchange in super::space::entries(&node.world.conversation(id).path().join("claude"))
+        for exchange in super::paths::entries(&node.world.conversation(id).path().join("claude"))
             .map_err(|error| Stop::Failed(error.to_string()))?
         {
             if let Some(registration) = fastctx_hosts::claude::exchange::registration(&exchange)
@@ -408,7 +408,7 @@ async fn host_record(
                 .await
                 .map_err(|error| Stopped::before(Stop::Failed(error.message)))?;
         }
-        return Ok(measured.host.bytes);
+        return Ok(measured.host_bytes);
     }
     host(node, &resident.about, measured).await?;
     // Its host's record is gone: what fails now is finished later.
@@ -478,7 +478,6 @@ async fn records(
             }
         }
     }
-    crate::sentinels::deletion::note_deleted(node, id).map_err(Stop::Failed)?;
     // Its forks keep the small pictures of what they hold of it.
     crate::attachments::hand_previews(node, id);
     crate::conversation_store::begin(&directory).map_err(|error| Stop::Failed(error.to_string()))?;
@@ -729,7 +728,7 @@ fn leftovers(paths: &[std::path::PathBuf]) -> std::io::Result<Option<String>> {
 async fn measure(node: &Arc<Node>, name: &str) -> Result<Measured, Stop> {
     let (node, wanted) = (node.clone(), name.to_string());
     fastctx_platform::task::spawn_blocking(move || {
-        if let Some(measured) = super::space::conversation(&node, &wanted)? {
+        if let Some(measured) = super::paths::conversation(&node, &wanted)? {
             if let Some(reason) = measured.unreadable_jobs.first() {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, reason.clone()));
             }
@@ -938,7 +937,7 @@ async fn remove_places(node: &Arc<Node>, measured: &Measured) -> Result<(u64, u6
         let mut retained_bytes = 0;
         for (place, retained) in directories {
             let last = ["now", "town", "removed", "about", "host-deleted", INTENT];
-            for entry in super::space::entries(&place)? {
+            for entry in super::paths::entries(&place)? {
                 let name = entry.file_name();
                 let last = name.is_some_and(|name| last.iter().any(|last| name == *last));
                 let keep = retained
@@ -956,14 +955,14 @@ async fn remove_places(node: &Arc<Node>, measured: &Measured) -> Result<(u64, u6
                 fastctx_platform::owned_directory::delete(&place.join(name))?;
             }
             if retained {
-                retained_bytes += super::space::tally(&place)?.bytes;
+                retained_bytes += super::paths::tally(&place)?;
             } else {
                 fastctx_platform::disk::remove_dir(&place)?;
             }
         }
         if retained {
             for alias in aliases {
-                retained_bytes += super::space::tally(&alias)?.bytes;
+                retained_bytes += super::paths::tally(&alias)?;
             }
         }
         drop(_collecting);

@@ -122,7 +122,11 @@ impl Shelf {
         if changes.is_empty() {
             return Ok(());
         }
-        self.0.write_now(changes.bytes(), move |c| apply(c, &changes)).map_err(other)
+        if changes.control {
+            self.0.write_serialized_now(changes.bytes(), move |c| apply(c, &changes)).map_err(other)
+        } else {
+            self.0.write_now(changes.bytes(), move |c| apply(c, &changes)).map_err(other)
+        }
     }
 }
 

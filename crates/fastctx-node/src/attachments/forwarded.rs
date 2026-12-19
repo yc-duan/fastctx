@@ -127,7 +127,7 @@ pub(super) async fn upload(
         })
     })?;
     let scope = composer.clone();
-    let expected = sent::reserve(node, from, &node.machine(), &acting, target, file, operation, composer).await?;
+    let expected = sent::reserve(node, from, &node.machine(), &acting, target, file, operation, composer, None).await?;
     let resident = expected.conversation().resident.clone();
     let directory = node.world.conversation(&resident).attachments().join(expected.id.as_str());
     let choice = directory.join("destination.json");

@@ -9,70 +9,6 @@
   height: 100%;
 }
 
-/* Its middle sits a little above the true centre, where the eye takes a
-   page's centre to be. */
-.new-talk-stage {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--gutter) max(var(--space-8), 9vh);
-  text-align: center;
-}
-
-.new-talk-mark {
-  height: 52px;
-  color: var(--text-3);
-}
-
-.new-talk-mark svg {
-  width: 52px;
-  height: 52px;
-  overflow: visible;
-  stroke-width: 1.1;
-  filter: url(#pen-marker);
-}
-
-/* The mark is drawn once, a stroke at a time, when an agent is chosen. */
-.new-talk-mark svg :is(path, rect, circle) {
-  stroke-dasharray: 1;
-  animation: mark-draw var(--draw) var(--fold-easing) both;
-}
-
-.new-talk-mark svg :is(path, rect, circle):nth-child(2) {
-  animation-delay: calc(var(--quick) + var(--enter));
-}
-
-/* The asterisk, a path a stroke, is drawn all at once; the ring's points
-   inside it, both after it. */
-.new-talk-mark svg path.pen-2 {
-  animation-delay: 0s;
-}
-
-.new-talk-mark svg path.pen-6 {
-  animation-delay: calc(var(--quick) + var(--enter));
-}
-
-@keyframes mark-draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-}
-
-.new-talk-title {
-  margin: 0;
-  max-width: min(var(--column), 100%);
-  font-family: var(--font-display);
-  font-weight: 400;
-  font-size: calc(var(--body-size) * 1.6);
-  line-height: var(--leading-heading);
-  color: var(--text-strong);
-  overflow-wrap: anywhere;
-}
-
 /* Nothing scrolls beneath this input. */
 .new-talk-dock::before {
   display: none;
@@ -84,22 +20,20 @@
   display: flex;
   gap: 2px;
   margin: calc(-1 * var(--space-1)) 0 var(--space-2) calc(-1 * var(--space-2));
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.talk-context::-webkit-scrollbar {
-  display: none;
+  container: talk-context / inline-size;
+  overflow: hidden;
 }
 
 .talk-chip {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 2.5em;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-s);
   font-size: var(--body-size);
   color: var(--text-2);
   white-space: nowrap;
@@ -109,6 +43,12 @@
 .talk-chip > .glyph {
   flex: none;
   color: var(--text-3);
+}
+
+.talk-chip-name, .talk-chip-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .talk-chip-name {
@@ -132,25 +72,6 @@
 
 .talk-chip.assist .talk-chip-name {
   color: var(--accent);
-}
-
-/* Where it works, when that is not where it lives: after an arrow of a
-   shell. */
-.talk-chip-works {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text);
-}
-
-.talk-chip-works::before {
-  content: "→";
-  margin-right: 2px;
-  color: var(--text-3);
-}
-
-.talk-chip-works > .glyph {
-  color: var(--text-3);
 }
 
 .talk-chip.quiet .talk-chip-name,
@@ -286,58 +207,9 @@
     align-items: center;
   }
 
-  /* The labels stay on one line, so the input beneath never moves; what
-     does not fit ends in an ellipsis. Who is logged in is said in the
-     agent's choices only. */
-  .talk-context {
-    overflow: hidden;
-  }
-
   .talk-chip {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    height: 34px;
-    padding: 0 6px;
-  }
-
-  /* The pill is what says it opens; the arrow needs the room. */
-  .talk-chip > .glyph:last-child {
-    display: none;
-  }
-
-  .talk-chip > :is(.talk-chip-name, .talk-chip-sub, .talk-chip-works) {
-    min-width: 3em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /* What gives way first: the machine the agent lives on, then the
-     project, then the machines and folders; the agent's mark never. */
-  .talk-chip[data-pop="agent"] {
-    flex-shrink: 6;
-  }
-
-  .talk-chip[data-pop="agent"] > .talk-chip-name {
-    min-width: 0;
-  }
-
-  .talk-chip[data-pop="agent"] > .talk-chip-sub {
-    min-width: 0;
-  }
-
-  .talk-chip[data-pop="town"] {
-    flex-shrink: 3;
-  }
-
-  /* Machines and folders not chosen yet are their mark alone; what they
-     are is said where a finger rests on it. */
-  .talk-chip[data-pop="focus"].quiet > .talk-chip-name {
-    display: none;
-  }
-
-  .talk-chip-sub.who {
-    display: none;
+    min-height: var(--touch-target);
+    padding: 0 7px;
   }
 
   /* As every sheet on a phone: a shade over the rest, a tap on it only
@@ -353,14 +225,48 @@
   }
 }
 
-:root[data-reduced] .new-talk-mark svg :is(path, rect, circle),
-:root[data-reduced] .talk-pop {
-  animation: none;
+/* The sidebar can leave a tablet less writing room than a phone. */
+@container talk-context (max-width: 38em) {
+  .talk-chip { padding: 0 6px; }
+  .talk-chip > .glyph:last-child { display: none; }
+
+  .talk-chip[data-pop="agent"]:has(.who) {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 0 6px;
+    height: auto;
+    min-height: var(--touch-target);
+    text-align: left;
+    line-height: 1.3;
+    padding-block: 2px;
+  }
+
+  .talk-chip:has(.who) > .glyph:first-child { grid-row: span 2; }
+  .talk-chip .talk-chip-sub.who { display: block; }
+  .talk-chip-sub.who::before { display: none; }
+  .talk-chip { height: auto; min-height: var(--touch-target); }
+  .talk-chip[data-pop="agent"] { flex-shrink: .65; }
 }
 
-/* The sidebar's way here, while it is the page shown. */
-.new-talk.current {
-  background: color-mix(in srgb, var(--accent-wash) 55%, var(--bg-elevated));
+@container talk-context (max-width: 28em) {
+  .talk-chip { min-width: var(--touch-target); gap: 5px; }
+  .talk-chip[data-pop="focus"].quiet { justify-content: center; }
+  .talk-chip[data-pop="focus"].quiet > .talk-chip-name, .talk-chip-sub { display: none; }
+  .talk-chip[data-pop="town"] { flex-shrink: 1.3; }
+}
+
+@container talk-context (max-width: 21em) {
+  .talk-chip { min-width: var(--touch-target); justify-content: center; }
+  .talk-chip.quiet[data-pop="town"] .talk-chip-name { display: none; }
+  .talk-chip[data-pop="agent"] { justify-content: start; padding-right: 0; }
+  .talk-chip[data-pop="agent"]:has(.who) { padding-left: 4px; column-gap: 2px; }
+  .talk-chip-sub.who { max-width: none; }
+  .talk-chip[data-pop="focus"] .focus-more { display: none; }
+}
+
+:root[data-reduced] .talk-pop {
+  animation: none;
 }
 
 /* Once the first words are sent, the conversation begins where the stage
@@ -372,490 +278,4 @@
 
 .new-talk-page.begun .new-talk-dock::before {
   display: block;
-}
-
-/* Which agent: every login of Codex or of Claude in one table
-   (`agent-picker.ts`), in the body's one size. A group is a quiet name and
-   a pencil line; a machine, or a person whose machines are theirs, a row
-   that opens and closes onto what is under it, as a project does in the
-   sidebar; a login a row a small step in, on the table's own columns, so
-   who is logged in, the plans and the bars line up all the way down,
-   whatever machine they are on. */
-.agent-picker {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content max-content max-content;
-  column-gap: var(--space-4);
-  row-gap: var(--row-gap);
-  font-size: var(--body-size);
-  /* A level in is one small step, as in the sidebar. */
-  --ap-pad: var(--space-2);
-  --ap-step: 18px;
-  --ap-icon: calc(15px * var(--icon-scale));
-}
-
-/* In whole pixels where the system can round. */
-@supports (width: round(nearest, 1px, 1px)) {
-  .agent-picker {
-    --ap-icon: round(nearest, calc(15px * var(--icon-scale)), 1px);
-  }
-}
-
-.agent-group {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-3) 0 var(--space-1);
-  padding: 0 var(--ap-pad);
-  font-family: var(--font-reading);
-  font-weight: 400;
-  font-size: var(--body-size);
-  color: var(--text-3);
-}
-
-.agent-picker > .agent-hold:first-child > .agent-group {
-  margin-top: 0;
-}
-
-.agent-group::after {
-  content: "";
-  flex: 1;
-  height: 8px;
-  background: var(--pen-rule);
-  -webkit-mask: var(--pen-rule-1) 0 50% / 100% 100% no-repeat;
-  mask: var(--pen-rule-1) 0 50% / 100% 100% no-repeat;
-}
-
-/* A group, a person and a machine only gather rows: the rows stand on the
-   table's own columns. */
-.agent-hold,
-.agent-host,
-.agent-people {
-  display: contents;
-}
-
-/* A machine, or a person: the icon, the name, what follows it, and at the
-   end the arrow that says it opens. */
-.agent-machine,
-.agent-person {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  min-height: 34px;
-  padding: 0 var(--space-2) 0 calc(var(--ap-pad) + var(--depth, 0) * var(--ap-step));
-  border-radius: var(--radius-m);
-  font-size: var(--body-size);
-  color: var(--text-strong);
-  text-align: left;
-  transition: background-color var(--hover) var(--ease);
-}
-
-button.agent-machine:hover,
-.agent-person:hover {
-  background: var(--fill);
-}
-
-/* Plex Serif's lowercase sits low in its line: the icon comes down to meet
-   it. */
-.agent-icon {
-  position: relative;
-  top: 1.5px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: var(--ap-icon);
-  height: var(--ap-icon);
-  margin-right: var(--space-2);
-  color: var(--text-2);
-}
-
-.agent-icon .glyph {
-  width: var(--ap-icon);
-  height: var(--ap-icon);
-}
-
-.agent-face {
-  display: grid;
-  place-items: center;
-  width: var(--ap-icon);
-  height: var(--ap-icon);
-  border-radius: var(--radius-full);
-  background: var(--fill-strong);
-  color: var(--text-2);
-  font-size: calc(var(--ap-icon) * 0.6);
-  line-height: 1;
-}
-
-.agent-machine-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-machine-note {
-  flex: none;
-  margin-left: var(--space-2);
-  color: var(--text-3);
-  white-space: nowrap;
-}
-
-/* Away: its icon and name go grey together. */
-.agent-machine.offline {
-  color: var(--text-3);
-}
-
-.agent-machine.offline .agent-icon {
-  color: var(--text-3);
-  opacity: 0.6;
-}
-
-.agent-arrow {
-  flex: none;
-  display: grid;
-  margin-left: auto;
-  padding-left: var(--space-2);
-  color: var(--text-3);
-  --turn: -90deg;
-  rotate: var(--turn);
-  transition: --turn var(--expand) var(--expand-easing);
-}
-
-.open > .agent-arrow {
-  --turn: 0deg;
-}
-
-/* What a machine or a person holds slides in under it and out again: the
-   height is carried by the grid, so nothing is measured, and what is shut
-   is out of the way of the keyboard. While something typed is looked for,
-   all is open. */
-.agent-fold {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  grid-template-rows: 1fr;
-  transition: grid-template-rows var(--expand) var(--expand-easing);
-}
-
-.agent-fold.shut {
-  grid-template-rows: 0fr;
-}
-
-.agent-fold-inner {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  row-gap: var(--row-gap);
-  align-content: start;
-  min-height: 0;
-  overflow: hidden;
-}
-
-/* A login: its mark a small step in under its machine's. */
-.agent-row {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  align-items: center;
-  min-height: 36px;
-  padding: 0 var(--space-3) 0 calc(var(--ap-pad) + var(--depth, 1) * var(--ap-step));
-  border-radius: var(--radius-m);
-  font-size: var(--body-size);
-  text-align: left;
-  color: var(--text-2);
-  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
-}
-
-.agent-row:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--fill);
-}
-
-.agent-row.chosen,
-.agent-row.chosen:hover:not(:disabled) {
-  color: var(--text-strong);
-  background: var(--accent-wash);
-}
-
-.agent-row:disabled {
-  color: var(--text-3);
-  cursor: default;
-}
-
-.agent-row-lead {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.agent-row-mark {
-  position: relative;
-  top: 1.5px;
-  flex: none;
-  display: inline-flex;
-  color: var(--text-3);
-}
-
-.agent-row-mark .glyph {
-  width: var(--ap-icon);
-  height: var(--ap-icon);
-}
-
-.agent-row.chosen .agent-row-mark {
-  color: var(--accent);
-}
-
-.agent-row-who {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-}
-
-.agent-row:disabled .agent-row-who {
-  color: var(--text-3);
-}
-
-.agent-row-plan {
-  color: var(--text-3);
-  white-space: nowrap;
-}
-
-/* Each window a short bar in graphite and how much of it is spent; past
-   nine tenths in clay, spent in the warning colour. */
-.agent-row-limits {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.agent-limit {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.agent-limit-track {
-  position: relative;
-  width: 40px;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--bar-track);
-  overflow: hidden;
-}
-
-.agent-limit-track > i {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: inherit;
-  background: var(--pen-graphite);
-}
-
-.agent-limit-used {
-  min-width: 2.6em;
-  text-align: right;
-  color: var(--text-2);
-}
-
-.agent-limit.high .agent-limit-track > i {
-  background: var(--accent);
-}
-
-.agent-limit.high .agent-limit-used {
-  color: var(--accent);
-}
-
-.agent-limit.spent .agent-limit-track > i {
-  background: var(--wrong);
-}
-
-.agent-limit.spent .agent-limit-used {
-  color: var(--wrong);
-}
-
-.agent-row-note {
-  color: var(--text-3);
-  white-space: nowrap;
-  text-align: right;
-}
-
-.agent-row-note.caution {
-  color: var(--caution);
-}
-
-.agent-row-note.credits {
-  color: var(--accent);
-}
-
-.agent-none {
-  grid-column: 1 / -1;
-  margin: var(--space-2) 0;
-  padding: 0 var(--ap-pad);
-  color: var(--text-3);
-}
-
-/* At the panel's foot, nearest the input, staying as the table scrolls:
-   the field that narrows it and the choice of Codex or Claude. */
-.picker-foot {
-  position: sticky;
-  bottom: calc(-1 * var(--space-3));
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: var(--space-2) 0 calc(-1 * var(--space-3));
-  padding: var(--space-2) 0 var(--space-3);
-  background: var(--bg-elevated);
-}
-
-.picker-search {
-  flex: 1 1 200px;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  height: 36px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-m);
-  background: var(--field);
-  color: var(--text-3);
-}
-
-.picker-search > .glyph {
-  flex: none;
-}
-
-.agent-filter {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--body-size);
-}
-
-.agent-filter::placeholder {
-  color: var(--text-3);
-}
-
-.agent-filter::-webkit-search-cancel-button {
-  display: none;
-}
-
-.picker-kinds {
-  flex: none;
-  align-self: center;
-}
-
-.picker-kind {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 3px 14px;
-  font-size: var(--body-size);
-}
-
-.picker-kind > .glyph {
-  flex: none;
-}
-
-/* On a phone a login takes two lines: its mark, who is logged in and the
-   plan; under them the windows, and any note at the end. */
-@media (max-width: 760px) {
-  .agent-picker {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .agent-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "lead plan"
-      "limits note";
-    column-gap: var(--space-3);
-    row-gap: 4px;
-    min-height: 56px;
-    padding-top: var(--space-2);
-    padding-bottom: var(--space-2);
-  }
-
-  .agent-row-lead {
-    grid-area: lead;
-  }
-
-  .agent-row-plan {
-    grid-area: plan;
-  }
-
-  .agent-row-note {
-    grid-area: note;
-  }
-
-  /* The bars give way to a note at the end of the line, and stand under
-     who is logged in. */
-  .agent-row-limits {
-    grid-area: limits;
-    min-width: 0;
-    overflow: hidden;
-    padding-left: calc(var(--ap-icon) + var(--space-2));
-  }
-
-  .agent-limit {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .agent-limit-track {
-    flex: 1 1 40px;
-    min-width: 12px;
-  }
-
-  .agent-limit-name,
-  .agent-limit-used {
-    flex: none;
-  }
-
-  .agent-machine,
-  .agent-person {
-    min-height: 44px;
-  }
-
-  /* The sheet's foot: the field over the whole width, the choice of agent
-     under it, nearest the thumb, both down to the sheet's own edge. */
-  .picker-foot {
-    flex-wrap: wrap;
-    bottom: calc(-1 * (var(--space-5) + var(--safe-bottom)));
-    margin-bottom: calc(-1 * (var(--space-5) + var(--safe-bottom)));
-    padding-bottom: calc(var(--space-5) + var(--safe-bottom));
-  }
-
-  .picker-search {
-    flex: 1 1 100%;
-    height: 44px;
-  }
-
-  .picker-kinds {
-    flex: 1 1 100%;
-  }
-
-  .picker-kind {
-    flex: 1;
-    justify-content: center;
-    min-height: 40px;
-  }
-}
-
-/* Which of the user's own logins opens it, where several may: under the
-   table, spaced as its groups are. */
-.agent-picker + .pop-section {
-  margin-top: var(--space-2);
 }

@@ -81,6 +81,12 @@ export class PresetSheet {
     };
   }
 
+  dismiss(): void {
+    this.opening = null;
+    this.draft = null;
+    this.sheet.dismiss();
+  }
+
   open(opening: PresetOpening): void {
     this.opening = opening;
     this.draft = structuredClone(opening.shown?.callee ?? opening.fresh("review"));
@@ -287,9 +293,11 @@ export class PresetSheet {
     if (go) go.disabled = true;
     try {
       await opening.save(callee, opening.shown && !opening.shown.offered ? opening.shown.callee.name : null);
+      if (this.opening !== opening) return;
       this.sheet.busy = false;
       this.sheet.close();
     } catch (error) {
+      if (this.opening !== opening) return;
       this.sheet.busy = false;
       if (go) go.disabled = false;
       const note = form.querySelector<HTMLElement>(".sheet-note");

@@ -46,7 +46,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-code);
   font-size: var(--size-text);
   color: var(--text-3);
 }
@@ -60,10 +59,6 @@
   background: var(--accent-wash);
   font-size: var(--size-text);
   color: var(--text-2);
-}
-
-.lm-row:has(.lm-own) .lm-name {
-  font-family: var(--font-code);
 }
 
 .lm-take {
@@ -87,10 +82,6 @@
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: var(--space-2);
   align-items: center;
-}
-
-.lm-add-line input {
-  font-family: var(--font-code);
 }
 
 .lm-add .field-hint {
@@ -261,10 +252,6 @@
   display: inline-flex;
   flex: none;
   gap: var(--space-1);
-}
-
-.ti-choices .choice {
-  margin-inline: 0;
 }
 
 .li-number::placeholder {

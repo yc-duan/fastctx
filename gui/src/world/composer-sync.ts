@@ -33,6 +33,7 @@ export interface SharedQueued {
   readonly editing: boolean;
   readonly sending: boolean;
   readonly error: string | null;
+  readonly returned?: "not_recorded" | "unconfirmed";
 }
 export interface SharedComposer {
   readonly revision: number;

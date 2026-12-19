@@ -133,6 +133,7 @@ pub(crate) async fn remote(
     call: RemoteCall,
 ) -> Result<RemoteReply, Failure> {
     let link = node.link_of(&scope.hub).ok_or_else(|| Failure::refused("the requesting network is unavailable"))?;
+    link.await_publication().await;
     let asker = crate::admission::admit_for_submission(node, &link, caller, &call)?;
     remote_parameters(node, &asker, &call)?;
     let family = remote_family(&call)?;

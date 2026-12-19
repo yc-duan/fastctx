@@ -397,7 +397,7 @@ fn measure(
         .iter()
         .filter_map(|row| match row {
             Entry::Reading { at, windows, account: read_as, .. } => {
-                let window = super::readings::window(windows, WEEK_MINUTES)?;
+                let window = super::readings::window(windows, WEEK_MINUTES, *at)?;
                 let end = window.resets_at?;
                 let read_as = read_as.clone().or_else(|| owner_at(*at));
                 let over = end <= week.start + SignedDuration::from_secs(120);
@@ -440,6 +440,9 @@ fn measure(
             .filter(|row| row.at() >= first && row.at() < last && owner_at(row.at()) == *account)
             .flat_map(Entry::uses)
             .filter_map(|(_, usage)| {
+                if usage.credits() {
+                    return None;
+                }
                 let usd = usage.usd?;
                 Some(if fastctx_hosts::claude::pricing::is_fable(&usage.model) { quota_of_fable(usd) } else { usd })
             })
@@ -469,7 +472,13 @@ pub(super) fn quota_of_fable(usd: Usd) -> Usd {
 /// Code reckons it, and for Fable two and a half times that (用户
 /// 2026-11-15: fable是2.5倍; 其他模型严格按照api价格).
 pub(super) fn quota(charge: &Charge) -> Usd {
-    if charge.fable { quota_of_fable(charge.usd) } else { charge.usd }
+    if charge.credits {
+        Usd::ZERO
+    } else if charge.fable {
+        quota_of_fable(charge.usd)
+    } else {
+        charge.usd
+    }
 }
 
 /// What was used of the quota and when, in quota dollars, of the last days
@@ -1045,7 +1054,7 @@ mod tests {
                     let read_as = account.clone().or_else(|| book.account_at(now));
                     checked = share(path, &book, now)
                         .filter(|reckoned| reckoned.account == read_as)
-                        .map(|reckoned| (reckoned, super::super::checks::weekly(windows)));
+                        .map(|reckoned| (reckoned, super::super::checks::weekly(windows, now)));
                 }
                 row(path, &entry);
                 book.apply_at(&entry, now);

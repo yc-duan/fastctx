@@ -9,8 +9,16 @@ use fastctx_types::{
 
 impl Link {
     pub fn history_switch_read(&self, account: &AccountName) -> Result<HistorySwitch, String> {
+        self.history_switch_for(account, false)
+    }
+
+    /// A conversation may read its own account's settings on an assisting machine.
+    /// A person or device must be signed in there.
+    pub fn history_switch_for(&self, account: &AccountName, conversation: bool) -> Result<HistorySwitch, String> {
         let view = self.view();
-        if !view.logged_in(&view.me, account) {
+        let allowed =
+            if conversation { view.may_act_for(account, &view.me) } else { view.logged_in(&view.me, account) };
+        if !allowed {
             return Err(format!("this device is not logged in to the account {account}"));
         }
         let found = view.account(account).ok_or_else(|| format!("there is no account {account}"))?;

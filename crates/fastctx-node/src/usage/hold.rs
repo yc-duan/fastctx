@@ -1,5 +1,8 @@
 //! Publishes request holds and stops affected main turns outside report locks.
-use super::allowance::{self, UsedUp};
+mod policy;
+
+use super::allowance::UsedUp;
+use super::assessment::Restrictions;
 use crate::Node;
 use fastctx_types::ResidentId;
 use fastctx_types::access::Acting;
@@ -27,11 +30,12 @@ fn publish(
     id: &ResidentId,
     about: &About,
     restriction: Option<&(Option<fastctx_types::access::HubAccount>, UsedUp)>,
+    aliases: &mut Option<crate::claude::ExchangeBatch>,
 ) -> std::io::Result<()> {
     if about.host.agent.as_str() != "claude" {
         return Ok(());
     }
-    let (mut directories, problems) = crate::claude::exchange_directories(node, id);
+    let (mut directories, problem) = aliases.get_or_insert_with(|| crate::claude::ExchangeBatch::read(node)).get(id);
     if let Some(session) = &about.session {
         let current = fastctx_hosts::claude::exchange::sessions(node.world.path()).join(session);
         if !directories.contains(&current) {
@@ -70,7 +74,7 @@ fn publish(
             failed = Some(error);
         }
     }
-    match (failed, problems.into_iter().next()) {
+    match (failed, problem) {
         (Some(error), _) => Err(error),
         (None, Some(problem)) => Err(std::io::Error::other(problem)),
         (None, None) => Ok(()),
@@ -115,10 +119,11 @@ pub(super) fn refresh(node: &Arc<Node>, login: Option<(&str, &Path)>) -> Option<
         logins.entry(format!("{agent}-{}", crate::homes::key(&dir))).or_default().push((record.id, record.about));
     }
     let mut next = None;
+    let mut aliases = None;
     for (key, records) in logins {
         let gate = node.usage.enforcing.lock().entry(key).or_default().clone();
         let _refreshing = gate.lock();
-        if let Some(until) = refresh_login(node, records) {
+        if let Some(until) = refresh_login(node, records, &mut aliases) {
             next = Some(next.map_or(until, |old: Timestamp| old.min(until)));
         }
     }
@@ -127,12 +132,16 @@ pub(super) fn refresh(node: &Arc<Node>, login: Option<(&str, &Path)>) -> Option<
 
 /// Publishes each conversation's hold and stops the turns past a limit;
 /// says when the first hold ends.
-fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<Timestamp> {
+fn refresh_login(
+    node: &Arc<Node>,
+    records: Vec<(ResidentId, About)>,
+    aliases: &mut Option<crate::claude::ExchangeBatch>,
+) -> Option<Timestamp> {
     let mut next = None;
-    let mut restrictions = allowance::Restrictions::default();
+    let restrictions = Restrictions::read(node, records.iter().map(|(_, about)| about));
     for (id, about) in records {
         let restriction = restrictions.of(node, &about);
-        if let Err(error) = publish(node, &id, &about, restriction.as_ref()) {
+        if let Err(error) = publish(node, &id, &about, restriction.as_ref(), aliases) {
             node.log.line(format_args!("publishing {id}'s usage hold: {error}; tried again shortly"));
             let soon = Timestamp::now() + AGAIN;
             next = Some(next.map_or(soon, |old: Timestamp| old.min(soon)));
@@ -160,7 +169,7 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
                 let holds = {
                     let (node, about) = (node.clone(), about.clone());
                     fastctx_platform::task::blocking(move || {
-                        allowance::Restrictions::default()
+                        Restrictions::read(&node, [&about])
                             .of(&node, &about)
                             .is_some_and(|(_, now)| now.applies(about.model.as_deref()))
                     })
@@ -208,10 +217,8 @@ fn refresh_login(node: &Arc<Node>, records: Vec<(ResidentId, About)>) -> Option<
     next
 }
 
-/// How long after the hub's view changed the holds are checked again: views
-/// change in bursts as machines come and go, and each check reads every
-/// conversation here.
-const VIEWS_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
+/// Coalesce directory changes without blocking pause or expiry notifications.
+const VIEWS_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The longest the holds go unchecked with nothing told: a safety net.
 const QUIET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -232,40 +239,52 @@ pub(crate) fn watch(node: &Arc<Node>) {
             (weak.clone(), views.clone(), residents.clone(), risks.clone());
         async move {
             loop {
-                let (delay, mut known, mut seen) = {
+                let (delay, mut known, mut seen, policy) = {
                     let Some(node) = weak.upgrade() else { return };
                     // Where the residents stand as the check begins: one born or
                     // bound since is looked at by the next.
-                    let seen = node.residents.changed_since(u64::MAX).at;
-                    // Each one's host session: one bound, or bound to another
-                    // (a continuation, a new registration), is looked at anew.
-                    let known: std::collections::HashMap<ResidentId, Option<_>> = node
-                        .residents
-                        .ids()
-                        .into_iter()
-                        .map(|id| {
-                            let session = node.residents.about(&id).and_then(|(about, _)| about.session);
-                            (id, session)
-                        })
-                        .collect();
-                    let until = fastctx_platform::task::blocking(move || refresh(&node, None)).await;
+                    let (seen, known, policy, until) = fastctx_platform::task::blocking(move || {
+                        let policy = policy::Policy::read(&node);
+                        let seen = node.residents.changed_since(u64::MAX).at;
+                        // Each one's host session: one bound, or bound to another
+                        // (a continuation, a new registration), is looked at anew.
+                        let known: std::collections::HashMap<ResidentId, Option<_>> = node
+                            .residents
+                            .ids()
+                            .into_iter()
+                            .map(|id| {
+                                let session = node.residents.about(&id).and_then(|(about, _)| about.session);
+                                (id, session)
+                            })
+                            .collect();
+                        let until = refresh(&node, None);
+                        (seen, known, policy, until)
+                    })
+                    .await;
                     let delay = until.map_or(QUIET, |until| {
                         let millis =
                             until.duration_since(Timestamp::now()).as_millis().clamp(1, QUIET.as_millis() as i128);
                         std::time::Duration::from_millis(millis as u64)
                     });
-                    (delay, known, seen)
+                    (delay, known, seen, policy)
                 };
                 let deadline = tokio::time::Instant::now() + delay;
+                let mut view_due = None;
                 loop {
                     tokio::select! {
-                        result = views.changed() => {
+                        result = views.changed(), if view_due.is_none() => {
                             if result.is_err() {
                                 return;
                             }
-                            tokio::time::sleep(VIEWS_SETTLE).await;
+                            view_due = Some(tokio::time::Instant::now() + VIEWS_SETTLE);
+                        }
+                        () = tokio::time::sleep_until(view_due.unwrap_or(deadline)), if view_due.is_some() => {
                             views.borrow_and_update();
-                            break;
+                            view_due = None;
+                            let Some(node) = weak.upgrade() else { return };
+                            if fastctx_platform::task::blocking(move || policy::Policy::read(&node)).await != policy {
+                                break;
+                            }
                         }
                         result = residents.changed() => {
                             if result.is_err() {

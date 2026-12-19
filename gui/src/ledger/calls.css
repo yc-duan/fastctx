@@ -1,0 +1,392 @@
+/* 「调用」: what narrows the list, the list, and under its double rule the
+   total and the pages. */
+.lg-calls-view {
+  display: flex;
+  flex-direction: column;
+}
+.lg-calls-view > .lg-sheet {
+  flex: 1;
+  min-height: 0;
+}
+.lg-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 0 12px;
+}
+.lg-day {
+  padding: 20px 12px 6px;
+  color: var(--text-3);
+}
+.lg-heads + .lg-rule + .lg-day {
+  padding-top: 8px;
+}
+.lg-calls.turned > .lg-item,
+.lg-calls.turned > .lg-day {
+  opacity: var(--shown);
+  animation: lg-fade var(--enter) var(--ease-out) both;
+}
+.lg-detail {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 28px;
+  overflow-wrap: anywhere;
+  padding: 6px 12px 16px;
+}
+.lg-detail dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: start;
+  gap: 8px 16px;
+  margin: 0;
+}
+.lg-detail dt {
+  color: var(--text-3);
+}
+.lg-detail dd {
+  margin: 0;
+  text-align: right;
+}
+.lg-detail-end {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 12px 14px;
+}
+.lg-foot {
+  flex: none;
+  padding-bottom: max(12px, var(--safe-bottom));
+}
+.lg-sum {
+  min-height: 46px;
+  padding: 0 12px;
+}
+.lg-sum-name {
+  grid-column: 1 / -6;
+  font-family: var(--font-emphasis);
+  color: var(--text-strong);
+}
+.lg-sum-name small {
+  margin-left: 16px;
+  font-family: var(--font-reading);
+  color: var(--text-2);
+}
+.lg-pages {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-3);
+}
+.lg-pages > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-m);
+  color: var(--text-2);
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
+}
+.lg-pages > button:hover:not(:disabled, .current) {
+  background: var(--fill);
+  color: var(--text);
+}
+.lg-pages > button.current {
+  background: var(--fill-strong);
+  color: var(--text-strong);
+}
+.lg-pages > button:disabled {
+  color: var(--text-3);
+  opacity: 0.5;
+}
+.lg-pages > span {
+  padding: 0 6px;
+}
+.lg-next .glyph {
+  rotate: 180deg;
+}
+.lg-pages > .lg-size {
+  margin-right: auto;
+  min-width: 0;
+  padding: 0 10px 0 14px;
+}
+.lg-jump {
+  width: 4.4em;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+}
+/* The time filter's panel: ranges ready to choose, beside a month to pick
+   a first and a last day in. */
+.lg-pop {
+  position: fixed;
+  z-index: 104;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  display: flex;
+  gap: var(--space-5);
+  padding: var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-reading);
+  font-size: var(--size-text);
+  font-variant-numeric: tabular-nums;
+  opacity: var(--shown);
+  translate: 0 var(--lift);
+  animation: lg-pop-in var(--fold) var(--fold-easing) both;
+}
+@keyframes lg-pop-in {
+  from {
+    --shown: 0;
+    --lift: 6px;
+  }
+}
+.lg-pop-list {
+  display: grid;
+  align-content: start;
+  gap: var(--row-gap);
+  min-width: 8em;
+}
+.lg-pop-list button,
+.lg-cal button {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--radius-s);
+  color: var(--text-2);
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
+}
+.lg-pop-list button:hover,
+.lg-cal button:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--text);
+}
+.lg-pop-list button.chosen,
+.lg-cal-grid button.chosen {
+  background: var(--accent-wash);
+  color: var(--text-strong);
+}
+.lg-cal {
+  width: max-content;
+}
+.lg-cal header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+}
+.lg-cal header b {
+  font-family: inherit;
+}
+.lg-cal header button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  color: var(--text-3);
+}
+.lg-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 38px);
+  gap: 2px;
+}
+.lg-cal-grid i {
+  height: 28px;
+  color: var(--text-3);
+  font-style: normal;
+  text-align: center;
+}
+.lg-cal-grid button {
+  padding: 0;
+  text-align: center;
+}
+.lg-cal-grid button:disabled {
+  color: var(--text-3);
+  opacity: 0.45;
+}
+.lg-cal p {
+  margin: 8px 0 0;
+  color: var(--text-3);
+}
+
+.lg-bar .lg-field {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-bar .lg-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.lg-export:disabled {
+  opacity: 0.65;
+}
+.lg-export-error {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
+.lg-calls :is(.lg-heads, .lg-row),
+.lg-calls-view .lg-foot .lg-sum {
+  column-gap: 14px;
+}
+.lg-calls .lg-item:not(.open) .lg-row {
+  color: var(--text);
+}
+.lg-calls .lg-mark-end[data-outcome="failed"] {
+  color: var(--wrong);
+}
+.lg-calls .lg-detail-end .lg-word {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.lg-extra,
+.lg-sum-name small.lg-extra {
+  color: var(--accent);
+}
+.lg-calls .lg-call-amount:has(.lg-extra) {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: end;
+  line-height: 1.25;
+}
+.lg-calls .lg-call-amount .lg-extra {
+  position: static;
+  font-size: var(--size-fine);
+}
+.lg-pages > .lg-short-page,
+.lg-small-person {
+  display: none;
+}
+.lg-calls .lg-none {
+  padding-inline: 12px;
+  overflow-wrap: anywhere;
+}
+@container ledger (max-width: 61em) {
+  .lg-calls .lg-heads,
+  .lg-calls .lg-heads + .lg-rule,
+  .lg-calls .lg-row > :is(.lg-call-in, .lg-call-out, .lg-call-who),
+  .lg-calls-view .lg-sum > :is(.lg-call-in, .lg-call-out, span:empty) {
+    display: none;
+  }
+  .lg-calls .lg-small-person {
+    display: inline;
+  }
+  .lg-calls .lg-item > .lg-row {
+    grid-template-columns: 3.4em minmax(0, 1fr) max-content 1em;
+    gap: 2px 10px;
+    padding: 10px 8px;
+  }
+  .lg-calls .lg-row .lg-call-purpose {
+    grid-column: 2;
+    grid-row: 2;
+    color: var(--text-2);
+  }
+  .lg-calls .lg-row .lg-call-time {
+    grid-area: 2 / 3;
+    color: var(--text-2);
+  }
+  .lg-calls .lg-row .lg-call-amount:has(.lg-extra) {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+  }
+  .lg-calls .lg-row .lg-mark-end {
+    grid-area: 1 / 4;
+  }
+  .lg-calls .lg-day {
+    padding-inline: 8px;
+  }
+  .lg-calls .lg-detail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-inline: 8px;
+  }
+  .lg-calls-view .lg-foot .lg-sum {
+    grid-template-columns: 1fr auto;
+    padding-inline: 8px;
+  }
+  .lg-calls-view .lg-sum-name {
+    grid-column: auto;
+  }
+  .lg-calls-view .lg-sum-name small {
+    margin-inline-start: 8px;
+  }
+}
+@container ledger (max-width: 38em) {
+  .lg-calls .lg-detail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .lg-calls-view .lg-pages > button:not(.lg-size, [aria-label]) {
+    display: none;
+  }
+  .lg-calls-view .lg-pages > .lg-short-page {
+    display: inline-flex;
+  }
+  .lg-calls-view .lg-pages > button {
+    padding-inline: 6px;
+    min-height: 40px;
+  }
+  .lg-calls-view .lg-bar {
+    gap: 6px;
+  }
+  .lg-calls-view .lg-bar .lg-field {
+    gap: 4px;
+    min-height: 36px;
+    padding-inline: 8px 6px;
+  }
+}
+@container ledger (max-width: 22em) {
+  .lg-calls-view .lg-pages {
+    flex-wrap: wrap;
+  }
+  .lg-calls .lg-item > .lg-row {
+    gap: 2px 6px;
+    padding-inline: 4px;
+  }
+  .lg-calls .lg-row .lg-call-purpose {
+    grid-column: 1 / 3;
+  }
+}
+@media (max-width: 32em) {
+  .lg-pop {
+    flex-direction: column;
+    gap: var(--space-2);
+    width: min(22em, 100vw - 16px);
+  }
+  .lg-pop .lg-pop-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .lg-pop .lg-pop-list button {
+    padding-inline: 8px;
+  }
+  .lg-pop .lg-cal {
+    width: 100%;
+  }
+  .lg-pop .lg-cal-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+}
+@media (max-height: 34em) {
+  .lg-calls-view {
+    display: block;
+    overflow: auto;
+  }
+  .lg-calls-view > .lg-sheet {
+    mask: none;
+    padding-bottom: 12px;
+  }
+}

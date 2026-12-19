@@ -531,10 +531,8 @@ export class HistorySheet {
     this.fail(escape(said));
   }
 
-  /** What the user saves stands: written elsewhere since it was read, the
-   *  document is read again and the user's text written over the version
-   *  standing now (the user, 2026-11-18: "「已在别处修改」的规矩，推到计划、
-   *  笔记、目标、哨兵设置"). */
+  /** On a concurrent edit, read the latest version and submit the
+   *  text the user chose to save against that version. */
   private async save(): Promise<void> {
     const { words } = this;
     const shown = this.shown;

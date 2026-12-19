@@ -1,9 +1,4 @@
-// One command sent to many machines, opened (`world-gui.md`, 对话): a quiet
-// grid, a tile a machine, those it did not end well on first and in the
-// colour of what went wrong; a tile pressed shows that machine's command,
-// its last lines and how it ended beneath. However many machines, the grid
-// keeps to its own height and scrolls in itself.
-
+// One command sent to many machines. Open a tile on that step alone.
 import type { StepEnd } from "../../world/run-facts";
 import { glyph } from "../glyphs";
 import { escape } from "../prose";
@@ -16,29 +11,23 @@ export function troubled(end: StepEnd | null | undefined): boolean {
   return !!end && !(end.kind === "exited" && end.code === 0);
 }
 
-export function fanCard(deed: FanDeed, words: DeedWords): HTMLElement {
+export function fanCard(deed: FanDeed, words: DeedWords, inspect: (step: string) => void): HTMLElement {
   const holder = document.createElement("div");
   holder.className = "dd-card dd-fan";
   const order = [...deed.steps].sort((a, b) => Number(troubled(b.end)) - Number(troubled(a.end)));
-  holder.innerHTML = `<div class="fan"><div class="fan-grid" role="list">${order
+  holder.innerHTML = `<div class="fan"><div class="fan-grid">${order
     .map((step) => {
       const state = step.ended === undefined ? " going" : troubled(step.end) ? " troubled" : "";
       const mark = step.ended === undefined ? `<span class="pulse" aria-hidden="true"></span>` : glyph("machine", 14);
       const how = step.end ? words.ended(step.end) : "";
-      return `<button class="fan-tile${state}" type="button" role="listitem" data-fan="${escape(step.id)}" aria-pressed="false" title="${escape([step.to, how].filter(Boolean).join("\n"))}">${mark}<span class="fan-name">${escape(step.to)}</span></button>`;
+      return `<button class="fan-tile${state}" type="button" aria-haspopup="dialog" data-fan="${escape(step.id)}" title="${escape([step.to, how].filter(Boolean).join("\n"))}">${mark}<span class="fan-name">${escape(step.to)}</span></button>`;
     })
-    .join("")}</div><div class="fan-chosen" hidden></div></div>`;
-  const chosen = holder.querySelector<HTMLElement>(".fan-chosen")!;
+    .join("")}</div></div>`;
   holder.addEventListener("click", (event) => {
     const tile = (event.target as HTMLElement).closest<HTMLElement>("[data-fan]");
     if (!tile) return;
     event.stopPropagation();
-    const pressed = tile.getAttribute("aria-pressed") !== "true";
-    for (const other of holder.querySelectorAll<HTMLElement>("[data-fan]")) other.setAttribute("aria-pressed", "false");
-    tile.setAttribute("aria-pressed", String(pressed));
-    const step = deed.steps.find((one) => one.id === tile.dataset.fan);
-    chosen.hidden = !pressed || !step;
-    chosen.innerHTML = pressed && step ? sentHtml(step.command, step.tail ?? null, step.end ?? null, words) : "";
+    inspect(tile.dataset.fan!);
   });
   handOnAtEdge(holder.querySelector<HTMLElement>(".fan-grid")!);
   return holder;

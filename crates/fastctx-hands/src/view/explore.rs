@@ -523,6 +523,7 @@ impl Exploring {
             text.push_str(&format!("=== CSV ({rows} rows including the header) ===\n"));
         }
         let mut section = Section {
+            lines: None,
             cost: text.len(),
             text,
             shown: true,

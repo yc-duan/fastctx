@@ -201,7 +201,18 @@ pub fn fixtures() -> Fixtures {
         limitations: vec!["No earlier presence intervals are retained.".into()],
     };
     Fixtures {
-        calls: vec![Call::Since { since: at, town: town.clone() }, Call::Since { since: at, town: None }],
+        calls: vec![
+            Call::Since { since: at, town: town.clone(), recent: None },
+            Call::Since { since: at, town: None, recent: None },
+            Call::Since {
+                since: at,
+                town: None,
+                recent: Some(Recent {
+                    hub: Some(fastctx_types::access::HubId::from_bytes([12; 8])),
+                    machines: ["desktop".parse().unwrap(), "laptop.lab".parse().unwrap()].into(),
+                }),
+            },
+        ],
         replies: vec![Reply::Since(world)],
         remote_calls: vec![RemoteCall::Since { since: at, town }],
         remote_replies: vec![RemoteReply::Since(reply)],

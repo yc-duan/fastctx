@@ -18,8 +18,12 @@ import { escape } from "../conversation/prose";
 import type { AgentModel } from "../world/agents";
 import type { Login } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
-import { promptOf, type Profile, type ProfileView } from "../world/profile";
-import { AccountChoice, loginKey, type ProfileCalls } from "./profile-account";
+import { promptOf, type ProfileView } from "../world/profile";
+import { AccountChoice, type ProfileCalls } from "./profile-account";
+import type { Store } from "./store";
+import { signedIn } from "./account-id";
+import { alignChoices } from "./profile-menu";
+import { PreferenceWrites, readEditor } from "./profile-writes";
 import type { ProfileWords } from "./profile-words";
 import { detailOf } from "./problem";
 import { hostContext, type HostContext } from "./host-context";
@@ -29,6 +33,7 @@ export type Host = "claude" | "codex";
 type Table = Record<string, unknown>;
 
 export interface HostPrefsOptions {
+  store: Store;
   agent: Host;
   words: ProfileWords;
   english: boolean;
@@ -77,10 +82,6 @@ interface Section {
 type State = { kind: "none" } | { kind: "reading" } | { kind: "failed"; detail: string } | { kind: "older" } | { kind: "ready"; view: ProfileView };
 
 const SAID_MS = 2400;
-/** How many times a change is made over the version standing now before it
- *  is given up. */
-const SAVE_TRIES = 3;
-
 /** The efforts each host's settings take when no model says. */
 const EFFORTS: Record<Host, string[]> = {
   claude: ["low", "medium", "high", "xhigh"],
@@ -102,7 +103,8 @@ export class HostPrefs {
   private readonly context: HostContext;
   private readonly sliders = new Map<string, EffortSlider>();
   private state: State = { kind: "none" };
-  private shownLogin: string | null = null;
+  private shownLogin: Login | null = null;
+  private writes: PreferenceWrites | null = null;
   private visible = false;
   private built = false;
   private saving = false;
@@ -145,7 +147,8 @@ export class HostPrefs {
       const input = (event.target as HTMLElement).closest<HTMLInputElement>("input[data-hp-word]");
       const row = input ? this.row(input.dataset.hpWord!) : undefined;
       if (!input || row?.kind !== "word") return;
-      void this.save((table) => put(table, row.key, input.value.trim() || undefined));
+      const value = input.value.trim() || undefined;
+      this.save(row.id, (table) => put(table, row.key, value));
     });
     this.element.addEventListener("keydown", (event) => {
       const input = (event.target as HTMLElement).closest<HTMLInputElement>("input[data-hp-word]");
@@ -163,7 +166,7 @@ export class HostPrefs {
   draw(world: WorldNow | null): void {
     this.choice.draw(world);
     const login = this.choice.chosen();
-    if (this.visible && login && loginKey(login) !== this.shownLogin) void this.load(login);
+    if (this.visible && login !== this.shownLogin) void this.load(login);
   }
 
   /** The tab is shown: what it shows is read the first time. */
@@ -177,7 +180,7 @@ export class HostPrefs {
   shown(): void {
     this.visible = true;
     const login = this.choice.chosen();
-    if (login && loginKey(login) !== this.shownLogin) void this.load(login);
+    if (login !== this.shownLogin) void this.load(login);
     if (!this.asked) {
       this.asked = true;
       this.options
@@ -195,6 +198,7 @@ export class HostPrefs {
   leave(): void {
     clearTimeout(this.saidTimer);
     this.choice.leave();
+    this.menu?.popover.dispose();
     this.menu?.element.remove();
     this.menu = null;
   }
@@ -240,29 +244,52 @@ export class HostPrefs {
     };
   }
 
-  private async load(login: Login): Promise<void> {
-    const key = loginKey(login);
-    this.shownLogin = key;
+  private async load(login: Login | null): Promise<void> {
+    this.menu?.popover.dispose();
+    this.menu?.element.remove();
+    this.menu = null;
+    this.shownLogin = login;
     this.note = null;
+    this.said = false;
+    this.saving = false;
+    this.writes = null;
     this.names = null;
+    clearTimeout(this.saidTimer);
+    this.state = { kind: login ? "reading" : "none" };
+    this.render();
+    if (!login) return;
     this.options.subagents
       ?.names(login)
       .then((names) => {
-        if (this.shownLogin !== key) return;
+        if (!this.choice.current(login)) return;
         this.names = names;
         this.refresh();
       })
       .catch(() => {});
-    if (this.state.kind !== "ready") {
-      this.state = { kind: "reading" };
-      this.render();
-    }
     try {
-      const view = await this.options.calls.read(login.hubName, login.account);
-      if (this.shownLogin !== key) return;
+      const view = await readEditor(this.options.calls, login);
+      if (!this.choice.current(login)) return;
       this.state = view.kept ? { kind: "ready", view } : { kind: "older" };
+      if (view.kept) {
+        this.writes = new PreferenceWrites(this.options.calls, login, this.options.agent, view.profile,
+          signedIn(this.options.store, login),
+          (profile, busy, error) => {
+            if (!this.choice.current(login)) return;
+            view.profile = profile;
+            this.saving = busy;
+            this.note = error ? { text: this.options.words.saveFailed, detail: detailOf(error) } : null;
+            this.said = !busy && !this.note;
+            clearTimeout(this.saidTimer);
+            if (this.said) this.saidTimer = window.setTimeout(() => {
+              this.said = false;
+              this.drawStatus();
+            }, SAID_MS);
+            this.refresh();
+          });
+      }
     } catch (error) {
-      if (this.shownLogin === key) this.state = { kind: "failed", detail: detailOf(error) };
+      if (!this.choice.current(login)) return;
+      this.state = { kind: "failed", detail: detailOf(error) };
     }
     this.render();
   }
@@ -300,7 +327,10 @@ export class HostPrefs {
     this.sliders.clear();
     for (const row of this.sections.flatMap((section) => section.rows)) {
       if (row.kind !== "slider") continue;
-      const slider = new EffortSlider(row.label, (value) => void this.save((table) => row.set(table, value)));
+      const owner = this.shownLogin;
+      const slider = new EffortSlider(row.label, (value) => {
+        if (owner === this.shownLogin) this.save(row.id, (table) => row.set(table, value));
+      });
       slider.element.classList.add("hp-slider");
       this.element.querySelector(`[data-hp-slider="${row.id}"]`)!.replaceWith(slider.element);
       this.sliders.set(row.id, slider);
@@ -411,6 +441,7 @@ export class HostPrefs {
     if (this.state.kind !== "ready") return;
     const linked = target.closest<HTMLElement>("[data-hp-link]");
     if (linked) {
+      this.choice.follow();
       if (linked.dataset.hpLink === "prompt") this.options.prompt();
       else this.options.subagents?.open();
       return;
@@ -418,7 +449,7 @@ export class HostPrefs {
     const reset = target.closest<HTMLElement>("[data-hp-reset]");
     if (reset) {
       const row = this.row(reset.dataset.hpReset!);
-      if (row?.kind === "slider" && row.get(this.table()) !== null) void this.save((table) => row.set(table, null));
+      if (row?.kind === "slider" && row.get(this.table()) !== null) this.save(row.id, (table) => row.set(table, null));
       return;
     }
     const choice = target.closest<HTMLElement>("[data-hp-choice]");
@@ -426,14 +457,14 @@ export class HostPrefs {
       const row = this.row(choice.dataset.hpChoice!);
       if (row?.kind !== "choices") return;
       const value = row.choices[Number(choice.dataset.hpAt)]?.[0];
-      void this.save((table) => put(table, row.key, value));
+      this.save(row.id, (table) => put(table, row.key, value));
       return;
     }
     const pick = target.closest<HTMLElement>("[data-hp-pick]");
     if (pick) {
       this.menu?.popover.hide();
       const value = pick.dataset.hpPick || undefined;
-      void this.save((table) => put(table, MODEL_KEY[this.options.agent], value));
+      this.save("model", (table) => put(table, MODEL_KEY[this.options.agent], value));
       return;
     }
     if (target.closest("[data-hp-model]")) this.openModels();
@@ -459,6 +490,7 @@ export class HostPrefs {
     if (this.menu) {
       this.menu.element.innerHTML = html;
       this.menu.popover.toggle();
+      if (this.menu.popover.open) alignChoices(this.menu.element, anchor);
       return;
     }
     const element = document.createElement("div");
@@ -469,6 +501,7 @@ export class HostPrefs {
     const popover = new Popover(element, anchor, () => {});
     this.menu = { element, popover };
     popover.show();
+    alignChoices(element, anchor, popover);
     element.querySelector<HTMLElement>(".agents-pick-item.current")?.focus({ preventScroll: true });
   }
 
@@ -484,59 +517,12 @@ export class HostPrefs {
     if (this.status.innerHTML !== html) this.status.innerHTML = html;
   }
 
-  /** Writes the agent's table as `change` leaves it, over the version read. */
-  private async save(change: (table: Table) => Table): Promise<void> {
+  private save(control: string, change: (table: Table) => Table): void {
     const login = this.choice.chosen();
-    if (this.saving || !login || this.state.kind !== "ready") {
-      this.refresh();
-      return;
-    }
-    const view = this.state.view;
-    const agent = this.options.agent;
+    if (!login || login !== this.shownLogin || this.state.kind !== "ready") return;
     const before = this.table();
-    const after = change({ ...before });
-    if (same(before, after)) {
-      this.refresh();
-      return;
-    }
-    const profile: Profile = { ...view.profile, [agent]: after };
-    this.saving = true;
-    this.note = null;
-    this.said = false;
-    this.refresh();
-    try {
-      // What the user sets stands: the profile written elsewhere since it was
-      // read, it is read again and the change made on the agent's table as it
-      // stands now (the user, 2026-11-18: "我们不应该管用户在不在别处修改，
-      // 直接读现成的就行了").
-      let standing = view;
-      let written = profile;
-      for (let tries = 1; ; tries += 1) {
-        try {
-          const version = await this.options.calls.write(login.hubName, login.account, written);
-          standing.profile = { ...written, version };
-          break;
-        } catch (error) {
-          if (tries >= SAVE_TRIES) throw error;
-          const now = await this.options.calls.read(login.hubName, login.account);
-          if (now.profile.version === standing.profile.version) throw error;
-          standing = now;
-          this.state = { kind: "ready", view: now };
-          written = { ...now.profile, [agent]: change({ ...this.table() }) };
-        }
-      }
-      this.said = true;
-      clearTimeout(this.saidTimer);
-      this.saidTimer = window.setTimeout(() => {
-        this.said = false;
-        this.drawStatus();
-      }, SAID_MS);
-    } catch (error) {
-      this.note = { text: this.options.words.saveFailed, detail: detailOf(error) };
-    } finally {
-      this.saving = false;
-      this.refresh();
-    }
+    if (same(before, change({ ...before }))) this.refresh();
+    else this.writes?.change(control, change);
   }
 }
 

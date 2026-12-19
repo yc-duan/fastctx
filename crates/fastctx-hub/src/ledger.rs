@@ -15,10 +15,10 @@
 //! one may change that; the hub tells a project's machines of every new
 //! entry, in the order it took them.
 //!
-//! The entries of one project are written one at a time, each checked and
-//! numbered under the store's lock and kept once that lock is let go
-//! (`write`); other projects, and everything else the hub does, do not wait
-//! on that disk. A read takes only the committed end under the ledger lock,
+//! The entries of one project are written one at a time. The author and
+//! project are checked under stable authority through the durable commit.
+//! Other ledgers and ordinary catalog reads remain independent of that
+//! disk. A read takes only the committed end under the ledger lock,
 //! then reads the entries off all locks and off the member's frame reader
 //! (`reading`).
 
@@ -37,10 +37,13 @@ use fastctx_types::access::TownId;
 
 use crate::Hub;
 
+mod author;
+pub(crate) use author::Author;
 pub(crate) mod for_reader;
 mod history_ranges;
 pub(crate) mod history_requests;
 mod reading;
+mod record_edit;
 pub(crate) mod requests;
 pub(crate) use reading::{ask, entry as read_entry, projection};
 
@@ -91,18 +94,22 @@ impl EntryAt {
     }
 }
 
-/// An entry checked to be kept: its number, and its file and bytes, written
-/// off any lock before it is kept (`Ledgers::commit`).
+/// The validated payload, including any hidden locations preserved for
+/// readers who have more access than the editor.
 struct Prepared {
     entry: Entry,
     mutation: Option<fastctx_net::memory::Mutation>,
     history: Option<fastctx_net::topic_history::Revision>,
     account: Option<fastctx_types::AccountName>,
     bytes: Vec<u8>,
+    locations: Option<record_edit::Visibility>,
 }
 
 impl Prepared {
     fn check_author(&self, hub: &Hub, store: &crate::store::Snapshot, from: &MachineName) -> Result<(), String> {
+        if let Some(visibility) = &self.locations {
+            visibility.check(&store.indexed(), from, &self.entry.town, self.account.as_ref())?;
+        }
         if let Some(history) = &self.history {
             let account = self.account.as_ref().ok_or("project history writes require an explicit account")?;
             crate::history_author::check(
@@ -205,7 +212,13 @@ impl Ledgers {
             if machines.is_empty() {
                 return Err("a project spans at least one machine".to_string());
             }
-            if let Some(stranger) = machines.iter().find(|machine| !directory.rights(&project.owner, machine).hands) {
+            if let Some(stranger) = machines.iter().find(|machine| {
+                !directory.rights(&project.owner, machine).hands
+                    && !prepared.locations.as_ref().is_some_and(|locations| locations.already_spanned(machine))
+            }) {
+                if prepared.locations.is_some() {
+                    return Err("a project machine is unavailable to its owner".into());
+                }
                 return Err(format!("the account {} may not work on {stranger}", project.owner));
             }
         }
@@ -422,22 +435,16 @@ fn json(value: &impl serde::Serialize) -> io::Result<Vec<u8>> {
     serde_json::to_vec(value).map_err(io::Error::other)
 }
 
-/// Takes an entry of `town` from `from`: checked and numbered under the
-/// store's lock, written off it, kept, and every member that may read the
-/// project told of it, as one that keeps a copy it does not span keeps it
-/// current (`world-network.md`, 隔着网络也要顺手). One entry of a project at
-/// a time.
-pub(crate) async fn write(hub: &Arc<Hub>, from: &MachineName, town: TownId, signed: Signed) -> Result<Told, String> {
-    write_as(hub, from, town, signed, None).await
-}
-
-pub(crate) async fn write_as(
+/// One project writer orders both new entries and edits of projected locations.
+pub(crate) async fn write(
     hub: &Arc<Hub>,
-    from: &MachineName,
+    author: Author,
     town: TownId,
     signed: Signed,
     account: Option<fastctx_types::AccountName>,
+    edit: Option<fastctx_net::ledger::ProjectEdit>,
 ) -> Result<Told, String> {
+    author.check(&hub.store(), &town)?;
     let (hub_id, project) = (hub.store().hub.id.clone(), town.clone());
     let prepared = fastctx_platform::task::spawn_blocking(move || {
         let size = fastctx_net::ledger::handed_size(&signed);
@@ -445,6 +452,9 @@ pub(crate) async fn write_as(
             return Err(format!("the entry is {size} bytes, more than the multipart limit ({})", wire::PARTS_AT_MOST));
         }
         let entry = fastctx_net::ledger::open(&signed, &hub_id, &project)?;
+        if entry.submission.is_some() {
+            return Err("only the hub completes a project record".into());
+        }
         // Pages — HTML an agent published into a project — are no more
         // (beta.18): an earlier node publishing one is refused.
         if entry.files.iter().any(|file| file.path.starts_with("pages/")) {
@@ -468,60 +478,55 @@ pub(crate) async fn write_as(
         if account.is_some() && mutation.is_none() && history.is_none() {
             return Err("a memory write must contain a memory revision or evidence".into());
         }
-        Ok(Arc::new(Prepared { entry, mutation, history, account, bytes }))
+        Ok(Prepared { entry, mutation, history, account, bytes, locations: None })
     })
     .await
     .map_err(|error| format!("checking the ledger entry: {error}"))??;
     let writing = hub.ledgers.lock().writing.entry(town.clone()).or_default().clone();
-    let _one = writing.lock().await;
-    let checked = {
-        let store = hub.store();
-        prepared.check_author(hub, &store, from)?;
-        hub.ledgers.lock().check(&store, from, &town, &prepared)?
+    let one = writing.lock_owned().await;
+    author.check(&hub.store(), &town)?;
+    let prepared = Arc::new(record_edit::complete(hub, &author.origin, prepared, edit).await?);
+    let classic = if prepared.history.is_some() {
+        Some(crate::account_records::transition::editing(hub, prepared.account.as_ref().ok_or("missing note author")?)?)
+    } else {
+        None
     };
-    let (seq, proposed) = (checked.seq, prepared.clone());
-    let library = hub.ledgers.lock().library.clone().ok_or("the hub's ledgers are not open")?;
-    let (keeping, author, project) = (hub.clone(), from.clone(), town.clone());
-    // Checked again under the directory as it is kept, as nothing that
-    // changed meanwhile lets an entry in that it would not now; kept with the
-    // directory let go, so a slow disk holds up no other edit of it; and
-    // checked once more: changed as it was written, it is taken back before
-    // anyone reads it — none does before it is committed (codex-357de52a #5).
+    let keeping = hub.clone();
+    // Cancellation of the client cannot release the project or the
+    // classic-note writer while a commit can still reach the library.
     fastctx_platform::task::spawn_blocking(move || {
-        let recheck = || -> Result<(), String> {
-            let store = keeping.edit_store();
-            proposed.check_author(&keeping, &store, &author)?;
-            keeping.ledgers.lock().check(&store, &author, &project, &proposed)?;
-            Ok(())
-        };
-        recheck()?;
-        library.ledger_keep(project.as_str(), seq, proposed.bytes.clone()).map_err(|error| error.to_string())?;
-        if let Err(why) = recheck() {
-            library
-                .ledger_withdraw(project.as_str(), seq)
-                .map_err(|error| format!("{why}; taking the entry back: {error}"))?;
-            return Err(why);
-        }
-        Ok::<_, String>(())
+        let (_one, _classic) = (one, classic);
+        keep(&keeping, &author, town, prepared)
     })
     .await
     .map_err(|error| format!("the hub could not keep the entry: {error}"))?
-    .map_err(|why| format!("the hub could not keep the entry: {why}"))?;
-    let history = checked.prepared.history.as_ref().map(|stored| stored.revision.clone());
+}
 
+fn keep(hub: &Arc<Hub>, author: &Author, town: TownId, prepared: Arc<Prepared>) -> Result<Told, String> {
+    let from = &author.origin.name;
+    let history = prepared.history.as_ref().map(|stored| stored.revision.clone());
+    // A committed entry is loaded unconditionally after a crash. Decide
+    // on its authority before writing, with no later compensating delete.
     let (seq, tell) = {
-        let store = hub.store();
-        let directory = &store.book.directory;
-        // Deleted while its entry was written: the entry goes with it.
-        if directory.project(&town).is_none() && !store.book.archived.iter().any(|project| project.town == town) {
-            let library = hub.ledgers.lock().forget(&town);
-            drop(store);
-            remove_later(hub, town.clone(), library);
-            return Err(format!("the project {town} was deleted"));
-        }
+        let store = hub.catalog.for_publication();
+        author.check(&store, &town)?;
+        prepared.check_author(hub, &store, from)?;
+        let (checked, library) = {
+            let ledgers = hub.ledgers.lock();
+            let checked = ledgers.check(&store, from, &town, &prepared)?;
+            let library = ledgers.library.clone().ok_or("the hub's ledgers are not open")?;
+            (checked, library)
+        };
+        library
+            .ledger_keep(town.as_str(), checked.seq, prepared.bytes.clone())
+            .map_err(|error| format!("the hub could not keep the entry: {error}"))?;
         let seq = hub.ledgers.lock().commit(&town, checked);
-        let tell: Vec<_> =
-            store.indexed().project_readers(&town).into_iter().map(|at| directory.members[at].name.clone()).collect();
+        let tell: Vec<_> = store
+            .indexed()
+            .project_readers(&town)
+            .into_iter()
+            .map(|at| store.book.directory.members[at].name.clone())
+            .collect();
         (seq, tell)
     };
     hub.log.line(format_args!("{from} wrote entry {seq} of {town}"));

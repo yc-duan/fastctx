@@ -4,6 +4,8 @@
 //! meanwhile marks the journal to be read again, which the reader does before
 //! it stops, with the job's record as it stands then.
 
+mod head;
+
 use super::*;
 use fastctx_platform::sync::Mutex;
 use fastctx_storage::{
@@ -76,6 +78,19 @@ pub(crate) fn consumed(node: &Node, record: &JobRecord) -> io::Result<bool> {
         .map_err(io::Error::other)
 }
 
+/// Called only under an exclusive collection claim. A power loss may
+/// have left a complete marker from before the final journal append.
+/// Recheck both journals, then make their contribution durable before
+/// their last source can be removed.
+pub(crate) fn release(node: &Node, path: &Path, record: &JobRecord) -> io::Result<bool> {
+    read(node, path, record)?;
+    if !consumed(node, record)? {
+        return Ok(false);
+    }
+    node.book_database.settle_now(Priority::Background).map_err(io::Error::other)?;
+    Ok(true)
+}
+
 pub(crate) fn observe(node: &Node, path: &Path) -> io::Result<()> {
     if let Some(error) = node.book_database.fault() {
         return Err(io::Error::other(error.clone()));
@@ -89,6 +104,9 @@ pub(crate) fn observe(node: &Node, path: &Path) -> io::Result<()> {
         reading.insert(path.to_path_buf(), false);
     }
     let mut reader = Reader { path, done: false };
+    // Keep the source until a late contribution and its cursor commit,
+    // even if a previous pass had reached the end of both journals.
+    let Some(_files) = node.job_files.hold(path) else { return Ok(()) };
     loop {
         let read = current(node, path);
         // Whether to read again and letting go are decided together, so an
@@ -119,42 +137,68 @@ fn current(node: &Node, path: &Path) -> io::Result<()> {
 fn read(node: &Node, path: &Path, record: &JobRecord) -> io::Result<()> {
     let key = deed(record);
     super::migrate::deed(node, &key)?;
-    if node.book_database.read_now(|db| super::frozen(db, &key)).map_err(io::Error::other)? {
-        return Ok(());
-    }
-    let row = super::row(node, record, &[], &[]);
-    node.book_database
-        .write_now_then_at(
-            Priority::Background,
-            row.script.len() + 512,
-            move |db| {
-                db.execute("DELETE FROM book_complete WHERE deed=?1", [&row.deed])?;
-                super::keep(db, &row)
-            },
-            super::changes::committed(&node.topics),
-        )
-        .map_err(io::Error::other)?;
-    let mut position = node.book_database.read_now(|db| cursor(db, &key)).map_err(io::Error::other)?;
-    if !position.initialized || !position.sql_writes {
-        position.writes_offset = 0;
-        position.sql_writes = true;
-        crate::run_facts::repair_journal(path, true)?;
-        position.initialized = true;
-        let (key, saved) = (key.clone(), position.clone());
-        node.book_database.write_now_at(Priority::Background,128,move |db| {
-            db.execute("INSERT INTO book_cursors(deed,body) VALUES(?1,?2) ON CONFLICT(deed) DO UPDATE SET body=excluded.body",params![key,crate::records::encode(&saved)?])?;
-            Ok(())
-        }).map_err(io::Error::other)?;
-    }
+    let Some(mut page) = head::start(node, path, record)? else { return Ok(()) };
     loop {
-        let (writes, steps) = crate::run_facts::book_since(path, &mut position)?;
+        let (writes, steps) = (page.writes, page.steps);
+        let position = &mut page.through;
+        // The source cursor advances per page, while the SQL work is split into
+        // small batches. A replay after an interrupted page is idempotent.
+        let count = writes.len().max(steps.len()).div_ceil(16);
+        for index in 0..count {
+            let writes: Vec<_> = writes.iter().skip(index * 16).take(16).cloned().collect();
+            let steps: Vec<_> = steps.iter().skip(index * 16).take(16).cloned().collect();
+            let bytes = fastctx_types::json_size(&(&writes, &steps))?;
+            let (key, machine) = (key.clone(), node.machine());
+            let final_cursor = (index + 1 == count).then(|| position.clone());
+            node.book_database.write_now_then_at(
+                Priority::Background,
+                bytes,
+                move |db| {
+                    if super::frozen(db, &key)? || !super::kept(db, &key)? {
+                        return Ok(());
+                    }
+                    let mut current = cursor(db, &key)?;
+                    for step in &steps {
+                        contribute(db, &key, &machine, step, &mut current)?;
+                    }
+                    for write in writes.iter().filter(|write| write.machine == machine) {
+                        if db.execute("INSERT OR IGNORE INTO book_writes(deed,identity) VALUES(?1,?2)", (&key, &write.id))? == 0 {
+                            continue;
+                        }
+                        let how = match write.kind {
+                            ChangeKind::Added => "added",
+                            ChangeKind::Modified => "changed",
+                            ChangeKind::Deleted => "removed",
+                        };
+                        db.execute(
+                            "INSERT OR REPLACE INTO book_touches(deed,path,how,added,removed,seen) VALUES(?1,?2,?3,?4,?5,0)",
+                            params![key, write.path, how, write.added, write.removed],
+                        )?;
+                    }
+                    if let Some(final_cursor) = final_cursor {
+                        current.steps_segment = final_cursor.steps_segment;
+                        current.steps_offset = final_cursor.steps_offset;
+                        current.writes_offset = final_cursor.writes_offset;
+                        current.sql_writes = final_cursor.sql_writes;
+                    }
+                    save(db, &key, &current)?;
+                    db.execute(
+                        "UPDATE book_deeds SET looked=max(looked,?2),copied=max(copied,?3) WHERE deed=?1",
+                        params![key, current.looked, current.copied],
+                    )?;
+                    Ok(())
+                },
+                super::changes::committed(&node.topics),
+            ).map_err(io::Error::other)?;
+        }
+        let (writes, steps) = crate::run_facts::book_since(path, position)?;
         if writes.is_empty() && steps.is_empty() {
             if record.end.is_some() {
-                let key = key.clone();
+                let bytes = key.len();
                 node.book_database
-                    .write_now_at(Priority::Background, key.len(), move |db| {
+                    .write_now_at(Priority::Background, bytes, move |db| {
                         if !super::frozen(db, &key)? && super::kept(db, &key)? {
-                            db.execute("INSERT OR IGNORE INTO book_complete(deed) VALUES(?1)", [key])?;
+                            complete(db, &key)?;
                         }
                         Ok(())
                     })
@@ -162,36 +206,22 @@ fn read(node: &Node, path: &Path, record: &JobRecord) -> io::Result<()> {
             }
             return Ok(());
         }
-        // The source cursor advances per page, while the SQL work is split into
-        // small batches. A replay after an interrupted page is idempotent.
-        let count = writes.len().max(steps.len()).div_ceil(16);
-        for index in 0..count {
-            let writes: Vec<_> = writes.iter().skip(index * 16).take(16).cloned().collect();
-            let steps: Vec<_> = steps.iter().skip(index * 16).take(16).cloned().collect();
-            let bytes = serde_json::to_vec(&(&writes, &steps))?.len();
-            let (key, machine) = (key.clone(), node.machine());
-            let final_cursor = (index + 1 == count).then(|| position.clone());
-            node.book_database.write_now_then_at(Priority::Background,bytes,move |db| {
-                if super::frozen(db,&key)? || !super::kept(db,&key)? {return Ok(());}
-                let mut current=cursor(db,&key)?;
-                for step in &steps {contribute(db,&key,&machine,step,&mut current)?;}
-                for write in writes.iter().filter(|write|write.machine==machine) {
-                    if db.execute("INSERT OR IGNORE INTO book_writes(deed,identity) VALUES(?1,?2)",(&key,&write.id))?==0 {continue;}
-                    let how=match write.kind {ChangeKind::Added=>"added",ChangeKind::Modified=>"changed",ChangeKind::Deleted=>"removed"};
-                    db.execute("INSERT OR REPLACE INTO book_touches(deed,path,how,added,removed,seen) VALUES(?1,?2,?3,?4,?5,0)",params![key,write.path,how,write.added,write.removed])?;
-                }
-                if let Some(final_cursor)=final_cursor {
-                    current.steps_segment=final_cursor.steps_segment;
-                    current.steps_offset=final_cursor.steps_offset;
-                    current.writes_offset=final_cursor.writes_offset;
-                    current.sql_writes=final_cursor.sql_writes;
-                }
-                db.execute("INSERT INTO book_cursors(deed,body) VALUES(?1,?2) ON CONFLICT(deed) DO UPDATE SET body=excluded.body",params![key,crate::records::encode(&current)?])?;
-                db.execute("UPDATE book_deeds SET looked=max(looked,?2),copied=max(copied,?3) WHERE deed=?1",params![key,current.looked,current.copied])?;
-                Ok(())
-            }, super::changes::committed(&node.topics)).map_err(io::Error::other)?;
-        }
+        page.writes = writes;
+        page.steps = steps;
     }
+}
+
+fn complete(db: &Connection, key: &str) -> fastctx_storage::Result<()> {
+    db.execute("INSERT OR IGNORE INTO book_complete(deed) VALUES(?1)", [key])?;
+    Ok(())
+}
+
+fn save(db: &Connection, key: &str, position: &Cursor) -> fastctx_storage::Result<()> {
+    db.execute(
+        "INSERT INTO book_cursors(deed,body) VALUES(?1,?2) ON CONFLICT(deed) DO UPDATE SET body=excluded.body",
+        params![key, crate::records::encode(position)?],
+    )?;
+    Ok(())
 }
 
 fn contribute(

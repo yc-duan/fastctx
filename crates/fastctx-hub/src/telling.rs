@@ -105,9 +105,7 @@ fn tell(hub: &Hub, woke: Option<bool>, urgent: bool, mut spacing: Spacing) -> Sp
             let id = (name.clone(), session.generation);
             if let Some(every) = woke {
                 if every && session.view_deltas {
-                    if scope.as_ref().is_none_or(|scope| session.out.view_shows(&scope.accounts, &scope.machines)) {
-                        changes.push((name.clone(), session.key, session.generation, session.out.clone()));
-                    }
+                    changes.push((name.clone(), session.key, session.generation, session.out.clone()));
                     continue;
                 }
                 if every || !session.presence {
@@ -136,6 +134,11 @@ fn tell(hub: &Hub, woke: Option<bool>, urgent: bool, mut spacing: Spacing) -> Sp
             |(name, generation): &Session| sessions.get(name).is_some_and(|session| session.generation == *generation);
         spacing.told.retain(|id, _| open(id));
         spacing.owed.retain(|id, _| open(id));
+    }
+    // Looking at a reader's view can wait for that reader's writer. Never
+    // make an unrelated session wait with it.
+    if let Some(scope) = scope {
+        changes.retain(|(_, _, _, out)| out.view_shows(&scope.accounts, &scope.machines));
     }
     for out in outs {
         let _ = out.send(Out::Frame(Down::DirectoryChanged));

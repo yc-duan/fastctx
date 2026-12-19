@@ -28,7 +28,8 @@ pub(crate) struct Changed {
 }
 
 pub(crate) trait Changes: Send {
-    /// A reconnect begins with the current keys, rather than assuming no change while disconnected.
+    /// The first result is a complete inventory. Reconnects include
+    /// changed and withdrawn keys even if no new event follows.
     fn next(&mut self) -> Reply<'_, Vec<Changed>>;
 }
 

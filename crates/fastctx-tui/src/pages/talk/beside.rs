@@ -21,7 +21,7 @@ use crate::places::side::files::{Change, How, told};
 use crate::text;
 use crate::view::Sub;
 
-/// How often the plan is read again while it stands beside.
+/// Retry interval while a plan subscription is unavailable.
 const PLAN_AGAIN: Duration = Duration::from_secs(15);
 /// How often the record of files changed is read on.
 const FILES_AGAIN: Duration = Duration::from_secs(5);
@@ -73,14 +73,37 @@ impl TalkPage {
         let of = crate::places::side::Of { crumbs: Vec::new(), address: address.clone() };
         let (hub, account) = of.account(ctx);
         let (owner, machine) = (address.resident.clone(), address.machine.clone());
-        let plan = Sub::new("beside-plan", move |world, tell| async move {
+        let plan = Sub::new(format!("beside-plan:{hub:?}:{account:?}:{owner}"), move |world, tell| async move {
             loop {
-                let read = world.plan_read(hub.clone(), account.clone(), owner.clone(), Some(machine.clone())).await;
-                let text = read.ok().and_then(|page| {
-                    (!page.deleted()).then(|| page.body.as_ref().map(|body| body.markdown.clone())).flatten()
-                });
-                if !tell.tell(Came::Plan(text)) {
-                    return;
+                let mut watch = world.watch_plan(hub.clone(), account.clone(), owner.clone()).await.ok();
+                loop {
+                    let read =
+                        world.plan_read(hub.clone(), account.clone(), owner.clone(), Some(machine.clone())).await;
+                    let Ok(page) = read else {
+                        if !tell.tell(Came::Plan(None)) {
+                            return;
+                        }
+                        break;
+                    };
+                    let version = page.version();
+                    let text = if page.deleted() { None } else { page.body.map(|body| body.markdown) };
+                    if !tell.tell(Came::Plan(text)) {
+                        return;
+                    }
+                    let Some(subscription) = watch.as_mut() else { break };
+                    loop {
+                        match subscription.next().await {
+                            Ok(next) if next.as_ref().map(|m| m.version) == version => continue,
+                            Ok(_) => break,
+                            Err(_) => {
+                                watch = None;
+                                break;
+                            }
+                        }
+                    }
+                    if watch.is_none() {
+                        break;
+                    }
                 }
                 tokio::time::sleep(PLAN_AGAIN).await;
             }
@@ -97,6 +120,12 @@ impl TalkPage {
                     }
                     // A machine that keeps no such record never will.
                     Ok(None) => return,
+                    Err(error) if error.is_refusal() => {
+                        after = 0;
+                        if !tell.tell(Came::Files { changes: Vec::new(), reread: true }) {
+                            return;
+                        }
+                    }
                     Err(_) => {}
                 }
                 tokio::time::sleep(FILES_AGAIN).await;
@@ -167,10 +196,12 @@ impl TalkPage {
                 };
                 let role = if *how == How::Removed { Role::Faint } else { Role::Text };
                 let room = width.saturating_sub(text::width(&counted));
-                foot.push(Row::new(Line::from(vec![
-                    Span::styled(text::fit(&leaf, room), look.text(role)),
-                    Span::styled(counted, look.text(Role::Faint)),
-                ])));
+                let mut line = vec![Span::styled(text::fit(&leaf, room), look.text(role))];
+                if !counted.is_empty() {
+                    line.push(Span::styled(format!("  +{added}"), look.text(Role::Alive)));
+                    line.push(Span::styled(format!(" −{removed}"), look.text(Role::Wrong)));
+                }
+                foot.push(Row::new(Line::from(line)));
             }
             if files.len() > 8 {
                 foot.push(Row::new(Line::from(Span::styled(
@@ -183,15 +214,32 @@ impl TalkPage {
         if let Some(plan) = self.beside.plan.as_deref().filter(|plan| !plan.trim().is_empty()) {
             rows.push(Row::new(Line::from(title(words.plan().to_string()))));
             let room = (within.height as usize).saturating_sub(foot.len() + 3);
-            let lines: Vec<Line<'static>> =
-                plan.lines().flat_map(|line| text::wrap_plain(line, look.text(Role::Text), width)).collect();
-            let shown = lines.len().min(room);
-            rows.extend(lines.iter().take(shown).cloned().map(Row::new));
-            if lines.len() > shown {
-                rows.push(Row::new(Line::from(Span::styled(
-                    words.more_lines_after(lines.len() - shown),
-                    look.text(Role::Faint),
-                ))));
+            let mut used = 0;
+            'excerpt: for line in plan.lines() {
+                let (content, ink) = if let Some(title) = line.strip_prefix("# ") {
+                    (title.to_owned(), look.text(Role::Link).add_modifier(Modifier::BOLD))
+                } else if let Some(title) = line.strip_prefix("## ") {
+                    (title.to_owned(), look.text(Role::Text).add_modifier(Modifier::BOLD))
+                } else if let Some(done) = line.strip_prefix("- [x] ") {
+                    (format!("+  {done}"), look.text(Role::Muted))
+                } else if let Some(open) = line.strip_prefix("- [ ] ") {
+                    (format!("◦  {open}"), look.text(Role::Text))
+                } else {
+                    (line.to_owned(), look.text(Role::Text))
+                };
+                let excerpt = text::fit(&content, width.saturating_mul(room + 1));
+                let mut wrapped = text::wrap_plain(&excerpt, ink, width);
+                if wrapped.is_empty() && rows.len() > 1 {
+                    wrapped.push(Line::default());
+                }
+                for row in wrapped {
+                    if used >= room {
+                        rows.push(Row::new(Span::styled("…", look.text(Role::Faint))));
+                        break 'excerpt;
+                    }
+                    rows.push(Row::new(row));
+                    used += 1;
+                }
             }
         }
         if !foot.is_empty() {

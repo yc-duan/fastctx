@@ -149,6 +149,11 @@ impl ChangePage {
             let (name, line) = words.change_card(card.change, preview.into, self.key.agent.as_str(), workbench);
             paint::open_section(&mut rows, paint::section(&name, look));
             said(&mut rows, &line, Role::Muted);
+            if matches!(self.intent, Intent::Update { take_back: true })
+                && card.change == fastctx_types::logins::Change::Legacy
+            {
+                said(&mut rows, words.legacy_copy(), Role::Text);
+            }
             for file in &card.files {
                 let how = match file.how {
                     FileHow::Created => words.changes_added(),
@@ -221,14 +226,31 @@ impl ChangePage {
             }
             rows.push(Row::blank());
             match &change.end {
-                Some(ChangeEnd::Done { .. }) => {
+                Some(ChangeEnd::Done { workbench: effective, leftovers, kept, .. }) => {
+                    let verified = !change.steps.iter().any(|step| matches!(step.state, StepState::Failed { .. }));
                     let done = match self.intent {
                         Intent::Remove => words.change_removed(),
-                        Intent::Workbench(true) => words.change_bench_opened(),
-                        Intent::Workbench(false) => words.change_bench_shut(),
+                        _ if !verified || workbench.is_some() => match effective.or(workbench) {
+                            Some(true) => words.change_bench_opened(),
+                            Some(false) => words.change_bench_shut(),
+                            None => words.change_saved(),
+                        },
                         _ => words.change_done(),
                     };
-                    rows.push(Row::new(Span::styled(done, look.text(Role::Alive))));
+                    let role = if verified && leftovers.is_empty() { Role::Alive } else { Role::Caution };
+                    said(&mut rows, done, role);
+                    if !verified {
+                        said(&mut rows, words.change_unverified(), Role::Wrong);
+                    }
+                    if !leftovers.is_empty() {
+                        said(&mut rows, words.change_leftovers(), Role::Caution);
+                        for detail in leftovers {
+                            said(&mut rows, detail, Role::Muted);
+                        }
+                    }
+                    for item in kept {
+                        said(&mut rows, &words.left_alone(&item.location, &item.reason), Role::Muted);
+                    }
                 }
                 Some(ChangeEnd::Failed { reason, .. }) => said(
                     &mut rows,
@@ -265,10 +287,8 @@ impl View for ChangePage {
             }
             Came::Changed(Err(why)) => {
                 self.working = false;
-                self.failed = Some(why.clone());
-                // What it would change may have changed meanwhile: shown anew.
+                self.failed = Some(why);
                 self.preview = None;
-                return Act::Ask(self.ask_preview());
             }
         }
         Act::Stay
@@ -280,6 +300,14 @@ impl View for ChangePage {
         }
         match key.code {
             KeyCode::Esc | KeyCode::Backspace | KeyCode::Char('q') if !self.working => Act::Back,
+            KeyCode::Enter if !self.working && !self.done() && (self.failed.is_some() || self.change.is_some()) => {
+                self.failed = None;
+                self.change = None;
+                self.preview = None;
+                self.built = None;
+                self.scroll = Scroll::default();
+                Act::Ask(self.ask_preview())
+            }
             KeyCode::Enter if !self.working && self.change.is_none() => {
                 let Some(preview) = &self.preview else { return Act::Stay };
                 self.working = true;
@@ -328,7 +356,9 @@ impl View for ChangePage {
             self.scroll.draw(ctx, buffer, body, rows);
         }
         let mut keys: Vec<(&str, &str)> = Vec::new();
-        if self.preview.is_some() && self.change.is_none() && !self.working {
+        if !self.working && !self.done() && (self.failed.is_some() || self.change.is_some()) {
+            keys.push(("Enter", words.change_review()));
+        } else if self.preview.is_some() && self.change.is_none() && !self.working {
             keys.push((
                 "Enter",
                 match self.intent {

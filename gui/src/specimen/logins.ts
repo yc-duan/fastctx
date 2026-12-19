@@ -11,8 +11,11 @@ import type { AgentModel } from "../world/agents";
 import type { AgentLogins, ChangeCard, ChangePreview, Folder, FolderChange, FoundIn, IdleCompaction, Login, LoginChange, MachineLogins, ModelChange, ModelEdits, WorldLogins } from "../world/logins";
 import type { DiffLine } from "../world/run-facts";
 import { specimenLimits } from "./usage";
+import { applyPauses } from "./pauses";
 
 let base = Date.now();
+const connecting = new Map<string, LoginChange>();
+const changeKey = (machine: string, agent: string, dir: string) => JSON.stringify([machine, agent, dir]);
 const ago = (minutes: number) => new Date(base - minutes * 60_000).toISOString();
 const later = (minutes: number) => new Date(base + minutes * 60_000).toISOString();
 
@@ -92,7 +95,9 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has("modelsEdite
 /** Compacting idle conversations, as the reader set it for each login. */
 const idleSettings = new Map<string, IdleCompaction>([["C:\\Users\\me\\.claude", { on: true, after_minutes: 50, min_tokens: 100_000 }]]);
 /** The logins the workbench is open in, as opening and closing it set. */
-const benches = new Set<string>(["C:\\Users\\me\\.codex", "C:\\Users\\me\\.codex-work", "C:\\Users\\me\\.claude"]);
+const fresh = import.meta.env.DEV && new URLSearchParams(location.search).has("fresh");
+const integrations = new Map<string, boolean>();
+const benches = new Set<string>(fresh ? [] : ["C:\\Users\\me\\.codex", "C:\\Users\\me\\.codex-work", "C:\\Users\\me\\.claude"]);
 /** When the laptop was scanned, finding nothing; never, at first. */
 let laptopScanned: number | null = null;
 
@@ -124,14 +129,40 @@ function candidate(agent: "codex" | "claude", dir: string): Login {
 // `?drift`: the World's tools in the desktop's two Codex logins wait for
 // the user, one changed since, one for its output limit.
 const drifting = import.meta.env.DEV && new URLSearchParams(location.search).has("drift");
+const previous = import.meta.env.DEV && new URLSearchParams(location.search).has("legacy");
+const previousHome = "C:\\Users\\me\\.codex";
 
 function desktop(now: number): MachineLogins {
   const record = desktopAsIs(now);
+  const waiting = fresh && (!scanUntil || record.scan?.usual.state === "running");
+  if ((fresh && !scanUntil) || previous) delete record.scan;
+  if (fresh) record.folders = [];
   for (const side of [record.codex, record.claude]) {
-    side.listed = side.listed.map((login) => ({ ...login, ...(benches.has(login.dir) ? { workbench: true } : {}), ...((idle) => (idle ? { idle_compaction: idle } : {}))(idleSettings.get(login.dir)) }));
+    const logins = [...side.listed, ...side.candidates];
+    side.listed = [];
+    side.candidates = [];
+    for (const login of logins) {
+      if (fresh && (waiting || !login.default) && !takenUp.some(({dir}) => dir === login.dir)) continue;
+      if (previous && login.dir === previousHome && !integrations.has(login.dir)) {
+        login.integration = "old";
+        login.drift = { kind: "changed", location: login.dir, reason: "The 0.x guidance was edited." };
+        login.workbench = false;
+        side.candidates.push(login);
+        continue;
+      }
+      const active = integrations.get(login.dir) ?? (!fresh && login.integration === "in");
+      login.integration = active ? "in" : "out";
+      if (integrations.has(login.dir)) delete login.drift;
+      login.workbench = active && benches.has(login.dir);
+      const idle = idleSettings.get(login.dir);
+      if (idle) login.idle_compaction = idle;
+      (active ? side.listed : side.candidates).push(login);
+    }
   }
-  record.claude.listed = record.claude.listed.map((login) => ({ ...login, ...claudeModels(login.dir) }));
-  return { ...record, by_login: true, others: otherAgents() };
+  record.claude.listed = record.claude.listed.map((login) => ({
+    ...login, ...claudeModels(login.dir), ...(login.workbench ? { ledger: { fable: 31, ends: later(2 * 1440 + 420) } } : {}),
+  }));
+  return { ...record, by_login: true, others: fresh ? {} : otherAgents() };
 }
 
 /** A Claude Code login's models as its node offers them: the table less
@@ -166,7 +197,7 @@ function otherAgents(): Record<string, AgentLogins> {
     programs: [],
     integration: connected ? "in" : "absent",
     auto_title: false,
-    workbench: false,
+    workbench: connected && benches.has(dir),
   });
   const agent = (title: string, dir: string, connected: boolean): AgentLogins => ({
     title,
@@ -261,6 +292,18 @@ export function specimenLogins(machine: string | null, at: Date): Promise<WorldL
       ...others(),
     ],
   };
+  for (const found of all.machines) {
+    if (found.kind !== "answered") continue;
+    const logins = found.logins;
+    for (const [agent, group] of Object.entries({ claude: logins.claude, codex: logins.codex, ...logins.others })) {
+      for (const login of [...group.listed, ...group.candidates]) {
+        applyPauses(logins.machine, agent, login);
+        const progress = connecting.get(changeKey(logins.machine, agent, login.dir));
+        if (progress) login.change = structuredClone(progress);
+        else delete login.change;
+      }
+    }
+  }
   if (!machine) return Promise.resolve(all);
   const found = all.machines.filter((one) => (one.kind === "answered" ? one.logins.machine : one.machine) === machine);
   return Promise.resolve({ ...all, machines: found.length ? found : [{ kind: "no_answer", machine, reason: "the specimen has no record of it" }] });
@@ -304,8 +347,8 @@ function others(): WorldLogins["machines"] {
   cy.codex = scanned("cy-mac", "codex", "/Users/cy/.codex", "cy@example.com", "pro", false).codex;
   delete cy.scan;
   cy.by_login = true;
-  cy.claude.listed = cy.claude.listed.map(lentBy);
-  cy.codex.listed = cy.codex.listed.map(lentBy);
+  cy.claude.listed = cy.claude.listed.map((login) => ({ ...lentBy(login), mine: { week: 74, fable: 21, ends: later(4320) } }));
+  cy.codex.listed = cy.codex.listed.map((login) => ({ ...login, workbench: true }));
   return [
     { kind: "answered", logins: { ...lab, codex: { ...lab.codex, listed: lab.codex.listed.map((login) => ({ ...login, limits: { kind: "unavailable", reason: "not read yet" } })) } } },
     { kind: "answered", logins: { ...server, codex: { programs: [], listed: [], candidates: [], elsewhere: [] } } },
@@ -583,6 +626,9 @@ function disclosed(agent: string, dir: string, into: boolean): Pick<ChangePrevie
       fingerprint,
       ...(into ? { output_limit: { location: `${config}: tool_output_token_limit`, current: 10000, requested: 41708 } } : {}),
       cards: [
+        ...(previous && dir === previousHome && !integrations.has(dir)
+          ? [card("legacy", "C:\\Users\\me\\.fastctx\\config.toml", told(3, 3, [del("[applied]"), del('version = "0.2.6"')]))]
+          : []),
         card("limits", config, told(1, 1, [ctx('model = "gpt-5.5"'), ctx('model_reasoning_effort = "high"'), del("tool_output_token_limit = 10000"), add("tool_output_token_limit = 41708"), ctx(""), ctx("[mcp_servers.github]")])),
         card(
           "tools",
@@ -722,18 +768,27 @@ export function specimenPreview(machine: string, agent: string, dir: string, int
   return Promise.resolve({ ...made, ...disclosed(agent, dir, into) });
 }
 
-export function specimenChange(machine: string, agent: string, dir: string, into: boolean, workbench?: boolean): Promise<LoginChange> {
-  void machine;
+export async function specimenChange(machine: string, agent: string, dir: string, into: boolean, workbench?: boolean): Promise<LoginChange> {
+  const key = changeKey(machine, agent, dir);
+  const progress: LoginChange = { into, started_at: new Date().toISOString(), steps: [] };
+  const advance = async (step: LoginChange["steps"][number]["step"]) => {
+    progress.steps.push({ step, state: { state: "running" } });
+    await new Promise((resolve) => setTimeout(resolve, 680));
+    progress.steps.at(-1)!.state = { state: "done" };
+  };
+  connecting.set(key, progress);
+  if (into) await advance({ step: "program" });
+  await advance({ step: "files" });
+  if (into && (agent === "claude" || (agent === "codex" && (workbench ?? benches.has(dir))))) {
+    await advance({ step: "check", scope: "user" });
+  }
+  connecting.delete(key);
   if (agent !== "codex" && agent !== "claude") {
     (into ? otherIn : otherOut).add(agent);
     (into ? otherOut : otherIn).delete(agent);
   }
+  if (machine === "desktop") integrations.set(dir, into);
   if (workbench === true && into) benches.add(dir);
   else if (workbench === false || !into) benches.delete(dir);
-  return new Promise((done) =>
-    setTimeout(
-      () => done({ into, started_at: ago(0), steps: [{ step: { step: "program" }, state: { state: "done" } }, { step: { step: "files" }, state: { state: "done" } }, { step: { step: "check", scope: "user" }, state: { state: "done" } }], end: { end: "done", at: ago(0) } }),
-      1600,
-    ),
-  );
+  return { ...progress, end: { end: "done", at: new Date().toISOString(), ...(workbench === undefined ? {} : { workbench }) } };
 }

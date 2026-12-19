@@ -9,8 +9,8 @@ use fastctx_types::session::{Happened, HostAgentStart, SessionChange, SessionEve
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
-use super::{Block, HistoryCut, Output, Row, Scanned, Transcript, synthetic_reply, valid_call, valid_result};
 use super::super::subagents;
+use super::{Block, HistoryCut, Output, Row, Scanned, Transcript, synthetic_reply, valid_call, valid_result};
 
 #[derive(Default)]
 struct Pair {
@@ -59,7 +59,8 @@ pub(crate) fn project(
     agents: HashMap<String, HostAgentStart>,
     mut output: Output<'_>,
 ) -> io::Result<Transcript> {
-    let Scanned { rows: super::Held { rows, by_uuid }, queued, titles, problems, problems_omitted, refused, .. } = scanned;
+    let Scanned { rows: super::Held { rows, by_uuid }, queued, titles, problems, problems_omitted, refused, .. } =
+        scanned;
     let mut transcript = Transcript {
         refused,
         title: None,
@@ -71,6 +72,7 @@ pub(crate) fn project(
         context_tail: None,
         context_times: Vec::new(),
         context_messages: Vec::new(),
+        delivered_prompts: Vec::new(),
         synthetic_tail: false,
         events: Vec::new(),
         problems,
@@ -156,11 +158,9 @@ pub(crate) fn project(
             transcript.pending_cuts = true;
             continue;
         }
-        if !copied
-            .iter()
-            .zip(&cut.retained)
-            .all(|(&index, expected)| super::super::context::same(&super::super::context::projection(&rows[index].value), expected))
-        {
+        if !copied.iter().zip(&cut.retained).all(|(&index, expected)| {
+            super::super::context::same(&super::super::context::projection(&rows[index].value), expected)
+        }) {
             return Err(io::Error::other("Claude persisted a different replacement prefix than its mod returned"));
         }
         let tail = copied.last().copied().unwrap_or(boundary);
@@ -372,7 +372,9 @@ pub(crate) fn project(
                     };
                     // The user's words the World's plugin submitted, as they were said.
                     let words = match words {
-                        Some(text) if row.value["origin"]["kind"] == "plugin" => Some(super::super::as_said(&text).to_owned()),
+                        Some(text) if row.value["origin"]["kind"] == "plugin" => {
+                            Some(super::super::as_said(&text).to_owned())
+                        }
                         words => words,
                     };
                     if let Some(text) = words {

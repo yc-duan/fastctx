@@ -42,6 +42,10 @@ pub struct Folders {
     /// The user's home there, which a choice usually starts from.
     pub home: String,
     pub folders: Vec<Folder>,
+    /// Present only for file browsers. Its absence distinguishes an older
+    /// machine listing folders from an empty directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<DirectoryEntry>>,
     /// Continue this disposable enumeration within two minutes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
@@ -50,7 +54,7 @@ pub struct Folders {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Folder {
+pub struct DirectoryEntry {
     /// Its name, or for a place a choice starts from, its whole path.
     pub name: String,
     pub path: String,
@@ -58,6 +62,8 @@ pub struct Folder {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
 }
+
+pub type Folder = DirectoryEntry;
 
 /// What a folder holds, as the model is told it, or why it could not be
 /// read.

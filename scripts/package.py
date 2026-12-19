@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import struct
 import sys
 import tarfile
@@ -121,15 +122,37 @@ def npm(output, name, metadata, files):
     archive(output/'npm'/filename, packed)
 
 
+def npm_readme():
+    """Keep documentation links on the exact source version behind this tarball."""
+    link = 'https://github.com/yc-duan/fastctx'
+    text = (ROOT / 'README.md').read_text(encoding='utf-8')
+    text = re.sub(r'(src(?:set)?=")docs/', rf'\g<1>https://raw.githubusercontent.com/yc-duan/fastctx/v{VERSION}/docs/', text)
+    text = re.sub(r'(href=")(README\.zh-CN\.md|LICENSE-APACHE)"', rf'\g<1>{link}/blob/v{VERSION}/\g<2>"', text)
+    text = re.sub(r'\]\(((?:crates|gui|dist)/[^)]+|NOTICE|LICENSE-APACHE)\)', rf']({link}/blob/v{VERSION}/\g<1>)', text)
+    return text.encode()
+
+
 def roots(args):
     files = {f'licenses/{name}': data for name, data in legal_files(args.notices).items()}
     files['launcher.js'] = ((ROOT/'packages/launcher.js').read_bytes(), 0o755)
-    files['README.md'] = ((ROOT/'README.md').read_bytes(), 0o644)
+    files['README.md'] = (npm_readme(), 0o644)
     for name in ('fastctx', 'codex-fastctx'):
         metadata = manifest(name)
         metadata.update(engines=dict(node='>=18'), bin=dict(fastctx='launcher.js'),
                         optionalDependencies={f'@fastctx/{os}-{arch}': VERSION for os, arch in TARGETS.values()})
         npm(args.output, name, metadata, files)
+
+
+def native(output, system, arch, legal, binary, signature=None):
+    """Package the CLI with its licenses and Windows service signature."""
+    executable = 'fastctx.exe' if system == 'win32' else 'fastctx'
+    metadata = manifest(f'@fastctx/{system}-{arch}')
+    metadata.update(os=[system], cpu=[arch])
+    files = {f'licenses/{name}': content for name, content in legal.items()}
+    files[f'bin/{executable}'] = (binary, 0o755)
+    if signature:
+        files['bin/fastctx.exe.sig'] = (signature, 0o644)
+    npm(output, metadata['name'], metadata, files)
 
 
 def platform(args):
@@ -144,10 +167,7 @@ def platform(args):
     extension = '.zip' if os == 'win32' else '.tar.gz'
     name = f'fastctx-{args.target}{extension}'
     archive(args.output/name, files)
-    metadata = manifest(f'@fastctx/{os}-{arch}')
-    metadata.update(os=[os], cpu=[arch])
-    npm(args.output, metadata['name'], metadata, {f'licenses/{n}': data for n, data in legal.items()} |
-        {f'bin/{executable}': (binary, 0o755)})
+    native(args.output, os, arch, legal, binary)
     build_target = args.target.replace('-unknown-linux-gnu', '-unknown-linux-musl')
     evidence = dict(version=VERSION, target=args.target, build_target=build_target, archive=name,
                     members={n: digest(data) for n, (data, _) in sorted(files.items())})

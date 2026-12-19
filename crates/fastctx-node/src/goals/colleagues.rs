@@ -294,6 +294,16 @@ pub(super) fn authorize(
     match author {
         Author::User { .. } => return Ok(()),
         Author::Resident { address } if matches!(change, UserChange::Pause | UserChange::Resume) => {
+            if super::same(node, address, resident) {
+                let goal = goal.ok_or_else(|| Failure::not_run(words::NO_GOAL))?;
+                if goal.retired.is_some() || goal.status == Status::Complete {
+                    return Err(Failure::not_run("this goal has ended"));
+                }
+                if matches!(change, UserChange::Resume) && goal.active() {
+                    return Err(Failure::not_run("this goal is already active"));
+                }
+                return Ok(());
+            }
             if let Some(Goal { owner: Owner::Conversation { address: owner }, .. }) = goal
                 && super::same(node, address, owner)
                 && !super::same(node, address, resident)
@@ -302,9 +312,7 @@ pub(super) fn authorize(
                 return Ok(());
             }
         }
-        // A conversation sets itself a goal only where none is in force:
-        // one the user set, paused or blocked stays the user's to change. A
-        // colleague works toward no goal (`offered`).
+        // Resume retains the objective. Opening a new goal is separate.
         Author::Resident { address }
             if super::same(node, address, resident) && matches!(change, UserChange::Open { standing: false, .. }) =>
         {

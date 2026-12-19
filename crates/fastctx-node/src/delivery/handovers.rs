@@ -1,7 +1,8 @@
 //! Indexed state and ordered immutable input snapshots. State transitions never
 //! decode or rewrite the input body; readers load only their selected handovers.
 mod publication;
-pub(super) use publication::put;
+mod sending;
+pub(super) use publication::{Publication, put};
 
 use super::{
     Handover,
@@ -111,7 +112,7 @@ pub(crate) const BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) enum Change {
     Refused,
-    Accepted(String),
+    Accepted(String, Option<String>),
     Unresolved(TurnEnd),
 }
 pub(super) fn update(directory: &ConversationDir, handover: &mut Handover, change: Change) -> io::Result<()> {
@@ -132,7 +133,7 @@ pub(super) fn update(directory: &ConversationDir, handover: &mut Handover, chang
                     head.attempting = false;
                 }
             }
-            Change::Accepted(turn) => {
+            Change::Accepted(turn, joined) => {
                 if head.turn.as_ref().is_some_and(|prior| prior != &turn) {
                     return Err(Error::new("one handover cannot belong to two turns"));
                 }
@@ -140,6 +141,11 @@ pub(super) fn update(directory: &ConversationDir, handover: &mut Handover, chang
                     "UPDATE handover_heads SET turn=?3,active=1,bound=0 WHERE conversation=?1 AND identity=?2",
                     (rows.conversation(), id.as_str(), &turn),
                 )?;
+                if head.turn.is_none()
+                    && let Some(thread) = joined
+                {
+                    crate::codex::steering::record(rows, &id, &turn, &thread)?;
+                }
                 head.turn = Some(turn);
             }
             Change::Unresolved(_) => {
@@ -220,6 +226,11 @@ pub(crate) fn unsent(directory: &ConversationDir, id: &NoticeId) -> io::Result<b
     crate::inbox::storage::initialize(directory)?;
     records::read(directory, |rows| {
         let Some(head) = header(rows, id.as_str())? else { return Ok(false) };
+        // A large handover is active during staging, but cannot leave the
+        // machine until the last input and the attempt commit together.
+        if !head.attempting {
+            return Ok(true);
+        }
         Ok(rows.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM conversation_records WHERE conversation=?1 AND family='pending-inputs' AND identity IN (SELECT identity FROM handover_inputs WHERE conversation=?1 AND handover=?2 AND revision=?3) AND json_extract(body,'$.state')='waiting')",
             (rows.conversation(), id.as_str(), &head.revision),
@@ -303,6 +314,23 @@ pub(crate) fn modified(directory: &ConversationDir, id: &NoticeId) -> io::Result
             .optional()?;
         at.map(|at| at.parse().map_err(|error: jiff::Error| Error::new(error.to_string()))).transpose()
     })
+}
+
+// Most handovers are new. Look for interrupted staging in the same
+// snapshot as the prior head, without queueing a write to find nothing.
+fn before_publication(directory: &ConversationDir, id: &str) -> io::Result<Option<Header>> {
+    let (prior, stale) = records::read(directory, |rows| {
+        let prior = header(rows, id)?;
+        let revision = prior.as_ref().map(|head| head.revision.as_str());
+        let stale: bool = rows.connection().prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM handover_inputs WHERE conversation=?1 AND handover=?2 AND revision IS NOT ?3)",
+        )?.query_row((rows.conversation(), id, revision), |row| row.get(0))?;
+        Ok((prior, stale))
+    })?;
+    if stale {
+        collect_inputs(directory, id)?;
+    }
+    Ok(prior)
 }
 
 // The caller owns this handover's publication gate. Delete at most sixteen

@@ -86,7 +86,7 @@ fn keep_now(node: &Arc<Node>, goal: &Goal, runtime: tokio::runtime::Handle) -> R
     };
     report_store::prepare(&conversation).map_err(failure)?;
     crate::inbox::storage::initialize(&conversation).map_err(failure)?;
-    let bytes = serde_json::to_vec(&proposed).map_err(failure)?.len();
+    let bytes = fastctx_types::json_size(&proposed).map_err(failure)?;
     let (saving, goal, notify, recipient) = (node.clone(), goal.clone(), node.clone(), goal.resident.resident.clone());
     let paying = conversation.clone();
     crate::records::write_then_at(

@@ -10,6 +10,7 @@
 //! (design §6.1).
 
 mod apart;
+mod clearance;
 pub(crate) mod commits;
 pub(crate) mod copies;
 pub(crate) mod direct;
@@ -30,6 +31,7 @@ pub(crate) mod takeover;
 pub(crate) mod undescribed;
 pub(crate) mod upkeep;
 mod vouch;
+mod windows;
 
 pub(crate) use session::{Proposal, directory_changed, pushed, shared_elsewhere, wake};
 
@@ -117,7 +119,10 @@ pub(crate) struct Assets {
     device: Arc<SecretKey>,
     path: PathBuf,
     viewer_root: PathBuf,
+    // Publish a new pin or observation only once it is durable. Reads
+    // see the last completed publication even if the disk has stalled.
     hubs: Mutex<BTreeMap<String, Pinned>>,
+    publishing_hubs: Mutex<()>,
     /// Session numbers: unique among this library's sessions, across
     /// restarts too (they start from the clock).
     sessions: AtomicU64,
@@ -231,7 +236,7 @@ pub(crate) struct Listed {
 }
 
 /// The directory in the asset library's where readings are kept on disk.
-const SPILL: &str = "spill";
+pub(crate) const SPILL: &str = "spill";
 
 impl Assets {
     /// The turn of `scope`, held by whoever goes through it.
@@ -313,6 +318,7 @@ impl Assets {
                 .register::<fastctx_content::v2::ConversationFileChange>(),
         );
         library.know(kinds.clone());
+        library.resume_installs().map_err(io::Error::other)?;
         library.reconsider(kinds, true).map_err(|error| io::Error::other(error.to_string()))?;
         let path = dir.join("hubs.json");
         let hubs = match fastctx_platform::disk::read(&path) {
@@ -328,6 +334,7 @@ impl Assets {
             path,
             viewer_root,
             hubs: Mutex::new(hubs),
+            publishing_hubs: Mutex::new(()),
             sessions: AtomicU64::new(start),
             drivers: Mutex::new(HashMap::new()),
             current: Mutex::new(HashMap::new()),
@@ -405,9 +412,12 @@ impl Assets {
         self.device.sign(Domain::ShareCleared, &statement).to_bytes().to_vec()
     }
 
-    fn save(&self, hubs: &BTreeMap<String, Pinned>) -> io::Result<()> {
-        let bytes = serde_json::to_vec_pretty(hubs).map_err(io::Error::other)?;
-        fastctx_platform::publish(&self.path, &bytes, Permissions::Private)
+    /// The caller holds publishing_hubs, not the readers' lock.
+    fn publish_hubs(&self, hubs: BTreeMap<String, Pinned>) -> io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(&hubs).map_err(io::Error::other)?;
+        fastctx_platform::publish(&self.path, &bytes, Permissions::Private)?;
+        *self.hubs.lock() = hubs;
+        Ok(())
     }
 
     /// The hub's service key as pinned, pinning `offered` the first time,
@@ -420,15 +430,12 @@ impl Assets {
         rotations: &[fastctx_types::assets::Rotation],
     ) -> Result<PublicKey, String> {
         let offered: [u8; 32] = offered.array().ok_or("a service key is 32 bytes")?;
-        let mut hubs = self.hubs.lock();
-        match hubs.get(hub.as_str()) {
+        let _writer = self.publishing_hubs.lock_for_io();
+        let mut next = self.hubs.lock().clone();
+        match next.get_mut(hub.as_str()) {
             Some(pinned) if pinned.key.array() == Some(offered) => {
-                let mut next = hubs.clone();
-                if let Some(pinned) = next.get_mut(hub.as_str())
-                    && grow(&mut pinned.lineage, rotations)
-                {
-                    self.save(&next).map_err(|error| error.to_string())?;
-                    *hubs = next;
+                if grow(&mut pinned.lineage, rotations) {
+                    self.publish_hubs(next).map_err(|error| error.to_string())?;
                 }
                 Ok(PublicKey::from_bytes(offered))
             }
@@ -436,13 +443,11 @@ impl Assets {
             None => {
                 // Pinned once it is on the disk: a key kept only in memory
                 // would be met as new again after a restart.
-                let mut next = hubs.clone();
                 // Kept within its bound from the first (AA13).
                 let mut lineage = Vec::new();
                 grow(&mut lineage, rotations);
                 next.insert(hub.as_str().to_string(), Pinned { key: offered.into(), seen: None, lineage });
-                self.save(&next).map_err(|error| error.to_string())?;
-                *hubs = next;
+                self.publish_hubs(next).map_err(|error| error.to_string())?;
                 Ok(PublicKey::from_bytes(offered))
             }
         }
@@ -484,14 +489,17 @@ impl Assets {
             };
             at = next;
             if at == offered_key {
-                let mut hubs = self.hubs.lock();
-                let mut next_hubs = hubs.clone();
+                let _writer = self.publishing_hubs.lock_for_io();
+                let mut next_hubs = self.hubs.lock().clone();
+                let current = next_hubs.get(hub.as_str()).and_then(|p| p.key.array());
+                if current != pinned && current != Some(offered_key) {
+                    return Err(format!("the service key pinned for {hub} changed during rotation"));
+                }
                 if let Some(pinned) = next_hubs.get_mut(hub.as_str()) {
                     pinned.key = offered_key.into();
                     grow(&mut pinned.lineage, rotations);
                 }
-                self.save(&next_hubs).map_err(|error| error.to_string())?;
-                *hubs = next_hubs;
+                self.publish_hubs(next_hubs).map_err(|error| error.to_string())?;
                 return Ok(PublicKey::from_bytes(offered_key));
             }
         }
@@ -503,14 +511,12 @@ impl Assets {
     /// The hub put the history this machine saw aside when it recovered
     /// (design §17): the head it saw is forgotten.
     pub(crate) fn forget_seen(&self, hub: &HubId) -> io::Result<()> {
-        let mut hubs = self.hubs.lock();
-        let mut next = hubs.clone();
+        let _writer = self.publishing_hubs.lock_for_io();
+        let mut next = self.hubs.lock().clone();
         if let Some(pinned) = next.get_mut(hub.as_str()) {
             pinned.seen = None;
         }
-        self.save(&next)?;
-        *hubs = next;
-        Ok(())
+        self.publish_hubs(next)
     }
 
     /// The latest chain head the hub's word carried here.
@@ -524,21 +530,15 @@ impl Assets {
     /// nothing: what it says may let go of evidence the head stands for.
     pub(crate) fn heard(&self, hub: &HubId, key: &PublicKey, statement: &[u8], word: &[u8]) -> bool {
         let Some((seq, head)) = heard_word(key, statement, word) else { return false };
-        let mut hubs = self.hubs.lock();
-        let Some(pinned) = hubs.get(hub.as_str()) else { return false };
+        let _writer = self.publishing_hubs.lock_for_io();
+        let mut next = self.hubs.lock().clone();
+        let Some(pinned) = next.get_mut(hub.as_str()) else { return false };
         if pinned.seen.as_ref().is_some_and(|seen| seen.seq >= seq) {
             return true;
         }
-        let mut next = hubs.clone();
-        if let Some(pinned) = next.get_mut(hub.as_str()) {
-            pinned.seen =
-                Some(Seen { seq, head: head.into(), statement: statement.to_vec().into(), word: word.to_vec().into() });
-        }
-        if self.save(&next).is_err() {
-            return false;
-        }
-        *hubs = next;
-        true
+        pinned.seen =
+            Some(Seen { seq, head: head.into(), statement: statement.to_vec().into(), word: word.to_vec().into() });
+        self.publish_hubs(next).is_ok()
     }
 }
 

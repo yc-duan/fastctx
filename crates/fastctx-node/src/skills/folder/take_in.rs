@@ -22,9 +22,8 @@ pub(super) enum Outcome {
     /// Nothing in it changed since it was written: as it stands now.
     Same(Written),
     /// What changed is the skill's next version: what is written there now,
-    /// what to say of it, and what was written there that the newest
-    /// version stands over, for the caller to keep aside.
-    Taken(Written, String, Vec<(String, Vec<u8>)>),
+    /// and what to say of it, including where conflicting edits were kept.
+    Taken(Written, String),
     /// Looked at again later: being written, the hub out of reach, or a
     /// newer version not whole here yet.
     Later(String),
@@ -182,7 +181,6 @@ async fn revive(place: &Place<'_>, name: &str, folder: &std::path::Path, scan: d
         Ok(Reply::Committed { head }) if !head.retired => Outcome::Taken(
             Written { skill: head.skill, name: head.name, version: head.version, files: scan.found, writing: None },
             format!("a skill taken down; brought back as version {} with what the folder holds", head.version),
-            Vec::new(),
         ),
         // Brought back elsewhere meanwhile: the folder is merged with that,
         // as a folder new here is with a skill of its name.
@@ -278,7 +276,6 @@ async fn commit(
             Outcome::Taken(
                 Written { skill: head.skill, name: head.name, version: head.version, files: scan.found, writing: None },
                 said,
-                Vec::new(),
             )
         }
         // A folder made under the name of a skill taken down brings it back

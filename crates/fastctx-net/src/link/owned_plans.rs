@@ -10,12 +10,28 @@ use fastctx_types::{
 
 impl Link {
     pub async fn owned_plan_read(&self, account: &AccountName, owner: &Address) -> Result<Page, String> {
+        self.read_owned_page(account, owner, true).await
+    }
+
+    /// The memory runner already watches the account's plan directory.
+    pub async fn watched_plan(&self, account: &AccountName, owner: &Address) -> Result<Page, String> {
+        if !self.view().automatic_memory && !self.view().background_codex {
+            return Err(fastctx_types::memories::UPGRADE.into());
+        }
+        self.read_owned_page(account, owner, false).await
+    }
+
+    async fn read_owned_page(&self, account: &AccountName, owner: &Address, follow: bool) -> Result<Page, String> {
         let response = self
             .owned_records(
                 account,
                 Request::Record {
                     conversation: owner.clone(),
-                    request: Records::Read { kind: plan::KIND.into(), key: owner.resident.to_string() },
+                    request: if follow {
+                        Records::Read { kind: plan::KIND.into(), key: owner.resident.to_string() }
+                    } else {
+                        Records::ReadOnce { kind: plan::KIND.into(), key: owner.resident.to_string() }
+                    },
                 },
             )
             .await?;

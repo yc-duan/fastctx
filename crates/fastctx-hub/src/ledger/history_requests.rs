@@ -12,8 +12,9 @@ pub(crate) async fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, question: 
         let ledgers = hub.ledgers.lock();
         let mut revision =
             ledgers.towns.get(town).and_then(|ledger| ledger.history.submitted(name, submission)).cloned();
+        drop(ledgers);
         if let Some(revision) = &mut revision {
-            crate::history_projection::revision(hub, &store.book.directory, account, revision);
+            crate::history_projection::revision(hub, &store.indexed(), account, revision);
         }
         return Ok(Told::HistorySubmitted { revision: revision.map(Box::new) });
     }
@@ -29,14 +30,16 @@ pub(crate) async fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, question: 
         let store = hub.store();
         super::requests::authorize(&store.book.directory, from, &account, &town, document.is_some())?;
         let ledgers = hub.ledgers.lock();
-        let ledger = ledgers.towns.get(&town).ok_or("the project has no ledger")?;
+        let ledger = ledgers.towns.get(&town);
         let Some((name, version, include_versions)) = &document else {
-            let mut catalog = ledger.history.catalog();
+            let mut catalog = ledger.map(|book| book.history.catalog()).unwrap_or_default();
+            drop(ledgers);
             for revision in &mut catalog.documents {
-                crate::history_projection::revision(hub, &store.book.directory, &account, revision);
+                crate::history_projection::revision(hub, &store.indexed(), &account, revision);
             }
             return Ok(Told::HistoryCatalog { catalog });
         };
+        let ledger = ledger.ok_or("the project has no ledger")?;
         fastctx_types::history::markdown::check_name(name)?;
         let revision = ledger.history.get(name, *version).ok_or("the history document or revision does not exist")?;
         let versions = if *include_versions { ledger.history.versions(name) } else { Vec::new() };
@@ -65,9 +68,9 @@ pub(crate) async fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, question: 
     check(hub)?;
     let mut document = entry;
     let store = hub.store();
-    crate::history_projection::revision(hub, &store.book.directory, &account, &mut document.revision);
+    crate::history_projection::revision(hub, &store.indexed(), &account, &mut document.revision);
     for revision in &mut document.versions {
-        crate::history_projection::revision(hub, &store.book.directory, &account, revision);
+        crate::history_projection::revision(hub, &store.indexed(), &account, revision);
     }
     Ok(Told::HistoryDocument { document: Box::new(document) })
 }

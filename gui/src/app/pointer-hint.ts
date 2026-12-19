@@ -27,6 +27,7 @@ export function installPointerHints(): void {
   let warmUntil = 0;
   /** Pressed: the hint stays away until the pointer moves to another mark. */
   let pressed = false;
+  let down: { x: number; y: number } | null = null;
   const pointer = { x: 0, y: 0 };
 
   // A page may write the mark's `title` while the pointer rests on it.
@@ -72,7 +73,8 @@ export function installPointerHints(): void {
     const under = box.height > TALL ? pointer.y + 20 : box.bottom + 6;
     const over = (box.height > TALL ? pointer.y - 12 : box.top - 6) - height;
     bubble.style.left = `${left}px`;
-    bubble.style.top = `${under + height <= innerHeight - 8 || over < 8 ? under : over}px`;
+    const top = under + height <= innerHeight - 8 || over < 8 ? under : over;
+    bubble.style.top = `${Math.max(8, Math.min(top, innerHeight - height - 8))}px`;
   };
 
   /** Gives the mark its `title` back as the pointer leaves it. */
@@ -87,7 +89,7 @@ export function installPointerHints(): void {
   const onto = (next: HTMLElement | null) => {
     if (next === mark) return;
     giveBack();
-    pressed = false;
+    pressed = !!down && down.x === pointer.x && down.y === pointer.y;
     clearTimeout(timer);
     if (!next) {
       hide(true);
@@ -122,6 +124,7 @@ export function installPointerHints(): void {
       if (event.pointerType === "touch") return;
       pointer.x = event.clientX;
       pointer.y = event.clientY;
+      if (down && (pointer.x !== down.x || pointer.y !== down.y)) down = null;
       // A page drawn anew under a resting pointer takes its mark away.
       if (mark && !mark.isConnected) onto(null);
     },
@@ -136,7 +139,10 @@ export function installPointerHints(): void {
   );
   document.addEventListener(
     "pointerdown",
-    () => {
+    (event) => {
+      // A click can replace the hovered control with another one under
+      // the stationary pointer. Keep the new hint out of the edit field.
+      down = { x: event.clientX, y: event.clientY };
       pressed = true;
       hide();
     },

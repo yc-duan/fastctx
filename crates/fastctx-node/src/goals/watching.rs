@@ -2,45 +2,20 @@
 
 use super::{operations, records::Changed, scope};
 use crate::Node;
-use fastctx_types::access::{Acting, HubAccount};
+use fastctx_types::access::HubAccount;
 use fastctx_types::ipc::Failure;
 use fastctx_types::{Address, ResidentId};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-pub(crate) fn start(node: &Arc<Node>) {
-    let node = node.clone();
-    fastctx_platform::lasting::spawn(move || {
-        let node = node.clone();
-        async move {
-            let mut views = node.views.subscribe();
-            let mut residents = node.residents.changes();
-            loop {
-                let mut accounts = BTreeSet::new();
-                for link in node.links() {
-                    for account in node.accounts_on(&link, &Acting::Here) {
-                        accounts.insert(HubAccount { hub: link.membership().id.clone(), account });
-                    }
-                }
-                for record in node.residents.everyone() {
-                    if let Acting::Accounts { accounts: serving } = record.about.acting {
-                        accounts.extend(serving);
-                    }
-                }
-                for account in accounts {
-                    if node.goals.watching.lock().insert(account.clone()) {
-                        let node = node.clone();
-                        super::archive::start(&node, &account);
-                        fastctx_platform::lasting::spawn(move || follow(node.clone(), account.clone()));
-                    }
-                }
-                tokio::select! {
-                    result = views.changed() => { if result.is_err() { return; } },
-                    result = residents.changed() => { if result.is_err() { return; } },
-                }
-            }
-        }
-    });
+pub(crate) fn watch_account(node: &Arc<Node>, account: &HubAccount) -> Vec<tokio::task::JoinHandle<()>> {
+    if !node.goals.available() {
+        return Vec::new();
+    }
+    let mut tasks = super::archive::start(node, account);
+    let (node, account) = (node.clone(), account.clone());
+    tasks.push(fastctx_platform::lasting::spawn(move || follow(node.clone(), account.clone())));
+    tasks
 }
 
 async fn follow(node: Arc<Node>, account: HubAccount) {
@@ -61,13 +36,16 @@ async fn follow(node: Arc<Node>, account: HubAccount) {
 async fn consume(node: &Arc<Node>, account: &HubAccount) -> Result<(), Failure> {
     let mut changes = operations::bounded(node.goals.records.watch(account, operations::KIND)).await?;
     fastctx_platform::readings::counter("goals.watch.listed").add(1);
-    let rows = operations::bounded(node.goals.records.list(account, operations::KIND)).await?;
+    // The watch starts with a complete list on the subscribed connection.
+    let rows = operations::bounded(changes.next()).await?;
+    let mut listed = BTreeSet::new();
     for row in rows {
+        listed.insert(row.key.clone());
         refresh_one(node, account, row).await;
     }
     let pinned: Vec<_> = node.residents.everyone().map(|record| record.about.id).collect();
     for resident in pinned {
-        if scope::pinned(node, &resident).await?.as_ref() == Some(account) {
+        if !listed.contains(resident.as_str()) && scope::pinned(node, &resident).await?.as_ref() == Some(account) {
             refresh_one(node, account, Changed { key: resident.to_string(), version: 0 }).await;
         }
     }
@@ -89,7 +67,7 @@ async fn refresh_one(node: &Arc<Node>, account: &HubAccount, row: Changed) {
     }
 }
 
-fn retry(node: &Arc<Node>, account: &HubAccount, key: String) {
+pub(super) fn retry(node: &Arc<Node>, account: &HubAccount, key: String) {
     if !node.goals.retrying.lock().insert((account.clone(), key.clone())) {
         return;
     }
@@ -101,6 +79,13 @@ fn retry(node: &Arc<Node>, account: &HubAccount, key: String) {
             let mut told = None;
             loop {
                 tokio::time::sleep(again.next()).await;
+                let Some(link) = node.link_of(&account.hub) else { break };
+                if link.view_current() {
+                    let view = link.view();
+                    if !view.may_act_for(&account.account, &view.me) {
+                        break;
+                    }
+                }
                 match refresh(&node, &account, Changed { key: key.clone(), version: 0 }).await {
                     Ok(()) => break,
                     Err(failure) if told.as_ref() != Some(&failure.message) => {
@@ -186,7 +171,7 @@ async fn refresh(node: &Arc<Node>, account: &HubAccount, row: Changed) -> Result
 
 /// What is applied of the conversation's goal now: for which account, its
 /// version, and which goal.
-fn applied(node: &Node, resident: &ResidentId) -> Option<(HubAccount, Option<u64>, Option<String>)> {
+pub(super) fn applied(node: &Node, resident: &ResidentId) -> Option<(HubAccount, Option<u64>, Option<String>)> {
     node.goals
         .views
         .lock()

@@ -3,6 +3,7 @@
 // account, and deletes it with the conversations in it. A project shared
 // with the reader says whose it is.
 
+import { exportProject } from "../history/export";
 import { escape } from "../conversation/prose";
 import { loginsOf, type AccountChange, type HubAccounts, type Login, type ProjectSeen } from "../world/accounts";
 import { coOwnersOf, isLocked, isVisitor } from "./reach";
@@ -15,6 +16,7 @@ import type { Store } from "./store";
 
 export interface ProjectActsWords {
   more: string;
+  export: string;
   share: string;
   transfer: string;
   shareTitle(project: string): string;
@@ -36,6 +38,7 @@ export interface ProjectActsWords {
 
 export const zhProjectActs: ProjectActsWords = {
   more: "更多",
+  export: "导出项目资料…",
   share: "共享…",
   transfer: "转交…",
   shareTitle: (project) => `共享「${project}」`,
@@ -58,6 +61,7 @@ export const zhProjectActs: ProjectActsWords = {
 
 export const enProjectActs: ProjectActsWords = {
   more: "More",
+  export: "Export project…",
   share: "Share…",
   transfer: "Hand over…",
   shareTitle: (project) => `Share “${project}”`,
@@ -116,11 +120,11 @@ export class ProjectActs {
   acts(town: string): MenuAct[] {
     const hold = this.hold(town);
     const { words } = this.options;
-    if (!hold) return [];
     return [
-      ...(hold.gives ? [{ act: "share", icon: "colleague" as const, label: words.share }] : []),
-      ...(hold.gives ? [{ act: "transfer", icon: "move" as const, label: words.transfer }] : []),
-      ...(hold.mine && hold.hub.deletes_projects ? [{ act: "delete", icon: "trash" as const, label: words.remove, danger: true }] : []),
+      { act: "export", icon: "save", label: words.export },
+      ...(hold?.gives ? [{ act: "share", icon: "colleague" as const, label: words.share }] : []),
+      ...(hold?.gives ? [{ act: "transfer", icon: "move" as const, label: words.transfer }] : []),
+      ...(hold?.mine && hold.hub.deletes_projects ? [{ act: "delete", icon: "trash" as const, label: words.remove, danger: true }] : []),
     ];
   }
 
@@ -136,7 +140,8 @@ export class ProjectActs {
 
   /** Does one of its acts, chosen from this "⋯" or the sidebar's. */
   run(act: string, town: string, name: string): void {
-    if (act === "share") this.share(town, name);
+    if (act === "export") exportProject(town, name);
+    else if (act === "share") this.share(town, name);
     else if (act === "transfer") this.transfer(town, name);
     else if (act === "delete") this.remove(town, name);
   }

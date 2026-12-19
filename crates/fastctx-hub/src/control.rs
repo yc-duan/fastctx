@@ -14,12 +14,13 @@ use fastctx_net::envelope::{Envelope, Kind};
 use fastctx_net::sign::{PublicKey, Signature};
 use fastctx_net::wire::{CallStatus, Change, Down, HEARTBEAT, Letters, Question, Refusal, SILENCE, Told, Up};
 use fastctx_types::access::Purpose;
-use fastctx_types::{AccountName, AgentName, MachineName};
+use fastctx_types::{AccountName, MachineName};
 use jiff::Timestamp;
 use tokio::sync::mpsc;
 
 mod asset_answers;
 pub(crate) mod diagnostics;
+mod edits;
 mod encoding;
 mod sending;
 mod transport;
@@ -57,6 +58,7 @@ pub(crate) struct Asking {
 /// What a member says of itself when its session opens.
 pub(crate) struct Said {
     pub replicated_records: bool,
+    pub replica_births: bool,
     pub call_details: bool,
     /// The machine that forwards its connection here, if any.
     pub through: Option<String>,
@@ -96,6 +98,7 @@ pub(crate) struct Said {
     /// Whether it reads the records of machines' update settings changed.
     pub machine_updates: bool,
     pub history_switch: bool,
+    pub separate_notes: bool,
     pub account_records: bool,
     pub record_keys: bool,
     pub skill_files: bool,
@@ -107,6 +110,8 @@ pub(crate) struct Said {
     pub cancels: bool,
     /// Whether it reads who is online as it changes.
     pub presence: bool,
+    pub number_updates: bool,
+    pub packed_control: bool,
     /// Whether it reads an answer too large for one frame in parts.
     pub parts: bool,
     /// Whether it reads what changed in its view (`Down::View`).
@@ -166,6 +171,7 @@ impl Standing {
 #[cfg(feature = "change-drill")]
 pub(crate) mod change_probe;
 mod in_flight;
+mod login;
 
 pub(crate) use in_flight::InFlight;
 
@@ -247,7 +253,7 @@ pub(crate) async fn session(
     };
     let generation = hub.next();
     let reads_afoot = said.afoot;
-    let out = Outq::new(said.parts);
+    let out = Outq::new(said.parts, said.packed_control);
     if let Err(reason) = open(&hub, &name, key, generation, out.clone(), letters, peer, said).await {
         hub.log.line(format_args!("{peer}: the session of {name} could not open: {reason}"));
         refuse(&mut socket, reason).await;
@@ -272,11 +278,12 @@ pub(crate) async fn session(
     hub.troubles.connected(&hub, &name, key, crate::updates::reported_kind(&hub, &key));
     hub.present(&name);
     if reads_afoot {
-        crate::afoot::came(&hub, &name);
+        crate::afoot::session_changed(&hub, &name);
     } else {
         out.afoot_started();
     }
 
+    socket.get_ref().get_ref().0.control();
     let pulse = crate::pulse_of(&socket);
     let socket = sending::Socket::new(socket, &hub, name.clone(), key);
     let mut transport = transport::Transport::start(socket, pulse, &hub.network);
@@ -287,28 +294,22 @@ pub(crate) async fn session(
         // Dropped when the writer returns, which the reader notices.
         let _stopped = stopped;
         loop {
-            let next = queue.next().await;
-            let Some(next) = next else { break };
-            let (preparing, reader, preparing_queue) = (telling.clone(), member_name.clone(), queue.clone());
-            let (frames, last) = match fastctx_platform::task::spawn_blocking(move || {
-                encoding::prepare(&preparing, &reader, member, &preparing_queue, next)
-            })
-            .await
+            let (preparing, reader) = (telling.clone(), member_name.clone());
+            let (frames, last) = match queue
+                .next(move |queue, next| encoding::prepare(&preparing, &reader, member, queue, next))
+                .await
             {
-                Ok(Ok(prepared)) => prepared,
-                Ok(Err(error)) => {
-                    telling.log.line(format_args!("{member_name}: {error}"));
-                    return;
-                }
+                Ok(Some(prepared)) => prepared,
+                Ok(None) => break,
                 Err(error) => {
-                    telling.log.line(format_args!("{member_name}: preparing outgoing frames: {error}"));
+                    telling.log.line(format_args!("{member_name}: {error}"));
                     return;
                 }
             };
             for (outgoing, dissolved) in frames {
-                let (written, received) = tokio::sync::oneshot::channel();
+                let (written, received) = dissolved.then(tokio::sync::oneshot::channel).unzip();
                 tokio::select! {
-                    sent = output.send(transport::Packet { outgoing, last, written: dissolved.then_some(written) }) => {
+                    sent = output.send(transport::Packet { outgoing, queued: std::time::Instant::now(), last, written }) => {
                         if sent.is_err() { return; }
                     }
                     why = queue.overflowed() => {
@@ -317,7 +318,9 @@ pub(crate) async fn session(
                     }
                 }
                 // A machine on the network, told it was dissolved.
-                if dissolved && received.await.is_ok() {
+                if let Some(received) = received
+                    && received.await.is_ok()
+                {
                     telling.blocking(move |hub| crate::dissolve::told(&hub, &member)).await;
                 }
             }
@@ -340,6 +343,7 @@ pub(crate) async fn session(
 
     // Whether the writer still has a refusal to deliver before closing.
     let mut uploads = crate::question_parts::Uploads::default();
+    let mut edits = edits::Edits::default();
     let asking = Arc::new(tokio::sync::Semaphore::new(ASKING_EACH));
     let mut upload_clock = tokio::time::interval(HEARTBEAT);
     let mut heard = crate::strain::Heard::default();
@@ -368,13 +372,26 @@ pub(crate) async fn session(
             // The writer stopped: the connection was replaced or ended.
             _ = &mut writer_stopped => break (None, false),
         };
+        let arrived = match &next {
+            Some(Ok(input)) => input.arrived,
+            _ => std::time::Instant::now(),
+        };
+        let mut held_input = None;
         let frame = match next {
             None => break (transport.ended.borrow().as_ref().map(|ended| ended.reason.clone()), false),
             Some(Err(frame)) => frame,
-            Some(Ok(input)) => {
+            Some(Ok(mut input)) => {
                 let bytes = input.bytes.clone();
                 match fastctx_platform::task::spawn_blocking(move || serde_json::from_slice::<Up>(&bytes)).await {
-                    Ok(Ok(frame)) => frame,
+                    Ok(Ok(frame)) => {
+                        if edits::Edits::ordered(&frame) {
+                            // The decoded edit keeps the byte permits, not a
+                            // second copy. A failed decode still needs the id.
+                            input.bytes = Default::default();
+                            held_input = Some(input);
+                        }
+                        frame
+                    }
                     Ok(Err(error)) => {
                         let (reading, member_name, queue) = (hub.clone(), name.clone(), out.clone());
                         let _ = fastctx_platform::task::spawn_blocking(move || {
@@ -424,6 +441,10 @@ pub(crate) async fn session(
             }
             frame => (frame, None),
         };
+        let queue = match &frame {
+            Up::Ask { id, question, .. } => out.for_question(*id, question, arrived),
+            _ => out.clone(),
+        };
         let reservation = match &frame {
             Up::Ask { id, .. } => {
                 let places = asking
@@ -442,19 +463,29 @@ pub(crate) async fn session(
                 match places {
                     Ok(places) => Asking { _parts: reservation, _places: Some(places) },
                     Err(why) => {
-                        let _ = out.send(Out::Frame(Down::Told { id: *id, answer: Err(why) }));
+                        let _ = queue.send(Out::Frame(Down::Told { id: *id, answer: Err(why) }));
                         continue;
                     }
                 }
             }
             _ => Asking { _parts: reservation, _places: None },
         };
-        let (handling, member_name, queue) = (hub.clone(), name.clone(), out.clone());
-        let handled = fastctx_platform::task::spawn_blocking(move || {
+        let (handling, member_name) = (hub.clone(), name.clone());
+        let editing = edits::Edits::ordered(&frame);
+        // Other administrative changes, including a self-removal, must
+        // not pass an earlier edit on this connection.
+        if !editing && matches!(&frame, Up::Ask { question: Question::Manage { .. }, .. }) {
+            edits.finish().await;
+        }
+        let work = move || {
+            fastctx_platform::readings::timing("hub.control.dispatch").record(arrived.elapsed());
             handle(&handling, &member_name, key, generation, &queue, frame, reservation)
-        })
-        .await;
-        match handled {
+        };
+        if editing {
+            edits.submit(&hub, &out, held_input, work);
+            continue;
+        }
+        match fastctx_platform::task::spawn_blocking(work).await {
             Ok(Ok(())) => {}
             Ok(Err(reason)) => {
                 let _ = out.send(Out::End(reason.clone()));
@@ -478,7 +509,6 @@ pub(crate) async fn session(
         writer.abort();
     }
     out.shut();
-    crate::workbench::logins_gone(&hub, &name, generation);
     match ended {
         Some(reason) => hub.log.line(format_args!("{name} disconnected: {reason}")),
         None => hub.log.line(format_args!("{name} disconnected")),
@@ -627,16 +657,25 @@ async fn open(
     }
     let member = store.letters.member(name).ok_or(Refusal::NotMember)?;
     let versions = said.versions;
+    let record_keys = said.record_keys.then(crate::record_subscriptions::Records::default);
     let mut capabilities: crate::post::Capabilities = (&said).into();
     capabilities.purges = said.purges.then_some(key);
     let (registering, registered_name, registered_out) = (hub.clone(), name.clone(), out.clone());
+    let mailbox = member.clone();
     let register = Box::new(move |entry: &crate::store::Letters| -> Result<(), String> {
         let hub = registering;
         let name = &registered_name;
         let out = registered_out;
-        let store = hub.edit_store();
-        let current = store.metadata().indexed().by_key(&key).ok_or("the member was removed while connecting")?;
-        if current.name.as_str() != name.as_str() || hub.moving.frozen() {
+        // Validate the committed name, identity and mailbox while holding
+        // the session table. A removal publishing after this read will end
+        // the inserted session under the same guard. No catalog edit is made.
+        let mut sessions = hub.sessions();
+        let store = hub.store();
+        let current = store.indexed().by_key(&key).ok_or("the member was removed while connecting")?;
+        if current.name.as_str() != name.as_str()
+            || store.letters.member(name).is_none_or(|m| !Arc::ptr_eq(&m, &mailbox))
+            || hub.moving.frozen()
+        {
             return Err("the member or hub moved while connecting; reconnect with its current identity".into());
         }
         let now = entry.connected_at.expect("opened session");
@@ -651,9 +690,11 @@ async fn open(
         });
         let session = Session {
             replicated_records: said.replicated_records,
+            replica_births: said.replica_births && said.account_records,
             key,
+            separate_notes: said.separate_notes,
             account_records: said.account_records,
-            record_keys: said.record_keys.then(Default::default),
+            record_keys,
             skill_files: said.skill_files,
             conversation_plans: said.conversation_plans,
             scratch_locations: said.scratch_locations,
@@ -675,10 +716,13 @@ async fn open(
             version_parts: said.version_parts,
             cancels: said.cancels,
             presence: said.presence,
+            number_updates: said.number_updates,
+            numbers: None,
             project_entry: said.project_entry,
             view_deltas: said.view_deltas,
         };
-        let replaced = hub.sessions().insert(name.clone(), session);
+        let replaced = sessions.insert(name.clone(), session);
+        drop(sessions);
         drop(store);
         if let Some(old) = replaced {
             let _ = old.out.send(Out::End(Refusal::Replaced));
@@ -712,6 +756,7 @@ pub(crate) fn close(hub: &Hub, name: &MachineName, generation: u64) {
             sessions.remove(name);
         }
     }
+    crate::afoot::session_changed(hub, name);
     if let Some(member) = hub.store().letters.member(name) {
         member.later(crate::post::Command::Close { generation });
     }
@@ -912,7 +957,7 @@ fn handle(
         Up::Forgot { id, outcome } => crate::forget::forgot(hub, name, key, id, outcome),
         Up::ForgotAccount { id, outcome } => crate::forget::accounts::forgot(hub, name, id, outcome),
         Up::Purged { id, round, outcome } => crate::purges::purged(hub, name, key, id, round, outcome),
-        Up::Versions { report } => crate::updates::heard(hub, name, generation, *report),
+        Up::Versions { report } => crate::updates::heard(hub, name, key, generation, *report),
         Up::Unfetched { id, why } => crate::updates::unfetched(hub, name, id, why),
         Up::FetchProgress { id, progress } => crate::updates::progress(hub, name, generation, id, progress),
         Up::PackageDone { id } => crate::updates::done(hub, name, generation, id),
@@ -965,16 +1010,22 @@ fn handle(
             ..
         } => {
             let (hub, out) = (hub.clone(), out.clone());
+            let account = match &question {
+                Question::HistoryCatalog { account, .. }
+                | Question::HistoryRead { account, .. }
+                | Question::HistorySubmitted { account, .. } => account.clone(),
+                _ => unreachable!("history read"),
+            };
+            let actor = origin.acting(&hub, &account);
             fastctx_platform::task::spawn(async move {
                 let _reservation = reservation;
-                let account = match &question {
-                    Question::HistoryCatalog { account, .. }
-                    | Question::HistoryRead { account, .. }
-                    | Question::HistorySubmitted { account, .. } => account,
-                    _ => unreachable!("history read"),
-                };
                 let deadline = tokio::time::Instant::now() + crate::readers::WITHIN;
-                let reader = match crate::readers::account(&hub, &origin, account, &out, deadline).await {
+                let kind = if matches!(&question, Question::HistoryCatalog { .. }) {
+                    crate::readers::Kind::Catalog
+                } else {
+                    crate::readers::Kind::Document
+                };
+                let reader = match crate::readers::account(&hub, &origin, &account, &out, deadline, kind).await {
                     Ok(permit) => permit,
                     Err(why) => {
                         let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
@@ -982,13 +1033,13 @@ fn handle(
                     }
                 };
                 let answer = crate::readers::run(
-                    reader,
+                    reader.clone(),
                     &out,
                     deadline,
-                    crate::ledger::history_requests::ask(&hub, &origin, question),
+                    actor.through(&hub, crate::ledger::history_requests::ask(&hub, &origin, question)),
                 )
                 .await;
-                let _ = out.send(Out::Frame(Down::Told { id, answer }));
+                crate::readers::finish(&out, id, answer, Some(reader)).await;
             });
         }
         Up::Ask { id, question: question @ (Question::ProjectIndex { .. } | Question::MemoryRead { .. }), .. } => {
@@ -999,11 +1050,12 @@ fn handle(
             question: Question::MemoryWrite { town, account, entry } | Question::HistoryWrite { town, account, entry },
             ..
         } => {
-            let (hub, writer, out) = (hub.clone(), name.clone(), out.clone());
+            let writer = crate::ledger::Author::capture(&hub.store(), origin, &town, Some(&account));
+            let (hub, out) = (hub.clone(), out.clone());
             let held = crate::moving::Moving::hold(&hub);
             fastctx_platform::task::spawn(async move {
                 let (_held, _reservation) = (held, reservation);
-                let answer = crate::ledger::write_as(&hub, &writer, town, entry, Some(account)).await;
+                let answer = crate::ledger::write(&hub, writer, town, entry, Some(account), None).await;
                 let _ = out.send(Out::Frame(Down::Told { id, answer }));
             });
         }
@@ -1014,13 +1066,14 @@ fn handle(
             crate::ledger::ask(hub, &origin, out, id, town, after);
         }
         // Written off the store's lock, one entry of a project at a time.
-        Up::Ask { id, question: Question::LedgerWrite { town, entry }, .. } => {
-            let (hub, writer, out) = (hub.clone(), name.clone(), out.clone());
+        Up::Ask { id, question: Question::LedgerWrite { town, entry, edit }, .. } => {
+            let writer = crate::ledger::Author::capture(&hub.store(), origin, &town, edit.as_ref().map(|e| &e.account));
+            let (hub, out) = (hub.clone(), out.clone());
             let held = crate::moving::Moving::hold(&hub);
             fastctx_platform::task::spawn(async move {
                 let _held = held;
                 let _reservation = reservation;
-                let answer = crate::ledger::write(&hub, &writer, town, entry).await;
+                let answer = crate::ledger::write(&hub, writer, town, entry, None, edit).await;
                 let _ = out.send(Out::Frame(Down::Told { id, answer }));
             });
         }
@@ -1051,14 +1104,15 @@ fn handle(
                     return Ok(());
                 }
             };
+            let actor = origin.acting(hub, &account);
             let (hub, from, out) = (hub.clone(), name.clone(), out.clone());
             let held = crate::moving::Moving::hold(&hub);
             fastctx_platform::task::spawn(async move {
                 let _held = held;
                 let _reservation = reservation;
                 let deadline = tokio::time::Instant::now() + crate::readers::WITHIN;
-                let reader = if crate::readers::owned(&request) {
-                    match crate::readers::account(&hub, &origin, &account, &out, deadline).await {
+                let reader = if let Some(kind) = crate::readers::owned(&request) {
+                    match crate::readers::account(&hub, &origin, &account, &out, deadline, kind).await {
                         Ok(permit) => Some(permit),
                         Err(why) => {
                             let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
@@ -1068,12 +1122,12 @@ fn handle(
                 } else {
                     None
                 };
-                let work = crate::owned_records::asked(&hub, from, key, account, request, named);
-                let answer = match reader {
-                    Some(reader) => crate::readers::run(reader, &out, deadline, work).await,
+                let work = actor.through(&hub, crate::owned_records::asked(&hub, from, key, account, request, named));
+                let answer = match &reader {
+                    Some(reader) => crate::readers::run(reader.clone(), &out, deadline, work).await,
                     None => work.await,
                 };
-                let _ = out.send(Out::Frame(Down::Told { id, answer }));
+                crate::readers::finish(&out, id, answer, reader).await;
             });
         }
         Up::Ask { id, question: Question::AccountRecords { account, request }, submission } => {
@@ -1097,12 +1151,8 @@ fn handle(
                 let _held = held;
                 let _reservation = reservation;
                 let deadline = tokio::time::Instant::now() + crate::readers::WITHIN;
-                let reader = if matches!(
-                    &request,
-                    fastctx_types::account_records::Request::Read { .. }
-                        | fastctx_types::account_records::Request::List { .. }
-                ) {
-                    match crate::readers::account(&hub, &origin, &account, &out, deadline).await {
+                let reader = if let Some(kind) = crate::readers::records(&request) {
+                    match crate::readers::account(&hub, &origin, &account, &out, deadline, kind).await {
                         Ok(permit) => Some(permit),
                         Err(why) => {
                             let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
@@ -1113,11 +1163,11 @@ fn handle(
                     None
                 };
                 let work = crate::account_records::asked(&hub, from, key, account, opened, request, named);
-                let answer = match reader {
-                    Some(reader) => crate::readers::run(reader, &out, deadline, work).await,
+                let answer = match &reader {
+                    Some(reader) => crate::readers::run(reader.clone(), &out, deadline, work).await,
                     None => work.await,
                 };
-                let _ = out.send(Out::Frame(Down::Told { id, answer }));
+                crate::readers::finish(&out, id, answer, reader).await;
             });
         }
         Up::Ask { id, question: Question::Assets { request }, .. } => {
@@ -1256,7 +1306,13 @@ fn handle(
             });
         }
         Up::Ask { id, question: Question::Manage { account, change }, .. } => {
-            let (answer, ended) = crate::manage::change(hub, &origin, &account, change);
+            let (answer, ended) = crate::manage::change_checked(hub, &origin, &account, change, |_, _| {
+                if hub.sessions().get(name).is_some_and(|s| s.generation == generation && s.key == key) {
+                    Ok(())
+                } else {
+                    Err("the session was replaced before the change was admitted".into())
+                }
+            });
             reply(Down::Told { id, answer });
             crate::manage::end(hub, ended);
             // The network's update policy, or an update kept for a machine,
@@ -1505,7 +1561,7 @@ fn call_details(
 ) -> Result<(fastctx_net::call_details::CallDetails, Option<diagnostics::Kind>, bool), String> {
     use fastctx_net::{call_details::CallDetails, message::Body};
     match message.body::<Body>().map_err(|error| error.to_string())? {
-        Body::Call { call, .. } | Body::StreamCall { call } => Ok((
+        Body::Call { call, .. } | Body::StreamCall { call, .. } => Ok((
             CallDetails::of(&message.from, &call),
             Some(diagnostics::Kind::of(&call)),
             matches!(call, fastctx_types::remote::RemoteCall::Assets),
@@ -1629,103 +1685,11 @@ fn note_updates(hub: &Hub, message: &Envelope, standing: &Standing) {
 /// The call a message carries, when it carries one.
 fn carried_call(message: &Envelope) -> Option<fastctx_types::remote::RemoteCall> {
     match message.body::<fastctx_net::message::Body>().ok()? {
-        fastctx_net::message::Body::Call { call, .. } | fastctx_net::message::Body::StreamCall { call } => Some(call),
+        fastctx_net::message::Body::Call { call, .. } | fastctx_net::message::Body::StreamCall { call, .. } => {
+            Some(call)
+        }
         _ => None,
     }
-}
-
-/// Preparing a draft's non-image attachment already works for its account:
-/// the host forwards it to that account's storage before a model starts.
-fn upload_login(hub: &Hub, message: &Envelope, standing: &Standing) -> Option<(AgentName, Option<std::path::PathBuf>)> {
-    let fastctx_types::remote::RemoteCall::Upload { target, file, .. } = carried_call(message)? else { return None };
-    if file.media_type.starts_with("image/") {
-        return None;
-    }
-    let agent = match target.conversation_target() {
-        fastctx_types::attachments::UploadTarget::New { agent, .. } => agent.clone(),
-        fastctx_types::attachments::UploadTarget::Draft { resident, .. } => resident.agent(),
-        _ => return None,
-    };
-    if !matches!(agent.as_str(), "codex" | "claude") {
-        return None;
-    }
-    let store = hub.store();
-    let directory = &store.book.directory;
-    if directory.rights(&standing.account, &standing.to).hands {
-        return Some((agent, None));
-    }
-    directory
-        .assisting(&standing.account, &standing.to)
-        .find(|entry| entry.agent == agent)
-        .map(|entry| (agent.clone(), entry.home.clone()))
-}
-
-/// Checks that a call starting a session may use that agent's login on the
-/// machine it goes to, and notes that machine acts for the account from now
-/// on when it did not: an agent of another's machine that works for an
-/// account has to reach the account's machines, and using it is the
-/// account's word for that (`world-network.md`, 一台机器什么时候能代一个
-/// 账号访问别的机器). Being shared a machine or assisted by a login does not
-/// do it.
-fn use_agent(
-    hub: &Hub,
-    message: &Envelope,
-    standing: &Standing,
-    details: &fastctx_net::call_details::CallDetails,
-) -> Result<(), String> {
-    let Some((agent, home)) = details.login.clone().or_else(|| upload_login(hub, message, standing)) else {
-        return Ok(());
-    };
-    let (account, to) = (&standing.account, &standing.to);
-    let noted = {
-        let mut store = hub.edit_store();
-        if let Some(why) = standing.lapsed_in(hub, &store) {
-            return Err(why);
-        }
-        let directory = &store.book.directory;
-        if directory.member(to).is_some_and(|member| member.managed) {
-            return Err(format!("{to} is a managed machine: no conversation lives there"));
-        }
-        if !directory.may_use_login(account, to, &agent, home.as_deref()) {
-            let login = home.as_ref().map(|home| home.display().to_string()).unwrap_or_else(|| "default".to_string());
-            return Err(format!("the account {account} may not use the {agent} login {login} on {to}"));
-        }
-        if directory.may_act_for(account, to) {
-            false
-        } else {
-            let before = store.book.clone();
-            // A use kept from an ended assistance gives way to this one.
-            store.book.directory.acting.retain(|kept| !(kept.account == *account && kept.machine == *to));
-            store.book.directory.acting.push(std::sync::Arc::new(fastctx_net::directory::ActsFor {
-                machine: to.clone(),
-                account: account.clone(),
-                since: Timestamp::now(),
-            }));
-            let actor = fastctx_types::machine_log::Actor {
-                account: Some(account.clone()),
-                authenticated: true,
-                member: Some(message.from.clone()),
-                peer: None,
-            };
-            let action = fastctx_types::machine_log::Action::AllowActing { machine: to.clone(), agent, home };
-            if let Err(reason) = crate::machine_log::keep(
-                &mut store,
-                &before.directory,
-                actor,
-                action,
-                fastctx_types::machine_log::Outcome::Done,
-            ) {
-                store.book = before;
-                return Err(reason);
-            }
-            true
-        }
-    };
-    if noted {
-        hub.log.line(format_args!("{to} acts for {account} from now on: it used an agent there"));
-        hub.changed();
-    }
-    Ok(())
 }
 
 fn call(
@@ -1765,7 +1729,7 @@ fn call(
         Ok(details) => details,
         Err(reason) => return CallStatus::Refused { reason },
     };
-    if let Err(reason) = use_agent(hub, &message, &standing, &details) {
+    if let Err(reason) = login::use_agent(hub, &message, &standing, &details, &store, generation, target_generation) {
         return CallStatus::Refused { reason };
     }
     note_updates(hub, &message, &standing);
@@ -1895,7 +1859,7 @@ fn ask(
     let origin = crate::origin::Origin { name: name.clone(), key: public };
     match question {
         Question::HistorySubmitted { .. } => Err("history reads are dispatched asynchronously".into()),
-        Question::RecordWatching { account, record_kind, watch, following } => {
+        Question::RecordWatching { account, record_kind, watch, owner, following } => {
             crate::account_records::begin(
                 hub,
                 name,
@@ -1903,7 +1867,7 @@ fn ask(
                 &account,
                 &fastctx_types::account_records::Request::List { kind: record_kind.clone() },
             )?;
-            crate::record_subscriptions::watch(hub, name, &public, &account, &record_kind, &watch, following)?;
+            crate::record_subscriptions::watch(hub, name, &public, &account, &record_kind, (&watch, owner.as_ref()), following)?;
             Ok(Told::Done)
         }
         Question::RecordFollowing { account, record_kind, key, following } => {
@@ -1917,7 +1881,7 @@ fn ask(
             if following {
                 crate::record_subscriptions::follow(hub, name, &public, &account, &record_kind, &key)?;
             } else {
-                crate::record_subscriptions::deleted(hub, name, &account, &record_kind, &key);
+                crate::record_subscriptions::deleted(hub, name, &public, &account, &record_kind, &key);
             }
             Ok(Told::Done)
         }

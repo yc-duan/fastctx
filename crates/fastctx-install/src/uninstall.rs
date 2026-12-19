@@ -3,7 +3,7 @@
 mod application;
 mod files;
 mod legacy;
-mod path;
+pub(crate) mod path;
 pub use path::ZPROFILE_LINES;
 
 pub use application::{application_directories, remove_application_data};

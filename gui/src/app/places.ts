@@ -5,8 +5,8 @@ import type { Address } from "../world/events";
 import type { AgentSection, AgentTab } from "./profile-words";
 
 /** The features a World can turn on (`world-gui.md`, 功能). */
-export type Feature = "conversations" | "collaboration" | "sentinels" | "history";
-const features: Feature[] = ["conversations", "collaboration", "sentinels", "history"];
+export type Feature = "conversations" | "collaboration" | "history" | "tasks";
+const features: Feature[] = ["conversations", "collaboration", "history", "tasks"];
 const sections: AgentSection[] = ["claude", "codex", "prompt", "skills", "mcp"];
 
 /** A login's page's views but the first (`ledger/login-page.ts`). */
@@ -60,8 +60,7 @@ export type Place =
   /** Every conversation the user archived, to look back at or restore. */
   | { kind: "archived" }
   | { kind: "settings" }
-  /** What World keeps on this computer, and deleting it. */
-  | { kind: "data" }
+  | { kind: "storage"; tab?: "overview" | "files" | "history" | "device"; target?: {hub:string;account:string;device:string} }
   /** Into a network: joining one, or making a new one; with neither, the
    *  page asks which. */
   | { kind: "login"; way?: "join" | "new" | "code" }
@@ -73,13 +72,7 @@ export type Place =
   | { kind: "file"; machine: string; path: string; tail: boolean }
   /** A machine's folders, and a file among them opened to what it holds or
    *  to its changes. */
-  | { kind: "files"; machine: string; path: string | null; tab: "content" | "changes" | null; /** The folder its tree starts at, where no file is asked for. */ folder?: string | null }
-  /** What one of a conversation's watchers did, read on the machine it
-   *  lives on: the life of it `generation` names. */
-  | { kind: "sentinel"; home: string; id: string; generation: number }
-  /** Every watcher of the user's accounts, ended or not: what each did
-   *  over the last days, and what it took. */
-  | { kind: "sentinels" };
+  | { kind: "files"; machine: string; path: string | null; tab: "content" | "changes" | null; /** The folder its tree starts at, where no file is asked for. */ folder?: string | null };
 
 const part = encodeURIComponent;
 
@@ -129,8 +122,12 @@ export function link(place: Place): string {
       return "#/archived";
     case "settings":
       return "#/settings";
-    case "data":
-      return "#/data";
+    case "storage":
+      if(place.tab==="history"&&place.target){
+        const {hub,account,device}=place.target;
+        return `#/storage/history/${part(hub)}/${part(account)}/${part(device)}`;
+      }
+      return !place.tab || place.tab === "overview" ? "#/storage" : `#/storage/${place.tab}`;
     case "login":
       return place.way ? `#/login/${place.way}` : "#/login";
     case "account":
@@ -142,10 +139,6 @@ export function link(place: Place): string {
     case "files":
       if (place.path === null) return place.folder ? `#/files/${part(place.machine)}/in/${part(place.folder)}` : `#/files/${part(place.machine)}`;
       return `#/files/${part(place.machine)}/${place.tab ?? "content"}/${part(place.path)}`;
-    case "sentinel":
-      return `#/sentinel/${part(place.home)}/${part(place.id)}/${place.generation}`;
-    case "sentinels":
-      return "#/sentinels";
   }
 }
 
@@ -226,7 +219,12 @@ export function placeOf(hash: string): Place {
     case "settings":
       return { kind: "settings" };
     case "data":
-      return { kind: "data" };
+      return { kind: "storage", tab: "device" };
+    case "storage": {
+      const tab = parts[1];
+      if(tab==="history"&&parts[2]&&parts[3]&&parts[4])return {kind:"storage",tab,target:{hub:parts[2],account:parts[3],device:parts[4]}};
+      return tab === "files" || tab === "history" || tab === "device" ? { kind: "storage", tab } : { kind: "storage" };
+    }
     // An address from before accounts, kept so old links still open.
     case "welcome":
     case "login":
@@ -247,13 +245,6 @@ export function placeOf(hash: string): Place {
       if (parts[1] && parts[2] === "in" && parts[3]) return { kind: "files", machine: parts[1], path: null, tab: null, folder: parts.slice(3).join("/") };
       if (parts[1]) return { kind: "files", machine: parts[1], path: parts[3] ? parts.slice(3).join("/") : null, tab: parts[2] === "changes" ? "changes" : parts[2] === "content" && parts[3] ? "content" : null };
       break;
-    case "sentinel": {
-      const generation = Number(parts[3]);
-      if (parts[1] && parts[2] && Number.isSafeInteger(generation) && generation >= 0) return { kind: "sentinel", home: parts[1], id: parts[2], generation };
-      break;
-    }
-    case "sentinels":
-      return { kind: "sentinels" };
   }
   return { kind: "home" };
 }

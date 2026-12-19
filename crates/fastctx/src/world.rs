@@ -149,8 +149,8 @@ pub struct AssistArgs {
     /// End the assistance.
     #[arg(long)]
     off: bool,
-    /// With --off: end it for good, deleting the conversations born under
-    /// it, wherever the hub can (design-forget-account-v2.md F1/F3).
+    /// With --off, permanently delete the conversations started under this
+    /// assistance wherever the hub can reach them.
     #[arg(long, requires = "off")]
     purge: bool,
     /// When the assistance ends by itself: a date and time on this
@@ -340,6 +340,10 @@ pub enum HubCommand {
         /// through the firewall to it.
         #[arg(long)]
         service: bool,
+        /// If setup previously stopped, reuse the matching hub, its
+        /// addresses and its administrator without resetting the password.
+        #[arg(long)]
+        resume: bool,
     },
     /// Run the hub in the foreground.
     Serve {
@@ -715,6 +719,7 @@ pub fn assist(args: AssistArgs) -> anyhow::Result<()> {
         manages: Some(args.manages).filter(|_| !args.off),
         direct: None,
         purge: args.purge,
+        all_assists: false,
         shown: Vec::new(),
     };
     self::change(args.hub, owner, change)?;
@@ -912,22 +917,34 @@ pub fn hub(command: HubCommand) -> anyhow::Result<()> {
     let root = fastctx_platform::fastctx_root()?;
     let dir = |dir: Option<std::path::PathBuf>| dir.unwrap_or_else(|| fastctx_hub::default_dir(&root));
     match command {
-        HubCommand::Init { name, admin, public, listen, dir: chosen, service } => {
+        HubCommand::Init { name, admin, public, listen, dir: chosen, service, resume } => {
             let dir = dir(chosen);
             let listen = listen.unwrap_or_else(|| std::net::SocketAddr::from(([0, 0, 0, 0], public[0].port())));
-            let password = crate::secret::new_password(&format!("A password for {admin}: "))?;
-            // A hub dissolved here before still tells the machines that were
-            // away; one whose service is replaced anyway is ended first.
-            if service && fastctx_hub::dissolve::dissolved(&dir)?.is_some() {
-                crate::hub_retire::retire_elevated(&dir)?;
+            use fastctx_hub::founding::{Setup, setup};
+            let existing = resume && setup(&dir, &name, &admin, &public, listen)? == Setup::Existing;
+            if existing {
+                println!("Continuing setup of {name} with the existing administrator password.");
+            } else {
+                let password = crate::secret::new_password(&format!("A password for {admin}: "))?;
+                if service && fastctx_hub::dissolve::dissolved(&dir)?.is_some() {
+                    crate::hub_retire::retire_elevated(&dir)?;
+                }
+                let new = fastctx_hub::New {
+                    name: name.clone(),
+                    public: public.clone(),
+                    listen,
+                    admin: admin.clone(),
+                    password,
+                };
+                fastctx_hub::init(&dir, new)?;
             }
-            let new =
-                fastctx_hub::New { name: name.clone(), public: public.clone(), listen, admin: admin.clone(), password };
-            fastctx_hub::init(&dir, new)?;
             let at = public.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
             println!("the hub {name} is in {}; its super administrator is {admin}", dir.display());
-            let started = if service { keep_hub(&dir)? } else { false };
-            if started {
+            if service {
+                anyhow::ensure!(
+                    keep_hub(&dir)?,
+                    "the network is saved but its service is unavailable. Start the hub with fastctx hub serve"
+                );
                 println!("it runs as a system service, reached at {at}");
                 eprintln!("Log in from a computer with `fastctx login {} {admin}`.", public[0]);
             } else {

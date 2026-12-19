@@ -76,7 +76,7 @@ pub enum WorldSaid {
 }
 
 /// The goal's facts by the words their engine begins them with.
-const GOAL_FACTS: [(&str, GoalFact); 15] = [
+const GOAL_FACTS: &[(&str, GoalFact)] = &[
     ("The goal is on.", GoalFact::Opened),
     ("The user stopped this turn; the goal is paused.", GoalFact::UserStopped),
     ("The requesting conversation paused the goal.", GoalFact::RequesterPaused),
@@ -90,8 +90,11 @@ const GOAL_FACTS: [(&str, GoalFact); 15] = [
     ("The standing goal stopped twice in a row with nothing left to wake it.", GoalFact::StandingUnwoken),
     ("The colleague's current goal changed what this conversation is waiting for.", GoalFact::WaitingChanged),
     ("Two consecutive sentinel suggestions were delivered; this stop is accepted.", GoalFact::ReviewExhausted),
+    ("The reviewer has already made two consecutive suggestions. This stop stands.", GoalFact::ReviewExhausted),
     ("The goal's sentinel could not judge this stop after three attempts.", GoalFact::ReviewFailed),
+    ("Codex could not review this stop after three attempts.", GoalFact::ReviewFailed),
     ("No sentinel checks this goal, so the stop stands for the user to look at.", GoalFact::Unreviewed),
+    ("This stop stands without an independent review.", GoalFact::Unreviewed),
     ("The goal has failed for six hours while this machine was online.", GoalFact::RetryLimit),
     ("The goal's usage pause has ended.", GoalFact::QuotaRecovered),
     ("The host has not confirmed that ordinary usage is allowed.", GoalFact::QuotaUnknown),
@@ -147,10 +150,12 @@ pub fn world_said(body: &str) -> Option<WorldSaid> {
         let detail = rest.trim().strip_prefix("The host said:").unwrap_or_default();
         return goal(GoalFact::Stopped, detail, category);
     }
-    if text.starts_with("The goal's sentinel, a smaller model that checks this goal") {
+    if text.starts_with("The user's Codex reviewer checked the stop")
+        || text.starts_with("The goal's sentinel, a smaller model that checks this goal")
+    {
         return goal(GoalFact::Advice, text, "");
     }
-    for (words, fact) in GOAL_FACTS {
+    for &(words, fact) in GOAL_FACTS {
         if let Some(detail) = text.strip_prefix(words) {
             return goal(fact, detail, "");
         }

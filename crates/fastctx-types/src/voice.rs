@@ -10,9 +10,7 @@ pub const TOOL: &str = "message_user";
 /// The tool's description as a colleague reads it: the user is the person
 /// the agent that asked it works for, whom it answers when they speak to
 /// it; what that agent wants goes to it (`world-colleagues.md`, 两个工具).
-pub const DESCRIPTION: &str = "Talk to the user: the person the agent that asked you works for. They read what you send here, as messages from you; nothing else you write reaches them, and the last thing you say in a turn goes to the agent that asked you, not to them. Use it to answer the user when they speak to you; what the agent that asked you wants goes to it.
-
-status \"reply\" answers what the user just said; \"info\" can wait until they look; \"urgent\" means they should know soon. message is Markdown. attachments shows files with it: images, diffs, logs, each on its machine.";
+pub const DESCRIPTION: &str = r#"Send Markdown and optional files directly to the user. Set status to "reply" to answer them, "info" for an update they can read later or "urgent" for something needing attention soon. Use message_colleague to contact the requester."#;
 
 /// What the model is told once its words are kept.
 pub const TOLD: &str = "=== told the user ===";

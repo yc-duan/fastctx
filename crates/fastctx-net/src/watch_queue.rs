@@ -58,21 +58,7 @@ pub fn watched_size(watched: &Watched) -> (usize, Option<String>) {
 
 /// Counts encoded bytes without allocating a second copy of a large history.
 pub fn size(value: &impl Serialize) -> usize {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 = self.0.saturating_add(bytes.len());
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    if serde_json::to_writer(&mut count, value).is_err() {
-        return usize::MAX;
-    }
-    count.0
+    fastctx_types::json_size(value).unwrap_or(usize::MAX)
 }
 
 pub fn queued_bytes() -> usize {

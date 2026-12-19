@@ -7,7 +7,7 @@ use std::time::Duration;
 use crossterm::event::{KeyCode, KeyEvent};
 use fastctx_types::access::Written;
 use fastctx_types::collaboration::NativeAgent;
-use fastctx_types::session::AgentActivity;
+use fastctx_types::session::{AgentActivity, AgentWindow};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -20,7 +20,7 @@ use crate::places::events::Events;
 use crate::view::{Got, Sub, View};
 use crate::{paint, text};
 
-struct Came(Result<Box<AgentActivity>, String>);
+struct Came(u64, Result<Box<AgentActivity>, String>);
 
 pub struct AgentPage {
     of: Of,
@@ -30,8 +30,10 @@ pub struct AgentPage {
     /// It worked when the page opened: what it did is read again.
     working: bool,
     events: Events,
-    /// How many events were held when last shown.
-    held: usize,
+    window: AgentWindow,
+    request: u64,
+    earlier: Option<AgentWindow>,
+    later: Option<AgentWindow>,
     read: bool,
     failed: Option<String>,
 }
@@ -50,7 +52,10 @@ impl AgentPage {
             named,
             working: team::agent(agent) == Standing::Working,
             events: Events::new(None),
-            held: 0,
+            window: AgentWindow::Latest,
+            request: 0,
+            earlier: None,
+            later: None,
             read: false,
             failed: None,
         }
@@ -62,16 +67,16 @@ impl View for AgentPage {
         let resident = self.of.address.resident.clone();
         let machine = Written::from(&self.of.address.machine);
         let (agent, working) = (self.id.clone(), self.working);
-        vec![Sub::new(format!("agent:{agent}"), move |world, tell| async move {
+        let (window, request) = (self.window, self.request);
+        vec![Sub::new(format!("agent:{agent}:{request}"), move |world, tell| async move {
             loop {
-                let did = world.agent_activity(resident.clone(), machine.clone(), agent.clone()).await;
+                let did = world.agent_page(resident.clone(), machine.clone(), agent.clone(), window).await;
                 let failed = did.is_err();
-                if !tell.tell(Came(did.map(Box::new).map_err(|error| error.to_string()))) {
+                if !tell.tell(Came(request, did.map(Box::new).map_err(|error| error.to_string()))) {
                     return;
                 }
-                // One that ended is read once; one that could not be read
-                // is asked for again.
-                if !working && !failed {
+                // Only the live end follows subsequent work.
+                if window != AgentWindow::Latest || (!working && !failed) {
                     return;
                 }
                 tokio::time::sleep(Duration::from_secs(4)).await;
@@ -85,14 +90,16 @@ impl View for AgentPage {
 
     fn got(&mut self, _ctx: &Ctx, got: Got) -> Act {
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
-        match came.0 {
+        if came.0 != self.request {
+            return Act::Stay;
+        }
+        match came.1 {
             Ok(did) => {
                 self.read = true;
-                self.failed = did.unavailable.clone();
-                if did.events.len() != self.held {
-                    self.held = did.events.len();
-                    self.events.set(None, did.events);
-                }
+                self.failed = did.unavailable;
+                self.earlier = did.earlier;
+                self.later = did.later;
+                self.events.set(None, did.events);
             }
             Err(why) => {
                 if !self.read {
@@ -104,6 +111,23 @@ impl View for AgentPage {
     }
 
     fn key(&mut self, _ctx: &Ctx, key: KeyEvent) -> Act {
+        let window = match key.code {
+            KeyCode::Char('[') => self.earlier,
+            KeyCode::Char(']') => self.later,
+            KeyCode::Char('L') => Some(AgentWindow::Latest),
+            _ => None,
+        };
+        if let Some(window) = window {
+            self.request += 1;
+            self.window = window;
+            self.earlier = None;
+            self.later = None;
+            self.read = false;
+            self.failed = None;
+            self.events.set(None, Vec::new());
+            self.events.start_at(!matches!(window, AgentWindow::Later { .. }));
+            return Act::Stay;
+        }
         if self.events.key(&key) {
             return Act::Stay;
         }
@@ -127,7 +151,9 @@ impl View for AgentPage {
                     format!("{}{}{}", words.team_agent_unreadable(), words.colon(), text::first_line(why)),
                     look.text(Role::Wrong),
                 )),
-                (None, true) => Line::from(Span::styled(words.watch_nothing(), look.text(Role::Faint))),
+                (None, true) => {
+                    Line::from(Span::styled(words.pick("暂无活动", "No activity yet"), look.text(Role::Faint)))
+                }
                 (None, false) => Line::from(Span::styled(words.lines_reading(), look.text(Role::Faint))),
             };
             paint::line(buffer, parts.body.x, parts.body.y, parts.body.width, &said, &Line::default(), false, look);
@@ -135,6 +161,15 @@ impl View for AgentPage {
             self.events.draw(ctx, buffer, parts.body);
         }
         let mut keys: Vec<(&str, &str)> = Vec::new();
+        if self.earlier.is_some() {
+            keys.push(("[", words.pick("更早", "Earlier")));
+        }
+        if self.later.is_some() {
+            keys.push(("]", words.pick("更晚", "Later")));
+        }
+        if self.window != AgentWindow::Latest {
+            keys.push(("L", words.pick("最新", "Latest")));
+        }
         if self.events.has_tools() {
             keys.push(("Ctrl+O", words.key_details(self.events.details())));
         }

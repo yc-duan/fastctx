@@ -20,8 +20,6 @@ export interface PlanWords extends BlockWords {
     resting: string;
     running: (took: string) => string;
     failed: string;
-    /** How a sentinel stands, as its home answered. */
-    sense: (phase: "starting" | "watching" | "satisfied" | "unable" | "withdrawn" | "unavailable") => string;
   };
 }
 
@@ -39,7 +37,6 @@ export const zhPlan: PlanWords = {
     resting: "空闲",
     running: (took) => `运行中，${took}`,
     failed: "出错",
-    sense: (phase) => ({ starting: "启动中", watching: "观测中", satisfied: "已成立", unable: "无法观测", withdrawn: "已撤销", unavailable: "暂不可达" })[phase],
   },
   decide: "待决定",
   suggested: "建议",
@@ -60,7 +57,6 @@ export const enPlan: PlanWords = {
     resting: "resting",
     running: (took) => `running, ${took}`,
     failed: "in trouble",
-    sense: (phase) => ({ starting: "starting", watching: "watching", satisfied: "found", unable: "unable to watch", withdrawn: "withdrawn", unavailable: "unreachable" })[phase],
   },
   decide: "For you to decide",
   suggested: "Suggested",

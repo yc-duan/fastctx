@@ -195,8 +195,8 @@ pub(super) const KINDS: &[Registration] = &[
         Confirmed,
         GenericTombstone
     ),
-    // A sentinel's runs: an asset of the conversation's scope, in the stream
-    // `sentinel-runs/<home>` its home machine orders (design §29, 2.7).
+    // Historical registrations retain their original identities so
+    // older, signed streams can still be checked and collected.
     kind!(
         "conversation.sentinel-run",
         Asset,

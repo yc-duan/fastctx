@@ -8,11 +8,10 @@
 //! Machines are asked as their hubs last told who is connected, none of the
 //! hubs asked again first: the views follow their hubs' changes on their own.
 //! Each round is answered within its bound (`WAITED_ON`, `SEARCHED`); a
-//! machine that does not answer by then is told as not answering. What a
-//! machine says of its agents and logins, whole, is kept, and asked again
-//! once its logins number moved, or who asks it or what they may do there
-//! changed, or the device is not connected to its hub (`Kept`).
+//! machine that does not answer by then is told as not answering. Live
+//! inventory pages use the same incremental reads as a desktop node.
 
+use fastctx_net::{around::inventory::Reading, directory_index::Indexed};
 use fastctx_types::access::Written;
 
 use fastctx_net::around::{self, Heard, Reachable};
@@ -36,89 +35,6 @@ const WAITED_ON: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a search for one thing by its id waits for each machine.
 const SEARCHED: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// What each machine last answered whole of one kind, by hub and machine
-/// key: how it is written, what the answer stood on, and the answer.
-pub(super) type Kept<T> =
-    fastctx_platform::sync::Mutex<std::collections::HashMap<(String, String), (Written, Standing, T)>>;
-
-/// What a machine's answer stands on: its logins number, and the accounts
-/// of this device that ask it with what each may do there and the logins
-/// there that assist each (with the share each holds and whether it manages
-/// the login), as its hub tells them. Another account asking, or one that
-/// may do or see less there, is answered anew: the machine answers each only
-/// what that account may see (`logins::remote::seen`).
-#[derive(Clone, PartialEq)]
-pub(super) struct Standing {
-    number: u64,
-    askers: Vec<(AccountName, fastctx_types::access::Rights, Vec<fastctx_net::directory::Assist>)>,
-}
-
-/// What an answer of the machine of `asked`, one machine asked for each of
-/// its accounts, stands on now, as its hub tells on the connection up now
-/// (a view kept from before it may hold what was taken back meanwhile)
-/// where it tells a logins number; none otherwise.
-fn standing(asked: &[Reachable]) -> Option<Standing> {
-    let first = asked.first()?;
-    if !matches!(first.link.status(), fastctx_net::link::Status::Online { .. }) || !first.link.view_current() {
-        return None;
-    }
-    let view = first.link.view();
-    let member = view.machines().find(|member| member.key == first.key)?;
-    let number = member.numbers?.logins?;
-    let mut askers: Vec<_> = asked
-        .iter()
-        .map(|one| {
-            let mut assists: Vec<_> = view.assisting(&one.account, &member.name).cloned().collect();
-            assists.sort();
-            (one.account.clone(), view.rights(&one.account, &member.name), assists)
-        })
-        .collect();
-    askers.sort_by(|a, b| a.0.cmp(&b.0));
-    askers.dedup();
-    Some(Standing { number, askers })
-}
-
-/// `asked` by machine: each hub and machine key with the questions of it,
-/// one for each account, and what an answer of it stands on now.
-type ByMachine = Vec<((String, String), Vec<Reachable>, Option<Standing>)>;
-
-fn by_machine(asked: Vec<Reachable>) -> ByMachine {
-    let mut machines: ByMachine = Vec::new();
-    for machine in asked {
-        let at = (machine.link.membership().id.to_string(), machine.key.to_string());
-        match machines.iter_mut().find(|(was, _, _)| *was == at) {
-            Some((_, questions, _)) => questions.push(machine),
-            None => machines.push((at, vec![machine], None)),
-        }
-    }
-    for (_, questions, standing_now) in &mut machines {
-        *standing_now = standing(questions);
-    }
-    machines
-}
-
-/// The answers of `kept` still standing for the machines of `asked`; and
-/// the machines to ask, with what an answer of each will stand on.
-fn kept_or_asked<T: Clone>(kept: &Kept<T>, asked: Vec<Reachable>) -> (Vec<(Written, T)>, ByMachine) {
-    let kept = kept.lock();
-    let mut standing: Vec<(Written, T)> = Vec::new();
-    let mut ask = Vec::new();
-    for (at, questions, now) in by_machine(asked) {
-        match (&now, kept.get(&at)) {
-            (Some(now), Some((written, then, answer))) if then == now => {
-                standing.push((written.clone(), answer.clone()))
-            }
-            _ => ask.push((at, questions, now)),
-        }
-    }
-    (standing, ask)
-}
-
-/// Whether an answer was given for every account it was asked for.
-fn whole(observation: Option<&fastctx_types::observation::Observation>) -> bool {
-    observation.is_none_or(|observation| observation.unanswered.is_empty())
-}
-
 impl Device {
     /// Each machine once for every account of this device that may use it;
     /// answers are merged by hub, machine and account.
@@ -130,10 +46,14 @@ impl Device {
             // A hub this device cannot reach now leaves its machines
             // unanswered, never unlisted (`Link::last_view`).
             let Some(view) = session.link.last_view() else { continue };
-            let logins: Vec<AccountName> = view.me().map(|me| me.logins.iter().cloned().collect()).unwrap_or_default();
+            let index = session.link.view_index(&view);
+            let indexed = Indexed::new(&view, &index);
+            let Some(me) = indexed.member(&view.me) else { continue };
             for machine in view.machines() {
-                for account in logins.iter().filter(|account| {
-                    view.admits(&view.me, account, &machine.name, fastctx_types::access::Purpose::Look).is_ok()
+                for account in me.logins.iter().filter(|account| {
+                    indexed
+                        .account_for([*account], &view.me, &machine.name, fastctx_types::access::Purpose::Look)
+                        .is_some()
                 }) {
                     reachable.push(Reachable {
                         link: session.link.clone(),
@@ -245,7 +165,12 @@ impl Device {
         around::answers::presence(source, seen.online, seen.since, since)
     }
 
-    pub(super) async fn since(&self, since: Timestamp, town: Option<TownName>) -> Result<WorldSince, Error> {
+    pub(super) async fn since(
+        &self,
+        since: Timestamp,
+        town: Option<TownName>,
+        recent: Option<&fastctx_types::since::Recent>,
+    ) -> Result<WorldSince, Error> {
         let scope = match &town {
             Some(town) => self.town(town).await?,
             None => WhoScope::World { towns: Vec::new() },
@@ -253,8 +178,11 @@ impl Device {
         let mut issues = Vec::new();
         let mut events = Vec::new();
         let mut undated = Vec::new();
-        let heard =
-            around::ask_known(self.asked(&scope), |_| RemoteCall::Since { since, town: town.clone() }, WAITED_ON).await;
+        let mut asked = self.asked(&scope);
+        if let Some(wanted) = recent {
+            asked.retain(|entry| wanted.includes(Some(&entry.link.membership().id), &entry.written));
+        }
+        let heard = around::ask_known(asked, |_| RemoteCall::Since { since, town: town.clone() }, WAITED_ON).await;
         let mut machines = Vec::new();
         for group in around::answers::collect(heard) {
             let source = group.source.clone();
@@ -287,11 +215,11 @@ impl Device {
         })
     }
 
-    pub(super) async fn look(&self, ids: Vec<String>) -> Result<Vec<LookedUp>, Error> {
+    pub(super) async fn look(&self, ids: Vec<String>, machine: Option<Written>) -> Result<Vec<LookedUp>, Error> {
+        let machines = &self.inventory_targets(machine)?;
         // Every id at once, each answered in its place.
         Ok(futures_util::future::join_all(ids.into_iter().map(|id| async move {
-            let heard =
-                around::ask_known(self.reachable_each(), |_| RemoteCall::Look { id: id.clone() }, SEARCHED).await;
+            let heard = around::ask_known(machines.to_vec(), |_| RemoteCall::Look { id: id.clone() }, SEARCHED).await;
             let mut one = LookedUp { id, found: Vec::new(), jobs: Vec::new(), unasked: Vec::new() };
             for answers in around::answers::collect(heard) {
                 answers.look(&mut one);
@@ -302,90 +230,30 @@ impl Device {
         .await)
     }
 
-    pub(super) async fn agents(&self, machine: Option<Written>) -> Result<WorldAgents, Error> {
-        let reachable = self.reachable_each();
-        let asked: Vec<Reachable> = match machine {
-            Some(machine) => {
-                let session = self.reaching(&machine)?;
-                let asked: Vec<Reachable> = reachable
-                    .into_iter()
-                    .filter(|one| {
-                        one.link.membership().id == session.link.membership().id
-                            && one.link.view().same(&one.name, &machine.name)
-                    })
-                    .collect();
-                if asked.is_empty() {
-                    return Err(failed(format!("{machine} is not a machine this device may use")));
-                }
-                asked
-            }
-            None => reachable,
-        };
-        let (mut machines, asked) = kept_or_asked(&self.agents_kept, asked);
-        let mut standings = std::collections::HashMap::new();
-        let mut questions = Vec::new();
-        for (at, asked, standing) in asked {
-            standings.insert(at, standing);
-            questions.extend(asked);
+    fn inventory_targets(&self, machine: Option<Written>) -> Result<Vec<Reachable>, Error> {
+        let Some(machine) = machine else { return Ok(self.reachable_each()) };
+        let session = self.reaching(&machine)?;
+        let asked: Vec<_> = self
+            .reachable_each()
+            .into_iter()
+            .filter(|one| one.link.hub() == session.link.hub() && one.link.view().same(&one.name, &machine.name))
+            .collect();
+        if asked.is_empty() {
+            return Err(failed(format!("{machine} is not a machine this device may use")));
         }
-        let heard = around::ask_known(questions, |_| RemoteCall::Agents, WAITED_ON).await;
-        for answers in around::answers::collect(heard) {
-            let (at, written) =
-                ((answers.source.hub.to_string(), answers.source.key.clone()), answers.source.written.clone());
-            let answer = answers.agents();
-            if let (Some(Some(standing)), fastctx_types::agents::MachineAgents::Answered { observation, .. }) =
-                (standings.remove(&at), &answer)
-                && whole(observation.as_ref())
-            {
-                self.agents_kept.lock().insert(at, (written.clone(), standing, answer.clone()));
-            }
-            machines.push((written, answer));
-        }
-        machines.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(WorldAgents { machine: self.here(), machines: machines.into_iter().map(|(_, answer)| answer).collect() })
+        Ok(asked)
     }
 
-    pub(super) async fn agent_logins(&self, machine: Option<Written>) -> Result<WorldLogins, Error> {
-        let reachable = self.reachable_each();
-        let asked: Vec<Reachable> = match machine {
-            Some(machine) => {
-                let session = self.reaching(&machine)?;
-                let asked: Vec<Reachable> = reachable
-                    .into_iter()
-                    .filter(|one| {
-                        one.link.membership().id == session.link.membership().id
-                            && one.link.view().same(&one.name, &machine.name)
-                    })
-                    .collect();
-                if asked.is_empty() {
-                    return Err(failed(format!("{machine} is not a machine this device may use")));
-                }
-                asked
-            }
-            None => reachable,
-        };
-        let (mut machines, asked) = kept_or_asked(&self.logins_kept, asked);
-        let mut standings = std::collections::HashMap::new();
-        let mut questions = Vec::new();
-        for (at, asked, standing) in asked {
-            standings.insert(at, standing);
-            questions.extend(asked);
-        }
-        let heard = around::ask_known(questions, |_| RemoteCall::AgentLogins, WAITED_ON).await;
-        for answers in around::answers::collect(heard) {
-            let (at, written) =
-                ((answers.source.hub.to_string(), answers.source.key.clone()), answers.source.written.clone());
-            let answer = answers.logins();
-            if let (Some(Some(standing)), fastctx_types::logins::MachineLoginsHeard::Answered { observation, .. }) =
-                (standings.remove(&at), &answer)
-                && whole(observation.as_ref())
-            {
-                self.logins_kept.lock().insert(at, (written.clone(), standing, answer.clone()));
-            }
-            machines.push((written, answer));
-        }
-        machines.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(WorldLogins { machine: self.here(), machines: machines.into_iter().map(|(_, answer)| answer).collect() })
+    pub(super) async fn agents(&self, machine: Option<Written>, at_once: bool) -> Result<WorldAgents, Error> {
+        let mode = Reading::of(machine.as_ref(), at_once);
+        let machines = self.inventory.cache.agents(self.inventory_targets(machine)?, mode).await;
+        Ok(WorldAgents { machine: self.here(), machines })
+    }
+
+    pub(super) async fn agent_logins(&self, machine: Option<Written>, at_once: bool) -> Result<WorldLogins, Error> {
+        let mode = Reading::of(machine.as_ref(), at_once);
+        let machines = self.inventory.cache.logins(self.inventory_targets(machine)?, mode).await;
+        Ok(WorldLogins { machine: self.here(), machines })
     }
 
     pub(super) async fn nodes(&self) -> Result<NodesReply, Error> {

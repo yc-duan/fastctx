@@ -34,7 +34,7 @@ pub(crate) fn add(record: &Path, paths: Vec<Location>) -> io::Result<()> {
     for chunk in paths.chunks(16) {
         let chunk =
             chunk.iter().map(|value| key(value).map(|key| (key, value.clone()))).collect::<io::Result<Vec<_>>>()?;
-        job.change("scratch", serde_json::to_vec(&chunk)?.len(), move |rows, family| {
+        job.change("scratch", fastctx_types::json_size(&chunk)?, move |rows, family| {
             for (key, location) in chunk {
                 rows.put(family, &key, &location)?;
             }

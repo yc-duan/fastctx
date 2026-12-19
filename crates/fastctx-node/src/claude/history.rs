@@ -204,6 +204,8 @@ pub(crate) fn problem_note(id: &str, problems: &[String], omitted: usize) -> Opt
 pub(crate) struct HostedKept {
     pub(crate) placed: kept::Placed,
     pub(crate) unread: bool,
+    pub(crate) unsettled: bool,
+    pub(crate) unavailable: Vec<String>,
     pub(crate) refused: bool,
 }
 
@@ -226,6 +228,8 @@ pub(crate) async fn hosted_kept(
         fastctx_platform::task::blocking(move || sessions(&reading, &whose)).await
     };
     let mut unread = !problems.is_empty();
+    let mut unavailable = problems.clone();
+    let mut unsettled = false;
     let mut refused = false;
     let reading = fastctx_platform::task::blocking(move || kept::Reading::new(spill)).await?;
     let reading = Arc::new(fastctx_platform::sync::Mutex::new(reading));
@@ -245,11 +249,14 @@ pub(crate) async fn hosted_kept(
                 // Read before it held all its mod saw kept: read again next
                 // time, not kept.
                 unread |= !whole;
+                unsettled |= !whole;
+                unavailable.extend(problem_note(&id, &read.problems, read.problems_omitted));
                 fastctx_platform::task::blocking(move || holding.lock().accept(&id, began, &read)).await?;
             }
             Err(why) => {
                 unread = true;
                 let text = format!("Claude Code's record of session {id}: {why}");
+                unavailable.push(text.clone());
                 fastctx_platform::task::blocking(move || holding.lock().failed(began, text)).await?;
             }
         }
@@ -285,7 +292,7 @@ pub(crate) async fn hosted_kept(
         (placed, early)
     })
     .await;
-    Ok((HostedKept { placed: placed?, unread, refused }, early))
+    Ok((HostedKept { placed: placed?, unread, refused, unsettled, unavailable }, early))
 }
 
 /// As `read_whole`, the record read into `reading` (`kept::Reading::read`).
@@ -801,6 +808,7 @@ mod frozen {
     #[test]
     fn words_in_an_envelope_are_kept_as_restored() {
         let file = fastctx_types::attachments::Attachment {
+            original: None,
             id: "desk-f-0001".parse().unwrap(),
             owner: fastctx_types::Address {
                 machine: "desk".parse().unwrap(),

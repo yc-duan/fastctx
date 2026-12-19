@@ -62,7 +62,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     }
     let agent: AgentName = "codex".parse()?;
     for (world, on, login) in [(&owner, A, &home), (&bob, B, &bob_home), (&owner, C, &c_home)] {
-        world.add_agent_login(on.parse()?, agent.clone(), login.clone()).await.context("adding the mock login")?;
+        registration::add_login(world, on, &agent, login).await?;
         let opened = world
             .change_agent_login(on.parse()?, agent.clone(), login.clone(), true, true, true, None, Some(true))
             .await

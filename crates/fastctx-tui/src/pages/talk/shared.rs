@@ -5,9 +5,10 @@
 //! the words that wait while it works.
 //!
 //! The words are written as edits to the characters the node named, so
-//! what another device typed meanwhile is kept, not written over. A send
-//! takes the draft as the node holds it for that epoch. Where the node
-//! cannot be followed so, words go as plain talk, as they did before.
+//! what another device typed meanwhile is kept. A send seals the visible
+//! draft and its attachments independently of later edits.
+
+mod capture;
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -25,6 +26,7 @@ use crate::view::{Ask, Sub};
 const REST: Duration = Duration::from_millis(700);
 
 /// A draft as the words typed here were last matched with it.
+#[derive(Clone)]
 pub(super) struct Base {
     epoch: u64,
     characters: Vec<CharacterId>,
@@ -38,6 +40,21 @@ impl Base {
             characters: draft.characters.iter().map(|character| character.id.clone()).collect(),
             text: draft.text.clone(),
         }
+    }
+
+    fn empty(epoch: u64) -> Self {
+        Self { epoch, characters: Vec::new(), text: String::new() }
+    }
+
+    /// Predict only our edit. The receipt can include text from another
+    /// device that the person pressing Enter has never seen.
+    fn apply(&mut self, mutation: &Mutation, text: &str) {
+        let Change::Edit { after, delete, insert, .. } = &mutation.change else { return };
+        let at = after.as_ref().and_then(|id| self.characters.iter().position(|c| c == id)).map_or(0, |p| p + 1);
+        let inserted =
+            insert.chars().enumerate().map(|(index, _)| CharacterId { operation: mutation.operation.clone(), index });
+        self.characters.splice(at..at + delete.len(), inserted);
+        self.text = text.to_owned();
     }
 
     /// The edit that turns the draft into `text`: what lies between what
@@ -73,10 +90,12 @@ impl Base {
 }
 
 /// Words on their way through the node's line.
+#[derive(Clone)]
 struct Going {
-    /// The words as the conversation shows them sending.
     local: u64,
     text: String,
+    epoch: u64,
+    files: Vec<fastctx_types::NoticeId>,
 }
 
 #[derive(Default)]
@@ -111,26 +130,38 @@ pub(super) enum Came {
     /// The typing may have rested.
     Pulse,
     Wrote {
-        text: String,
-        result: Result<Box<Updated>, String>,
+        result: Result<(Base, Box<Updated>), String>,
     },
     Sent {
-        local: u64,
-        text: String,
-        result: Result<Box<Updated>, Unsent>,
+        result: Result<(String, Box<Updated>), SendFailure>,
+        restored: Option<Box<Composer>>,
     },
 }
 
-pub(super) enum Unsent {
+pub(super) enum SendFailure {
     /// The words never reached the draft: they are still only here.
     Unwritten(String),
     /// The draft holds them, and was not sent.
     Unsent(String),
+    /// The original send may have reached the host. Do not recreate its draft.
+    Unconfirmed(String),
 }
 
 fn mutation(change: Change) -> Result<Mutation, String> {
     let operation = fastctx_client::composer::watch_id().map_err(|error| error.to_string())?;
     Ok(Mutation { operation, change })
+}
+
+impl Shared {
+    pub(super) fn claimed(&self, id: &fastctx_types::NoticeId) -> bool {
+        self.going.iter().any(|g| g.files.contains(id))
+    }
+
+    fn receive(&mut self, value: Composer) {
+        if self.latest.as_ref().is_none_or(|current| value.revision >= current.revision) {
+            self.latest = Some(value);
+        }
+    }
 }
 
 impl TalkPage {
@@ -144,6 +175,9 @@ impl TalkPage {
     pub fn subs(&self, ctx: &Ctx, top: bool) -> Vec<Sub> {
         let mut subs: Vec<Sub> = self.goal_sub(ctx).into_iter().collect();
         subs.extend(self.beside_subs(ctx));
+        if top && self.held_by_world && self.gone.is_none() {
+            subs.extend(crate::plan_brief::subscribe(ctx, &self.address));
+        }
         if !self.held_by_world || self.shared.off || self.gone.is_some() {
             return subs;
         }
@@ -211,18 +245,22 @@ impl TalkPage {
             self.shared.typed = None;
             return None;
         }
+        let mut projected = self.shared.base.clone()?;
         self.shared.writing = true;
         let (resident, machine) = self.target();
         Some(Ask::new(move |world| async move {
             let result = match mutation(change) {
-                Ok(mutation) => world
-                    .update_composer(resident, Some(machine), mutation)
-                    .await
-                    .map(Box::new)
-                    .map_err(|error| error.to_string()),
+                Ok(mutation) => {
+                    projected.apply(&mutation, &text);
+                    world
+                        .update_composer(resident, Some(machine), mutation)
+                        .await
+                        .map(|reply| (projected, Box::new(reply)))
+                        .map_err(|error| error.to_string())
+                }
                 Err(why) => Err(why),
             };
-            Came::Wrote { text, result }
+            Came::Wrote { result }
         }))
     }
 
@@ -235,55 +273,58 @@ impl TalkPage {
         self.write_draft()
     }
 
-    /// Whether `text` goes through the node's line: the node is followed,
-    /// and the words fit a draft.
-    pub(super) fn sends_shared(&self, text: &str) -> bool {
-        self.shared_on() && text.chars().count() <= MAX_DOCUMENT_CHARACTERS
+    pub(super) fn sending_files(&self) -> bool {
+        self.shared.latest.as_ref().is_some_and(|c| !c.draft.uploads.is_empty())
     }
 
-    /// Sends `text` through the node's line: shown on its way at once, and
-    /// sent once those sent before it were.
+    pub(super) fn has_attachments(&self) -> bool {
+        self.shared
+            .latest
+            .as_ref()
+            .is_some_and(|c| c.draft.attachments.iter().any(|file| !self.shared.claimed(&file.id)))
+    }
+
     pub(super) fn send_shared(&mut self, text: String) -> Act {
+        let Some(base) = &self.shared.base else { return Act::Stay };
+        let epoch = self.shared.going.back().map_or(base.epoch, |previous| previous.epoch.saturating_add(1));
+        let files = self
+            .shared
+            .latest
+            .iter()
+            .flat_map(|c| &c.draft.attachments)
+            .filter(|file| !self.shared.claimed(&file.id))
+            .map(|file| file.id.clone())
+            .collect();
         self.top = None;
         self.shared.typed = None;
         let local = self.transcript.sending(text.clone(), self.here.clone());
-        self.shared.going.push_back(Going { local, text });
+        self.shared.going.push_back(Going { local, text, epoch, files });
         if self.shared.going.len() > 1 || self.shared.writing {
             return Act::Stay;
         }
         self.send_next().map_or(Act::Stay, Act::Ask)
     }
 
-    /// Sends the first of the words on their way: written to the draft as
-    /// it stands, then the draft sent.
     fn send_next(&mut self) -> Option<Ask> {
-        let going = self.shared.going.front()?;
-        let (local, text) = (going.local, going.text.clone());
-        let base = self.shared.base.as_ref()?;
-        let (epoch, edit) = (base.epoch, base.edit(Target::Draft, &text));
+        let going = self.shared.going.front()?.clone();
+        let base = self.shared.base.clone()?;
         let (resident, machine) = self.target();
         Some(Ask::new(move |world| async move {
-            let result = async {
-                let mut epoch = epoch;
-                if let Some(change) = edit {
-                    let written = world
-                        .update_composer(
-                            resident.clone(),
-                            Some(machine.clone()),
-                            mutation(change).map_err(Unsent::Unwritten)?,
-                        )
-                        .await
-                        .map_err(|error| Unsent::Unwritten(error.to_string()))?;
-                    epoch = written.composer.draft.epoch;
-                }
+            let result = if base.epoch == going.epoch {
+                capture::send(&world, resident.clone(), machine.clone(), base, going).await
+            } else {
+                Err(SendFailure::Unsent("this draft was already sent".into()))
+            };
+            let restored = if matches!(result, Err(SendFailure::Unsent(_))) {
                 world
-                    .update_composer(resident, Some(machine), mutation(Change::Send { epoch }).map_err(Unsent::Unsent)?)
+                    .composer(resident, Some(machine), fastctx_types::composer::Request::Read)
                     .await
-                    .map(Box::new)
-                    .map_err(|error| Unsent::Unsent(error.to_string()))
-            }
-            .await;
-            Came::Sent { local, text, result }
+                    .ok()
+                    .map(|v| Box::new(v.composer))
+            } else {
+                None
+            };
+            Came::Sent { result, restored }
         }))
     }
 
@@ -307,6 +348,8 @@ impl TalkPage {
                     self.editor.set(&draft.text);
                 } else if self.editor.text() != draft.text {
                     self.shared.typed = Some(Instant::now());
+                    self.shared.base = Some(Base::empty(draft.epoch));
+                    return;
                 }
                 self.shared.base = Some(Base::of(&draft));
             }
@@ -320,7 +363,10 @@ impl TalkPage {
             }
             // The draft these words were typed into was sent from
             // elsewhere: they are written into the one that follows it.
-            Some(base) if base.epoch != draft.epoch => self.shared.base = Some(Base::of(&draft)),
+            Some(base) if base.epoch != draft.epoch => {
+                self.shared.base = Some(Base::empty(draft.epoch));
+                self.shared.typed = None;
+            }
             Some(_) => {}
         }
     }
@@ -339,85 +385,107 @@ impl TalkPage {
                     return Act::Ask(ask);
                 }
             }
-            Came::Wrote { text, result } => {
+            Came::Wrote { result } => {
                 self.shared.writing = false;
                 match result {
-                    Ok(updated) => {
+                    Ok((projected, updated)) => {
                         self.shared.failed = 0;
-                        let draft = updated.composer.draft.clone();
-                        if self.shared.latest.as_ref().is_none_or(|latest| updated.composer.revision >= latest.revision)
+                        self.shared.receive(updated.composer);
+                        if self.shared.going.is_empty()
+                            && self.editing.is_none()
+                            && self.editor.text() == projected.text
                         {
-                            self.shared.latest = Some(updated.composer);
-                        }
-                        // The words as they were written are the draft as
-                        // it came back, with what others typed merged in.
-                        if self.editor.text() == text {
-                            if draft.text != text {
+                            let draft = &self.shared.latest.as_ref().expect("composer received").draft;
+                            if draft.text != projected.text {
                                 self.editor.set(&draft.text);
                             }
                             self.shared.typed = None;
+                            self.shared.base = Some(Base::of(draft));
+                        } else {
+                            self.shared.base = Some(projected);
                         }
-                        self.shared.base = Some(Base::of(&draft));
                     }
-                    Err(_) => {
-                        // The draft moved on under the words: they are
-                        // matched with it as it is now and written again,
-                        // a few times at most.
+                    Err(why) => {
                         self.shared.failed += 1;
-                        if let Some(latest) = &self.shared.latest {
-                            self.shared.base = Some(Base::of(&latest.draft));
-                        }
                         if self.shared.failed >= 3 {
                             self.shared.typed = None;
+                            self.note = Some(wrong(ctx, crate::problem::said(&ctx.words, &why)));
                         }
                     }
                 }
-                // Words sent meanwhile waited for the write.
                 if !self.shared.going.is_empty() {
                     return self.send_next().map_or(Act::Stay, Act::Ask);
                 }
             }
-            Came::Sent { local, text, result } => {
-                self.shared.going.pop_front();
+            Came::Sent { result, restored } => {
+                let Some(Going { local, text, .. }) = self.shared.going.pop_front() else { return Act::Stay };
+                if let Some(view) = restored {
+                    self.shared.receive(*view);
+                }
                 match result {
-                    Ok(updated) => {
-                        let Updated { composer, landed, .. } = *updated;
-                        self.shared.base = Some(Base::of(&composer.draft));
-                        if self.shared.latest.as_ref().is_none_or(|latest| composer.revision >= latest.revision) {
-                            self.shared.latest = Some(composer);
-                        }
-                        match landed {
-                            Some(landed) if self.stands(&landed) => {
+                    Ok((said, updated)) => {
+                        let Updated { composer, landed, delivery } = *updated;
+                        self.shared.receive(composer);
+                        if let Some(landed) = landed {
+                            self.transcript.resaid(local, said, delivery);
+                            if self.stands(&landed) {
                                 self.transcript.landed(local, landed, self.address.machine.clone());
                             }
-                            Some(_) => {}
-                            // They wait in the line, where they are shown.
-                            None => self.transcript.unsend(local),
+                        } else {
+                            self.transcript.unsend(local);
                         }
-                        // What was typed since is written to the new draft.
-                        if !self.editor.is_empty() {
-                            self.shared.typed = Some(Instant::now());
+                        let draft = &self.shared.latest.as_ref().expect("composer received").draft;
+                        if self.shared.going.is_empty() && self.editor.is_empty() && self.editing.is_none() {
+                            self.editor.set(&draft.text);
+                            self.shared.base = Some(Base::of(draft));
+                        } else {
+                            self.shared.base = Some(Base::empty(draft.epoch));
+                            if self.editing.is_none() && !self.editor.is_empty() {
+                                self.shared.typed = Some(Instant::now());
+                            }
                         }
                     }
-                    Err(unsent) => {
-                        self.transcript.unsend(local);
-                        let why = match unsent {
-                            Unsent::Unwritten(why) => {
-                                // Never in the draft: back where they were
-                                // typed, where nothing else is.
-                                if self.editor.is_empty() {
-                                    self.editor.set(&text);
-                                    self.shared.typed = Some(Instant::now());
-                                }
-                                why
+                    Err(problem) => {
+                        let mut unsent = Vec::new();
+                        let note = match problem {
+                            SendFailure::Unconfirmed(why) => {
+                                self.transcript.landed(
+                                    local,
+                                    fastctx_types::residents::Landed::Uncertain { why },
+                                    self.address.machine.clone(),
+                                );
+                                ctx.words.landing_unknown().to_string()
                             }
-                            // In the draft still: its node tells them back.
-                            Unsent::Unsent(why) => why,
+                            SendFailure::Unwritten(why) => {
+                                self.transcript.unsend(local);
+                                unsent.push(text);
+                                ctx.words.talk_not_done(&crate::problem::said(&ctx.words, &why))
+                            }
+                            SendFailure::Unsent(why) => {
+                                self.transcript.unsend(local);
+                                if let Some(view) = &self.shared.latest {
+                                    self.shared.base = Some(Base::of(&view.draft));
+                                    if !view.draft.text.is_empty() {
+                                        unsent.push(view.draft.text.clone());
+                                    }
+                                }
+                                ctx.words.talk_not_done(&crate::problem::said(&ctx.words, &why))
+                            }
                         };
-                        if let Some(latest) = &self.shared.latest {
-                            self.shared.base = Some(Base::of(&latest.draft));
+                        // A later send belongs to the next epoch. Never submit
+                        // it against this failed or still uncertain draft.
+                        for queued in self.shared.going.drain(..) {
+                            self.transcript.unsend(queued.local);
+                            unsent.push(queued.text);
                         }
-                        self.note = Some(wrong(ctx, ctx.words.talk_not_done(&crate::problem::said(&ctx.words, &why))));
+                        if !unsent.is_empty() {
+                            if !self.editor.is_empty() {
+                                unsent.push(self.editor.text().to_owned());
+                            }
+                            self.editor.set(&unsent.join("\n"));
+                        }
+                        self.shared.typed = None;
+                        self.note = Some(wrong(ctx, note));
                     }
                 }
                 if !self.shared.going.is_empty() {

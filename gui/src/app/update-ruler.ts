@@ -43,7 +43,7 @@ export function rulerOf(now: RulerNow, words: UpdateViewWords): string {
   const running = now.machines.map(runningOf).filter((version): version is string => !!version);
   let versions = [...new Set([...running, ...now.newest, ...(now.hub ? [now.hub] : []), ...(now.rollout ? [now.rollout.version] : [])])].sort(compareVersions);
   if (!versions.length || width < 160) return "";
-  const most = phone ? TICKS.phone : TICKS.desk;
+  const most = Math.min(phone ? TICKS.phone : TICKS.desk, Math.max(2, Math.floor(width / (phone ? 76 : 108))));
   const older = versions.length > most ? versions.slice(0, versions.length - most + 1) : [];
   if (older.length) versions = versions.slice(older.length);
   const ticks: { label: string; versions: string[] }[] = [
@@ -111,5 +111,5 @@ export function rulerOf(now: RulerNow, words: UpdateViewWords): string {
     const said = rollout.stopped ? words.rolloutStopped : rollout.paused ? words.rolloutPaused : words.rolloutMark(rollout.share);
     notes.push(`<span class="uv-note${rollout.stopped ? " caution" : ""}" style="left:${xOf(rolling)}px;top:${baseline + below}px">${escape(said)}</span>`);
   }
-  return `<div class="uv-ruler" style="height:${height}px"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${svg.join("")}</svg>${notes.join("")}</div>`;
+  return `<div class="uv-ruler" style="height:${height}px;width:${width}px"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${svg.join("")}</svg>${notes.join("")}</div>`;
 }

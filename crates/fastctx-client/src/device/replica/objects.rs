@@ -28,7 +28,8 @@ fn chunks(size: u64) -> u64 {
 /// whether more may be waiting than one look fetched.
 pub(super) async fn fetch(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> (Vec<String>, bool) {
     let library = &replica.library;
-    let at_most = super::tiers::fetched_at_most(replica.tier());
+    let at_most = replica.object_limit(hub);
+    let paused = replica.paused(hub);
     let skipped: Vec<[u8; 32]> = {
         let unreached = replica.unreached.lock();
         unreached
@@ -41,8 +42,9 @@ pub(super) async fn fetch(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> (
     // ones neither holds up the short ones after them nor makes the look
     // come round at once for nothing (codex-f92d833e phone #7).
     let theirs = hub.as_str().to_string();
+    let prefer = crate::history_storage::reachable(link);
     let wanted = match blocking(library, move |library| {
-        library.wanted_within(&theirs, FETCHED_AT_ONCE, &skipped, at_most)
+        library.wanted_preferring(&theirs, FETCHED_AT_ONCE, &skipped, at_most, &paused, prefer)
     })
     .await
     {
@@ -54,7 +56,7 @@ pub(super) async fn fetch(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> (
     for (scope, object) in wanted {
         // A tier made lighter meanwhile holds at once (#13): the longer ones
         // are fetched as they are read (`Replica::fetch`).
-        if object.size > super::tiers::fetched_at_most(replica.tier()) {
+        if object.size > replica.object_limit(hub) {
             continue;
         }
         if let Err(why) = fetch_now(replica, hub, link, &scope, object).await {
@@ -81,7 +83,12 @@ pub(super) async fn fetch_now(
         }
         Err(why) => {
             let mut unreached = replica.unreached.lock();
-            let times = unreached.get(&(hub.clone(), object.hash)).map_or(0, |(_, times)| times + 1);
+            let times = if super::sources::direct(link, scope, "timeline") {
+                // A different holder of the same hash may come online.
+                0
+            } else {
+                unreached.get(&(hub.clone(), object.hash)).map_or(0, |(_, times)| times + 1)
+            };
             unreached.insert((hub.clone(), object.hash), (Instant::now(), times));
             Err(why)
         }
@@ -94,7 +101,29 @@ async fn fetch_one(replica: &Replica, link: &Arc<Link>, scope: &str, object: Obj
     let library: &Library = &replica.library;
     let holder = format!("fetch:{scope}");
     let wire_object = wire::ObjectRef { hash: object.hash.into(), size: object.size };
-    if object.size as usize <= ROW_BYTES {
+    if super::sources::direct(link, scope, "timeline") {
+        let (find, hash) = (scope.to_owned(), object.hash);
+        let streams = blocking(library, move |library| library.streams_reading(&find, &hash)).await?;
+        for stream in streams.into_iter().filter(|stream| super::sources::direct(link, scope, stream)) {
+            if let Some(peer) = super::sources::Source::find(replica, link, scope, &stream).await?
+                && let Some(bytes) = peer.object(replica, link, wire_object.clone()).await?
+            {
+                return blocking(library, move |library| {
+                    let lease = library.put(&mut bytes.as_slice(), &holder, LEASE)?;
+                    let correct = lease.object == object;
+                    library.release(lease)?;
+                    if !correct {
+                        return Err(fastctx_content::Error::Invalid(
+                            "the source object differs from its digest".into(),
+                        ));
+                    }
+                    Ok(())
+                })
+                .await;
+            }
+        }
+    }
+    if object.size <= ROW_BYTES as u64 {
         let request = Request::Get { scope: scope.to_string(), object: wire_object, from: 0 };
         let Reply::Get { ticket, .. } = super::pass::ask(replica, link, request).await? else {
             return Err("the hub did not give the object".into());

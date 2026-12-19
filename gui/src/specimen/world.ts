@@ -5,12 +5,13 @@
 
 import type { Address } from "../world/events";
 import { LASTING, type AccountChange, type HubAccounts, type MemberSeen, type Paths, type Reach, type Trouble } from "../world/accounts";
-import type { About, Action, HubNodes, LinkState, MachineFacts, MachineWho, Node, ProjectRecord, ResidentNow } from "../world/world";
+import type { About, Action, HubNodes, LinkState, MachineFacts, MachineWho, Node, ResidentNow } from "../world/world";
 import type { Away, WorldState } from "../home/model";
 import type { AgentFacts, WorldAgents } from "../world/agents";
 import type { WorldNow } from "../world/bridge";
 import { specimenRemoved } from "./machine-log";
 import { runningOn } from "./versions";
+import { sampleRecord } from "./project";
 
 const at = (time: string) => `2026-10-04T${time}Z`;
 /** An assistance's deadline some days from the moment the specimen is opened, at
@@ -113,10 +114,6 @@ function facts(name: string, os: string, home: string): MachineFacts {
     shell: "", path_separator: os === "windows" ? "\\" : "/", case_sensitive: os !== "windows", version: runningOn(name), form,
     ...(name === "gpu" ? {} : { stats: true }),
   };
-}
-
-function record(name: string, what: string, machines: string[]): ProjectRecord {
-  return { version: 1, name, what, machines, places: [], canon: null, by: { kind: "user" }, on: "desktop", at: at("00:00:00") };
 }
 
 const HOME = "w-5be1fcee3751dc7a";
@@ -442,6 +439,8 @@ function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
       link,
       logins: ["me"],
       home: "me",
+      background_codex: true,
+      automatic_memory: new URLSearchParams(location.search).get("memory") !== "old",
       self_registration: false,
       synced: new URLSearchParams(location.search).get("sync") === "all" ? [{ account: "me", devices: 3, synced: 3 }] : [{ account: "me", devices: 3, synced: 1, behind: 3 * 60 * 60 * 1000 }],
     addresses: ["192.168.1.20:7443"],
@@ -522,6 +521,7 @@ function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
       // overrun. Taken: on cy's mac, which this account may not work on,
       // its Claude Code with a part of its week until a day, and its Codex
       // with no limit and no end.
+      assist_edits: true,
       assists: [
         { machine: "desktop", account: "ada", agent: "codex", home: "C:\\Users\\me\\.codex-work", until: daysAhead(3) },
         { machine: "desktop", account: "bo", agent: "codex", home: "C:\\Users\\me\\.codex-work", until: null },
@@ -531,12 +531,12 @@ function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
         { machine: "desktop", account: "dai", agent: "claude", home: null, until: null, share: 1, weekly: 30_000_000, five_hour: 80, turns: 3 },
         { machine: "cy-mac", account: "me", agent: "claude", home: null, until: daysAhead(4), share: 20, weekly: 600_000_000, five_hour: 70, turns: 2 },
         { machine: "cy-mac", account: "me", agent: "codex", home: null, until: null },
-      ],
+      ].map((entry, i) => ({ ...entry, grants: [`grant-${i}`] })),
       plans: [],
       acting: [{ machine: "gpu", account: "me", since: at("03:42:00") }],
       projects: [
-        { name: "mark50", owner: "me", granted: ["ada"] },
-        ...(two ? [] : [{ name: "ingest", owner: "me", granted: [] }]),
+        { name: "mark50", id: "sample-mark50", owner: "me", granted: ["ada"] },
+        ...(two ? [] : [{ name: "ingest", id: "sample-ingest", owner: "me", granted: [] }]),
       ],
       arrivals: [
         { hub: HOME, account: "me", name: "pixel", device: true, noticed_at: at("13:20:00") },
@@ -583,7 +583,7 @@ function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
   return { nodes, accounts };
 }
 
-export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date } {
+export function specimenWorld(english = false): { world: WorldState; now: Date; lastVisit: Date } {
   const world: WorldState = {
     here: "desktop",
     // Filled from what `nodes` answers, as the shell's World is.
@@ -599,7 +599,7 @@ export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date
           residents: [
             resident("claude-2b1c", "laptop", claude(), "mark50", "claude-opus-5-5", "05:02:00", {
               focus: { machines: [{ machine: "laptop", folders: ["C:/Users/me/mark50/firmware"] }, { machine: "lab", folders: ["/srv/mark50"] }] },
-              now: { owed: {}, answering: [], activity: "busy", since: at("13:36:00"), turn: "t3", trouble: null, desk: false, waiting_for_user: false, title: "PID 环改定点" },
+              now: { owed: {}, answering: [], activity: "busy", since: at("13:36:00"), turn: "t3", trouble: null, desk: false, waiting_for_user: false, title: english ? "Fixed-point PID" : "PID 环改定点" },
               last_action: action("13:37:10", "lab", "run", "cd /srv/mark50 && git fetch laptop colleague/q16-edge && cargo test -p ctrl overflow_repro", "running"),
             }),
             resident("codex-91c0", "laptop", codex(), "mark50", "gpt-6.1-sol", "05:20:00", {
@@ -608,6 +608,14 @@ export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date
               now: { owed: {}, answering: [], activity: "asleep", since: at("13:34:00"), turn: null, trouble: null, desk: false, waiting_for_user: false, title: null },
               last_action: action("13:33:40", "laptop", "run", "cargo test -p ctrl overflow_repro", "exit 101"),
             }),
+            ...(new URLSearchParams(location.search).get("s") === "summary"
+              ? [resident("codex-b61e", "laptop", codex(), "mark50", "gpt-5.5", "11:25:00", {
+                  now: {
+                    owed: {}, answering: [], activity: "busy", since: at("13:36:00"), turn: "t2", trouble: null,
+                    desk: false, waiting_for_user: false, title: english ? "Reader loses my place" : "阅读器没有回到上次读的位置",
+                  },
+                })]
+              : []),
             ...touring(),
             ...voicing(),
             ...hubbing("laptop"),
@@ -649,19 +657,19 @@ export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date
                 desk: false,
                 waiting_for_user: true,
                 waiting_since: at("13:21:40"),
-                title: "批量提交",
+                title: english ? "Batch commits" : "批量提交",
                 asked: { id: "ask-5e2a-1", at: at("13:21:40"), waits: true, what: "command", text: "docker compose -f deploy/compose.yaml up -d ingest" },
               },
               last_action: action("13:21:30", "desktop", "apply_patch", "D:/work/ingest/deploy/compose.yaml", "1 file"),
             }),
             resident("codex-6b19", "desktop", codex(), null, "gpt-6.1-sol", "10:58:00", {
               forked_from: { machine: "desktop", resident: "codex-5a11" },
-              now: { owed: {}, answering: [], activity: "idle", since: at("11:20:00"), turn: null, trouble: null, desk: false, waiting_for_user: false, title: "图标导出" },
+              now: { owed: {}, answering: [], activity: "idle", since: at("11:20:00"), turn: null, trouble: null, desk: false, waiting_for_user: false, title: english ? "Export icons" : "图标导出" },
             }),
             // A conversation whose host sent agents of its own, to look at
             // them in the list as any other is (`specimen/agents.ts`).
             resident("claude-ag3nts", "desktop", claude(), null, "claude-opus-5-5", "12:40:00", {
-              now: { owed: {}, answering: [], activity: "idle", since: at("12:52:00"), turn: null, trouble: null, desk: false, waiting_for_user: false, title: "子代理分头查 Q16" },
+              now: { owed: {}, answering: [], activity: "idle", since: at("12:52:00"), turn: null, trouble: null, desk: false, waiting_for_user: false, title: english ? "Check Q16 in parallel" : "子代理分头查 Q16" },
             }),
             ...risking(),
             ...hubbing("desktop"),
@@ -708,7 +716,7 @@ export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date
               pid: 50277,
               command: "python finetune.py --gpu 0 --steps 20000",
               output: "/home/me/.fastctx/world/outside/residents/codex-8e21@bob-laptop/out/j-b0b7e1.log",
-              account: { hub: "w-0123456789abcdef", account: "bob" },
+              account: { hub: HOME, account: "bob" },
             },
           ],
         },
@@ -728,7 +736,7 @@ export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date
                 trouble: null,
                 desk: false,
                 waiting_for_user: false,
-                title: "日志轮转",
+                title: english ? "Log rotation" : "日志轮转",
                 last_said: "Rotation now keeps 14 days of logs and compresses anything older than a day; the cron entry is in /etc/cron.d/app-logs.",
               },
               // Opened on this shared server by another who shares it.
@@ -742,8 +750,8 @@ export function specimenWorld(): { world: WorldState; now: Date; lastVisit: Date
     ],
     others: [{ machine: "lab", id: "j-b0b7e1", accounts: ["bob"] }],
     towns: [
-      { town: "mark50", record: record("mark50 研发", "为 Mark 50 战衣研发纳米单元的控制固件，并在真机上验证。", ["desktop", "laptop", "lab"]), journals: 7 },
-      { town: "ingest", record: record("ingest 服务", "把传感器日志批量写进时序库的服务，跑在 lab 上。", ["laptop", "desktop", "lab"]), journals: 2 },
+      { town: "mark50", record: sampleRecord("mark50", english), journals: 3 },
+      { town: "ingest", record: sampleRecord("ingest", english), journals: 0 },
     ],
     away: {
       unasked: [{ machine: "studio", offline: true, why: null }],
@@ -823,8 +831,8 @@ export function specimenAsVisitor(world: WorldNow): WorldNow {
 }
 
 /** The same morning as the shell answers it: what `world_now` returns. */
-export function specimenNow(two = false): { world: WorldNow; now: Date; lastVisit: Date; away: Away | null } {
-  const { world, now, lastVisit } = specimenWorld();
+export function specimenNow(two = false, english = false): { world: WorldNow; now: Date; lastVisit: Date; away: Away | null } {
+  const { world, now, lastVisit } = specimenWorld(english);
   const { nodes, accounts } = hubs(two);
   // At work, the ingest service is the work account's, and so are those in it.
   if (two) {
@@ -964,18 +972,41 @@ export function specimenAgents(machine: string, at: Date = new Date()): WorldAge
     limits: { kind: "known", value: { observed_at: ago(8), windows: [window("five_hour", 300, 935, 64), window("seven_day", 10080, 772, 2 * 1440)] } },
     unattended: { kind: "known", value: false },
   };
+  // The CLI can report per-model buckets without revealing an account
+  // name. Some machines have not yet received their first usage reading.
+  const gravity: AgentFacts = {
+    agent: "antigravity",
+    home: { dir: `${home}/.gemini`, found: "default" },
+    program: { kind: "known", value: { path: "agy", source: "path", exists: true } },
+    login: { kind: "unavailable", reason: "the program does not report this identity" },
+    version: { kind: "known", value: "1.5.25" },
+    launch: { kind: "unavailable", reason: "not started" },
+    integration: { kind: "known", value: "in" },
+    unattended: { kind: "known", value: true },
+    workbench: true,
+    models: { kind: "known", value: [{
+      id: "gemini-4-hydrogen", model: "gemini-4-hydrogen", display_name: "Gemini 4 Hydrogen",
+      description: "", is_default: true, default_reasoning_effort: "medium",
+      reasoning_efforts: efforts(["low", "medium", "high"]),
+    }] },
+    limits: machine === "lab" ? { kind: "unavailable", reason: "not checked yet" }
+      : { kind: "known", value: { observed_at: ago(8), windows: machine === "desktop"
+        ? [window("gemini-weekly", 10080, 69, 7240)]
+        : [window("gemini-hourly", 60, 8, 33), window("gemini-weekly", 10080, 324, 1430)] } },
+    timings: [],
+  };
   // A machine of another answers only with the logins assisting the asker.
   const asks: AgentFacts = { ...claude, unattended: { kind: "known", value: false } };
   const agents =
     machine === "desktop"
-      ? [codex, claude, work, trial, token, personal]
+      ? [codex, claude, work, trial, token, personal, gravity]
       : machine === "render"
         ? [{ ...claude, limits: { kind: "unavailable" as const, reason: "the windows of the login's account are its owner's to see" } }]
         : machine === "cy-mac"
           ? [codex, claude].map((one) => ({ ...one, limits: { kind: "unavailable" as const, reason: "the windows of the login's account are its owner's to see" } }))
         : machine === "server"
           ? [codex, asks]
-          : [codex, claude];
+          : machine === "laptop" || machine === "lab" ? [codex, claude, gravity] : [codex, claude];
   return {
     machine,
     machines: [{ kind: "answered", reply: { machine, checked_at: at.toISOString(), elapsed_ms: 180, agents } }],
@@ -1002,8 +1033,30 @@ export function specimenChange(world: WorldNow | null, hub: string, made: Accoun
     const home = made.home ?? null;
     const hubs = world.accounts.hubs.map((one) => {
       if (one.hub !== hub) return one;
-      const kept = one.assists.filter((assist) => !(assist.machine === made.machine && assist.account === made.to && assist.agent === made.agent && assist.home === home));
-      const assists = made.assisting ? [...kept, { machine: made.machine, account: made.to, agent: made.agent, home, until: made.until ?? null, ...(made.weekly ? { weekly: made.weekly } : {}), ...(made.daily ? { daily: made.daily } : {}), ...(made.five_hour ? { five_hour: made.five_hour } : {}) }] : kept;
+      const same = (entry: typeof one.assists[number]) => entry.machine === made.machine && entry.agent === made.agent && entry.home === home;
+      const { five_hour, turns } = made;
+      const limits = { ...(five_hour ? { five_hour } : {}), ...(turns ? { turns } : {}) };
+      if (made.all_assists) {
+        const assists = one.assists.map((entry) => {
+          if (!same(entry)) return entry;
+          const { five_hour: _old, turns: _oldTurns, ...other } = entry;
+          return { ...other, ...limits };
+        });
+        return { ...one, assists };
+      }
+      const before = one.assists.find((entry) => same(entry) && entry.account === made.to);
+      const assists = one.assists.filter((entry) => entry !== before);
+      if (made.assisting) {
+        const share = made.share ?? (made.weekly === before?.weekly ? before?.share : undefined);
+        const manages = made.manages ?? before?.manages;
+        const direct = made.direct ?? before?.direct;
+        assists.push({
+          machine: made.machine, account: made.to, agent: made.agent, home, until: made.until ?? null,
+          grants: before?.grants ?? [crypto.randomUUID()], ...limits,
+          ...(made.weekly ? { weekly: made.weekly } : {}), ...(made.daily ? { daily: made.daily } : {}),
+          ...(share ? { share } : {}), ...(manages === undefined ? {} : { manages }), ...(direct === false ? { direct } : {}),
+        });
+      }
       return { ...one, assists };
     });
     return { ...world, accounts: { ...world.accounts, hubs } };
@@ -1052,7 +1105,7 @@ function peopleChanged(world: WorldNow, hub: string, made: AccountChange): World
     case "share":
       return change((one) => ({
         ...one,
-        shares: made.shared ? [...one.shares.filter((share) => !(share.machine === made.machine && share.account === made.to)), { machine: made.machine, account: made.to }] : one.shares.filter((share) => !(share.machine === made.machine && share.account === made.to)),
+        shares: made.shared ? [...one.shares.filter((share) => !(share.machine === made.machine && share.account === made.to)), { machine: made.machine, account: made.to, ...(made.jobs ? { jobs: made.jobs } : {}) }] : one.shares.filter((share) => !(share.machine === made.machine && share.account === made.to)),
       }));
     case "stop_acting":
       return change((one) => ({ ...one, acting: one.acting.filter((acting) => acting.machine !== made.machine) }));

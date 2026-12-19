@@ -200,7 +200,7 @@ export class MapPeople {
     const address = hub.addresses[0] ?? hub.name;
     card.oninput = null;
     card.innerHTML = `<p class="map-card-title">${escape(words.added(account))}</p>
-      <dl class="map-card-facts"><dt>${escape(words.hub)}</dt><dd class="mono">${escape(address)}</dd><dt>${escape(words.account)}</dt><dd class="mono">${escape(account)}</dd></dl>
+      <dl class="map-card-facts"><dt>${escape(words.hub)}</dt><dd>${escape(address)}</dd><dt>${escape(words.account)}</dt><dd>${escape(account)}</dd></dl>
       <footer class="map-card-acts"><button class="text-button" type="button" data-card="copy">${escape(words.copyLogin)}</button><button class="text-button map-card-go" type="button" data-card="cancel">${escape(words.done)}</button></footer>`;
     card.querySelector<HTMLButtonElement>("[data-card=copy]")!.addEventListener("click", (event) => {
       const button = event.currentTarget as HTMLButtonElement;

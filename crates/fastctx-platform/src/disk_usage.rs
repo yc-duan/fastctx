@@ -37,23 +37,40 @@ impl Unread {
 /// never following symbolic links or Windows junctions. Each is told in the
 /// order it is walked: a directory before what it holds, a directory's
 /// entries by name.
-pub fn visit(path: &Path, mut visitor: impl FnMut(&Path, &std::fs::Metadata, u64)) -> io::Result<Unread> {
-    let mut seen = HashSet::new();
-    let mut walk = Walk { seen: &mut seen, visitor: &mut visitor, unread: Unread::default(), met: Vec::new(), asked: 0 };
-    walk.start(path)?;
-    Ok(walk.unread)
+pub fn visit(path: &Path, visitor: impl FnMut(&Path, &std::fs::Metadata, u64)) -> io::Result<Unread> {
+    FileSet::default().visit(path, visitor)
+}
+
+/// File identities across roots discovered in separate stages of one inventory.
+/// A hard link contributes its bytes at the first location only.
+#[derive(Default)]
+pub struct FileSet {
+    seen: HashSet<(u64, u64)>,
+}
+
+impl FileSet {
+    pub fn visit(
+        &mut self,
+        path: &Path,
+        mut visitor: impl FnMut(&Path, &std::fs::Metadata, u64),
+    ) -> io::Result<Unread> {
+        let mut walk =
+            Walk { seen: &mut self.seen, visitor: &mut visitor, unread: Unread::default(), met: Vec::new(), asked: 0 };
+        walk.start(path)?;
+        Ok(walk.unread)
+    }
 }
 
 pub fn visit_many<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
     mut visitor: impl FnMut(&Path, &std::fs::Metadata, u64),
 ) -> io::Result<Unread> {
-    let mut seen = HashSet::new();
-    let mut walk = Walk { seen: &mut seen, visitor: &mut visitor, unread: Unread::default(), met: Vec::new(), asked: 0 };
+    let mut files = FileSet::default();
+    let mut unread = Unread::default();
     for path in paths {
-        walk.start(path)?;
+        unread.add(files.visit(path, &mut visitor)?);
     }
-    Ok(walk.unread)
+    Ok(unread)
 }
 
 /// How many files a walk asks about at once (`describe`), and how much of
@@ -268,8 +285,10 @@ fn apparent(_path: &Path, metadata: &std::fs::Metadata, _link: bool) -> io::Resu
 #[cfg(windows)]
 fn apparent(path: &Path, metadata: &std::fs::Metadata, link: bool) -> io::Result<u64> {
     if link {
-        if reparse_tag(path)? == 0x80000023 {
-            // IO_REPARSE_TAG_AF_UNIX is a socket, not a filesystem alias.
+        let tag = reparse_tag(path)?;
+        // Only symlinks and mount points have a target read_link can
+        // measure. Sockets and provider placeholders are leaf entries.
+        if !matches!(tag, 0xa000_000c | 0xa000_0003) {
             return Ok(metadata.len());
         }
         // MSYS du measures the UTF-8 link target without the NT path prefix.
@@ -286,7 +305,7 @@ fn apparent(path: &Path, metadata: &std::fs::Metadata, link: bool) -> io::Result
 }
 
 #[cfg(windows)]
-fn reparse_tag(path: &Path) -> io::Result<u32> {
+pub(crate) fn reparse_tag(path: &Path) -> io::Result<u32> {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
     let name = crate::win32_path::wide(path)?;

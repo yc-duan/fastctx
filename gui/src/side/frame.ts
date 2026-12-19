@@ -246,6 +246,7 @@ export class SideFrame implements PartsFrame {
       // glide, as if it had never shut. Alone in its window it is always
       // open, and takes what its conversation's desk sends it.
       requestAnimationFrame(() => {
+        if (this.parts !== parts) return;
         this.place();
         if (ALONE) {
           standAs(

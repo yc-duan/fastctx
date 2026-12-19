@@ -38,8 +38,8 @@ pub(crate) fn run(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let directory = world.conversation(&"codex-a1b2c3".parse()?);
     let pending = input(0);
     crate::inbox::keep(&directory, &pending)?;
-    let mut handover = super::begin(&directory, vec![pending.clone()])?;
-    crate::inbox::set_state(&directory, &pending.delivery.id, PendingState::Sending)?;
+    let mut handover = super::sending(&directory, vec![pending.clone()], None, None)?;
+    assert_eq!(crate::inbox::read(&directory, &pending.delivery.id)?.unwrap().state, PendingState::Sending);
     super::refused(&directory, &mut handover)?;
     assert_eq!(crate::inbox::read(&directory, &pending.delivery.id)?.unwrap().state, PendingState::Waiting);
     assert!(!handovers::has_active(&directory)?);

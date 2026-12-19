@@ -48,14 +48,16 @@ impl Device {
                 for session in self.sessions() {
                     let view = session.link.view();
                     let Some(me) = view.me() else { continue };
-                    let selected: Vec<_> = view
-                        .projects
-                        .iter()
-                        .filter_map(|project| {
-                            let account = me.logins.iter().find(|account| view.in_project(account, &project.town))?;
-                            Some((project.clone(), account.clone()))
-                        })
-                        .collect();
+                    let selected: Vec<_> =
+                        view.projects
+                            .iter()
+                            .filter_map(|project| {
+                                let account = me.logins.get(&project.owner).or_else(|| {
+                                    me.logins.iter().find(|account| view.in_project(account, &project.town))
+                                })?;
+                                Some((project.clone(), account.clone()))
+                            })
+                            .collect();
                     drop(view);
                     for (project, account) in selected {
                         let index = session.link.project_index(&account, &project.town).await.map_err(failed)?;
@@ -104,13 +106,22 @@ impl Device {
                 let (link, account, id) = self.project_scope(&town)?;
                 let index = link.project_index(&account, &id).await.map_err(failed)?;
                 let mut record = index.record;
+                record.for_reader(&usable(&link, &account));
+                if fields.base.is_some_and(|base| base != record.version) {
+                    return Err(failed("the project changed elsewhere; reopen it before saving"));
+                }
                 record.version = record.version.checked_add(1).ok_or_else(|| failed("project version exhausted"))?;
+                let edit = fastctx_net::ledger::ProjectEdit {
+                    account: account.clone(),
+                    machines: fields.machines.as_ref().is_some_and(|value| value != &record.machines),
+                    places: fields.places.as_ref().is_some_and(|value| value != &record.places),
+                };
                 change(&mut record, fields);
                 record.by = Writer::User;
                 record.on = Some(link.membership().name.clone());
                 record.at = jiff::Timestamp::now();
                 checked(&link, &account, &mut record)?;
-                publish(&link, &id, &record).await?;
+                publish(&link, &id, &record, Some(edit)).await?;
                 let mut opened = index.opened;
                 let usable = usable(&link, &account);
                 record.for_reader(&usable);
@@ -158,7 +169,7 @@ impl Device {
                 )
                 .await
                 .map_err(failed)?;
-                publish(&link, &id, &record).await?;
+                publish(&link, &id, &record, None).await?;
                 let opened = Stamp { by: record.by.clone(), on: record.on.clone(), at: record.at };
                 Ok(Reply::Record { town, record: Box::new(record), opened })
             }
@@ -210,7 +221,7 @@ fn change(record: &mut Record, fields: RecordFields) {
     }
 }
 fn checked(link: &Link, account: &AccountName, record: &mut Record) -> Result<(), Error> {
-    if record.machines.is_empty() {
+    if record.version == 1 && record.machines.is_empty() {
         return Err(failed("a project spans at least one machine"));
     }
     let view = link.view();
@@ -251,12 +262,17 @@ fn absolute(path: &str) -> Result<String, Error> {
         Err(failed("a project place needs an absolute path"))
     }
 }
-async fn publish(link: &Link, town: &TownId, record: &Record) -> Result<(), Error> {
+async fn publish(
+    link: &Link,
+    town: &TownId,
+    record: &Record,
+    edit: Option<fastctx_net::ledger::ProjectEdit>,
+) -> Result<(), Error> {
     let files = vec![File {
         path: fastctx_types::project::record_path(record.version),
         bytes: Bytes(serde_json::to_vec(record).map_err(failed)?),
     }];
-    link.ledger_write(town, link.sign_entry(&link.entry(town, Some(record.machines.clone()), files)))
+    link.ledger_submit(town, link.sign_entry(&link.entry(town, Some(record.machines.clone()), files)), edit)
         .await
         .map_err(failed)?;
     Ok(())

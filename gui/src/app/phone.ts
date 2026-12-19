@@ -12,6 +12,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { inShell } from "../world/bridge";
 import { escape } from "../conversation/prose";
+import { t } from "../labels";
+import { morph } from "./morph";
+import "./phone.css";
 import type { Trouble } from "../world/accounts";
 import type { Place } from "./places";
 import type { PresenceWords } from "./presence";
@@ -48,7 +51,7 @@ export function configurePhone(words: PresenceWords, enabled: boolean): Promise<
     { when: "told", userStartedOnly: false, title: { reply: words.finished(who), urgent: words.urgent(who) } },
     { when: "finished", userStartedOnly: true, title: words.finished(who), compacted: words.compacted },
   ];
-  return call("configure", { configuration: { enabled, agentNames: { codex: "Codex", claude: "Claude" }, rules, troubles: troubleTemplates(words.troubles) } });
+  return call("configure", { configuration: { enabled, agentNames: { codex: "Codex", claude: "Claude", antigravity: "Antigravity" }, rules, troubles: troubleTemplates(words.troubles) } });
 }
 
 /** The words of each kind of trouble as the phone fills them in: a title
@@ -196,6 +199,10 @@ export const phoneSeam: PhoneSeam = {
  *  change each. What a phone maker keeps private is not read; it is said
  *  where to find it. */
 export class PhoneRow {
+  private active = false;
+  private sequence = 0;
+  private working = false;
+  private instructions = false;
   private status: PhoneStatus | null = null;
   private said = "";
   /** What the phone or the World said, for the pointer's rest. */
@@ -208,85 +215,124 @@ export class PhoneRow {
   ) {
     element.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-phone]");
-      if (!button) return;
+      if (!button || !this.active || this.working) return;
       const what = button.dataset.phone!;
       if (what === "vendorDone") {
         remember(VENDOR_SET);
+        this.instructions = false;
         this.draw();
-        return;
+        this.element.querySelector<HTMLElement>("[data-phone=steps]")?.focus();
+      } else if (what === "steps") {
+        this.instructions = !this.instructions;
+        this.draw();
+      } else if (what === "retry") {
+        this.ask();
+      } else void this.open(what as Destination | "ask");
+    });
+  }
+
+  /** Only a visible settings pane needs to hear about returning from Android. */
+  show(on: boolean): void {
+    if (this.active === on) return;
+    this.active = on;
+    if (on) {
+      document.addEventListener("visibilitychange", this.visible);
+      this.visible();
+    } else {
+      document.removeEventListener("visibilitychange", this.visible);
+      this.sequence++;
+      this.working = false;
+    }
+  }
+
+  private visible = (): void => {
+    if (this.active && !document.hidden) this.ask();
+  };
+
+  private async open(what: Destination | "ask"): Promise<void> {
+    const current = ++this.sequence;
+    this.working = true;
+    this.said = "";
+    this.draw();
+    try {
+      if (what === "ask") await this.phone.allow();
+      else await this.phone.open(what);
+      if (this.sequence === current) {
+        this.working = false;
+        this.ask();
       }
-      const done = what === "ask" ? this.phone.allow() : this.phone.open(what as Destination);
-      void done.then(
-        () => this.ask(),
-        (error: unknown) => {
-          this.why = String(error instanceof Error ? error.message : error);
-          this.said = this.words.notDone(this.why);
-          this.draw();
-        },
-      );
-    });
-    // Coming back from the phone's settings, what changed is read again.
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") this.ask();
-    });
-    this.ask();
+    } catch (error) {
+      if (this.sequence === current) this.failed(error);
+    }
+  }
+
+  private failed(error: unknown): void {
+    this.working = false;
+    this.why = error instanceof Error ? error.message : String(error);
+    this.said = this.words.notDone(this.why);
+    this.draw();
   }
 
   private ask(): void {
+    const current = ++this.sequence;
     this.phone.status().then(
       (status) => {
+        if (this.sequence !== current) return;
         this.status = status;
+        this.working = false;
+        this.why = "";
+        this.said = "";
         this.draw();
       },
       (error: unknown) => {
-        this.why = String(error instanceof Error ? error.message : error);
-        this.said = this.words.notDone(this.why);
-        this.draw();
+        if (this.sequence === current) this.failed(error);
       },
     );
   }
 
   private draw(): void {
-    const { words } = this;
-    const status = this.status;
-    const button = (what: string, label: string) => `<button class="text-button quiet-button" type="button" data-phone="${what}">${escape(label)}</button>`;
-    const rows: [string, string][] = [];
+    const { words, status } = this;
+    const button = (what: string, label: string, short = label, attrs = "") =>
+      `<button type="button" class="text-button" data-phone="${what}" aria-label="${escape(label)}"${this.working ? " disabled" : ""}${attrs}>${escape(short)}</button>`;
+    const rows: string[] = [];
+    const row = (label: string, body: string, action = "") => {
+      rows.push(`<dt>${escape(label)}</dt><dd${action ? "" : ' class="sd-wide"'}>${body}</dd>${action ? `<dd class="sd-act">${action}</dd>` : ""}`);
+    };
     if (status) {
-      rows.push([
-        words.phoneKeep,
-        `<span>${escape(status.serviceRunning ? words.phoneKeepOn : words.phoneKeepOff)}</span>${
-          killedInBackground(status) ? `<p class="settings-said">${escape(words.phoneKilled)}</p>` : ""
-        }`,
-      ]);
+      const issue = status.serviceError ? words.notDone(status.serviceError) : killedInBackground(status) ? words.phoneKilled : "";
+      row(words.phoneKeep, `<span>${escape(status.serviceRunning ? words.phoneKeepOn : words.phoneKeepOff)}</span>${
+        issue ? `<p class="settings-said">${escape(issue)}</p>` : ""}`);
       const allowed = status.notificationsAllowed && status.alertChannelAllowed;
-      rows.push([
-        words.phoneNotices,
-        `<span>${escape(allowed ? words.phoneNoticesOn : words.phoneNoticesOff)}</span>${allowed ? "" : status.notificationsAllowed ? button("notifications", words.phoneOpenNotices) : button("ask", words.phoneAllow)}`,
-      ]);
-      rows.push([
-        words.phoneBattery,
-        `<span>${escape(status.batteryOptimizationExempt ? words.phoneBatteryOn : words.phoneBatteryOff)}</span>${status.batteryOptimizationExempt ? "" : button("battery", words.phoneOpenBattery)}${
-          status.powerSave ? `<p class="settings-said">${escape(words.phonePowerSave)}</p>` : ""
-        }`,
-      ]);
+      row(words.phoneNotices, escape(allowed ? words.phoneNoticesOn : words.phoneNoticesOff),
+        allowed ? "" : status.notificationsAllowed
+          ? button("notifications", words.phoneOpenNotices, t("设置", "Settings"))
+          : button("ask", words.phoneAllow, t("允许", "Allow")));
+      row(words.phoneBattery,
+        `<span>${escape(status.batteryOptimizationExempt ? words.phoneBatteryOn : words.phoneBatteryOff)}</span>${
+          status.powerSave ? `<p class="settings-said">${escape(words.phonePowerSave)}</p>` : ""}`,
+        status.batteryOptimizationExempt ? "" : button("battery", words.phoneOpenBattery, t("设置", "Settings")));
       const steps = words.phoneVendor[status.background.vendor];
       if (steps.length) {
-        // The maker's own switches no app can read: straight to their page,
-        // and the user's word that they are set.
         const set = remembered(VENDOR_SET);
-        rows.push([
-          words.phoneMaker(status.manufacturer),
-          `<ol class="settings-steps">${steps.map((step) => `<li>${escape(step)}</li>`).join("")}</ol>${
-            status.background.hasAutostart ? button("autostart", words.phoneAutostart) : ""
-          }${status.background.vendor === "xiaomi" ? button("vendorBattery", words.phoneVendorBattery) : ""}${button("application", words.phoneOpenApp)}${
-            set ? `<span>${escape(words.phoneVendorSet)}</span>` : button("vendorDone", words.phoneVendorDone)
-          }`,
-        ]);
+        const label = this.instructions ? t("收起", "Hide") : t("查看", "Review");
+        row(words.phoneMaker(status.manufacturer),
+          set ? escape(words.phoneVendorSet) : t("检查后台权限", "Check background access"),
+          button("steps", label, label, ` aria-expanded="${this.instructions}"`));
+        if (this.instructions) {
+          rows.push(`<dd class="sd-wide phone-guide">
+            <ol class="settings-steps">${steps.map((step) => `<li>${escape(step)}</li>`).join("")}</ol>
+            <div class="phone-links">
+              ${status.background.hasAutostart ? button("autostart", words.phoneAutostart) : ""}
+              ${status.background.vendor === "xiaomi" ? button("vendorBattery", words.phoneVendorBattery) : ""}
+              ${button("application", words.phoneOpenApp)}
+              ${set ? "" : button("vendorDone", words.phoneVendorDone)}
+            </div>
+          </dd>`);
+        }
       }
     }
-    this.element.hidden = !rows.length && !this.said;
-    this.element.innerHTML =
-      rows.map(([label, body]) => `<dt>${escape(label)}</dt><dd>${body}</dd>`).join("") +
-      (this.said ? `<dt></dt><dd><p class="settings-said" role="status"${this.why ? ` title="${escape(this.why)}"` : ""}>${escape(this.said)}</p></dd>` : "");
+    if (this.said) row("", `<span role="alert" title="${escape(this.why)}">${escape(this.said)}</span>`, button("retry", t("重试", "Retry")));
+    this.element.hidden = !rows.length;
+    morph(this.element, rows.join(""));
   }
 }

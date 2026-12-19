@@ -50,6 +50,15 @@ struct Holder {
     hub: Option<HubName>,
 }
 
+impl Holder {
+    fn network(&self, machine: &Written) -> anyhow::Result<Option<HubName>> {
+        if let (Some(explicit), Some(named)) = (&self.hub, &machine.hub) {
+            anyhow::ensure!(explicit == named, "--hub {explicit} conflicts with the machine's network {named}");
+        }
+        Ok(machine.hub.clone().or_else(|| self.hub.clone()))
+    }
+}
+
 #[derive(Subcommand)]
 enum AgentCommand {
     /// The agent programs on a machine, or on every online machine.
@@ -159,6 +168,12 @@ enum AgentCommand {
     Usage {
         #[command(flatten)]
         login: Login,
+        /// Omit redundant raw readings, as the usage chart does.
+        #[arg(long)]
+        lean: bool,
+        /// Request an initial history digest or reuse a previously saved prefix.
+        #[arg(long, value_name="DIGEST",num_args=0..=1,require_equals=true,default_missing_value="")]
+        history: Option<String>,
     },
     /// Its calls, the newest first.
     Calls {
@@ -170,12 +185,36 @@ enum AgentCommand {
         /// Only those of this conversation.
         #[arg(long)]
         conversation: Option<ResidentId>,
+        /// Filter by the origin of the call.
+        #[arg(long, value_parser=["main","agent","background"])]
+        source: Option<String>,
+        /// Filter by the observed outcome.
+        #[arg(long,value_parser=["completed","failed","interrupted","held","unknown"])]
+        outcome: Option<String>,
+        /// Filter by host turn id.
+        #[arg(long)]
+        turn: Option<String>,
+        /// Continue with a JSON cursor from the preceding response.
+        #[arg(long, value_name="CURSOR", conflicts_with_all=["page","csv"])]
+        before: Option<String>,
         /// Which page, from the newest; the first when not given.
         #[arg(long)]
         page: Option<u32>,
         /// How many on a page.
         #[arg(long)]
         size: Option<u32>,
+        /// Export every matching call available in the last 30 days to a new CSV file.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["page", "size"])]
+        csv: Option<PathBuf>,
+        /// Filter on an account (HUB-ID/ACCOUNT), or "machine" for local use.
+        #[arg(long)]
+        person: Option<String>,
+        /// Include calls ending at or after this RFC 3339 instant.
+        #[arg(long)]
+        from: Option<jiff::Timestamp>,
+        /// Include calls ending before this RFC 3339 instant.
+        #[arg(long)]
+        until: Option<jiff::Timestamp>,
     },
     /// Reset the week's usage of a login to a part of its week, in percent;
     /// or take a reset back by the id it was given.
@@ -208,6 +247,19 @@ enum AgentCommand {
         #[arg(long)]
         withdraw: bool,
     },
+}
+
+fn call_person(value: &str) -> anyhow::Result<fastctx_types::usage_calls::CallPerson> {
+    let account = if value == "machine" {
+        None
+    } else {
+        let (hub, name) = value.split_once('/').ok_or_else(|| anyhow::anyhow!("use HUB-ID/ACCOUNT or machine"))?;
+        Some(fastctx_types::access::HubAccount {
+            hub: hub.parse().map_err(anyhow::Error::msg)?,
+            account: name.parse()?,
+        })
+    };
+    Ok(fastctx_types::usage_calls::CallPerson { account, with_machine: false })
 }
 
 pub fn run(args: AgentArgs) -> anyhow::Result<()> {
@@ -274,7 +326,7 @@ pub fn run(args: AgentArgs) -> anyhow::Result<()> {
             changed(Call::SetIdleCompaction { machine: login.machine, agent: login.agent, dir: login.home, setting })
         }
         A::Plan { login, plan, holder } => {
-            let seen = crate::targets::network(holder.hub.as_ref())?;
+            let seen = crate::targets::network(holder.network(&login.machine)?.as_ref())?;
             let by = crate::world::account_or_owner(Some(&seen.name), holder.by, Some(&login.machine.name))?;
             let (plan, ultra) = match plan.as_str() {
                 "ultra" => (Some(PlanLabel::Max), true),
@@ -304,14 +356,58 @@ pub fn run(args: AgentArgs) -> anyhow::Result<()> {
             dir: login.home,
         }),
         A::SignIn { login, step, attempt } => sign_in(login, &step, attempt),
-        A::Usage { login } => crate::targets::ask_and_print(Call::AgentUsage {
+        A::Usage { login, lean, history } => crate::targets::ask_and_print(Call::AgentUsage {
             machine: login.machine,
             agent: login.agent,
             dir: login.home,
-            lean: false,
+            lean,
+            history,
         }),
-        A::Calls { login, model, conversation, page, size } => {
-            let query = UsageCallsQuery { model, conversation, page, size, ..Default::default() };
+        A::Calls {
+            login,
+            model,
+            conversation,
+            page,
+            size,
+            csv,
+            person,
+            from,
+            until,
+            source,
+            outcome,
+            turn,
+            before,
+        } => {
+            let person = person.as_deref().map(call_person).transpose()?;
+            if let (Some(from), Some(until)) = (from, until) {
+                anyhow::ensure!(from < until, "--from must precede --until");
+            }
+            if let Some(size) = size {
+                let most = fastctx_types::usage_calls::CALLS_MOST;
+                anyhow::ensure!((1..=most).contains(&size), "--size must be between 1 and {most}");
+            }
+            let query = UsageCallsQuery {
+                person,
+                model,
+                conversation,
+                page,
+                size,
+                from,
+                until,
+                turn,
+                source: source.map(|name| serde_json::from_value(serde_json::Value::String(name))).transpose()?,
+                outcome: outcome.map(|name| serde_json::from_value(serde_json::Value::String(name))).transpose()?,
+                before: before.as_deref().map(serde_json::from_str).transpose()?,
+            };
+            if let Some(path) = csv {
+                let path = std::path::absolute(path)?;
+                let world = fastctx_client::World::here()?;
+                let total = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(
+                    fastctx_client::calls_csv::save(&world, login.machine, login.agent, login.home, query, &path),
+                )?;
+                println!("Exported {total} calls to {}", path.display());
+                return Ok(());
+            }
             crate::targets::ask_and_print(Call::AgentCalls {
                 machine: login.machine,
                 agent: login.agent,
@@ -348,8 +444,9 @@ pub fn run(args: AgentArgs) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        A::Risk { login, auto, holder } => {
-            let by = crate::targets::account(holder.hub.as_ref(), holder.by, Some(&login.machine.name))?;
+        A::Risk { mut login, auto, holder } => {
+            login.machine.hub = holder.network(&login.machine)?;
+            let by = crate::targets::account(login.machine.hub.as_ref(), holder.by, Some(&login.machine.name))?;
             let call = match auto {
                 Some(state) => Call::RiskAuto {
                     machine: login.machine,

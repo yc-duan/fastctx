@@ -4,7 +4,6 @@
 import type { GlyphName } from "../conversation/glyphs";
 import type { CollaborationWords } from "../film/collaboration";
 import type { HistoryFilmWords } from "../film/history";
-import type { SentinelFilmWords } from "../film/sentinel";
 import type { WorkbenchWords } from "../film/workbench";
 import type { PresetKind } from "../world/collab";
 
@@ -36,7 +35,6 @@ export interface FeaturesWords {
   /** While the settings are being read. */
   reading: string;
   retry: string;
-  sentinels: SentinelWords;
   callers: string;
   callersSaid: string;
   /** The presets of model collaboration (`collab-feature.ts`). */
@@ -127,46 +125,6 @@ export interface PresetWords {
   removeWhat: string;
 }
 
-/** The sentinels' page: its film and its settings (`sentinel-form.ts`). */
-export interface SentinelWords {
-  enableSentinels: string;
-  enableGoals: string;
-  name: string;
-  line: string;
-  /** The page of every watcher, from here. */
-  all: string;
-  film: SentinelFilmWords;
-  after: string;
-  offWhat: string;
-  home: string;
-  homeStatus: { forbidden: string; offline: string; too_old: string; unavailable: string };
-  model: string;
-  protocols: { open_ai: string; anthropic: string };
-  endpoint: string;
-  modelName: string;
-  key: string;
-  keySet: string;
-  keyMissing: string;
-  keyReplace: string;
-  /** Said when a key's field is pointed at: where the key goes. */
-  keyGoes(machine: string): string;
-  search: string;
-  searchEndpoint: string;
-  save: string;
-  notSaved: string;
-  changedElsewhere: string;
-  /** Trying what is saved, from the machine they live on. */
-  tryIt: string;
-  trying: string;
-  tryWhat: string;
-  trySaveFirst: string;
-  searchName: string;
-  worked: string;
-  failed: string;
-  seconds(ms: number): string;
-  tryFailed: string;
-}
-
 export const zhFeatures: FeaturesWords = {
   title: "功能",
   on: "已开启",
@@ -196,7 +154,7 @@ export const zhFeatures: FeaturesWords = {
       approve: "待批准",
     },
     after: "首页、新对话、项目与对话已在侧栏",
-    offWhat: "侧栏中的首页、新对话、项目与对话将收起；已有对话及其任务照常运行，数据在设置的「本机数据」中管理。",
+    offWhat: "侧栏中的首页、新对话、项目与对话将收起。已有对话及其任务照常运行，可在「存储与同步」中管理数据。",
   },
   collaboration: {
     name: "模型协作",
@@ -224,41 +182,6 @@ export const zhFeatures: FeaturesWords = {
   },
   reading: "正在读取设置",
   retry: "重试",
-  sentinels: {
-    enableSentinels: "开启观测",
-    enableGoals: "开启目标",
-    name: "观测",
-    line: "会话等待期间，由观测代为监视",
-    all: "全部观测",
-    film: { captions: ["会话需要等待时，留下一项观测", "会话休息，观测代为巡检该机器", "条件成立后，观测唤醒会话继续工作"] },
-    after: "此账号下的会话均可留下观测",
-    offWhat: "会话不能再创建观测，进行中的观测暂停；此处的设置与密钥保留，重新开启后继续。",
-    home: "所在机器",
-    homeStatus: { forbidden: "此账号无权使用该机器", offline: "该机器离线", too_old: "该机器的 Fastctx 版本过旧", unavailable: "该机器暂不可用" },
-    model: "模型",
-    protocols: { open_ai: "OpenAI 兼容", anthropic: "Anthropic 兼容" },
-    endpoint: "地址",
-    modelName: "模型名",
-    key: "密钥",
-    keySet: "已设置",
-    keyMissing: "未设置",
-    keyReplace: "更换",
-    keyGoes: (machine) => `只交给 ${machine}`,
-    search: "搜索（可选）",
-    searchEndpoint: "Tavily 地址",
-    save: "保存",
-    notSaved: "未能保存",
-    changedElsewhere: "已在别处修改，现已载入最新版本",
-    tryIt: "测试",
-    trying: "测试中",
-    tryWhat: "由所在机器使用已保存的设置与密钥，向模型和搜索各发送一次请求",
-    trySaveFirst: "请先保存",
-    searchName: "搜索",
-    worked: "可用",
-    failed: "不可用",
-    seconds: (ms) => `${(ms / 1000).toFixed(1)} 秒`,
-    tryFailed: "测试失败",
-  },
   callers: "调用方",
   callersSaid: "这些智能体的对话中将提供请同事的工具",
   presets: {
@@ -358,7 +281,7 @@ export const enFeatures: FeaturesWords = {
       approve: "Needs your OK",
     },
     after: "Home, new conversations, projects and conversations are in the sidebar",
-    offWhat: "Home, new conversations, projects and conversations leave the sidebar; existing conversations and what they started carry on, and their data stays under Data in Settings.",
+    offWhat: "Hides Home, new conversations, projects and conversations from the sidebar. Existing conversations and tasks continue. Manage their data in Storage & sync.",
   },
   collaboration: {
     name: "Model collaboration",
@@ -393,41 +316,6 @@ export const enFeatures: FeaturesWords = {
   },
   reading: "Reading the settings",
   retry: "Retry",
-  sentinels: {
-    enableSentinels: "Enable watchers",
-    enableGoals: "Enable goals",
-    name: "Watchers",
-    line: "While a conversation waits, a watcher keeps an eye out",
-    all: "All watchers",
-    film: { captions: ["A conversation that must wait leaves a watcher", "It rests while the watcher checks that machine", "When the condition holds, the watcher wakes it to go on"] },
-    after: "Conversations working for this account can leave watchers",
-    offWhat: "Conversations can no longer leave watchers, and those under way pause; the settings and keys here are kept for next time.",
-    home: "Lives on",
-    homeStatus: { forbidden: "This account cannot use that machine", offline: "That machine is offline", too_old: "Fastctx there is too old", unavailable: "That machine cannot be used now" },
-    model: "Model",
-    protocols: { open_ai: "OpenAI compatible", anthropic: "Anthropic compatible" },
-    endpoint: "Address",
-    modelName: "Model name",
-    key: "Key",
-    keySet: "Set",
-    keyMissing: "Not set",
-    keyReplace: "Replace it",
-    keyGoes: (machine) => `Given to ${machine} only`,
-    search: "Search (optional)",
-    searchEndpoint: "Tavily address",
-    save: "Save",
-    notSaved: "Not saved",
-    changedElsewhere: "Changed elsewhere; that version is loaded",
-    tryIt: "Try it",
-    trying: "Trying",
-    tryWhat: "The machine they live on asks the model and the search once, with the saved settings and keys",
-    trySaveFirst: "Save first",
-    searchName: "Search",
-    worked: "Works",
-    failed: "Failed",
-    seconds: (ms) => `${(ms / 1000).toFixed(1)} s`,
-    tryFailed: "Could not try",
-  },
   callers: "Callers",
   callersSaid: "Conversations with these agents get the tools to ask a colleague",
   presets: {

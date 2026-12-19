@@ -65,11 +65,11 @@ async fn has_compaction(server: &AppServer, thread: &str, turn: &str) -> Result<
     }
 }
 
-fn data(page: &Value) -> Result<&[Value], String> {
+pub(super) fn data(page: &Value) -> Result<&[Value], String> {
     page["data"].as_array().map(Vec::as_slice).ok_or_else(|| "Codex returned history without data".into())
 }
 
-fn advance(request: &mut Value, page: &Value) -> Result<bool, String> {
+pub(super) fn advance(request: &mut Value, page: &Value) -> Result<bool, String> {
     match page.get("nextCursor") {
         None | Some(Value::Null) => Ok(false),
         Some(Value::String(cursor)) if request["cursor"].as_str() != Some(cursor) => {

@@ -175,8 +175,8 @@ fn end_running(
     job: &JobId,
     computer: &fastctx_types::NoticeId,
 ) -> std::io::Result<()> {
-    records::delete(directory, records::RUNNING, &format!("@{computer}/{job}"), None)?;
-    records::delete(directory, records::RUNNING, &elsewhere_key(machine, job), None).map(|_| ())
+    records::delete(directory, records::RUNNING, &format!("@{computer}/{job}"))?;
+    records::delete(directory, records::RUNNING, &elsewhere_key(machine, job)).map(|_| ())
 }
 
 pub(crate) fn running_elsewhere(node: &Node, resident: &ResidentId) -> std::io::Result<Vec<Elsewhere>> {
@@ -192,14 +192,6 @@ pub(crate) fn remote_page(
     after: &str,
 ) -> std::io::Result<Vec<(String, Elsewhere)>> {
     records::page(directory, after)
-}
-
-pub(crate) fn finish_remote(
-    directory: &fastctx_types::layout::ConversationDir,
-    key: &str,
-    expected: &Elsewhere,
-) -> std::io::Result<bool> {
-    records::delete(directory, records::RUNNING, key, Some(&serde_json::to_vec(expected)?))
 }
 
 pub(crate) fn retry_remote(
@@ -490,7 +482,7 @@ fn dispatch(
 }
 
 pub(crate) fn delete_dispatched(node: &Node, owner: &Address, key: &str) -> std::io::Result<()> {
-    records::delete(&node.world.owner(&node.names(), owner), records::DISPATCHED, key, None).map(|_| ())
+    records::delete(&node.world.owner(&node.names(), owner), records::DISPATCHED, key).map(|_| ())
 }
 
 /// Legacy acknowledgements carry only a short id. Ambiguity retains both routes.

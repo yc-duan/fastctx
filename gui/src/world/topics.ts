@@ -9,7 +9,6 @@ export const LOGINS = "logins";
 /** What this computer last heard of the other machines' agents and logins,
  *  for every machine's listing: apart from `LOGINS`, this machine's own. */
 export const LOGINS_ELSEWHERE = "logins-elsewhere";
-export const SENTINELS = "sentinels";
 export const UPDATE = "update";
 export const BOOK = "book";
 export const mapTopic = (town: string): string => `map/${town}`;
@@ -85,7 +84,17 @@ export function followState(topic: string | null | (() => string | null), read: 
 /** Follows each of `topics` with the same reader, as one: stopped and
  *  refreshed together. */
 export function followStates(topics: string[], read: Read, every: Every, machine: string | null = null): Following {
-  const all = topics.map((topic, at) => followState(topic, read, at === 0 ? every : () => false, machine));
+  // A single snapshot can move several topics at once. Share that read
+  // only within its dispatch, never across a later change while it runs.
+  let batch: Promise<unknown> | undefined;
+  const together = () => {
+    if (!batch) batch = Promise.resolve().then(() => {
+      batch = undefined;
+      return read();
+    });
+    return batch;
+  };
+  const all = topics.map((topic, at) => followState(topic, together, at === 0 ? every : () => false, machine));
   return Object.assign(() => { for (const one of all) one(); }, { refresh: () => { for (const one of all) one.refresh(); } });
 }
 
@@ -110,18 +119,17 @@ class Topics {
   private working = false;
   private timer = 0;
 
-  /** `machine`: another machine whose topics these are; none for this one. */
-  constructor(private readonly machine: string | null = null) {
-    document.addEventListener("visibilitychange", () => {
-      this.waiting?.abort();
-      if (!document.hidden) {
-        this.supported = null;
-        this.retryAt = 0;
-        for (const reader of this.readers) { reader.fresh = true; reader.due = 0; }
-      }
-      this.tick();
-    });
-  }
+  private readonly onVisibility = () => {
+    this.waiting?.abort();
+    if (!document.hidden) {
+      this.supported = null;
+      this.retryAt = 0;
+      for (const reader of this.readers) { reader.fresh = true; reader.due = 0; }
+    }
+    this.tick();
+  };
+
+  constructor(private readonly machine: string | null = null) {}
 
   enable(enabled: boolean): void {
     this.enabled = enabled;
@@ -131,11 +139,21 @@ class Topics {
 
   follow(name: string | null | (() => string | null), read: Read, every: Every): Following {
     const reader: Reader = { name: typeof name === "function" ? name : () => name, topic: null, read, every, due: 0, fresh: true, reading: false, again: false, notBefore: 0 };
+    if (!this.readers.size) document.addEventListener("visibilitychange", this.onVisibility);
     this.readers.add(reader);
     this.readersChanged = true;
     this.schedule();
     const stop: Following = Object.assign(
-      () => { this.readers.delete(reader); this.readersChanged = true; this.schedule(); },
+      () => {
+        if (!this.readers.delete(reader)) return;
+        if (!this.readers.size) {
+          document.removeEventListener("visibilitychange", this.onVisibility);
+          this.revisions.clear();
+          if (this.machine !== null) remote.delete(this.machine);
+        }
+        this.readersChanged = true;
+        this.schedule();
+      },
       { refresh: () => {
         if (!this.readers.has(reader) || reader.reading) return;
         const interval = typeof every === "function" ? every() : every;
@@ -201,7 +219,13 @@ class Topics {
 
   private tick(): void {
     clearTimeout(this.timer);
-    if (this.readersChanged) { this.readersChanged = false; this.waiting?.abort(); }
+    if (this.readersChanged) {
+      this.readersChanged = false;
+      // A mobile client can subscribe to inventories even when a previous
+      // page only asked for topics requiring a local node.
+      if (this.supported === false) this.supported = null;
+      this.waiting?.abort();
+    }
     if (document.hidden || !this.readers.size) return;
     const names = this.names();
     const now = Date.now();

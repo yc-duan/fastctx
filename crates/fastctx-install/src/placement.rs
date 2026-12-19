@@ -64,10 +64,12 @@ pub fn ensure(root: &Path, source: &Path) -> anyhow::Result<PathBuf> {
             Phase::Failed => {
                 bail!("kernel renewal failed: {}", plan.error.unwrap_or_else(|| "no failure detail recorded".into()))
             }
-            // Published and serving, its boot service still to take it,
-            // which goes on by itself: the program is in place.
-            Phase::AwaitingAdministrator | Phase::UpdatingGuardian | Phase::ReturningToService
-                if crate::renewal::digest(&installed)? == plan.candidate.build.digest =>
+            // A bridge waiting for an administrator can serve commands.
+            // During an active restart the bridge is about to close its
+            // endpoint. Do not send the installing command into that gap.
+            Phase::AwaitingAdministrator | Phase::UpdatingGuardian
+                if (plan.phase == Phase::AwaitingAdministrator || plan.error.is_some())
+                    && crate::renewal::digest(&installed)? == plan.candidate.build.digest =>
             {
                 return Ok(installed);
             }

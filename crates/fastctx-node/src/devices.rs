@@ -35,7 +35,6 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
         RemoteCall::Collaboration { .. }
             | RemoteCall::SentinelSettings { .. }
             | RemoteCall::SentinelControl { .. }
-            // The user's own key, handed straight to the sentinel home.
             | RemoteCall::SentinelKey { .. }
             | RemoteCall::SentinelTry
             | RemoteCall::Mcp { .. }
@@ -74,6 +73,9 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
             | RemoteCall::ReadLines { .. }
             | RemoteCall::ReadLineNotes { .. }
             | RemoteCall::Upload { .. }
+            | RemoteCall::Assets
+            | RemoteCall::StoreUpload { .. }
+            | RemoteCall::TransferFile { .. }
             // Names of the user's files for an `@` in their words: the
             // machine that has them limits the search to the conversation's
             // places, and reads no contents.

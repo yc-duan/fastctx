@@ -1,0 +1,229 @@
+/* The shelf and the draft share the space left below the actual heading.
+   Only the words shrink. The popovers still escape the form. */
+.composer-dock > *:not(.composer) {
+  flex: none;
+}
+
+.composer-dock > :is(.composer, .composer-gone, .composer-paused, .composer-extras, .delivery-problems) {
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
+}
+
+.composer > :not(.composer-field, textarea) {
+  flex: none;
+}
+
+.composer-field, .composer textarea:not([aria-hidden]) {
+  min-height: calc(var(--body-size) * var(--leading-prose) + 4px);
+}
+
+.conversation-page > .talk-scroller,
+.new-talk-page > .new-talk-stage {
+  min-height: min(23%, 11rem);
+}
+
+.composer .composer-text-note, .composer .composer-confirm {
+  max-height: 16dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.composer-extras .queue-content {
+  max-height: min(18rem, 26cqh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  margin-bottom: var(--space-2);
+}
+
+.queue-content .send-queue:last-child {
+  margin-bottom: 0;
+}
+
+.queue-content .send-queue .queue-rows {
+  max-height: none;
+  overflow: visible;
+}
+
+.queue-toggle, .queue-shade {
+  display: none;
+}
+
+@container talk (max-height: 580px) {
+  .conversation-page > .talk-scroller {
+    min-height: min(17cqh, 5rem);
+  }
+
+  .composer-extras {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .composer-extras .gb-bar {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .composer-extras .gb-when {
+    display: none;
+  }
+
+  .queue-shelf {
+    margin-bottom: var(--space-2);
+    min-height: var(--touch-target);
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .queue-toggle {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-3) var(--space-2);
+    min-height: var(--touch-target);
+    max-width: 100%;
+    border-radius: var(--radius-m);
+    background: var(--fill);
+    color: var(--text-2);
+    font-size: var(--size-text);
+  }
+
+  .queue-toggle span {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .queue-toggle .glyph {
+    flex: none;
+    rotate: 180deg;
+  }
+
+  .queue-toggle.held {
+    color: var(--caution);
+  }
+
+  .queue-toggle[aria-expanded="false"] + .queue-content:not(:focus-within) {
+    display: none;
+  }
+
+  .queue-sheet:has([aria-expanded="true"].queue-toggle, .queue-content:focus-within) {
+    position: absolute;
+    z-index: 5;
+    inset: auto var(--gutter) 0;
+    max-width: var(--column);
+    margin-inline: auto;
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-pop);
+    padding: var(--space-1) var(--space-2) calc(var(--space-2) + var(--safe-bottom));
+  }
+
+  .queue-toggle[aria-expanded="true"] {
+    width: 100%;
+    justify-content: space-between;
+    background: transparent;
+  }
+
+  .queue-toggle[aria-expanded="true"] .glyph {
+    rotate: 0deg;
+  }
+
+  .queue-shelf:has([aria-expanded="true"].queue-toggle) .queue-shade {
+    display: block;
+    position: absolute;
+    z-index: 4;
+    bottom: 0;
+    inset-inline: 0;
+    height: 100cqh;
+    background: var(--scrim);
+  }
+
+  .queue-content .queue-head:not(.held) {
+    display: none;
+  }
+
+  .composer-extras .queue-content {
+    max-height: calc(100cqh - 8rem - var(--safe-bottom));
+    margin: 0;
+  }
+}
+
+@media (max-height: 580px) {
+  .composer-dock {
+    padding-bottom: calc(var(--space-2) + var(--safe-bottom));
+  }
+
+  .composer-dock > .composer {
+    padding-block: var(--space-2) var(--space-1);
+  }
+
+  .composer > .attach-tray {
+    margin-bottom: var(--space-1);
+  }
+
+  .new-talk-page > .new-talk-stage {
+    min-height: 0;
+  }
+}
+
+/* The form can be taller than the area above it. A large picker may cover
+   the top of the draft, but its first row must stay below the title bar. */
+.composer-menus > .composer-menu:not(.usage-pop) {
+  --menu-limit: min(42dvh, 340px);
+  --menu-space: calc(100dvh - 5rem - var(--safe-top) - var(--safe-bottom));
+  bottom: min(100% + var(--space-2), var(--menu-space) - var(--menu-limit));
+}
+
+@media (min-width: 761px) {
+  .composer-menus > :is(.model-panel, .talk-pop, .usage-pop, .jobs-pop) {
+    --menu-space: calc(100dvh - 5rem - var(--safe-top) - var(--safe-bottom));
+    --menu-limit: min(58dvh, 460px);
+    --menu-foot: min(100% + var(--space-2), var(--menu-space) - var(--menu-limit));
+    bottom: var(--menu-foot);
+    max-height: min(var(--menu-limit), var(--menu-space) - var(--menu-foot));
+  }
+
+  .composer-menus > .usage-pop {
+    --menu-limit: min(68dvh, 680px);
+  }
+}
+
+.composer-menus .model-panel:not(.resizing-upward) {
+  overflow-y: auto;
+  justify-content: safe flex-end;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 760px) {
+  .composer-menus .model-panel {
+    max-height: calc(100dvh - var(--space-6) - var(--safe-top));
+  }
+}
+
+.delivery-problems {
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: var(--size-text);
+  line-height: var(--leading-ui);
+}
+
+.delivery-problems summary {
+  cursor: pointer;
+}
+
+.delivery-problems ul {
+  max-height: 16dvh;
+  margin: var(--space-2) 0 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-inline-start: var(--space-4);
+  overscroll-behavior: contain;
+}

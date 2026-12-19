@@ -168,7 +168,7 @@ function places(size: SpecimenSkillsSize): Place[] {
       off: ["slides"],
     },
     { machine: "desktop", kind: "claude-plugin", location: "C:/Users/me/.claude/plugins/cache/superpowers/4.0.3", label: "Claude Code plugin superpowers", items: SUPERPOWERS },
-    { machine: "desktop", kind: "codex", location: "C:/Users/me/.agents/skills", label: "Codex C:/Users/me/.agents/skills", items: [found("frontend-design", "做新界面或重做旧界面时：先定视觉方向，再写代码", "frontend-design/SKILL.md"), found("release-notes", "写发版说明：按用户看得见的变化与修好的问题分两节", "release-notes/SKILL.md")] },
+    { machine: "desktop", kind: "codex", location: "C:/Users/me/.agents/skills", label: "Codex C:/Users/me/.agents/skills", items: [found("release-notes", "写发版说明：按用户看得见的变化与修好的问题分两节", "release-notes/SKILL.md")] },
     { machine: "desktop", kind: "codex", location: "C:/Users/me/.codex/skills", label: "Codex C:/Users/me/.codex/skills", items: OFFICE, enabled: true },
     { machine: "laptop", kind: "claude", location: "C:/Users/me/.claude", label: "Claude Code C:/Users/me/.claude", items: [found("blender-scene", "在 Blender 里搭场景：先摆相机与灯，再放物体"), found("unity-build", "打 Unity 包之前：核对场景列表、平台与版本号")] },
     // Places that hold nothing are found too, and are not shown.

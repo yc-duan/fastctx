@@ -6,9 +6,12 @@
 //! Nothing here opens a library to sample: each library's latest change is
 //! kept as it moves, and read again only once it did.
 
+mod sampling;
+pub(crate) use sampling::every_minute;
+
 use super::Assets;
 use super::owners::Owner;
-use super::scopes::{self, Scope};
+use super::scopes;
 use fastctx_net::directory::Member;
 use fastctx_net::directory_index::Indexed;
 use fastctx_platform::sync::Mutex;
@@ -42,8 +45,6 @@ CREATE INDEX IF NOT EXISTS sync_lag_by_age ON sync_lag (grain, at);
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
-/// How long the hour points are kept.
-const KEPT: i64 = 30 * DAY;
 /// The step of a day's line: what a page draws, not every minute.
 const DAY_STEP: i64 = 5 * MINUTE;
 /// The steps of the lines of an account's machines asked all at once when
@@ -58,10 +59,6 @@ const CAUGHT_UP: u64 = 60_000;
 const STATUS_STANDS: Duration = Duration::from_secs(60);
 /// The owner libraries a report names at most.
 const OWNERS_AT_MOST: usize = 4096;
-/// How often the machines are sampled.
-const EVERY: Duration = Duration::from_secs(60);
-/// The points written in one write.
-const POINTS_AT_ONCE: usize = 4096;
 /// The statuses kept at most.
 const STATUSES_AT_MOST: usize = 64;
 
@@ -71,13 +68,15 @@ type StatusKey = (AccountName, i64, u32, Option<MachineName>);
 /// it came and when the machine was last seen.
 type ReportRow = (String, Vec<u8>, Vec<u8>, i64, Option<i64>);
 
+type Summaries = BTreeMap<AccountName, (jiff::Timestamp, AccountSync)>;
+
 /// What the hub keeps in memory beside the tables.
 #[derive(Default)]
 pub(crate) struct Standing {
     /// Each owner library's latest change, as last read.
     tops: Mutex<HashMap<String, Top>>,
     /// What each account's machines amount to, as last sampled.
-    summaries: Mutex<BTreeMap<AccountName, AccountSync>>,
+    summaries: Mutex<std::sync::Arc<Summaries>>,
     /// Each account's status reckoned lately, by the account as it was
     /// opened and the span (AO07); none kept once it stands no more (AO03).
     statuses: Mutex<HashMap<StatusKey, (Instant, SyncStatus)>>,
@@ -123,8 +122,15 @@ impl Standing {
     /// What the accounts logged in on `me` amount to.
     pub(crate) fn summaries_for(&self, directory: &Indexed<'_>, me: &MachineName) -> Vec<AccountSync> {
         let Some(member) = directory.member(me) else { return Vec::new() };
-        let summaries = self.summaries.lock();
-        member.logins.iter().filter_map(|account| summaries.get(account).cloned()).collect()
+        let summaries = self.summaries.lock().clone();
+        member
+            .logins
+            .iter()
+            .filter_map(|account| {
+                let (opened, summary) = summaries.get(account)?;
+                (directory.account(account)?.opened == *opened).then(|| summary.clone())
+            })
+            .collect()
     }
 }
 
@@ -279,7 +285,7 @@ fn behind(top: Option<&Top>, standing: &OwnerStanding) -> u64 {
 
 /// The key of `account`'s own library.
 fn own_key(directory: &Indexed<'_>, account: &AccountName) -> Option<String> {
-    let opened = directory.all.account(account)?.opened;
+    let opened = directory.account(account)?.opened;
     Some(Owner::Account(account.to_string(), opened.as_millisecond()).key())
 }
 
@@ -301,24 +307,38 @@ struct Reckoned {
     exact: bool,
 }
 
+/// Share a single reading per library across all devices of one sample.
+/// Missing libraries are cached only for this pass.
+#[derive(Default)]
+struct Tops(HashMap<String, Option<Top>>);
+
+impl Tops {
+    fn get(&mut self, assets: &Assets, owner: &str) -> Option<&Top> {
+        if !self.0.contains_key(owner) {
+            self.0.insert(owner.to_owned(), top(assets, owner));
+        }
+        self.0.get(owner).and_then(Option::as_ref)
+    }
+}
+
 /// How `kept` stands in what its account reads: `libraries`, as
 /// `libraries_of` has them.
-fn reckon(assets: &Assets, libraries: &[String], kept: &Kept) -> Reckoned {
+fn reckon(assets: &Assets, tops: &mut Tops, libraries: &[String], kept: &Kept) -> Reckoned {
     let mut worst = 0;
     let mut exact = true;
     for standing in &kept.report.owners {
         if counts(&standing.owner) {
-            let top = top(assets, &standing.owner);
-            worst = worst.max(behind(top.as_ref(), standing));
+            let top = tops.get(assets, &standing.owner);
+            worst = worst.max(behind(top, standing));
             exact &= top.is_none_or(|top| top.generation == standing.generation && standing.change >= top.steady);
         }
     }
     // The account's own library and those of its bodies, where they hold
     // anything, are stood in by each of its machines: one it never stood in
     // is not caught up, whatever its report says of the others (H10).
-    let whole = libraries.iter().all(|owner| {
-        kept.report.owners.iter().any(|standing| standing.owner == *owner) || top(assets, owner).is_none()
-    });
+    let reported: std::collections::HashSet<_> =
+        kept.report.owners.iter().map(|standing| standing.owner.as_str()).collect();
+    let whole = libraries.iter().all(|owner| reported.contains(owner.as_str()) || tops.get(assets, owner).is_none());
     Reckoned { behind: worst, whole, exact }
 }
 
@@ -339,133 +359,7 @@ fn synced(kept: &Kept, reckoned: &Reckoned, online: bool, now: i64) -> bool {
 
 /// The members `account` is logged in on, managed machines aside.
 fn machines_of<'a>(directory: &Indexed<'a>, account: &AccountName) -> Vec<&'a Member> {
-    directory
-        .all
-        .members
-        .iter()
-        .filter(|member| !member.managed && member.logins.contains(account))
-        .map(|member| &**member)
-        .collect()
-}
-
-/// Samples every machine that reported, a minute at a time.
-pub(crate) async fn every_minute(hub: std::sync::Weak<crate::Hub>) {
-    loop {
-        tokio::time::sleep(EVERY).await;
-        let Some(running) = hub.upgrade() else { return };
-        let log = running.log.clone();
-        if let Err(error) = running.blocking(|hub| sample(&hub)).await {
-            log.line(format_args!("sampling where machines stand in syncing: {error}"));
-        }
-    }
-}
-
-/// A minute's point for each machine that reported, in each owner library
-/// it named; what is a day old folded into hours, and what is thirty days
-/// old dropped; and what each account's machines amount to, told to them
-/// when it changed.
-fn sample(hub: &crate::Hub) -> io::Result<()> {
-    let assets = &hub.assets;
-    let now = now();
-    let minute = now - now % MINUTE;
-    let online: BTreeSet<MachineName> = hub.sessions().keys().cloned().collect();
-    let store = hub.store();
-    let directory = store.indexed();
-    let (kept, gone) = kept(assets, &directory)?;
-    let seen: Vec<String> = kept.keys().filter(|machine| online.contains(*machine)).map(ToString::to_string).collect();
-    let mut points = Vec::new();
-    for (machine, kept) in kept.iter().filter(|(machine, _)| directory.member(machine).is_some()) {
-        let on = online.contains(machine);
-        for standing in &kept.report.owners {
-            let behind = behind(top(assets, &standing.owner).as_ref(), standing);
-            points.push((machine.to_string(), standing.owner.clone(), behind as i64, i64::from(on)));
-        }
-    }
-    let mut summaries = BTreeMap::new();
-    let bodies = bodies(assets, &directory);
-    for account in &directory.all.accounts {
-        let (mut devices, mut caught_up, mut worst) = (0, 0, 0);
-        let libraries = libraries_of(&directory, &bodies, &account.name);
-        // Every machine of the account counts, one that never reported among
-        // those not caught up (I05).
-        for member in machines_of(&directory, &account.name) {
-            devices += 1;
-            let Some(kept) = kept.get(&member.name) else { continue };
-            let reckoned = reckon(assets, &libraries, kept);
-            worst = worst.max(reckoned.behind);
-            caught_up += u32::from(synced(kept, &reckoned, online.contains(&member.name), now));
-        }
-        if devices > 0 {
-            summaries.insert(
-                account.name.clone(),
-                AccountSync { account: account.name.clone(), devices, synced: caught_up, behind: worst },
-            );
-        }
-    }
-    // The points go a batch at a time: however many machines and libraries,
-    // no one write is past what the writer takes (AO04).
-    for batch in points.chunks(POINTS_AT_ONCE) {
-        let batch = batch.to_vec();
-        assets
-            .control
-            .write_now(512 + batch.len() * 128, move |c| {
-                let mut point = c.prepare_cached(
-                    "INSERT INTO sync_lag (machine, owner, grain, at, behind, online) VALUES (?1, ?2, 0, ?3, ?4, ?5)
-                     ON CONFLICT (machine, grain, at, owner) DO UPDATE SET
-                     behind = MAX(behind, excluded.behind), online = MAX(online, excluded.online)",
-                )?;
-                for (machine, owner, behind, on) in &batch {
-                    point.execute(params![machine, owner, minute, behind, on])?;
-                }
-                Ok(())
-            })
-            .map_err(io::Error::other)?;
-    }
-    assets
-        .control
-        .write_now(512 + (seen.len() + gone.len()) * 64, move |c| {
-            let mut saw = c.prepare_cached("UPDATE sync_reports SET seen = ?2 WHERE machine = ?1")?;
-            for machine in &seen {
-                saw.execute(params![machine, now])?;
-            }
-            for machine in &gone {
-                c.prepare_cached("DELETE FROM sync_reports WHERE machine = ?1")?.execute([machine])?;
-                c.prepare_cached("DELETE FROM sync_lag WHERE machine = ?1")?.execute([machine])?;
-            }
-            c.prepare_cached(
-                "INSERT INTO sync_lag (machine, owner, grain, at, behind, online)
-                 SELECT machine, owner, 1, at - at % 3600000, MAX(behind), MAX(online) FROM sync_lag
-                 WHERE grain = 0 AND at < ?1 GROUP BY machine, owner, at - at % 3600000
-                 ON CONFLICT (machine, grain, at, owner) DO UPDATE SET
-                 behind = MAX(behind, excluded.behind), online = MAX(online, excluded.online)",
-            )?
-            .execute([now - DAY])?;
-            c.prepare_cached("DELETE FROM sync_lag WHERE grain = 0 AND at < ?1")?.execute([now - DAY])?;
-            c.prepare_cached("DELETE FROM sync_lag WHERE grain = 1 AND at < ?1")?.execute([now - KEPT])?;
-            Ok(())
-        })
-        .map_err(io::Error::other)?;
-    // The accounts whose machines amount to something else now are told.
-    let told: BTreeSet<MachineName> = {
-        let mut before = assets.standing.summaries.lock();
-        let changed: Vec<&AccountName> = summaries
-            .keys()
-            .chain(before.keys())
-            .filter(|account| summaries.get(*account) != before.get(*account))
-            .collect();
-        let told = changed
-            .into_iter()
-            .flat_map(|account| machines_of(&directory, account))
-            .map(|member| member.name.clone())
-            .collect();
-        *before = summaries;
-        told
-    };
-    drop(store);
-    if !told.is_empty() {
-        hub.views_changed_for(&told);
-    }
-    Ok(())
+    directory.logged(account).iter().map(|&at| &*directory.all.members[at]).filter(|member| !member.managed).collect()
 }
 
 /// The part of the records a stream of `class` is.
@@ -477,25 +371,19 @@ fn part(class: u8) -> Part {
     }
 }
 
-/// Whether `machine` may hold `stream` of the scope `key`.
-fn may_hold(
-    assets: &Assets,
-    directory: &Indexed<'_>,
-    machine: &MachineName,
-    key: &str,
-    stream: &str,
-    memo: &mut HashMap<String, Option<Scope>>,
-) -> bool {
-    let scope = memo.entry(key.to_string()).or_insert_with(|| scopes::scope(assets, key).ok().flatten());
-    scope.as_ref().is_some_and(|scope| {
-        scopes::readable(directory, machine, scope) && scopes::serves(directory, machine, scope, stream)
-    })
-}
-
 /// What each owner library has after where a device stands, reckoned once
 /// for every device that stands there: by the owner and the change it
 /// stands at in the library's present generation, none when all is to come.
-type LeftOf = HashMap<(String, Option<u64>), Option<Vec<fastctx_content::v2::StreamBytes>>>;
+type Rows = BTreeMap<String, Vec<fastctx_content::v2::StreamBytes>>;
+type LeftOf = HashMap<(String, Option<u64>), Option<Rows>>;
+
+fn grouped(rows: Vec<fastctx_content::v2::StreamBytes>) -> Rows {
+    let mut grouped = Rows::new();
+    for mut row in rows {
+        grouped.entry(std::mem::take(&mut row.scope)).or_default().push(row);
+    }
+    grouped
+}
 
 /// What `machine` has yet to take of what `account` reads, by part, and
 /// whether that is only about so.
@@ -508,7 +396,6 @@ fn left(
     left_of: &mut LeftOf,
 ) -> (Vec<(Part, u64)>, bool) {
     let mut parts: BTreeMap<Part, u64> = BTreeMap::new();
-    let mut scopes_seen: HashMap<String, Option<Scope>> = HashMap::new();
     let unpulled: BTreeSet<&str> = kept.report.unpulled_scopes.iter().map(String::as_str).collect();
     let mut about = kept.report.unpulled as usize > kept.report.unpulled_scopes.len();
     let mut owners: Vec<(String, String, u64, u64)> = kept
@@ -536,30 +423,44 @@ fn left(
         // Where it stands in the library's present generation; standing at
         // its start, or in another generation, none: all of it is to come.
         let after = library.generation().is_ok_and(|now| now == generation).then_some(change).filter(|at| *at > 0);
-        let rows = left_of.entry((owner.clone(), after)).or_insert_with(|| match after {
-            // Caught up: nothing of the library is after where it stands, and
-            // its frames are not read to say so. Read whole for every device
-            // at every look, they filled the hub's disk (2026-11-19).
-            Some(after) if library.latest_change().is_ok_and(|top| top.is_none_or(|(top, _)| after >= top)) => {
-                Some(Vec::new())
+        let rows = left_of.entry((owner.clone(), after)).or_insert_with(|| {
+            match after {
+                // Caught up: nothing of the library is after where it stands, and
+                // its frames are not read to say so. Read whole for every device
+                // at every look, they filled the hub's disk (2026-11-19).
+                Some(after) if library.latest_change().is_ok_and(|top| top.is_none_or(|(top, _)| after >= top)) => {
+                    Some(Vec::new())
+                }
+                Some(after) => library.bytes_after(after).ok(),
+                // All of it to come: each stream as far as it has come, about.
+                None => library.bytes_of_streams().ok(),
             }
-            Some(after) => library.bytes_after(after).ok(),
-            // All of it to come: each stream as far as it has come, about.
-            None => library.bytes_of_streams().ok(),
+            .map(grouped)
         });
-        let Some(rows) = rows.clone() else {
+        let Some(rows) = rows.as_ref() else {
             about = true;
             continue;
         };
         about |= after.is_none() && !rows.is_empty();
         let mut here: BTreeMap<Part, u64> = BTreeMap::new();
-        for row in rows {
-            if unpulled.contains(row.scope.as_str())
-                || !may_hold(assets, directory, machine, &row.scope, &row.stream, &mut scopes_seen)
-            {
+        let keys: Vec<_> = rows.keys().filter(|key| !unpulled.contains(key.as_str())).collect();
+        for batch in keys.chunks(scopes::Page::BATCH) {
+            let Ok(page) = scopes::Page::read(assets, batch.iter().map(|key| key.as_str())) else {
+                about = true;
                 continue;
+            };
+            for &key in batch {
+                let Some(scope) = page.get(assets, key) else { continue };
+                let Ok(access) = page.access(directory, machine, scope) else {
+                    about = true;
+                    continue;
+                };
+                for row in &rows[key] {
+                    if access.serves(&row.stream) {
+                        *here.entry(part(row.class)).or_default() += row.bytes;
+                    }
+                }
             }
-            *here.entry(part(row.class)).or_default() += row.bytes;
         }
         // What it took since it last stood anew is no longer to come; how it
         // falls among the parts is only about so.
@@ -583,7 +484,8 @@ fn left(
             about = true;
             continue;
         };
-        for row in rows.into_iter().filter(|row| scopes::serves(directory, machine, &scope, &row.stream)) {
+        let access = scopes::Streams::new(directory, machine, &scope);
+        for row in rows.into_iter().filter(|row| access.serves(&row.stream)) {
             *parts.entry(part(row.class)).or_default() += row.bytes;
         }
         about = true;
@@ -591,25 +493,25 @@ fn left(
     (parts.into_iter().filter(|(_, bytes)| *bytes > 0).collect(), about)
 }
 
-/// Each body and its members now, read once for all that is reckoned at a
-/// time — a minute's sample, a page — never again for each machine.
-type BodyMembers = Vec<(String, BTreeSet<String>)>;
-
-fn bodies(assets: &Assets, directory: &Indexed<'_>) -> BodyMembers {
-    assets.bodies.all_members(directory.all).unwrap_or_default()
+/// Reverse the current body memberships once. Account names can be reused,
+/// so the map keys include the opening time of each account.
+fn body_libraries(assets: &Assets, directory: &Indexed<'_>) -> io::Result<HashMap<String, Vec<String>>> {
+    let mut owners = HashMap::<String, Vec<String>>::new();
+    for (body, members) in assets.bodies.all_members(directory)? {
+        let key = Owner::Body(body).key();
+        for member in members {
+            owners.entry(member).or_default().push(key.clone());
+        }
+    }
+    Ok(owners)
 }
 
-/// The owner libraries `account` reads in all: its own, and those of the
-/// bodies it is a member of.
-fn libraries_of(directory: &Indexed<'_>, bodies: &BodyMembers, account: &AccountName) -> Vec<String> {
-    let mut owners: Vec<String> = own_key(directory, account).into_iter().collect();
-    // Members are named with when their account was opened (I02).
-    owners.extend(
-        bodies
-            .iter()
-            .filter(|(_, members)| super::bodies::among(directory.all, members, account))
-            .map(|(body, _)| Owner::Body(body.clone()).key()),
-    );
+fn libraries_of(directory: &Indexed<'_>, bodies: &HashMap<String, Vec<String>>, account: &AccountName) -> Vec<String> {
+    let Some(found) = directory.account(account) else { return Vec::new() };
+    let mut owners: Vec<_> = own_key(directory, account).into_iter().collect();
+    if let Some(shared) = bodies.get(&super::bodies::member_key(found)) {
+        owners.extend_from_slice(shared);
+    }
     owners
 }
 
@@ -725,7 +627,7 @@ pub(crate) fn status(
     if !directory.logged_in(from, account) {
         return Err(format!("{account} is not logged in on {from}"));
     }
-    let opened = directory.all.account(account).map_or(0, |found| found.opened.as_millisecond());
+    let opened = directory.account(account).map_or(0, |found| found.opened.as_millisecond());
     let key = (account.clone(), opened, hours, only.cloned());
     let cached = assets
         .standing
@@ -746,12 +648,14 @@ pub(crate) fn status(
     let (kept, _) = kept(assets, &directory).map_err(|error| error.to_string())?;
     let now = now();
     let members = machines_of(&directory, account);
-    let libraries = libraries_of(&directory, &bodies(assets, &directory), account);
+    let bodies = body_libraries(assets, &directory).map_err(|error| error.to_string())?;
+    let libraries = libraries_of(&directory, &bodies, account);
+    let mut tops = Tops::default();
     let mut devices = Vec::new();
     let mut left_of = LeftOf::new();
     for member in &members {
         let report = kept.get(&member.name);
-        let reckoned = report.map(|kept| reckon(assets, &libraries, kept));
+        let reckoned = report.map(|kept| reckon(assets, &mut tops, &libraries, kept));
         let behind = reckoned.as_ref().map_or(0, |reckoned| reckoned.behind);
         let (left, about) = report
             .map_or((Vec::new(), false), |kept| left(assets, &directory, &member.name, account, kept, &mut left_of));

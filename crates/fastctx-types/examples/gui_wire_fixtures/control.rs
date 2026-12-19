@@ -77,6 +77,7 @@ pub fn fixtures() -> Fixtures {
                 checkpoints: None,
                 history_limits: None,
                 automatic_model: None,
+                compaction_model: Some("original-model".into()),
                 controls: vec![
                     ControlKind::Command,
                     ControlKind::Compact,
@@ -131,6 +132,7 @@ pub fn fixtures() -> Fixtures {
                         name: "Fast".into(),
                         description: "Faster responses".into(),
                     }],
+                    input_modalities: Vec::new(),
                     default_service_tier: None,
                     context_window: Some(1_000_000),
                 }],

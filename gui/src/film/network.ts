@@ -146,7 +146,7 @@ export function network(words: NetworkWords, shape: Shape): Built {
 
   // The agent sends a command to the GPU box: it goes up to the hub and
   // down again, and the job runs there.
-  reel.text(L.command, "on gpu  python train.py", shape === "wide" ? 24 : 22, "ink", 8200, { anchor: L.commandAnchor, mono: true });
+  reel.text(L.command, "on gpu  python train.py", shape === "wide" ? 24 : 22, "ink", 8200, { anchor: L.commandAnchor });
   const out = [...laptopLine, ...[...gpuLine].reverse()];
   for (let index = 0; index < 3; index += 1) reel.travel(out, 9, "clay", 8700 + index * 380, 1300);
   const [bx, by] = L.bars;

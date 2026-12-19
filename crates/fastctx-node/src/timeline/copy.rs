@@ -34,7 +34,12 @@ pub(crate) fn of(node: &Node, resident: &ResidentId, machine: Option<&Written>) 
     let library = kept.library.clone();
     let mut found = None;
     for scope in library.scopes_ending(&format!("/{resident}")).map_err(failure)? {
-        if !read_here(node, &scope) {
+        if !(read_here(node, &scope)
+            || (!fastctx_client::timeline_copy::conversation_copy(&scope)
+                && !kept.copies.paused_now().contains(&scope.key)
+                && reader_here_as(node, &scope, None)
+                && fastctx_client::timeline_copy::recent_copy(&library, &scope)))
+        {
             continue;
         }
         // Asked of a machine, the copy of the conversation that lives there
@@ -144,9 +149,32 @@ pub(crate) fn read_here(node: &Node, scope: &fastctx_content::v2::HeldScope) -> 
 /// those are is what the last pass found: a read may run on any thread,
 /// the hub's line's own among them, and looks nothing up for it.
 pub(crate) fn read_here_as(node: &Node, scope: &fastctx_content::v2::HeldScope, only: Option<&AccountName>) -> bool {
-    fastctx_client::timeline_copy::conversation_copy(scope)
-        && reader_here_as(node, scope, only)
-        && !crate::assets::copies::paused_here(node, scope)
+    if !documents_here(node, scope, only) {
+        return false;
+    }
+    if !crate::assets::copies::paused_here(node, scope) {
+        return true;
+    }
+    // An offline source cannot supply a fresher page. An already-held
+    // timeline remains readable until its holding or the reader's grant ends.
+    let Some(assets) = &node.assets else { return false };
+    let Some(link) = node.links().into_iter().find(|link| Some(link.hub().as_str()) == scope.hub.as_deref()) else {
+        return false;
+    };
+    if !matches!(link.status(), fastctx_net::link::Status::Online { .. }) {
+        return true;
+    }
+    let place = assets.library.item(&scope.key, "meta", b"place").ok().flatten();
+    let machine = place
+        .and_then(|e| serde_json::from_slice::<serde_json::Value>(&e.body).ok())
+        .and_then(|p| p["machine"].as_str()?.parse::<fastctx_types::MachineName>().ok());
+    machine.is_some_and(|machine| link.view().member(&machine).is_some_and(|member| !member.online))
+}
+
+/// Essential documents and the directory follow the current holding even
+/// when this reader chooses to fetch timeline pages only on demand.
+pub(super) fn documents_here(node: &Node, scope: &fastctx_content::v2::HeldScope, only: Option<&AccountName>) -> bool {
+    fastctx_client::timeline_copy::conversation_copy(scope) && reader_here_as(node, scope, only)
 }
 
 /// Whether the records' scope `scope` — an account's, or a body's — is read
@@ -263,19 +291,40 @@ fn reader_here_as(node: &Node, scope: &fastctx_content::v2::HeldScope, only: Opt
 /// Each with what the job is named by there: its id in its conversation's
 /// scope; in an account's records, which hold the jobs of many, its id and
 /// a digest of what it ran for and when it began (`job_assets::key_of`).
+type JobEntry = (fastctx_content::v2::HeldScope, String, String, fastctx_content::v2::Entry);
+
 pub(crate) fn job_facts(
     node: &Node,
     job: &fastctx_types::JobId,
-) -> Vec<(fastctx_content::v2::HeldScope, String, String, fastctx_content::v2::Entry)> {
+    resident: Option<&ResidentId>,
+    serving: Option<&str>,
+) -> Vec<JobEntry> {
     let Some(assets) = node.assets.as_ref() else { return Vec::new() };
     let library = &assets.library;
-    let Ok(scopes) = library.held_scopes() else { return Vec::new() };
+    let suffix = resident.map(|id| format!("/{id}")).unwrap_or_default();
+    let Ok(scopes) = library.scopes_ending(&suffix) else { return Vec::new() };
     let mut found = Vec::new();
     for scope in scopes {
-        if read_here(node, &scope) {
+        // An explicit archive request was admitted for this exact local
+        // conversation. A reader of a replica still needs the current grant.
+        if serving.is_some_and(|key| scope.key != key) {
+            continue;
+        }
+        if serving.is_some() || read_here(node, &scope) {
             let stream = fastctx_content::v2::JobFacts::STREAM.to_string();
             if let Ok(Some(entry)) = library.item(&scope.key, &stream, job.as_str().as_bytes()) {
-                found.push((scope.clone(), stream, job.to_string(), entry));
+                found.push((scope.clone(), stream.clone(), job.to_string(), entry));
+            }
+            // Remote captures share this conversation's stream but retain
+            // distinct identities across executors.
+            let prefix = format!("{job}~");
+            let start = Some((prefix.clone().into_bytes(), Vec::new()));
+            if let Ok(page) = library.page(&scope.key, &stream, start, 8) {
+                for row in page.into_iter().take_while(|e| e.item.starts_with(prefix.as_bytes())) {
+                    if let Ok(name) = String::from_utf8(row.item.clone()) {
+                        found.push((scope.clone(), stream.clone(), name, row));
+                    }
+                }
             }
             continue;
         }
@@ -304,7 +353,7 @@ pub(crate) fn job_facts(
 /// two copies holding one of that id, and none is told.
 pub(crate) fn job(node: &Node, job: &fastctx_types::JobId) -> Option<fastctx_types::run::JobRecord> {
     let library = &node.assets.as_ref()?.library;
-    let [(_, _, _, entry)] = job_facts(node, job).try_into().ok()?;
+    let [(_, _, _, entry)] = job_facts(node, job, None, None).try_into().ok()?;
     let mut value = serde_json::from_slice::<serde_json::Value>(&entry.body).ok()?;
     // A script too large for the record is its one object (§28.58); one
     // of before said only how long it was (QQ12).

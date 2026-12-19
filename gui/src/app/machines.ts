@@ -23,7 +23,7 @@ import { Film } from "../film/film";
 import { network } from "../film/network";
 import { watchFilm } from "../film/theater";
 import type { Point } from "../map-canvas";
-import type { AccountChange, HubAccounts, Login, MemberSeen } from "../world/accounts";
+import type { HubAccounts, Login, MemberSeen } from "../world/accounts";
 import { MachineCards, type Renaming } from "./machine-cards";
 import { moreEntries, nameOf, spotActs, SpotViews, type Act, type Spot } from "./machine-spot";
 import { ActsMenu, type MenuEntry } from "./acts-menu";
@@ -32,11 +32,11 @@ import { copyFrom } from "./copy-button";
 import { loginsOf, names } from "../world/accounts";
 import { renamerOf } from "./rename";
 import type { WorldNow } from "../world/bridge";
-import { agentName } from "../world/names";
+import type { ChangeAccount } from "./account-writes";
 import type { AccessWords, MachinesWords } from "./account-words";
 import type { Confirm } from "./confirm";
 import { redrawKeepingFocus } from "./focus";
-import { AssistSheet, assistChange, assistancesIn, endAssist, namesOn, type Assistance } from "./assist-sheet";
+import { editShares } from "./machine-access";
 import { HubMoving, type HubMovingOptions } from "./hub-moving";
 import { holdUntilNamed, typedName } from "./typed-name";
 import { GiveSheet } from "./machine-sheets";
@@ -55,7 +55,7 @@ import { foundIn, MachineFind } from "./machine-find";
 import { mapOf, phonesOf } from "./map-of";
 import { deviceKey, type MapNode } from "./map-nodes";
 import { link } from "./places";
-import { runsHub, holds, assistantsOf, isComputer, isSuper, machinesOf, owns, type Machine, gives, isVisitor } from "./reach";
+import { runsHub, holds, assistantsOf, isComputer, isSuper, machinesOf, owns, type Machine, gives } from "./reach";
 import type { Page } from "./shell";
 import { effect, type Signal } from "./signals";
 import type { BatchWords } from "./machine-batch-words";
@@ -86,7 +86,7 @@ export interface MachinesOptions {
   /** When, as the front page says it: a clock time today, a day before. */
   when(at: Date, now: Date): string;
   /** Makes a change as a login. */
-  change(login: Login, change: AccountChange): Promise<void>;
+  change: ChangeAccount;
   /** Opens the sheet that lets another device into `login`; once it
    *  closes, whether a way in was given. */
   invite(login: Login): Promise<boolean> | void;
@@ -215,7 +215,6 @@ export class MachinesPage implements Page {
   private scale = 1;
   private note: { machine: string; text: string } | null = null;
   private readonly giving: GiveSheet;
-  private readonly assistSheet: AssistSheet;
   private readonly moving: HubMoving;
   private readonly people: MapPeople;
   /** While the server's new place is chosen: what to do, and why a machine
@@ -272,7 +271,6 @@ export class MachinesPage implements Page {
   constructor(private readonly options: MachinesOptions) {
     const { words } = options;
     this.giving = new GiveSheet(options.access);
-    this.assistSheet = new AssistSheet(options.access);
     this.removing = new RemoveMachineSheet(options.manage);
     const updating = options.updates;
     this.chosen = new ChosenBar({
@@ -342,7 +340,8 @@ export class MachinesPage implements Page {
       ownedBy: (account) => words.ownedBy(account),
     });
     this.title = words.title;
-    this.selected = options.focus ? `m:${options.focus}` : null;
+    const focus = options.focus;
+    this.selected = focus && /^(?:hub|device|assist):/.test(focus) ? focus : focus ? `m:${focus}` : null;
     const ticked = !!options.ticked && !!options.updates;
     // Come to one from elsewhere, what is known of it is open; a machine's
     // own page is where its details are, so it is only chosen.
@@ -354,14 +353,14 @@ export class MachinesPage implements Page {
     this.element.innerHTML = `
       ${options.head(
         `<h1 class="page-title">${escape(words.title)}</h1>`,
-        `<button class="icon-button mf-toggle" type="button" aria-label="${escape(words.find.find)}" title="${escape(words.find.find)}" hidden>${glyph("search", 18)}</button><div class="ml-views" role="radiogroup" aria-label="${escape(words.views)}" hidden>${(options.updates ? (["map", "list", "updates", "alerts"] as View[]) : (["map", "list", "alerts"] as View[]))
+        `<button class="icon-button mf-toggle" type="button" aria-label="${escape(words.find.find)}" title="${escape(words.find.find)}" hidden>${glyph("search", 18)}</button><div class="ml-views segmented page-choices" role="radiogroup" aria-label="${escape(words.views)}" hidden>${(options.updates ? (["map", "list", "updates", "alerts"] as View[]) : (["map", "list", "alerts"] as View[]))
           .map((view) => {
             const label = view === "map" ? words.viewMap : view === "list" ? words.viewList : view === "updates" ? options.updates!.view.view : options.troubles.view;
             const icon = view === "map" ? "tree" : view === "list" ? "rows" : view === "updates" ? "update" : "bell";
             // The alerts are there only where a hub tells them.
             return `<button class="ml-view" type="button" role="radio" data-view="${view}" title="${escape(label)}"${view === "alerts" ? " hidden" : ""}>${glyph(icon, 16)}<span>${escape(label)}</span>${view === "updates" || view === "alerts" ? `<span class="ml-view-count" hidden></span>` : ""}</button>`;
           })
-          .join("")}</div><button class="text-button add-device" type="button" hidden>${glyph("plus", 16)}<span>${escape(words.add)}</span></button>`,
+          .join("")}</div><button class="text-button add-device" type="button" aria-label="${escape(words.add)}" title="${escape(words.add)}" hidden>${glyph("plus", 16)}<span>${escape(words.add)}</span></button>`,
       )}
       <div class="machines-intro" hidden><div class="machines-film"></div><p class="machines-hub-is">${escape(words.hubIs)}</p><div class="machines-ways"><a class="sheet-go" href="${link({ kind: "login", way: "new" })}">${escape(words.newNetwork)}</a><a class="text-button quiet-button" href="${link({ kind: "login", way: "join" })}">${escape(words.joinNetwork)}</a></div></div>
       <div class="machines-layout"><div class="machines-canvas"><div class="ml-list scroller" role="list" hidden></div><div class="map-undo" role="status" hidden></div><div class="map-choose" role="status" hidden></div><form class="map-card" tabindex="-1" hidden></form></div><div class="ms-bar" role="toolbar" aria-label="${escape(words.actions)}" hidden></div><div class="spot-bar" role="toolbar" aria-label="${escape(words.actions)}" hidden></div><aside class="machine-panel scroller" aria-live="polite" hidden></aside></div>`;
@@ -445,6 +444,7 @@ export class MachinesPage implements Page {
     });
     this.list = this.element.querySelector<HTMLElement>(".ml-list")!;
     this.views = this.element.querySelector<HTMLElement>(".ml-views")!;
+    this.element.querySelector(".page-head")!.after(this.views);
     this.finder = new MachineFind(words.find, {
       changed: () => {
         this.findCurrent = null;
@@ -464,6 +464,19 @@ export class MachinesPage implements Page {
     this.views.addEventListener("click", (event) => {
       const view = (event.target as HTMLElement).closest<HTMLElement>("[data-view]")?.dataset.view as View | undefined;
       if (view) this.show(view);
+    });
+    this.views.addEventListener("keydown", (event) => {
+      if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+      const tabs = [...this.views.querySelectorAll<HTMLButtonElement>("button[data-view]:not([hidden])")];
+      const current = tabs.findIndex((button) => button === event.target);
+      if (current < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      const at = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (current + step + tabs.length) % tabs.length;
+      const tab = tabs[at]!;
+      this.show(tab.dataset.view as View);
+      tab.focus({ preventScroll: true });
     });
     this.list.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
@@ -537,18 +550,13 @@ export class MachinesPage implements Page {
     this.map.element.querySelector(".canvas-controls")?.prepend(this.log.button);
     this.canvas.append(this.log.panel);
     const add = this.element.querySelector<HTMLButtonElement>(".add-device")!;
-    // Another device comes into an account: offered where there is one.
-    effect(() => {
-      add.hidden = !loginsOf(options.store.world.get()?.accounts).length;
-    });
-    effect(() => {
-      this.log.button.hidden = !loginsOf(options.store.world.get()?.accounts).length;
-    });
     add.addEventListener("click", () => {
       const [first] = loginsOf(options.store.world.peek()?.accounts);
       if (first) this.invite(first);
     });
-    this.panel.addEventListener("click", (event) => this.click(event));
+    this.panel.addEventListener("click", (event) => {
+      if ((event.target as HTMLElement).closest("[data-act=close-details]")) this.closeDetails();
+    });
     this.panel.addEventListener("click", (event) => {
       const section = (event.target as HTMLElement).closest<HTMLElement>(".move-section");
       const hub = this.selected?.startsWith("hub:") ? this.selected.slice(4) : null;
@@ -593,7 +601,14 @@ export class MachinesPage implements Page {
         else this.choose(null);
       }
     });
-    const stopWorld = effect(() => this.draw(options.store.world.get(), options.store.clock.get()));
+    const stopWorld = effect(() => {
+      const world = options.store.world.get();
+      const unavailable = !loginsOf(world?.accounts).length;
+      add.hidden = unavailable;
+      this.updateView?.changed(world);
+      this.log.button.hidden = unavailable;
+      this.draw(world, options.store.clock.get());
+    });
     const updates = options.updates;
     const stopUpdates = updates
       ? effect(() => {
@@ -613,8 +628,11 @@ export class MachinesPage implements Page {
     };
     this.updateView?.watch();
     let narrow: boolean | null = null;
+    let rulerWidth = 0;
     this.resized = new ResizeObserver(() => {
-      if (narrow === this.narrow()) return;
+      const width = this.view === "updates" ? this.list.clientWidth : 0;
+      if (narrow === this.narrow() && width === rulerWidth) return;
+      rulerWidth = width;
       narrow = this.narrow();
       this.redraw();
       // Once the drawing has fitted itself to its new size.
@@ -624,12 +642,14 @@ export class MachinesPage implements Page {
       }
     });
     this.resized.observe(this.element);
+    this.resized.observe(this.list);
   }
 
   leave(): void {
     this.left = true;
     this.stop();
     this.film?.destroy();
+    this.giving.dismiss();
     this.moving.dispose();
     this.resized.disconnect();
     this.log.dispose();
@@ -691,67 +711,6 @@ export class MachinesPage implements Page {
       if (this.narrow()) return this.bringIntoView(key);
       this.map.flyTo(key);
     });
-  }
-
-  private loginOf(element: HTMLElement): Login | undefined {
-    const at = element.closest<HTMLElement>("[data-hub]");
-    return loginsOf(this.options.store.world.peek()?.accounts).find((l) => l.hub === at?.dataset.hub && l.account === at?.dataset.account);
-  }
-
-  private click(event: Event): void {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-act]");
-    if (!button || button.disabled) return;
-    const login = this.loginOf(button);
-    const machine = button.closest<HTMLElement>("[data-machine]")?.dataset.machine ?? "";
-    switch (button.dataset.act) {
-      case "share":
-        if (login) this.share(login, machine);
-        return;
-      case "unshare": {
-        const to = button.dataset.to ?? "";
-        if (login) void this.takeBack(button, login, to, { change: "share", machine, to, shared: false }, { change: "share", machine, to, shared: true });
-        return;
-      }
-      case "assist-edit":
-        if (login) this.assist(login, machine, button.dataset.agent ?? "", button.dataset.home ?? null, button.dataset.to ?? null);
-        return;
-      case "assist-end": {
-        const to = button.dataset.to ?? "";
-        const agent = button.dataset.agent ?? "";
-        const home = button.dataset.home ? { home: button.dataset.home } : {};
-        // Ended for good, once asked: what was born under it is deleted, and
-        // there is nothing to undo; bound to the assistance as shown now.
-        const seen = login
-          ? this.hubOf(login)?.assists.find((one) => one.machine === machine && one.account === to && one.agent === agent && (one.home ?? null) === (button.dataset.home ?? null))
-          : undefined;
-        const shown = seen?.grants ?? [];
-        if (login)
-          endAssist(
-            this.options.confirm,
-            this.options.words,
-            to,
-            shown,
-            () => this.options.change(login, { change: "assist", machine: machine, to, agent, ...home, assisting: false, purge: true, shown }),
-            () => void this.options.store.refresh(),
-          );
-        return;
-      }
-      case "invite":
-        if (login) this.invite(login);
-        return;
-      case "remove":
-        this.removeNamed(machine, login?.hub ?? null);
-        return;
-      case "framed-clear":
-        this.setPicked([]);
-        return;
-      case "close-details":
-        this.closeDetails();
-        return;
-    }
-    const act = button.dataset.act ?? "";
-    const world = this.options.store.world.peek();
-    if (act.startsWith("framed-") && world) this.chosen.click(act, this.pickedMachines(world), world);
   }
 
   /** Whether the page is narrow enough that what is known of the one
@@ -1088,35 +1047,8 @@ export class MachinesPage implements Page {
       .map((node) => node.key);
   }
 
-  private hubOf(login: Login): HubAccounts | null {
-    return this.options.store.world.peek()?.accounts.hubs.find((hub) => hub.hub === login.hub) ?? null;
-  }
-
-  /** The accounts `machine` is shared with, as `login`'s hub says. */
-  private sharedWith(login: Login, machine: string): string[] {
-    return (this.hubOf(login)?.shares ?? []).filter((share) => share.machine === machine).map((share) => share.account);
-  }
-
-  /** The sheet that shares `machine` with other accounts. */
   private share(login: Login, machine: string): void {
-    const { access } = this.options;
-    this.giving.open(
-      { title: access.shareTitle(machine), what: access.shareWhat, sees: access.shareSees, given: access.sharedTo, go: access.shareGo, ...(isVisitor(this.options.store.world.peek(), login) ? { after: access.shareByName } : {}) },
-      this.sharedWith(login, machine),
-      async (to, shared) => {
-        await this.options.change(login, { change: "share", machine, to, shared });
-        await this.options.store.refresh();
-        return this.sharedWith(login, machine);
-      },
-      {
-        of: (account) => (this.hubOf(login)?.shares ?? []).find((share) => share.machine === machine && share.account === account)?.jobs ?? null,
-        set: async (account, jobs) => {
-          await this.options.change(login, { change: "share", machine, to: account, shared: true, ...(jobs ? { jobs } : {}) });
-          await this.options.store.refresh();
-          return this.sharedWith(login, machine);
-        },
-      },
-    );
+    editShares(this.giving, this.options, login, [machine], this.options.access.shareTitle(machine));
   }
 
   /** Takes the machine written `name` off, one of three ways; a name of
@@ -1207,46 +1139,6 @@ export class MachinesPage implements Page {
       act: () => this.options.change(login, { change: "remove", name, reason: access.reasonDefault }),
       done: () => void this.options.store.refresh(),
     });
-  }
-
-  /** The assist sheet for `agent`'s login `home` on `machine`, given as
-   *  `login`, with `editing`'s deadline open. */
-  private assist(login: Login, machine: string, agent: string, home: string | null, editing: string | null): void {
-    const { options } = this;
-    const assistances = (): Assistance[] => assistancesIn(this.hubOf(login)?.assists ?? [], machine, agent, home);
-    const name = home ? `${agentName(agent)} ${home.split(/[\\/]/).filter(Boolean).pop() ?? home}` : agentName(agent);
-    this.assistSheet.open({
-      title: options.access.assistTitle(name, machine),
-      assistances: assistances(),
-      assist: async (to, terms, shown) => {
-        await options.change(login, assistChange(machine, agent, home, to, terms, shown));
-        await options.store.refresh();
-        this.redraw();
-        return assistances();
-      },
-      editing,
-      costs: agent === "claude",
-      names: namesOn(this.hubOf(login), login),
-    });
-  }
-
-  /** Takes back a share or ends an assistance at once; for a moment it can be given
-   *  again from the drawing's corner. */
-  private async takeBack(button: HTMLButtonElement, login: Login, label: string, take: AccountChange, give: AccountChange): Promise<void> {
-    const machine = button.closest<HTMLElement>("[data-machine]")?.dataset.machine ?? "";
-    button.disabled = true;
-    try {
-      await this.options.change(login, take);
-      this.note = null;
-    } catch (error) {
-      this.note = { machine, text: this.options.access.failed(error instanceof Error ? error.message : String(error)) };
-      button.disabled = false;
-      this.redraw();
-      return;
-    }
-    this.offerUndo(this.options.words.tookBack(label), () => this.options.change(login, give));
-    await this.options.store.refresh();
-    this.redraw();
   }
 
   private redraw(): void {
@@ -1346,6 +1238,7 @@ export class MachinesPage implements Page {
       const chosen = button.dataset.view === this.view;
       button.classList.toggle("chosen", chosen);
       button.setAttribute("aria-checked", String(chosen));
+      button.tabIndex = chosen ? 0 : -1;
     }
     this.canvas.classList.toggle("listing", listing);
     this.list.hidden = !listing;
@@ -2064,16 +1957,7 @@ export class MachinesPage implements Page {
   /** Shares `machines`, all `login`'s, with the same accounts: those all of
    *  them are shared with are shown, and a change applies to each. */
   private shareMachines(machines: Machine[], login: Login): void {
-    const { access, words } = this.options;
-    const together = () => {
-      const each = machines.map((machine) => new Set(this.sharedWith(login, machine.name)));
-      return [...(each[0] ?? [])].filter((account) => each.every((set) => set.has(account)));
-    };
-    this.giving.open({ title: words.framedShareTitle(machines.length), what: access.shareWhat, sees: access.shareSees, given: access.sharedTo, go: access.shareGo }, together(), async (to, shared) => {
-      for (const machine of machines) await this.options.change(login, { change: "share", machine: machine.name, to, shared });
-      await this.options.store.refresh();
-      return together();
-    });
+    editShares(this.giving, this.options, login, machines.map((machine) => machine.name), this.options.words.framedShareTitle(machines.length));
   }
 
 }

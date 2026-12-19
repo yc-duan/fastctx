@@ -85,6 +85,12 @@ pub(super) fn measured(
     } else {
         None
     };
+    let billing = counted
+        .as_ref()
+        .and_then(|c| c.priced.as_ref())
+        .filter(|p| p.fast)
+        .and_then(|_| super::login_dir(node, about))
+        .and_then(|dir| crate::logins::claude_billing(node, &dir));
     super::with_book(node, path, |book| {
         let mut changed = false;
         if let Some(windows) = windows {
@@ -101,7 +107,7 @@ pub(super) fn measured(
             let reckoned = answered
                 .and_then(|_| super::reckoning::share(path, book, read_at))
                 .filter(|reckoned| reckoned.account == account);
-            let weekly = super::checks::weekly(&windows);
+            let weekly = super::checks::weekly(&windows, read_at);
             let taken = super::readings::record(book, path, windows, read_at, account, answered.is_some())?;
             if let Some(reckoned) = reckoned.filter(|_| taken)
                 && let Some(read) = super::checks::read(book, &reckoned, weekly)
@@ -112,7 +118,15 @@ pub(super) fn measured(
             changed |= taken;
         }
         if counted.as_ref().is_some_and(|c| c.meter) {
-            let c = counted.expect("meter report");
+            let mut c = counted.expect("meter report");
+            if let Some(price) = c.priced.as_mut().filter(|p| p.fast) {
+                let account = book.account_at(c.account_at.unwrap_or(about.born_at));
+                price.billing = Some(
+                    billing
+                        .filter(|(key, _)| Some(key) == account.as_ref())
+                        .map_or(fastctx_types::usage_calls::FastBilling::Unknown, |(_, kind)| kind),
+                );
+            }
             let since = Usd::from_dollars(c.since).ok_or_else(|| io::Error::other("invalid process baseline"))?;
             changed |= super::meter::record(
                 book,
@@ -262,6 +276,7 @@ fn divide(total: Usd, steps: &[Step], id: &ResidentId, about: &About, at: Timest
             ),
         };
         uses.push(Use {
+            fast: None,
             kinds: Some(kinds(&model, &tokens, usd)),
             model,
             usd: step.usage().map(|_| usd),
@@ -272,6 +287,7 @@ fn divide(total: Usd, steps: &[Step], id: &ResidentId, about: &About, at: Timest
     if !observed && (total != Usd::ZERO || steps.is_empty()) {
         uses.push(Use {
             model: String::new(),
+            fast: None,
             usd: Some(total),
             tokens: Tokens::default(),
             kinds: Some(KindsUsd { input: total, ..Default::default() }),

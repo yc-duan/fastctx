@@ -38,7 +38,20 @@ pub fn settle(root: &Path) -> Vec<String> {
             return problems;
         }
     };
-    match crate::transaction::recover(&journal) {
+    settle_locked(root)
+}
+
+/// Excludes even a first connection that has not written a journal yet.
+/// The caller holds this lock through checking the inventory and publishing
+/// the uninstall marker, then releases it before taking anything out.
+pub fn prepare_uninstall(places: &super::Places) -> Result<(FileLock, Vec<String>), super::Error> {
+    let lock = places.locked()?;
+    Ok((lock, settle_locked(&places.root)))
+}
+
+fn settle_locked(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    match crate::transaction::recover(root.join("applied-files-pending.json")) {
         Ok(receipt) => {
             problems.extend(receipt.cleanup.iter().map(ToString::to_string));
             problems

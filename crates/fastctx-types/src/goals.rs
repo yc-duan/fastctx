@@ -48,7 +48,7 @@ pub struct Stop {
     pub resume_at: Option<Timestamp>,
 }
 
-/// A main agent's blocked or paused claim still awaits its stopped-turn review.
+/// A blocked claim (or an older pending pause) awaiting a stopped-turn review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claim {
     pub status: Status,
@@ -260,6 +260,8 @@ pub enum AgentRequest {
         operation: String,
         mark: Mark,
     },
+    /// A requester's control of its colleague, or the same conversation
+    /// addressing itself. The original wire name is retained for older hubs.
     ControlColleague {
         operation: String,
         colleague: crate::ResidentId,

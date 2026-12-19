@@ -72,6 +72,20 @@ fn number(path: &Path) -> Option<String> {
     serde_json::to_string(&snapshot.identity()).ok()
 }
 
+#[cfg(unix)]
+fn same_file(_path: &Path, metadata: &std::fs::Metadata, expected: &str) -> bool {
+    use fastctx_types::sync::cursor::Count;
+    use std::os::unix::fs::MetadataExt as _;
+    let id =
+        fastctx_platform::file_read::FileIdentity::Unix { device: Count(metadata.dev()), inode: Count(metadata.ino()) };
+    serde_json::to_string(&id).is_ok_and(|value| value == expected)
+}
+
+#[cfg(windows)]
+fn same_file(path: &Path, _metadata: &std::fs::Metadata, expected: &str) -> bool {
+    number(path).as_deref() == Some(expected)
+}
+
 /// Whether `path` still holds what was projected there, by its length,
 /// modification time and file alone: a file noted with no number, on a
 /// filesystem that gives none, by its length and time.
@@ -80,40 +94,34 @@ pub(crate) fn intact(path: &Path, projected: &Projected) -> bool {
         metadata.file_type().is_file()
             && metadata.len() == projected.text.len
             && modified(&metadata).is_some_and(|time| Some(time) == projected.modified)
-            && projected.file.as_ref().is_none_or(|file| file.is_empty() || number(path).as_ref() == Some(file))
+            && projected.file.as_ref().is_none_or(|file| file.is_empty() || same_file(path, &metadata, file))
     })
 }
 
-/// What `publish_as` and `replace` put at a path: what it holds now, and
-/// what stood there at the very moment the new file took its place when that
-/// was neither what this computer projected nor what it wrote — a program's
-/// save just before, which is never lost.
-pub(crate) struct Published {
-    pub projected: Projected,
-    pub raced: Option<Vec<u8>>,
-}
-
-/// Writes `text` at `path` whole, noted as the new file was before it moved
-/// into place; what it displaced, read and let go of, is returned when no
-/// `known` text matches it.
-fn put(path: &Path, text: &str, known: &[&Text]) -> io::Result<Published> {
+/// Publish a new projection. Keep any unknown contents while the exchanged
+/// file is still on disk, including a save made after the original check.
+fn put(
+    path: &Path,
+    text: &str,
+    known: &[&Text],
+    keep: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<Projected> {
     let named = Text::of(text);
     let noted = fastctx_platform::publish_noted(path, text.as_bytes(), fastctx_platform::Permissions::Private)?;
-    let raced = match &noted.displaced {
-        Some(displaced) => {
-            let bytes = fastctx_platform::disk::read(displaced)?;
-            let _ = writable(displaced);
-            fastctx_platform::disk::remove_file(displaced)?;
-            (!named.held_in(&bytes) && !known.iter().any(|known| known.held_in(&bytes))).then_some(bytes)
+    if let Some(displaced) = &noted.displaced {
+        let bytes = fastctx_platform::disk::read(displaced)?;
+        if !named.held_in(&bytes) && !known.iter().any(|known| known.held_in(&bytes)) {
+            keep(&bytes)?;
         }
-        None => None,
-    };
+        let _ = writable(displaced);
+        fastctx_platform::disk::remove_file(displaced)?;
+    }
     let modified = noted
         .modified
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|since| i128::try_from(since.as_nanos()).ok());
     let file = noted.identity.as_ref().and_then(|identity| serde_json::to_string(identity).ok()).unwrap_or_default();
-    Ok(Published { projected: Projected { text: named, modified, file: Some(file) }, raced })
+    Ok(Projected { text: named, modified, file: Some(file) })
 }
 
 /// The bytes at `path` once two reads of it agree, none while it is being
@@ -170,24 +178,18 @@ pub(crate) fn publish(
     projected: Option<&Projected>,
     previous: Option<&Text>,
 ) -> io::Result<Projected> {
-    let published = publish_as(path, text, projected, previous, true)?;
-    if let Some(raced) = &published.raced {
-        archive(path, raced)?;
-    }
-    Ok(published.projected)
+    publish_as(path, text, projected, previous, true, &mut |bytes| archive(path, bytes))
 }
 
-/// `publish`, leaving the file writable where `readonly` is false: other
-/// programs may write it, and what they write is taken in (`super::intake`).
-/// What a program saved there just as it was written over comes back in
-/// `Published::raced`, for the caller to keep.
+/// The caller keeps unexpected saves before the projection replaces them.
 pub(crate) fn publish_as(
     path: &Path,
     text: &str,
     projected: Option<&Projected>,
     previous: Option<&Text>,
     readonly: bool,
-) -> io::Result<Published> {
+    keep: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<Projected> {
     let parent = path.parent().ok_or_else(|| io::Error::other("a replica has no parent directory"))?;
     directory(parent)?;
     let named = Text::of(text);
@@ -196,11 +198,11 @@ pub(crate) fn publish_as(
     let found = match looked(path, Some(&named), projected, previous)? {
         Looked::Same => {
             protect(path, readonly)?;
-            return Ok(Published { projected: stamp(path, named)?, raced: None });
+            return stamp(path, named);
         }
         Looked::Ready => None,
-        Looked::Other(bytes) if readonly => {
-            quarantine(path, Some(&bytes))?;
+        Looked::Other(_) if readonly => {
+            quarantine(path)?;
             None
         }
         Looked::Other(bytes) => {
@@ -208,18 +210,16 @@ pub(crate) fn publish_as(
             // nothing newer is to be shown over what it wrote, which stays
             // for the intake to take in, the file noted as it was.
             if let Some(projected) = projected.filter(|projected| projected.text == named) {
-                return Ok(Published { projected: projected.clone(), raced: None });
+                return Ok(projected.clone());
             }
+            keep(&bytes)?;
             Some(bytes)
         }
     };
     let other = found.as_deref().map(Text::of_bytes);
     let known: Vec<&Text> =
         projected.map(|projected| &projected.text).into_iter().chain(previous).chain(other.as_ref()).collect();
-    let mut published = put(path, text, &known)?;
-    if published.raced.is_none() {
-        published.raced = found;
-    }
+    let published = put(path, text, &known, keep)?;
     protect(path, readonly)?;
     Ok(published)
 }
@@ -227,13 +227,18 @@ pub(crate) fn publish_as(
 /// Writes `text` at `path` in place of what this computer last wrote there,
 /// `found`, read whole just now: nothing is kept aside, the file stays
 /// writable, and what it holds afterwards is noted.
-pub(crate) fn replace(path: &Path, text: &str, found: &Text) -> io::Result<Published> {
+pub(crate) fn replace(
+    path: &Path,
+    text: &str,
+    found: &Text,
+    keep: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<Projected> {
     let parent = path.parent().ok_or_else(|| io::Error::other("a replica has no parent directory"))?;
     directory(parent)?;
     if fastctx_platform::disk::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file()) {
         writable(path)?;
     }
-    put(path, text, &[found])
+    put(path, text, &[found], keep)
 }
 
 /// Notes what `path` holds now, `text` as this computer last saw it written
@@ -282,13 +287,19 @@ fn archive(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Takes a retired document's projection away, keeping what was changed in
 /// it out of band as `publish` does.
 pub(crate) fn retire(path: &Path, projected: Option<&Projected>, previous: Option<&Text>) -> io::Result<()> {
-    if set_aside(path, None, projected, previous)? {
-        match fastctx_platform::disk::symlink_metadata(path) {
-            Ok(_) => delete(path)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
+    match fastctx_platform::disk::symlink_metadata(path) {
+        Ok(m) if !m.is_file() => return quarantine(path),
+        Ok(_) => writable(path)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
     }
+    super::displaced::remove(path, |moved| {
+        let bytes = fastctx_platform::disk::read(moved)?;
+        if !projected.is_some_and(|p| p.text.held_in(&bytes)) && !previous.is_some_and(|p| p.held_in(&bytes)) {
+            archive(path, &bytes)?;
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -327,7 +338,7 @@ fn looked(
         Err(error) => return Err(error),
     };
     if !metadata.file_type().is_file() {
-        quarantine(path, None)?;
+        quarantine(path)?;
         return Ok(Looked::Ready);
     }
     // Read whole: a change that kept the file's length and time is still a
@@ -346,27 +357,9 @@ fn looked(
     Ok(if ours { Looked::Ready } else { Looked::Other(bytes) })
 }
 
-/// Readies `path` to hold `text`, or nothing, what another program wrote
-/// there kept under `tampering/`. False when it holds `text` already.
-fn set_aside(
-    path: &Path,
-    text: Option<&Text>,
-    projected: Option<&Projected>,
-    previous: Option<&Text>,
-) -> io::Result<bool> {
-    match looked(path, text, projected, previous)? {
-        Looked::Same => Ok(false),
-        Looked::Ready => Ok(true),
-        Looked::Other(bytes) => {
-            quarantine(path, Some(&bytes[..]))?;
-            Ok(true)
-        }
-    }
-}
-
 /// Keeps what replaced a projection under `tampering/<file name>/`, one
 /// entry each time it is found, never over an earlier one.
-fn quarantine(path: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
+fn quarantine(path: &Path) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| io::Error::other("a replica has no parent directory"))?;
     let name = path.file_name().ok_or_else(|| io::Error::other("a replica has no filename"))?;
     let archive = parent.join("tampering");
@@ -376,15 +369,10 @@ fn quarantine(path: &Path, bytes: Option<&[u8]>) -> io::Result<()> {
     let stamp = jiff::Timestamp::now().as_nanosecond();
     for attempt in 0_u32.. {
         let kept = archive.join(if attempt == 0 { format!("{stamp}") } else { format!("{stamp}-{attempt}") });
-        let result = match bytes {
-            Some(bytes) => fastctx_platform::publish_new(&kept, bytes, fastctx_platform::Permissions::Private)
-                .and_then(|()| fastctx_platform::disk::remove_file(path)),
-            // Not a file, or not read: what stands there is moved aside whole.
-            None if fastctx_platform::disk::symlink_metadata(&kept).is_ok() => {
-                Err(io::Error::from(io::ErrorKind::AlreadyExists))
-            }
-            None => fastctx_platform::disk::rename(path, &kept),
-        };
+        if fastctx_platform::disk::exists(&kept)? {
+            continue;
+        }
+        let result = fastctx_platform::disk::rename(path, &kept);
         match result {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             result => return result,

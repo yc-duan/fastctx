@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use fastctx_types::JobId;
 use fastctx_types::layout::WorldDir;
@@ -16,6 +16,10 @@ pub(crate) fn collect(world: &WorldDir) -> io::Result<()> {
             }
             directories.push(directory);
         }
+    }
+    let candidates = candidates(&directories)?;
+    if candidates.is_empty() {
+        return Ok(());
     }
     let mut referenced = HashSet::new();
     for directory in &directories {
@@ -36,6 +40,18 @@ pub(crate) fn collect(world: &WorldDir) -> io::Result<()> {
             }
         }
     }
+    for path in candidates {
+        if !referenced.contains(&fastctx_platform::disk::canonicalize(&path)?) {
+            fastctx_platform::owned_directory::delete(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Most starts find no orphan outputs. Only build the cross-job reference
+/// set when at least one otherwise removable file needs it.
+fn candidates(directories: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
     for directory in directories {
         let jobs = directory.join("jobs");
         for path in crate::retention::entries(&jobs)? {
@@ -72,18 +88,13 @@ pub(crate) fn collect(world: &WorldDir) -> io::Result<()> {
                 .map(|job| fastctx_platform::disk::exists(jobs.join(format!("{job}.json"))))
                 .transpose()?
                 .unwrap_or(false)
-                || protected(&referenced, &path)?
             {
                 continue;
             }
             if job.is_some() || package {
-                fastctx_platform::owned_directory::delete(&path)?;
+                found.push(path);
             }
         }
     }
-    Ok(())
-}
-
-fn protected(referenced: &HashSet<PathBuf>, path: &Path) -> io::Result<bool> {
-    Ok(referenced.contains(&fastctx_platform::disk::canonicalize(path)?))
+    Ok(found)
 }

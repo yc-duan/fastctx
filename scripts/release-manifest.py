@@ -73,13 +73,19 @@ def main():
             platforms[target] = entry
     fastctx = {}
     sums = []
+    stable = '-' not in args.version
     for triple, kind in KERNELS:
-        path = args.assets/f'fastctx-{triple}.{kind}'
+        suffix = 'signed.zip' if stable and kind == 'zip' else kind
+        path = args.assets/f'fastctx-{triple}.{suffix}'
         if not path.is_file():
             raise ValueError(f'the release has no {path.name}')
         fastctx[triple] = {'url': f'{base}/{path.name}', 'signature': signature(path, args.version),
                            'size': path.stat().st_size}
         sums.append(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n')
+    if stable:
+        for cpu in ('x86_64', 'aarch64'):
+            legacy = args.assets/f'fastctx-{cpu}-pc-windows-msvc.zip'
+            sums.append(f'{hashlib.sha256(legacy.read_bytes()).hexdigest()}  {legacy.name}\n')
     (args.output.parent/'SHA256SUMS').write_text(''.join(sums), encoding='utf-8', newline='\n')
     manifest = {
         'version': args.version,

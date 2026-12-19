@@ -71,9 +71,15 @@ fn stand(db: &Connection, hub: &str, term: i64, joined: bool) -> fastctx_storage
 /// Every scope of `hub`'s network held here revoked, `device`'s writes not
 /// yet uploaded kept first, but for the streams `stays` names by scope and
 /// stream (`Library::revoke_keeping_but`): how many were held.
-fn revoke_all(db: &Connection, hub: &str, device: &[u8; 32], stays: &dyn Fn(&str, &str) -> bool) -> fastctx_storage::Result<usize> {
+fn revoke_all(
+    db: &Connection,
+    hub: &str,
+    device: &[u8; 32],
+    stays: &dyn Fn(&str, &str) -> bool,
+) -> fastctx_storage::Result<usize> {
     let keys: Vec<String> = {
-        let mut statement = db.prepare_cached("SELECT key FROM scopes WHERE hub = ?1 AND holding IS NOT NULL ORDER BY key")?;
+        let mut statement =
+            db.prepare_cached("SELECT key FROM scopes WHERE hub = ?1 AND holding IS NOT NULL ORDER BY key")?;
         let rows = statement.query_map([hub], |row| row.get(0))?;
         rows.collect::<std::result::Result<_, _>>()?
     };
@@ -143,7 +149,12 @@ impl Library {
 
     /// `leave`, with nothing kept of the streams `stays` names by scope and
     /// stream (`revoke_keeping_but`).
-    pub fn leave_but(&self, hub: &str, device: &[u8; 32], stays: impl Fn(&str, &str) -> bool + Send + 'static) -> Result<usize> {
+    pub fn leave_but(
+        &self,
+        hub: &str,
+        device: &[u8; 32],
+        stays: impl Fn(&str, &str) -> bool + Send + 'static,
+    ) -> Result<usize> {
         let (hub, device) = (hub.to_string(), *device);
         let held = self.database().write_now_at(Priority::Control, 1 << 20, move |db| {
             let term = standing(db, &hub)?.map_or(1, |(term, _)| term + 1);
@@ -190,7 +201,13 @@ impl Library {
     pub fn forget_pulled_of(&self, scope: &str) -> Result<()> {
         let scope = scope.to_string();
         Ok(self.database().write_now_at(Priority::Normal, 128, move |db| {
-            db.prepare_cached("UPDATE scopes SET pulled = NULL WHERE key = ?1")?.execute([&scope])?;
+            // A negative holding keeps a previously complete copy
+            // readable while requiring a fresh pull. Holding numbers
+            // start at one and a new holding can never reuse the mark.
+            db.prepare_cached(
+                "UPDATE scopes SET pulled = -holding WHERE key = ?1 AND holding IS NOT NULL AND pulled = holding",
+            )?
+            .execute([&scope])?;
             Ok(())
         })?)
     }
@@ -213,7 +230,8 @@ impl Library {
     pub fn pulled(&self, scope: &str, holding: i64) -> Result<()> {
         let scope = scope.to_string();
         Ok(self.database().write_now_at(Priority::Normal, 128, move |db| {
-            db.prepare_cached("UPDATE scopes SET pulled = ?2 WHERE key = ?1 AND holding = ?2")?.execute(params![scope, holding])?;
+            db.prepare_cached("UPDATE scopes SET pulled = ?2 WHERE key = ?1 AND holding = ?2")?
+                .execute(params![scope, holding])?;
             Ok(())
         })?)
     }
@@ -225,7 +243,9 @@ impl Library {
         let scope = scope.to_string();
         Ok(self.database().read_now(move |db| {
             Ok(db
-                .prepare_cached("SELECT description, allowed, readers FROM scopes WHERE key = ?1 AND holding IS NOT NULL")?
+                .prepare_cached(
+                    "SELECT description, allowed, readers FROM scopes WHERE key = ?1 AND holding IS NOT NULL",
+                )?
                 .query_row([&scope], |row| {
                     Ok(Listing {
                         description: row.get::<_, Option<Vec<u8>>>(0)?.unwrap_or_default(),
@@ -341,7 +361,13 @@ impl Library {
     /// Installs a scope this device proposed as `install_on` does, only
     /// while it is held as proposed still, or installed since: one let go
     /// meanwhile — its conversation deleted — is not held anew (`None`).
-    pub fn install_proposed(&self, network: &Network, key: &str, description: Vec<u8>, acl_revision: i64) -> Result<Option<i64>> {
+    pub fn install_proposed(
+        &self,
+        network: &Network,
+        key: &str,
+        description: Vec<u8>,
+        acl_revision: i64,
+    ) -> Result<Option<i64>> {
         let (network, key) = (network.clone(), key.to_string());
         let holding = self.database().write_now_at(Priority::Normal, 256 + description.len(), move |db| {
             under(db, &network)?;
@@ -362,7 +388,13 @@ impl Library {
     /// but not one this device proposed and no hub described yet — judged
     /// in the same transaction: that one is described by this device as it
     /// began it (`None`).
-    pub fn install_listed(&self, network: &Network, key: &str, description: Vec<u8>, acl_revision: i64) -> Result<Option<i64>> {
+    pub fn install_listed(
+        &self,
+        network: &Network,
+        key: &str,
+        description: Vec<u8>,
+        acl_revision: i64,
+    ) -> Result<Option<i64>> {
         let (network, key) = (network.clone(), key.to_string());
         let holding = self.database().write_now_at(Priority::Normal, 256 + description.len(), move |db| {
             under(db, &network)?;

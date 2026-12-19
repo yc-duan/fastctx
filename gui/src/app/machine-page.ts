@@ -23,9 +23,11 @@ import type { DoctorReadings } from "../world/doctor";
 import type { CopiesAnswer, CopiesAsk } from "../world/data";
 import type { MachineFacts } from "../world/world";
 import type { AccessWords, MachinesWords } from "./account-words";
-import { AssistSheet, assistChange, assistancesIn, endAssist, namesOn, type Assistance } from "./assist-sheet";
+import { AssistSheet, endAssist } from "./assist-sheet";
+import type { ChangeAccount } from "./account-writes";
+import { editAssistance, editShares } from "./machine-access";
 import type { Confirm } from "./confirm";
-import { bytesSaid } from "./data-page";
+import { bytesSaid } from "../bytes";
 import { redrawKeepingFocus } from "./focus";
 import { diskBar, levelOf, Ring, Spark, Strip, type LineMark, type LineSpan } from "./machine-draw";
 import { daysOf, heldOf, keptOf, LIMITS_MS, seenOf, SPAN_MS, take, tripsHeld, type Sample } from "./machine-history";
@@ -49,7 +51,8 @@ import { isManaged } from "./machine-list";
 import { link, talkLink, type Place } from "./places";
 import { detailOf } from "./problem";
 import { ActsMenu } from "./acts-menu";
-import { runsHub, assistantsOn, groupsOf, inNoNetwork, isSuper, machineActsFor, machinesOf, ownerOf, owns, residentIn, sameLogin, type Machine, gives, isVisitor } from "./reach";
+import { MachineActions, machineActions } from "./machine-actions";
+import { runsHub, assistantsOn, groupsOf, inNoNetwork, isSuper, machineActsFor, machinesOf, ownerOf, owns, residentIn, sameLogin, type Machine, gives } from "./reach";
 import { RenameField, renamerOf, type Renamer } from "./rename";
 import type { Page } from "./shell";
 import { effect, type Signal } from "./signals";
@@ -76,7 +79,7 @@ export interface MachinePageOptions {
   ago(ms: number): string;
   stats(machine: string | null, after: string | null, seen: StatsSeen | null): Promise<MachineStats>;
   nameProblem(text: string): Promise<NameProblem | null>;
-  change(login: Login, change: AccountChange): Promise<void>;
+  change: ChangeAccount;
   /** A hub's log, to follow the machine told to uninstall as it is taken off. */
   log?: ReadLog;
   renameHere(to: string): Promise<void>;
@@ -193,6 +196,7 @@ export class MachinePage implements Page {
   readonly title: string;
   private readonly heading: HTMLElement;
   private readonly acts: HTMLElement;
+  private readonly actions = new MachineActions();
   private readonly board: HTMLElement;
   private readonly id: HTMLElement;
   private readonly note: HTMLElement;
@@ -405,6 +409,10 @@ export class MachinePage implements Page {
     document.removeEventListener("visibilitychange", this.visible);
     this.sized.disconnect();
     this.renaming?.dispose();
+    this.roomMenu?.close();
+    this.actions.close();
+    this.giving.dismiss();
+    this.assistSheet.dismiss();
     this.fastctx?.leave();
     for (const vital of this.vitals) {
       vital.ring.dispose();
@@ -627,24 +635,13 @@ export class MachinePage implements Page {
    *  it on, and the drawing with it chosen. */
   private drawActs(machine: Machine | null, world: WorldNow): void {
     const { words, machines } = this.options;
-    if (!machine) return this.put("acts", this.acts, "");
-    const giver = this.giver(machine, world);
-    const button = (act: string, icon: Parameters<typeof glyph>[0], label: string) =>
-      `<button class="text-button quiet-button mp-act" type="button" data-act="${act}" title="${escape(label)}">${glyph(icon, 15)}<span>${escape(label)}</span></button>`;
-    // No one's agents live on a managed machine (`world-network.md`, 受管
-    // 机器); a visitor shares its own machines only, and no one the hub's.
-    const managed = isManaged(world, machine.name);
-    this.put(
-      "acts",
-      this.acts,
-      [
-        managed || !this.options.workbench.peek() ? "" : button("talk", "plus", machines.talk),
-        managed ? "" : `<a class="text-button quiet-button mp-act" href="${link({ kind: "agents", machine: machine.written })}" title="${escape(machines.hosts)}">${glyph("agents", 15)}<span>${escape(machines.hosts)}</span></a>`,
-        giver ? button("share", "colleague", machines.share) : "",
-        managed ? "" : `<a class="text-button quiet-button mp-act" href="${link({ kind: "files", machine: machine.here ? machine.name : machine.written, path: null, tab: null })}" title="${escape(words.files)}">${glyph("folder", 15)}<span>${escape(words.files)}</span></a>`,
-        `<a class="icon-button mp-act-map" href="${link({ kind: "machines", focus: machine.written })}" aria-label="${escape(words.onMap)}" title="${escape(words.onMap)}">${glyph("machine", 17)}</a>`,
-      ].join(""),
-    );
+    const items = machine ? machineActions(machine, machines, words, {
+      talk: this.options.workbench.peek(),
+      managed: isManaged(world, machine.name),
+      share: !!this.giver(machine, world),
+      rename: !!this.renamer(machine, world),
+    }) : [];
+    this.put("acts", this.acts, this.actions.render(machine?.written ?? "", items, machines.actions));
   }
 
   /** What it is and how long it has been up, and the Fastctx on it and
@@ -1395,7 +1392,7 @@ export class MachinePage implements Page {
       ? `<div class="mp-set"><div class="mp-set-what"><span class="mp-set-name">${escape(machines.assisting)}</span></div><div class="mp-set-end given-row">${assists
           .map((assist) => {
             const label = `${agentName(assist.agent)} ${assist.account}`;
-            const at = `data-to="${escape(assist.account)}" data-agent="${escape(assist.agent)}"${assist.home ? ` data-home="${escape(assist.home)}"` : ""}${assist.until ? ` data-until="${escape(assist.until)}"` : ""}${assist.daily ? ` data-daily="${assist.daily}"` : ""}${assist.weekly ? ` data-weekly="${assist.weekly}"` : ""}${assist.five_hour ? ` data-five-hour="${assist.five_hour}"` : ""}${assist.turns ? ` data-turns="${assist.turns}"` : ""}`;
+            const at = `data-to="${escape(assist.account)}" data-agent="${escape(assist.agent)}"${assist.home ? ` data-home="${escape(assist.home)}"` : ""}`;
             const until = assist.until ? new Date(assist.until) : null;
             const said = until ? access.moment.until(until, now) : access.when.none;
             const day = until ? `<span class="assist-tag-until">${glyph("history", 12)}${escape(access.moment.short(until, now))}</span>` : "";
@@ -1490,6 +1487,17 @@ export class MachinePage implements Page {
     const owner = this.holder(machine, world);
     const button = target as HTMLButtonElement;
     switch (target.dataset.act) {
+      case "machine-actions":
+        return this.actions.open(target, (act) => {
+          if (act === "rename") this.startRename();
+          if (act === "share") {
+            const now = this.options.store.world.peek();
+            const current = this.machine;
+            if (!now || !current || current.written !== machine.written) return;
+            const giver = this.giver(current, now);
+            if (giver) this.share(giver, current);
+          }
+        });
       case "move-login":
         return this.openMove(machine, world);
       case "rename":
@@ -1532,7 +1540,7 @@ export class MachinePage implements Page {
             this.options.machines,
             to,
             shown,
-            () => this.options.change(owner, { change: "assist", machine: machine.name, to, agent, ...home, assisting: false, purge: true, shown }),
+            () => this.options.change(owner, { change: "assist", machine: machine.name, to, agent, ...home, assisting: false, purge: true, shown }, false),
             () => void this.options.store.refresh(),
           );
         return;
@@ -1550,44 +1558,13 @@ export class MachinePage implements Page {
   }
 
   private share(login: Login, machine: Machine): void {
-    const { access, store } = this.options;
-    this.giving.open(
-      { title: access.shareTitle(machine.written), what: access.shareWhat, sees: access.shareSees, given: access.sharedTo, go: access.shareGo, ...(isVisitor(store.world.peek(), login) ? { after: access.shareByName } : {}) },
-      sharedWith(store.world.peek(), login, machine.name),
-      async (to, shared) => {
-        await this.options.change(login, { change: "share", machine: machine.name, to, shared });
-        await store.refresh();
-        return sharedWith(store.world.peek(), login, machine.name);
-      },
-      {
-        of: (account) => shareOf(store.world.peek(), login, machine.name, account)?.jobs ?? null,
-        set: async (account, jobs) => {
-          await this.options.change(login, { change: "share", machine: machine.name, to: account, shared: true, ...(jobs ? { jobs } : {}) });
-          await store.refresh();
-          return sharedWith(store.world.peek(), login, machine.name);
-        },
-      },
-    );
+    editShares(this.giving, this.options, login, [machine.name], this.options.access.shareTitle(machine.written));
   }
 
   /** The assist sheet for `agent`'s login `home` on `machine`, with
    *  `editing`'s deadline open. */
   private assist(login: Login, machine: Machine, agent: string, home: string | null, editing: string | null): void {
-    const { options } = this;
-    const assistances = (): Assistance[] => assistancesIn(hubOf(options.store.world.peek(), login)?.assists ?? [], machine.name, agent, home);
-    const name = home ? `${agentName(agent)} ${home.split(/[\\/]/).filter(Boolean).pop() ?? home}` : agentName(agent);
-    this.assistSheet.open({
-      title: options.access.assistTitle(name, machine.written),
-      assistances: assistances(),
-      assist: async (to, terms, shown) => {
-        await options.change(login, assistChange(machine.name, agent, home, to, terms, shown));
-        await options.store.refresh();
-        return assistances();
-      },
-      editing,
-      costs: agent === "claude",
-      names: namesOn(hubOf(options.store.world.peek(), login), login),
-    });
+    editAssistance(this.assistSheet, this.options, login, machine.name, machine.written, agent, home, editing);
   }
 
   /** Takes `machine` off the network, one of three ways
@@ -1631,7 +1608,7 @@ export class MachinePage implements Page {
   private async takeBack(button: HTMLButtonElement, login: Login, label: string, take: AccountChange, give: AccountChange): Promise<void> {
     button.disabled = true;
     try {
-      await this.options.change(login, take);
+      await this.options.change(login, take, false);
     } catch (error) {
       button.disabled = false;
       this.say(this.options.access.failed(detailOf(error)), null);

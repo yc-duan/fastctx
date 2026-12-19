@@ -29,6 +29,7 @@ mod details;
 pub mod held;
 pub use held::Fingerprint;
 pub mod images;
+pub mod patch;
 pub use details::*;
 mod host;
 pub use host::*;
@@ -265,6 +266,9 @@ pub struct Mark {
 pub struct KeptWords {
     pub id: crate::NoticeId,
     pub state: WordsState,
+    /// A terminal failure waiting for a turn. No message text or draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undelivered: Option<Box<Undelivered>>,
     /// Present only after a minute of unsuccessful host startup. The input
     /// is still being sent; this is not a failed delivery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -286,6 +290,13 @@ pub struct KeptWords {
     /// come. A view from before this reads `host_retry` instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starting: Option<Starting>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undelivered {
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<(MachineName, crate::JobId)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

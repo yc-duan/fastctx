@@ -5,31 +5,13 @@
 //! name, a consent's local identity, the journals of the earliest format —
 //! is left alone here too.
 
-use std::collections::BTreeSet;
-
-use fastctx_net::directory::Directory;
 use fastctx_net::ledger::{Entry, File, Projection};
 use fastctx_net::sign::Bytes;
+use fastctx_types::MachineName;
 use fastctx_types::history::HistoryRevision;
 use fastctx_types::memory::{Author, Evidence, Kind, ProjectIndex, Revision, markdown};
 use fastctx_types::project::Record;
-use fastctx_types::{AccountName, MachineName};
 use serde::{Serialize, de::DeserializeOwned};
-
-/// The machines `account` may work on, by every name each had, and the
-/// machine `from` that asks for it, if any.
-pub(crate) fn usable(
-    directory: &Directory,
-    account: &AccountName,
-    from: Option<&MachineName>,
-) -> BTreeSet<MachineName> {
-    fastctx_net::ledger::reader_machines(directory, account, from)
-}
-
-/// What a projection was made by: the machines it took as usable.
-pub(crate) fn digest(usable: &BTreeSet<MachineName>) -> Vec<u8> {
-    fastctx_net::ledger::reader_digest(usable)
-}
 
 /// The entry `entry`, numbered `seq`, as one reads it who may work on the
 /// machines `usable` admits; `history` tells a history revision as the hub

@@ -42,6 +42,7 @@ export class WhenPicker {
     this.shown = firstOf(value ?? new Date());
     this.element = document.createElement("div");
     this.element.className = "when";
+    if (value) this.element.classList.add("folded");
     this.element.innerHTML = this.frame();
     this.element.addEventListener("click", (event) => this.click(event));
     this.refresh();
@@ -68,7 +69,7 @@ export class WhenPicker {
     const minutes = Array.from({ length: 60 / STEP }, (_, index) => `<button type="button" class="when-cell" data-minute="${index * STEP}">${pad(index * STEP)}</button>`).join("");
     return `<div class="when-choice choice-options" role="radiogroup">
         <button type="button" class="choice" role="radio" data-when="none">${escape(words.none)}</button>
-        <button type="button" class="choice" role="radio" data-when="set">${glyph("history", 14)}<span class="when-set-said"></span></button>
+        <button type="button" class="choice" role="radio" data-when="set">${glyph("history", 14)}<span class="when-set-said"></span><span class="when-expand">${glyph("chevron", 14)}</span></button>
       </div>
       <p class="when-said"></p>
       <div class="when-pick">
@@ -93,9 +94,17 @@ export class WhenPicker {
     const button = target.closest<HTMLButtonElement>("button");
     if (!button || button.disabled) return;
     const now = new Date();
-    if (button.dataset.when === "none") return this.set(null);
+    if (button.dataset.when === "none") {
+      this.element.classList.remove("folded");
+      return this.set(null);
+    }
     if (button.dataset.when === "set") {
       if (!this.chosen) this.set(this.earliest(nextHour(addDays(now, 1)), now));
+      else {
+        this.element.classList.toggle("folded");
+        this.refresh();
+        this.reveal();
+      }
       return;
     }
     if (button.dataset.month) {
@@ -142,6 +151,7 @@ export class WhenPicker {
     element.classList.toggle("open", !!chosen);
     for (const choice of element.querySelectorAll<HTMLButtonElement>("[data-when]")) {
       const on = (choice.dataset.when === "set") === !!chosen;
+      if (choice.dataset.when === "set") choice.setAttribute("aria-expanded", String(!!chosen && !element.classList.contains("folded")));
       choice.classList.toggle("chosen", on);
       choice.setAttribute("aria-checked", String(on));
     }

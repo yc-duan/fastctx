@@ -44,7 +44,6 @@ Manifest.fastctx sent: update::Manifest.fastctx, a release's command-line packag
 NodeSeen.health sent: stats::NodeSeen.health, the ledger's warnings on a machine
 NodeSeen.stuck sent: stats::NodeSeen.stuck, work held up on a machine
 Notice[words].told sent: residents::Notice::Words.told, words a colleague told the conversation that asked it
-Now.last_turn sent: residents::Now.last_turn, once a turn is settled
 Offers.automatic_model sent: session::control::Offers.automatic_model, the model Claude routed to by itself
 Offers.checkpoints sent: session::control::Offers.checkpoints, the turns a conversation can be forked or rewound to
 Offers.history_limits sent: session::control::Offers.history_limits, what a rewind keeps of the history

@@ -244,25 +244,35 @@ pub(crate) fn run_stops(node: &Node, destination: &fastctx_types::access::Writte
     reported_at_least(node, destination, "1.0.1-beta.12")
 }
 
-pub(crate) fn completion_receipts(node: &Node, destination: &fastctx_types::access::Written) -> bool {
+/// Absence of a declaration during startup is not a legacy declaration:
+/// a consumption receipt may be the only proof that settles a remote job.
+pub(crate) fn completion_receipts(node: &Node, destination: &fastctx_types::access::Written) -> Option<bool> {
     if let Some(facts) = cached(node, destination) {
-        return facts.completion_receipts;
+        return Some(facts.completion_receipts);
     }
-    // Beta 11's shipped binary declares this capability; older unknown
-    // peers retain their original whole-answer-only cleanup contract.
-    reported_at_least(node, destination, "1.0.1-beta.11")
+    version_hint(node, destination, "1.0.1-beta.11")
 }
 
 fn reported_at_least(node: &Node, destination: &fastctx_types::access::Written, minimum: &str) -> bool {
+    version_hint(node, destination, minimum).unwrap_or(false)
+}
+
+fn version_hint(node: &Node, destination: &fastctx_types::access::Written, minimum: &str) -> Option<bool> {
     let minimum = fastctx_types::update::release(minimum).expect("release version");
-    node.locate(destination).is_ok_and(|links| {
-        links.into_iter().any(|link| {
-            let view = link.view();
-            let name = view.member(&destination.name).map(|member| &member.name).unwrap_or(&destination.name);
-            link.versions()
-                .and_then(|versions| versions.machines.get(name).cloned())
-                .and_then(|running| fastctx_types::update::release(&running.kernel))
-                .is_some_and(|version| version >= minimum)
-        })
-    })
+    let mut legacy = None;
+    for link in node.locate(destination).ok()? {
+        let view = link.view();
+        let name = view.member(&destination.name).map(|member| &member.name).unwrap_or(&destination.name);
+        if let Some(version) = link
+            .versions()
+            .and_then(|versions| versions.machines.get(name).cloned())
+            .and_then(|running| fastctx_types::update::release(&running.kernel))
+        {
+            if version >= minimum {
+                return Some(true);
+            }
+            legacy = Some(false);
+        }
+    }
+    legacy
 }

@@ -1,11 +1,17 @@
 //! Account records are independent of the directory. Each account incarnation
 //! serializes its own operations; disk work never holds the registry lock.
 
+mod background;
+mod files;
 pub(crate) mod history;
 mod history_submission;
+mod memories;
+mod preferences;
+mod publication;
 pub(crate) mod revisions;
 pub(crate) mod staged;
 pub(crate) mod storage;
+pub(crate) mod transition;
 
 use std::sync::Arc;
 
@@ -38,7 +44,7 @@ pub(crate) fn check(
     account: &AccountName,
     opened: Timestamp,
 ) -> Result<(), String> {
-    let directory = &store.book.directory;
+    let directory = store.indexed();
     directory.authorize(account, Action::ActFor(from)).map_err(|error| error.to_string())?;
     if directory.member(from).is_none_or(|member| member.key != *key) {
         return Err(words::DEVICE_REPLACED.into());
@@ -64,10 +70,34 @@ pub(crate) fn begin(
     directory.authorize(account, Action::ActFor(from)).map_err(|error| error.to_string())?;
     let opened = directory.account(account).expect("authorized account").opened;
     check(&store, from, key, account, opened)?;
-    if let Request::Read { kind, key } | Request::Write { kind, key, .. } | Request::Delete { kind, key, .. } = request
+    if request.kind() == fastctx_types::memories::KIND
+        || (fastctx_types::background::private_kind(request.kind()) && !background::route(request))
+    {
+        memories::reader(directory, account, from)?;
+    }
+    if request.kind() == fastctx_types::storage::FILE_KIND
+        && !matches!(request, Request::Read { .. } | Request::ReleaseFile { .. })
+        && !directory.logged_in(from, account)
+    {
+        return Err("only a signed-in device manages files".into());
+    }
+    if request.kind() == fastctx_types::storage::KIND {
+        if !directory.logged_in(from, account) {
+            return Err("only a signed-in device manages storage".into());
+        }
+        if let Request::Write { key, .. } | Request::Delete { key, .. } = request
+            && key != fastctx_types::storage::KEY
+        {
+            return Err("unknown storage preferences".into());
+        }
+    }
+    if let Request::ReadOnce { kind, key }
+    | Request::Read { kind, key }
+    | Request::Write { kind, key, .. }
+    | Request::Delete { kind, key, .. } = request
         && kind == fastctx_types::plan::KIND
     {
-        crate::owned_records::legacy_plan(hub, directory, account, key)?;
+        crate::owned_records::legacy_plan(hub, &store.indexed(), account, key)?;
     }
     Ok(opened)
 }
@@ -159,12 +189,121 @@ async fn asked_of(
         for metadata in crate::skill_storage::recover(&slot, &mut records)? {
             tell(&hub, &account, opened, &metadata);
         }
+        let files = files::Access { hub: &hub, account: &account, opened, from: &from, slot: &slot };
+        let mut release = None;
+        if !by_hub && request.kind() == "sentinel" {
+            match &request {
+                Request::List { .. } => {
+                    return Ok(Told::AccountRecords { response: Response::Listed { entries: Vec::new() } });
+                }
+                Request::Read { .. } => return Ok(Told::AccountRecords { response: Response::Read { record: None } }),
+                _ => return Err("Observation was removed.".into()),
+            }
+        }
+        let request = match request {
+            Request::ReleaseFile { original, reference } => {
+                let kind = fastctx_types::storage::FILE_KIND;
+                let probe = probe(&slot, &records, kind, original.id.as_str(), Value::Null)?;
+                caught_up(&hub, &slot, &mut records, &account, opened, &probe)?;
+                let Some((request, check)) = files.release(&records, original, reference)? else {
+                    return Ok(Told::AccountRecords { response: Response::Released });
+                };
+                release = Some(check);
+                request
+            }
+            request => request,
+        };
+        let subscribe = !matches!(&request, Request::ReadOnce { .. });
+        let memory = request.kind() == fastctx_types::memories::KIND;
+        if background::route(&request) {
+            let record =
+                memories::Access { hub: &hub, account: &account, opened, from: &from, slot: &slot, records: &records }
+                    .reviewer()?;
+            authorized(&hub, &from, &member_key, &account, opened)?;
+            return Ok(Told::AccountRecords { response: Response::Read { record } });
+        }
+        let background = fastctx_types::background::private_kind(request.kind());
+        if background && !by_hub {
+            memories::reader(&hub.store().book.directory, &account, &from)?;
+        }
+        let snapshot = memory.then(|| hub.store());
+        if let Some(store) = &snapshot {
+            memories::reader(&store.book.directory, &account, &from)?;
+        }
         let response = match request {
+            Request::SummaryWork { settings, after, only } => {
+                let source = memories::Access {
+                    hub: &hub,
+                    from: &from,
+                    account: &account,
+                    opened,
+                    slot: &slot,
+                    records: &records,
+                };
+                let entries = source.pending_plans(settings, after, only)?;
+                authorized(&hub, &from, &member_key, &account, opened)?;
+                Response::Listed { entries }
+            }
+            Request::MemoryIntake { notes_after: Some(after) } => {
+                let kind = fastctx_types::history::RECORD_KIND;
+                let entries = records
+                    .entries
+                    .range((kind.to_owned(), after.clone())..)
+                    .take_while(|((record_kind, _), _)| record_kind == kind)
+                    .map(|(_, entry)| entry)
+                    .filter(|entry| entry.metadata.key > after && transition::active_note(&records, entry))
+                    .take(256)
+                    .map(|entry| entry.metadata.clone())
+                    .collect();
+                authorized(&hub, &from, &member_key, &account, opened)?;
+                memories::reader(&hub.store().book.directory, &account, &from)?;
+                Response::Listed { entries }
+            }
+            Request::MemoryIntake { notes_after: None } => {
+                let source = memories::Access {
+                    hub: &hub,
+                    from: &from,
+                    account: &account,
+                    opened,
+                    slot: &slot,
+                    records: &records,
+                };
+                let intake = source.intake(true)?;
+                authorized(&hub, &from, &member_key, &account, opened)?;
+                memories::reader(&hub.store().book.directory, &account, &from)?;
+                Response::MemoryIntake { intake }
+            }
+            Request::MemoryPage { key, version, ids, known } => {
+                let kind = fastctx_types::memories::KIND;
+                let probe = probe(&slot, &records, kind, &key, Value::Null)?;
+                caught_up(&hub, &slot, &mut records, &account, opened, &probe)?;
+                let source = memories::Access {
+                    hub: &hub,
+                    from: &from,
+                    account: &account,
+                    opened,
+                    slot: &slot,
+                    records: &records,
+                };
+                let page = source.page(&key, version, &ids, &known)?;
+                authorized(&hub, &from, &member_key, &account, opened)?;
+                let current = hub.store();
+                memories::reader(&current.book.directory, &account, &from)?;
+                if !memories::visible(&current.book.directory, &account, &key) {
+                    return Err("the memory project is no longer accessible".into());
+                }
+                Response::Read { record: Some(page) }
+            }
+            Request::FilePage { after } => Response::FilePage { page: files.page(&records, after)? },
             Request::List { kind } => Response::Listed {
                 entries: records
-                    .entries
-                    .values()
-                    .filter(|entry| entry.metadata.kind == kind && !entry.metadata.deleted)
+                    .of_kind(&kind)
+                    .filter(|entry| !entry.metadata.deleted)
+                    .filter(|entry| {
+                        snapshot
+                            .as_ref()
+                            .is_none_or(|store| memories::visible(&store.book.directory, &account, &entry.metadata.key))
+                    })
                     .filter(|entry| {
                         access.as_ref().is_none_or(|access| {
                             crate::owned_records::record_key(
@@ -181,8 +320,8 @@ async fn asked_of(
                     .map(|entry| entry.metadata.clone())
                     .collect(),
             },
-            Request::Read { kind, key } => {
-                if !by_hub {
+            Request::ReadOnce { kind, key } | Request::Read { kind, key } => {
+                if !by_hub && subscribe {
                     crate::record_subscriptions::follow(&hub, &from, &member_key, &account, &kind, &key)?;
                 }
                 if let Some(access) = &access
@@ -203,7 +342,7 @@ async fn asked_of(
                     true => crate::skill_tree::record_read(&hub, &account, opened, &key)?,
                     false => None,
                 };
-                let record = if tree.is_some() {
+                let mut record = if tree.is_some() {
                     tree
                 } else if records.entries.contains_key(&(kind.clone(), key.clone())) {
                     let path = slot.path(&kind, &key);
@@ -213,6 +352,42 @@ async fn asked_of(
                 };
                 if !by_hub {
                     permitted(&hub, &hub.store(), &from, &member_key, &account, opened, access.as_ref())?;
+                }
+                if memory {
+                    let current = hub.store();
+                    memories::reader(&current.book.directory, &account, &from)?;
+                    if !memories::visible(&current.book.directory, &account, &key) {
+                        return Err("the memory project is no longer accessible".into());
+                    }
+                    if let Some(record) = &mut record {
+                        memories::read(&records, record, &current.book.directory, &account)?;
+                    }
+                }
+                if kind == "sentinel-settings"
+                    && !by_hub
+                    && let Some(settings) = &mut record
+                    && !settings.metadata.deleted
+                {
+                    // A mixed network may still have readers of the old
+                    // goal switch. No previous observation may be started.
+                    settings.body = serde_json::json!({"goals": settings.body["goals"] == true});
+                }
+                if background && !by_hub {
+                    memories::reader(&hub.store().book.directory, &account, &from)?;
+                    memories::Access {
+                        hub: &hub,
+                        from: &from,
+                        account: &account,
+                        opened,
+                        slot: &slot,
+                        records: &records,
+                    }
+                    .presented(&mut record)?;
+                }
+                if kind == fastctx_types::storage::FILE_KIND
+                    && let Some(record) = &record
+                {
+                    files.read(record)?;
                 }
                 if kind == fastctx_types::skills::KIND
                     && !crate::record_subscriptions::folder_reader(&hub, &from, &member_key)
@@ -225,7 +400,7 @@ async fn asked_of(
                     }
                 }
                 if record.as_ref().is_some_and(|record| record.metadata.deleted) {
-                    crate::record_subscriptions::deleted(&hub, &from, &account, &kind, &key);
+                    crate::record_subscriptions::deleted(&hub, &from, &member_key, &account, &kind, &key);
                 }
                 Response::Read { record }
             }
@@ -237,7 +412,11 @@ async fn asked_of(
                 };
                 let parent = match kind.as_str() {
                     fastctx_types::history::RECORD_KIND => key.split_once('/').map(|(resident, _)| resident),
-                    fastctx_types::plan::KIND | "goal" | "goal_past" => Some(key.as_str()),
+                    fastctx_types::plan::KIND
+                    | "goal"
+                    | "goal_past"
+                    | fastctx_types::background::BRIEF
+                    | fastctx_types::background::REVIEW => Some(key.as_str()),
                     _ => None,
                 };
                 let parent_deleted = parent.is_some_and(|resident| {
@@ -292,31 +471,8 @@ async fn asked_of(
                         return Err("the new goal belongs to another account".into());
                     }
                 }
-                if kind == "sentinel" && deleted && before.is_some() {
-                    body = storage::read(&slot.path(&kind, &key))?.body;
-                }
-                if let Some(access) = &access
-                    && kind == "sentinel"
-                    && !deleted
-                {
-                    let registration: fastctx_types::sentinel_control::Registration =
-                        serde_json::from_value(body.clone()).map_err(|error| error.to_string())?;
-                    if registration.scope.account != account
-                        || registration.definition.account != account
-                        || registration.definition.id.as_str() != key
-                        || registration.definition.owner.resident != access.conversation.address.resident
-                    {
-                        return Err("the sentinel belongs to another account or conversation".into());
-                    }
-                    if let Some(before) = before.filter(|entry| !entry.metadata.deleted) {
-                        let previous: fastctx_types::sentinel_control::Registration =
-                            serde_json::from_value(storage::read(&slot.path(&kind, &key))?.body)
-                                .map_err(|error| error.to_string())?;
-                        if previous.scope != registration.scope || previous.definition != registration.definition {
-                            return Err("shared sentinel controls cannot change its assignment".into());
-                        }
-                        let _ = before;
-                    }
+                if matches!(kind.as_str(), "sentinel" | "sentinel-settings") && !deleted {
+                    return Err("Observation was removed. Update the computer that requested it.".into());
                 }
                 if kind == fastctx_types::history::RECORD_KIND
                     && !deleted
@@ -331,92 +487,60 @@ async fn asked_of(
                         response: Response::Conflict { current: before.map(|entry| entry.metadata.clone()) },
                     });
                 }
-                if kind == fastctx_types::owned_records::KIND && !deleted {
-                    let ownership: fastctx_types::owned_records::Conversation =
-                        serde_json::from_value(body.clone()).map_err(|error| error.to_string())?;
-                    let store = hub.store();
-                    if store.book.directory.member(&from).is_none_or(|member| !member.is_machine() || member.managed)
-                        || ownership.account != account
-                        || ownership.address.resident.as_str() != key
-                        || !store.book.directory.same(&ownership.address.machine, &from)
-                    {
-                        return Err("a host registers only its own conversation for its acting account".into());
+                let classic = kind == fastctx_types::history::RECORD_KIND && !by_hub;
+                let _classic = classic.then(|| slot.transition.editing()).transpose()?;
+                let _author = access
+                    .as_ref()
+                    .filter(|a| classic && a.actor != account)
+                    .map(|a| transition::editing(&hub, &a.actor))
+                    .transpose()?;
+                let _switch = (memory && key == fastctx_types::memories::SETTINGS)
+                    .then(|| slot.transition.switching())
+                    .transpose()?;
+                if background && !by_hub {
+                    if deleted {
+                        return Err("disable the background task through its settings".into());
                     }
-                    // What it was born as is kept once, whole and as it
-                    // holds, however the write comes (`owned_records::birth_kept`).
-                    if before.is_none() {
-                        crate::owned_records::birth_kept(&store.book.directory, None, &ownership)?;
-                        // Born under an assistance ended for good, it is being
-                        // deleted where it was born: it is not registered anew
-                        // (`purges`).
-                        let closed = crate::purges::closed(&store.book.purges);
-                        if [&ownership.birth.born_under, &ownership.birth.claimed_under]
-                            .into_iter()
-                            .flatten()
-                            .any(|grant| closed.contains(grant))
-                        {
-                            return Err("it was born under an assistance ended for good".into());
-                        }
-                        // Nor first registered, moved or not, under an id of
-                        // this account as opened deleted for a purge, or being:
-                        // the hub let go of what it would keep of it
-                        // (codex-87c8bbd9).
-                        if crate::purges::deleting(&store.book.purges, &account, opened, &key) {
-                            return Err(
-                                "a conversation of its id was deleted here with an assistance ended for good".into()
-                            );
-                        }
+                    memories::Access {
+                        hub: &hub,
+                        from: &from,
+                        account: &account,
+                        opened,
+                        slot: &slot,
+                        records: &records,
                     }
-                    if let Some(before) = before {
-                        if before.metadata.deleted {
-                            return Err("this conversation was deleted".into());
-                        }
-                        let old: fastctx_types::owned_records::Conversation =
-                            serde_json::from_value(storage::read(&slot.path(&kind, &key))?.body)
-                                .map_err(|error| error.to_string())?;
-                        crate::owned_records::birth_kept(&store.book.directory, Some(&old), &ownership)?;
-                        // Its earlier addresses are what a move makes of them
-                        // (`registration`): as they were where it stays, with
-                        // the one it leaves added after them where it moves;
-                        // where it was born is never written anew (codex-87c8bbd9).
-                        let moved = !store.book.directory.same(&ownership.address.machine, &old.address.machine);
-                        // Being deleted for a purge, it moves no more: the
-                        // hub would delete it from where it was
-                        // (codex-87c8bbd9).
-                        if moved && crate::purges::deleting(&store.book.purges, &account, opened, &key) {
-                            return Err("it is being deleted with an assistance ended for good".into());
-                        }
-                        let mut previous = old.previous.clone();
-                        if moved && !previous.contains(&old.address.machine) {
-                            previous.push(old.address.machine.clone());
-                        }
-                        // Which conversation it is, once known, is never said
-                        // anew (codex-d515b194).
-                        if old.account != ownership.account
-                            || old.shared_on != ownership.shared_on
-                            || old.born_seal != ownership.born_seal
-                            || ownership.previous != previous
-                            || (old.identity.is_some() && old.identity != ownership.identity)
-                        {
-                            return Err("a conversation's birth ownership cannot be rewritten".into());
-                        }
-                    } else if let Some(source) = &ownership.shared_on {
-                        store
-                            .book
-                            .directory
-                            .authorize(&account, Action::Work(source))
-                            .map_err(|error| error.to_string())?;
-                        // Born on that very machine: its key, not a name another may take.
-                        if !crate::owned_records::born_there(
-                            &store.book.directory,
-                            source,
-                            ownership.born_seal.as_deref(),
-                        ) {
-                            return Err("a shared birth names the key of the machine it was born on".into());
-                        }
+                    .background(&kind, &key, &mut body)?;
+                }
+                let mut topics = crate::assets::mirror::topics::Edits::default();
+                if memory {
+                    if deleted {
+                        return Err("clear the memory collection using its current revision".into());
+                    }
+                    let destination = memories::Access {
+                        hub: &hub,
+                        from: &from,
+                        account: &account,
+                        opened,
+                        slot: &slot,
+                        records: &records,
+                    };
+                    if let Some(metadata) = destination.writing(&key, &mut body, &mut topics)? {
+                        return Ok(Told::AccountRecords { response: Response::Written { metadata } });
                     }
                 }
-
+                let previous = if before.is_some()
+                    && matches!(
+                        kind.as_str(),
+                        fastctx_types::owned_records::KIND
+                            | fastctx_types::storage::KIND
+                            | fastctx_types::storage::FILE_KIND
+                    )
+                    && !by_hub
+                {
+                    Some(storage::read(&slot.path(&kind, &key))?)
+                } else {
+                    None
+                };
                 if kind == fastctx_types::skills::INDEX_KIND {
                     let trees = crate::skill_tree::listed_trees(&hub, &account, opened)?;
                     crate::skill_storage::check_index(&slot, &records, &key, &body, deleted, &trees)?;
@@ -454,7 +578,7 @@ async fn asked_of(
                             &records,
                             before,
                             &skill,
-                            serde_json::to_vec(&body).map_err(|error| error.to_string())?.len(),
+                            fastctx_types::json_size(&body).map_err(|error| error.to_string())?,
                         )?;
                     }
                 }
@@ -465,6 +589,8 @@ async fn asked_of(
                             | fastctx_types::history::RECORD_KIND
                             | fastctx_types::owned_records::KIND
                             | fastctx_types::plan::KIND
+                            | fastctx_types::background::BRIEF
+                            | fastctx_types::background::REVIEW
                     )
                     && before.is_none_or(|entry| entry.metadata.deleted)
                     && records
@@ -524,6 +650,18 @@ async fn asked_of(
                     metadata: Metadata { kind, key, version, by: Some(from.clone()), at: Timestamp::now(), deleted },
                     body,
                 };
+                let write = publication::Write {
+                    files: &files,
+                    records: &records,
+                    member_key: &member_key,
+                    access: access.as_ref(),
+                    history: history_author.as_ref(),
+                    releasing: release.as_ref(),
+                    record: &record,
+                    previous: previous.as_ref(),
+                    by_hub,
+                };
+                write.check(&hub.store())?;
                 let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
                 let size = bytes.len();
                 let total = records.bytes - before.map_or(0, |entry| entry.size) + size;
@@ -568,30 +706,15 @@ async fn asked_of(
                 // A record with a place in the asset library goes there first,
                 // as its truth; the file is its projection (design §15).
                 let place = crate::assets::mirror::place_of(&hub.assets, &account, opened, &record)?;
+                if place.is_none() && !topics.is_empty() {
+                    return Err("the memory library is not ready; try again".into());
+                }
                 let first = place.is_some();
                 let mut projected = true;
                 let failure = if let Some(place) = place {
-                    if !by_hub {
-                        permitted(&hub, &hub.store(), &from, &member_key, &account, opened, access.as_ref())?;
-                    }
-                    if let Some((history_author, submitted)) = &history_author {
-                        crate::history_author::check(
-                            &hub,
-                            &hub.store(),
-                            &from,
-                            &member_key,
-                            access.as_ref().map_or(&account, |access| &access.actor),
-                            history_author,
-                            *submitted,
-                        )?;
-                    }
                     let staging = staged::path(&slot, &record.metadata.kind, &record.metadata.key);
                     staged::stage(&staging, &bytes).map_err(words::store)?;
-                    match crate::assets::mirror::take_first(
-                        &hub.assets,
-                        std::slice::from_ref(&place),
-                        std::slice::from_ref(&record),
-                    ) {
+                    match crate::assets::mirror::topics::take(&hub.assets, &place, &record, topics, || write.verify()) {
                         Ok(()) => {}
                         // Refused before anything was written: nothing of it
                         // stands. An earlier write of it given up on as its
@@ -636,20 +759,7 @@ async fn asked_of(
                     }
                     None
                 } else {
-                    legacy_publish(
-                        &hub,
-                        &from,
-                        &member_key,
-                        &account,
-                        opened,
-                        access.as_ref(),
-                        history_author.as_ref(),
-                        &path,
-                        historical,
-                        &bytes,
-                        deleted,
-                        by_hub,
-                    )?
+                    legacy_publish(&path, historical, &bytes, deleted, || write.verify())?
                 };
                 if record.metadata.kind == fastctx_types::owned_records::KIND {
                     let ownership = if record.metadata.deleted {
@@ -659,8 +769,12 @@ async fn asked_of(
                     };
                     hub.account_records.owners.lock().take(&account, opened, &record.metadata.key, ownership);
                 }
+                if slot.transition.project(&record) {
+                    hub.configuration_changed_for(vec![account.clone()], Vec::new());
+                }
                 if projected {
                     records.bytes = total;
+                    records.project_summary(&record);
                     records.entries.insert(
                         identity,
                         storage::Entry {
@@ -682,13 +796,7 @@ async fn asked_of(
                 if let Some(why) = failure {
                     return Err(words::durability(version, why));
                 }
-                if !record.metadata.deleted
-                    && record.metadata.kind == fastctx_types::sentinel_settings::RECORD_KIND
-                    && record.metadata.key == fastctx_types::sentinel_settings::RECORD_KEY
-                {
-                    crate::sentinel_home::chosen(&hub, &from, &account, &record.body);
-                }
-                Response::Written { metadata: record.metadata }
+                if release.is_some() { Response::Released } else { Response::Written { metadata: record.metadata } }
             }
         };
         Ok(Told::AccountRecords { response })
@@ -764,6 +872,7 @@ fn caught_up(
     staged::publish(&slot.path(kind, key), history.as_deref(), &staging, &bytes, &held).map_err(words::store)?;
     let before = records.entries.get(&identity).map_or(0, |entry| entry.size);
     records.bytes = records.bytes - before + bytes.len();
+    records.project_summary(&held);
     records.entries.insert(
         identity,
         storage::Entry {
@@ -775,6 +884,9 @@ fn caught_up(
     );
     slot.count.store(records.entries.len(), std::sync::atomic::Ordering::Relaxed);
     slot.bytes.store(records.bytes, std::sync::atomic::Ordering::Relaxed);
+    if slot.transition.project(&held) {
+        hub.configuration_changed_for(vec![account.clone()], Vec::new());
+    }
     hub.log.line(format_args!(
         "published {kind} {key} at revision {} from the asset library, which took it before its file was",
         held.metadata.version
@@ -783,23 +895,15 @@ fn caught_up(
 }
 
 /// Publishes a record that has no place in the asset library yet as the
-/// hub kept every record before it: the file is checked and published under
-/// the directory, and is what the library is written from once the scope
+/// hub kept every record before it: the file is checked and published
+/// under stable authority, and is what the library is written from once the scope
 /// is described. Says why it failed after the file was published.
-#[allow(clippy::too_many_arguments)]
-fn legacy_publish(
-    hub: &Arc<Hub>,
-    from: &MachineName,
-    member_key: &PublicKey,
-    account: &AccountName,
-    opened: Timestamp,
-    access: Option<&crate::owned_records::Access>,
-    history_author: Option<&(fastctx_types::history::Author, bool)>,
+fn legacy_publish<G>(
     path: &std::path::Path,
     historical: Option<std::path::PathBuf>,
     bytes: &[u8],
     deleted: bool,
-    by_hub: bool,
+    verify: impl FnOnce() -> Result<G, String>,
 ) -> Result<Option<String>, String> {
     let result = (|| {
         fastctx_platform::ensure_private_dir(path.parent().expect("record folder"))
@@ -810,23 +914,7 @@ fn legacy_publish(
         }
         let published =
             fastctx_platform::publish_checked(path, bytes, fastctx_platform::Permissions::Private, true, || {
-                let store = hub.edit_store();
-                if !by_hub {
-                    permitted(hub, &store, from, member_key, account, opened, access).map_err(std::io::Error::other)?;
-                }
-                if let Some((history_author, submitted)) = history_author {
-                    crate::history_author::check(
-                        hub,
-                        &store,
-                        from,
-                        member_key,
-                        access.map_or(account, |access| &access.actor),
-                        history_author,
-                        *submitted,
-                    )
-                    .map_err(std::io::Error::other)?;
-                }
-                Ok(store)
+                verify().map_err(std::io::Error::other)
             });
         if deleted
             && (published.is_ok() || published.as_ref().is_err_and(|error| error.published))
@@ -883,6 +971,22 @@ pub(crate) fn hint(hub: &Hub, account: &AccountName, opened: Timestamp, metadata
             .into_iter()
             .filter_map(|at| {
                 let name = &directory.all.members[at].name;
+                if matches!(metadata.kind.as_str(), fastctx_types::storage::KIND | fastctx_types::storage::FILE_KIND)
+                    && !directory.logged_in(name, account)
+                {
+                    return None;
+                }
+                if fastctx_types::background::private_kind(&metadata.kind)
+                    && !fastctx_net::memories::private(directory.all, account, name)
+                {
+                    return None;
+                }
+                if metadata.kind == fastctx_types::memories::KIND
+                    && (!fastctx_net::memories::private(directory.all, account, name)
+                        || !memories::visible(directory.all, account, &metadata.key))
+                {
+                    return None;
+                }
                 let session = sessions.get(name)?;
                 (session.account_records
                     && session.record_keys.as_ref().is_none_or(|keys| keys.wants(account, metadata)))

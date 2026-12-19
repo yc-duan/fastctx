@@ -127,12 +127,10 @@ impl Jobs {
         let record = read(&path).await.inspect_err(|_| {
             crate::inbox::retry_job(node, &path);
         })?;
-        if record.end.is_some()
-            && let Err(error) = crate::replicas::sync::repair(node).await
-        {
-            node.log.line(format_args!("restoring replicas after a job ended: {error}"));
-        }
         let _ = self.changes.send(job.clone());
+        if record.end.is_some() {
+            crate::replicas::commands::answering(node, &path, &record).await;
+        }
         // Noting it and measuring an ended output read whole files: they
         // run beside the runtime, which others share.
         let noting = node.clone();
@@ -182,7 +180,7 @@ impl Jobs {
         dispatch: Option<fastctx_types::NoticeId>,
     ) -> Result<run::Launched, Failure> {
         self.began.store(jiff::Timestamp::now().as_second().max(0) as u64, std::sync::atomic::Ordering::Relaxed);
-        crate::replicas::sync::repair_started(node).await;
+        crate::replicas::commands::starting(node).await;
         let _place = match owner.resident().and_then(|address| crate::data::places::of_owner(node, address)) {
             Some(place) => Some(node.places.using(&place).await),
             None => None,
@@ -260,11 +258,16 @@ impl Jobs {
                 .transpose()
                 .map_err(|error| Failure::not_run(format!("finding where the run's stop would be kept: {error}")))?;
             let _dispatch = dispatch_gate.as_ref().map(|gate| gate.lock());
-            let (launched, files) = checked.launch_with_io_reserved(
+            let mut reserved = None;
+            let launch = checked.launch_with_io_reserved(
                 mode,
                 input.as_deref(),
-                |path| registering.job_files.hold(path),
+                |job, path| {
+                    let Some(held) = registering.job_files.hold(path) else { return Ok(None) };
+                    Ok((!crate::job_assets::used(&registering, &owner, job, path)?).then_some(held))
+                },
                 |path| {
+                    reserved = Some(path.to_path_buf());
                     crate::job_index::started(&registering.world, path);
                     if owner.resident().is_some() && (on.is_some() || answer_receipts) {
                         let debt: &[u8] = if on.is_none() && answer_receipts { b"answer" } else { b"" };
@@ -281,8 +284,20 @@ impl Jobs {
                     }
                     Ok(())
                 },
-            )?;
+            );
             drop(_dispatch);
+            let (launched, files) = match launch {
+                Ok(started) => started,
+                Err(failure) => {
+                    // A registration failure can leave a reservation even
+                    // when there is no supervisor to report the outcome.
+                    if let Some(record) = reserved {
+                        starting.started(&record);
+                        crate::job_watch::start(&registering, &record, None);
+                    }
+                    return Err(failure);
+                }
+            };
             starting.started(&launched.record);
             crate::job_watch::start(&registering, &launched.record, launched.supervisor.clone());
             // Its call's facts not kept, the command runs all the same: what
@@ -401,8 +416,8 @@ impl Jobs {
         // The job stops with the turn of the call that waits for it; one the
         // call left running goes on (`world-run.md`).
         let mut interrupted = owner.resident().map(|address| node.interrupts.watch(address));
-        // The files the user attached come before the script that may read them.
-        let files = std::mem::take(&mut request.attachments);
+        // A previous sender may still include every historical receipt.
+        let files = crate::attachments::requested::paths(&request.script, std::mem::take(&mut request.attachments));
         let missing = match (owner.resident(), &acting) {
             (Some(address), Some(acting)) => {
                 let waits = Some(crate::attachments::follow::RUN_WAITS);
@@ -456,9 +471,7 @@ impl Jobs {
             // It ended without saying how; the record says so now.
             record = interrupt(&launched.record, "its supervisor ended without finishing the record").await?;
         }
-        if let Err(error) = crate::replicas::sync::repair(node).await {
-            node.log.line(format_args!("restoring replicas before returning a job: {error}"));
-        }
+        crate::replicas::commands::answering(node, &launched.record, &record).await;
         let output = {
             let log = PathBuf::from(&record.output);
             let through = record.output_drained.filter(|_| record.end.is_none()).map(|drained| drained.stdout);
@@ -533,23 +546,10 @@ impl Jobs {
         } else {
             Vec::new()
         };
-        // What came of documents other programs wrote, for this conversation
-        // (`replicas::intake`).
-        let taken = record
-            .owner
-            .resident()
-            .filter(|owner| node.is_me(&owner.machine))
-            .map(|owner| {
-                // The one account a conversation works for hears of its skills.
-                let account = node.residents.about(&owner.resident).and_then(|(about, _)| match &about.acting {
-                    fastctx_types::access::Acting::Accounts { accounts } if accounts.len() == 1 => {
-                        accounts.first().cloned()
-                    }
-                    _ => None,
-                });
-                node.replicas.told.take(&owner.resident, town_of_job.as_ref(), account.as_ref())
-            })
-            .unwrap_or_default();
+        let taken = match (record.owner.resident(), acting.as_ref()) {
+            (Some(owner), Some(acting)) => node.replicas.told.take(node, owner, town_of_job.as_ref(), acting),
+            _ => Vec::new(),
+        };
         let reply = RunReply {
             scratch: Default::default(),
             run: None,
@@ -882,22 +882,20 @@ pub fn still_running(
 ) -> std::io::Result<Option<String>> {
     let address = fastctx_types::Address { machine: here.me.clone(), resident: resident.clone() };
     let mut running = Vec::new();
-    for jobs in world.job_directories(here, &address)? {
-        for owed in read_dir(&jobs)? {
-            if owed.extension().is_none_or(|extension| extension != "owed") {
-                continue;
+    let directories = world.job_directories(here, &address)?;
+    for item in crate::job_index::active_in(world, Some(&directories))? {
+        let (job, path) = item?;
+        let owned = job.owner.resident().is_some_and(|recorded| here.same_address(recorded, &address));
+        if !owned || Some(&job.id) == answering {
+            continue;
+        }
+        match crate::job_metadata::Job::of(&path, &job)?.raw("owed") {
+            Ok(Some(debt)) if debt.is_empty() => {
+                running.push((job.id.to_string(), job.started_at, first_line(&job.script)))
             }
-            let job = match record::read(&owed.with_extension("json")) {
-                Ok(job) => job,
-                // Its record is being replaced; the next answer shows it.
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
-            };
-            // Begun under any name this machine had: renamed since.
-            let owned = job.owner.resident().is_some_and(|recorded| here.same_address(recorded, &address));
-            if job.end.is_none() && owned && Some(&job.id) != answering {
-                running.push((job.id.to_string(), job.started_at, first_line(&job.script)));
-            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
     }
     running.extend(elsewhere);
@@ -926,24 +924,13 @@ pub(crate) fn running_for(
 ) -> Vec<fastctx_types::access::HubAccount> {
     let directories = world.job_directories(here, owner).unwrap_or_default();
     let mut accounts = Vec::new();
-    for jobs in directories {
-        let Ok(entries) = fastctx_platform::disk::read_dir(jobs) else { continue };
-        for path in entries.flatten().map(|entry| entry.path()) {
-            if path.extension().is_none_or(|extension| extension != "json") {
-                continue;
-            }
-            let Ok(record) = record::read(&path) else { continue };
-            // Sent for its owner under any name its machine had: renamed since.
-            if record.end.is_some()
-                || !record.owner.resident().is_some_and(|recorded| here.same_address(recorded, owner))
-            {
-                continue;
-            }
-            if let Some(account) = record.on.and_then(|on| on.account).or(record.account)
-                && !accounts.contains(&account)
-            {
-                accounts.push(account);
-            }
+    let Ok(records) = crate::job_index::active_in(world, Some(&directories)) else { return accounts };
+    for (record, _) in records.flatten() {
+        if record.owner.resident().is_some_and(|recorded| here.same_address(recorded, owner))
+            && let Some(account) = record.on.and_then(|on| on.account).or(record.account)
+            && !accounts.contains(&account)
+        {
+            accounts.push(account);
         }
     }
     accounts
@@ -988,7 +975,17 @@ fn interrupt_now(path: &Path, reason: &str) -> std::io::Result<JobRecord> {
     };
     let mut job = record::read(path)?;
     if job.end.is_none() {
-        job.end = Some(Ended { at: Timestamp::now(), how: EndedHow::Interrupted { reason: reason.to_string() } });
+        let at = Timestamp::now();
+        // supervise_with reads the end under this same lock before preparing
+        // a shell. Even a delayed supervisor will observe this decision.
+        let how = if fastctx_hands::run::program::before_spawn(&job) {
+            job.output_ended_at = Some(at);
+            job.remaining = Some(0);
+            EndedHow::Failed { error: "the job ended before its shell started".to_string() }
+        } else {
+            EndedHow::Interrupted { reason: reason.to_string() }
+        };
+        job.end = Some(Ended { at, how });
         record::write(path, &job)?;
     }
     Ok(job)
@@ -1009,35 +1006,21 @@ pub struct Reconciled {
 pub fn reconcile(world: &WorldDir) -> std::io::Result<Reconciled> {
     let mut found = Reconciled::default();
     let starter = fastctx_platform::current_identity()?;
-    for residents in world.job_parents()? {
-        for resident in read_dir(&residents)? {
-            for entry in read_dir(&resident.join("jobs"))? {
-                if entry.extension().is_none_or(|extension| extension != "json") {
-                    continue;
-                }
-                let checked = record::read(&entry).and_then(|job| {
-                    if job.end.is_some() || job.program.as_ref().is_some_and(|program| program.starter == starter) {
-                        return Ok(false);
-                    }
-                    interrupt_now(&entry, "its supervisor was gone when the node started").map(|job| job.end.is_some())
-                });
-                match checked {
-                    Ok(true) => found.interrupted.push(entry),
-                    Ok(false) => {}
-                    Err(error) => found.problems.push((entry, error)),
-                }
+    for entry in crate::job_index::unfinished(world)? {
+        let checked = record::read(&entry).and_then(|job| {
+            if job.end.is_some() || job.program.as_ref().is_some_and(|program| program.starter == starter) {
+                return Ok(false);
             }
+            interrupt_now(&entry, "its supervisor was gone when the node started").map(|job| job.end.is_some())
+        });
+        match checked {
+            Ok(true) => found.interrupted.push(entry),
+            Ok(false) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => found.problems.push((entry, error)),
         }
     }
     Ok(found)
-}
-
-fn read_dir(path: &Path) -> std::io::Result<Vec<PathBuf>> {
-    match fastctx_platform::disk::read_dir(path) {
-        Ok(entries) => entries.map(|entry| entry.map(|entry| entry.path())).collect(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
-    }
 }
 
 fn failure(what: &str, error: std::io::Error) -> Failure {

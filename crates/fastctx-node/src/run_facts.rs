@@ -180,7 +180,3 @@ pub(crate) fn book_since(
     let _writing = gate.lock();
     Ok((writes, journal::read_since(record, &mut cursor.steps_segment, &mut cursor.steps_offset)?))
 }
-
-pub(crate) fn repair_journal(record: &Path, legacy: bool) -> io::Result<()> {
-    writing::recover(record, legacy)
-}

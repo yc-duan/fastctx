@@ -69,6 +69,7 @@ pub(super) fn capture(
         error: None,
         submitted: None,
         command: false,
+        returned: None,
     });
     let now = node.residents.now(resident).ok_or_else(|| failure("unknown resident"))?;
     if now.activity != Activity::Busy

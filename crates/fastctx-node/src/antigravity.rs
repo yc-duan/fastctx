@@ -49,6 +49,7 @@ pub(crate) struct Antigravity {
     starting: Mutex<HashMap<ResidentId, Arc<tokio::sync::Mutex<()>>>>,
     /// The sign-ins waiting for their code (`sign_in`).
     sign_ins: sign_in::SignIns,
+    readings: Mutex<limits::Readings>,
 }
 
 impl Antigravity {
@@ -59,6 +60,7 @@ impl Antigravity {
             closing: Mutex::default(),
             starting: Mutex::default(),
             sign_ins: sign_in::SignIns::default(),
+            readings: Mutex::default(),
         }
     }
 
@@ -267,6 +269,8 @@ fn idle(since: Timestamp) -> Now {
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,

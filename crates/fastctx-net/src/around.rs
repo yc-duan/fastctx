@@ -2,6 +2,7 @@
 //! and devices. Each hub is refreshed once per round.
 
 pub mod answers;
+pub mod inventory;
 
 use std::any::Any;
 use std::future::Future;
@@ -21,7 +22,7 @@ use crate::link::{CallFailure, Link};
 
 /// How one machine answered. One is held for each machine a round asks,
 /// for as long as the round: an answer is kept inline rather than boxed.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)]
 pub enum Heard {
     Answered(RemoteReply),
@@ -50,8 +51,13 @@ pub struct Reachable {
 /// name, with the hub where another of them has a machine of that name,
 /// the same computer or another.
 pub fn written_among(links: &[Arc<Link>], link: &Link, name: &MachineName) -> Written {
-    let elsewhere =
-        links.iter().any(|other| other.membership().id != link.membership().id && other.view().member(name).is_some());
+    let elsewhere = links.iter().any(|other| {
+        if other.hub() == link.hub() {
+            return false;
+        }
+        let view = other.view();
+        crate::directory_index::Indexed::new(&view, &other.view_index(&view)).member(name).is_some()
+    });
     Written { name: name.clone(), hub: elsewhere.then(|| link.hub_name()) }
 }
 
@@ -176,7 +182,12 @@ async fn ask<F: Future<Output = Result<(), String>>>(
                         "whether it is connected is not known: the hub could not be asked ({error})"
                     ));
                 }
-                let seen = link.view().machines().find(|machine| machine.key == key).cloned();
+                let seen = {
+                    let view = link.view();
+                    let index = link.view_index(&view);
+                    let indexed = crate::directory_index::Indexed::new(&view, &index);
+                    indexed.key_position(&key).map(|position| view.members[position].clone())
+                };
                 if let Some(seen) = &seen {
                     source.written.name = seen.name.clone();
                 }
@@ -202,6 +213,7 @@ async fn ask<F: Future<Output = Result<(), String>>>(
                             (Some(within), Some(left)) => Some(within.min(left)),
                             (within, left) => within.or(left),
                         };
+                        let inventory = matches!(call, RemoteCall::Agents | RemoteCall::AgentLogins);
                         let work = link.call(name, &account, purpose, call);
                         let answer = match within {
                             Some(within) => {
@@ -214,8 +226,16 @@ async fn ask<F: Future<Output = Result<(), String>>>(
                         };
                         match answer {
                             Ok(Ok(reply)) => Heard::Answered(reply),
+                            Ok(Err(failure)) if inventory && (failure.is_busy() || failure.is_unanswered()) => {
+                                Heard::Late(failure.message)
+                            }
                             Ok(Err(failure)) => Heard::NoAnswer(failure.message),
                             Err(CallFailure::Offline { last_seen, .. }) => Heard::Offline(last_seen),
+                            Err(
+                                failure @ (CallFailure::NotConnected { .. }
+                                | CallFailure::Unknown { .. }
+                                | CallFailure::Unreachable { .. }),
+                            ) if inventory => Heard::Late(failure.to_string()),
                             Err(failure) => Heard::NoAnswer(failure.to_string()),
                         }
                     }

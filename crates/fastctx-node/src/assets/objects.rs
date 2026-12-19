@@ -308,7 +308,11 @@ async fn wanted(assets: &Assets, hub: &HubId, link: &Link, limit: usize) -> Resu
     // of in now (`copies`), nothing.
     let theirs = hub.as_str().to_string();
     let paused: Vec<String> = assets.copies.paused_now().iter().cloned().collect();
-    blocking(&assets.library, move |library| library.wanted_of_hub_but(&theirs, limit, &waiting, &paused)).await
+    let prefer = fastctx_client::history_storage::reachable(link);
+    blocking(&assets.library, move |library| {
+        library.wanted_preferring(&theirs, limit, &waiting, u64::MAX, &paused, prefer)
+    })
+    .await
 }
 
 /// The hub gave `object`.
@@ -360,9 +364,6 @@ async fn fetch_alone(
     // Kept as it comes: this machine clears nothing until it is all here.
     let _keeping = assets.clearing.read().await;
     // Paused since it was listed, it is not asked for (`copies`).
-    if assets.copies.paused_now().contains(scope) {
-        return Ok(());
-    }
     match fetch_one(library, link, scope, object).await {
         Ok(()) => {
             reached(assets, hub, &object);
@@ -420,6 +421,9 @@ pub(super) fn lane(node: &Arc<Node>, hub: &HubId) {
             let Some(node) = weak.upgrade() else { return };
             if came {
                 crate::skills::folder::poke(&node);
+                if node.assets.as_ref().is_some_and(|a| a.copies.awaiting_preferences(hub.as_str())) {
+                    super::copies::changed(&node, &hub);
+                }
             }
             if came && node.earlier.moved_round_earlier() {
                 super::wake(&node, &hub, "objects_came");
@@ -604,9 +608,6 @@ async fn asked(
     objects: Vec<ObjectRef>,
 ) -> (usize, Vec<String>) {
     // Paused since it was listed, nothing of it is asked for (`copies`).
-    if assets.copies.paused_now().contains(scope) {
-        return (0, Vec::new());
-    }
     let library = &assets.library;
     let named: Vec<wire::ObjectRef> =
         objects.iter().map(|object| wire::ObjectRef { hash: object.hash.into(), size: object.size }).collect();
@@ -623,9 +624,6 @@ async fn asked(
         Err(why) => return (0, vec![format!("an asset line for the objects of {scope}: {why}")]),
     };
     // Paused while a line was waited for, nothing is asked for.
-    if assets.copies.paused_now().contains(scope) {
-        return (0, Vec::new());
-    }
     if let Err(why) = line.ask_objects(scope, &named).await {
         return (0, vec![format!("asking for the objects of {scope}: {why}")]);
     }

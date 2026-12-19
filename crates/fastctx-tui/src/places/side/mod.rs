@@ -4,6 +4,7 @@
 //! the conversation's.
 
 pub mod agent;
+pub(crate) mod background;
 pub mod changes;
 pub mod files;
 pub mod goal;
@@ -12,7 +13,6 @@ pub mod plan;
 pub mod running;
 pub mod team;
 pub mod usage;
-pub mod watch;
 mod words;
 
 use fastctx_types::access::{Acting, HubAccount};

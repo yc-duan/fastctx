@@ -38,6 +38,7 @@ impl Drop for Lease {
 }
 
 struct Owner {
+    package: Package,
     local: watch::Sender<Local>,
     state: watch::Sender<State>,
     stopping: bool,
@@ -47,6 +48,15 @@ struct Owner {
 pub(crate) struct Local {
     pub requested: bool,
     pub carried: Option<PathBuf>,
+    /// Only a device fetching for itself can supply its own network routes.
+    pub network: Option<Arc<Providers>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Providers {
+    pub links: Vec<Link>,
+    pub hubs: Vec<(fastctx_net::ids::HubId, Cache)>,
+    pub immediate: bool,
 }
 
 #[derive(Clone, Default)]
@@ -57,13 +67,22 @@ struct State {
     outcome: Option<Result<Brought, Problem>>,
 }
 
+/// Places available to a device's own update. The on-disk sources are
+/// supplied by local registration, never by a remote relay request.
+#[derive(Default)]
+pub struct Sources<'a> {
+    pub links: &'a [&'a Link],
+    pub network_now: bool,
+    pub carried: Option<PathBuf>,
+    pub hubs: Vec<(fastctx_net::ids::HubId, Cache)>,
+}
+
+#[derive(Clone)]
 pub(crate) struct Request {
     pub version: String,
     pub target: String,
     pub package: Package,
-    pub links: Vec<Link>,
     pub local: Local,
-    pub network_now: bool,
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -77,18 +96,17 @@ impl Pool {
     /// Obtains a package once for this device, trying GitHub first; the
     /// network's source asks each supplying hub in turn. `network_now` also
     /// starts the network when a recent check could not reach GitHub.
-    #[allow(clippy::too_many_arguments)]
     pub async fn obtain(
         &self,
         cache: &Cache,
         manifest: &Manifest,
         target: &str,
-        links: &[&Link],
-        network_now: bool,
-        carried: Option<PathBuf>,
+        sources: Sources<'_>,
         progress: &mut (dyn FnMut(Progress) + Send),
         log: Log,
     ) -> Result<Brought, Problem> {
+        let Sources { links, network_now, carried, mut hubs } = sources;
+        hubs.retain(|(id, _)| links.iter().any(|link| link.membership_active() && link.hub() == id));
         let _lease = self.retain(&manifest.version);
         let package = manifest.package(target).ok_or_else(|| {
             Problem::new(FailureReason::NoPackage, format!("{} has no package for {target}", manifest.version))
@@ -97,9 +115,15 @@ impl Pool {
             version: manifest.version.clone(),
             target: target.to_string(),
             package: package.clone(),
-            links: links.iter().filter(|link| link.keeps_versions()).map(|link| (*link).clone()).collect(),
-            local: Local { requested: false, carried },
-            network_now,
+            local: Local {
+                requested: false,
+                carried,
+                network: Some(Arc::new(Providers {
+                    links: links.iter().filter(|link| link.membership_active()).map(|link| (*link).clone()).collect(),
+                    hubs,
+                    immediate: network_now,
+                })),
+            },
         };
         let brought = self.join(cache, request, progress, log).await?;
         cache.keep_manifest(manifest).map_err(|why| Problem::new(FailureReason::Disk, why))?;
@@ -120,9 +144,7 @@ impl Pool {
             version: fetch.version.clone(),
             target: fetch.target.clone(),
             package: fetch.package.clone(),
-            links: Vec::new(),
-            local: Local { requested: true, carried },
-            network_now: false,
+            local: Local { requested: true, carried, network: None },
         };
         self.join(cache, request, progress, log).await
     }
@@ -142,23 +164,38 @@ impl Pool {
                     return Ok(Brought { path, github_speed: None, github_at: None });
                 }
                 if let Some(owner) = owners.get_mut(&key) {
-                    if request.local.requested && !owner.stopping {
-                        owner.local.send_replace(request.local.clone());
+                    if !owner.stopping {
+                        let expected = &owner.package;
+                        if expected.signature != request.package.signature
+                            || expected.size.zip(request.package.size).is_some_and(|(a, b)| a != b)
+                        {
+                            return Err(Problem::new(
+                                FailureReason::Signature,
+                                "the requested package conflicts with the download already in progress",
+                            ));
+                        }
+                        // A relay may have started the shared download first.
+                        // Joining it with a local update adds fallback routes;
+                        // subsequent relays must not take those routes away.
+                        owner.local.send_modify(|source| {
+                            if let Some(network) = &request.local.network {
+                                source.network = Some(network.clone());
+                            }
+                            if request.local.carried.is_some() {
+                                source.carried.clone_from(&request.local.carried);
+                            }
+                        });
                     }
                     (owner.state.subscribe(), owner.stopping)
                 } else {
                     let (local, source) = watch::channel(request.local.clone());
                     let (state, receiver) = watch::channel(State::default());
-                    owners.insert(key.clone(), Owner { local, state: state.clone(), stopping: false });
+                    owners.insert(
+                        key.clone(),
+                        Owner { package: request.package.clone(), local, state: state.clone(), stopping: false },
+                    );
                     let (pool, cache, key, log) = (self.clone(), cache.clone(), key.clone(), log.clone());
-                    let request = Request {
-                        version: request.version.clone(),
-                        target: request.target.clone(),
-                        package: request.package.clone(),
-                        links: request.links.clone(),
-                        local: request.local.clone(),
-                        network_now: request.network_now,
-                    };
+                    let request = request.clone();
                     tokio::spawn(async move {
                         pool.own(cache, key, request, source, state, log).await;
                     });

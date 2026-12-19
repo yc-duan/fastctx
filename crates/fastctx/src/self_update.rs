@@ -174,7 +174,7 @@ fn print_state(state: &State) {
     if let Some(network) = &state.network {
         let newest = network.on(state.channel).map_or("no release", |manifest| manifest.version.as_str());
         match &network.policy.minimum {
-            Some(minimum) => println!("the network: newest {newest}; it asks for at least {minimum}"),
+            Some(minimum) => println!("the network: newest {newest}, recommended {minimum} or later"),
             None => println!("the network: newest {newest}"),
         }
         println!(

@@ -146,4 +146,5 @@ export interface Offers {
   history_limits?: { files_restored: boolean; compacted_turns_reachable: boolean; empty_prefix_allowed: boolean; complete_prefix: boolean };
   /** The host chose the model on its own for now, setting the choice aside. */
   automatic_model?: string;
+  compaction_model?: string;
 }

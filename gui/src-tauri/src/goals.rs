@@ -1,9 +1,8 @@
 //! Goal state is authoritative at its account; the shell keeps only a live subscription.
 
 use crate::{Shell, machine, resident};
-use fastctx_client::{World, goals::GoalWatch};
-use fastctx_types::ResidentId;
-use fastctx_types::access::{HubAccount, Written};
+use fastctx_client::World;
+use fastctx_types::access::HubAccount;
 use fastctx_types::goals::{Request, Updated, UserChange, View};
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -12,13 +11,7 @@ use tauri::ipc::Channel;
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Piece {
     Snapshot { view: Box<View> },
-    Interrupted { error: String, since: u64 },
-}
-
-#[derive(Serialize)]
-pub struct Watching {
-    id: u64,
-    view: View,
+    Interrupted { error: String, since: u64, terminal: bool },
 }
 
 #[fastctx_gui_command::command]
@@ -72,122 +65,83 @@ pub async fn goal_watch(
     machine_name: Option<String>,
     account: Option<HubAccount>,
     pieces: Channel<crate::watch_delivery::Push>,
-) -> Result<Watching, String> {
+) -> Result<u64, String> {
     let page = shell.page.load(std::sync::atomic::Ordering::Relaxed);
     let world = shell.world();
     let resident = resident(resident_id)?;
     let machine = machine(machine_name)?;
-    #[cfg(target_os = "android")]
-    crate::android::readiness::wait(&world, machine.as_ref()).await?;
-    let (watch, view) =
-        world.watch_goal(resident.clone(), machine.clone(), account).await.map_err(|error| error.to_string())?;
     let id = shell.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let account = view.account.clone();
-    let mut initial = Some(watch);
     shell.follow_delivery(
         page,
         id,
         pieces,
-        |_: &Piece| Some("goal".into()),
+        |piece: &Piece| match piece {
+            Piece::Snapshot { .. } => Some("goal".into()),
+            Piece::Interrupted { .. } => None,
+        },
         move |pieces, _| {
-            let (world, resident, machine, account) =
+            let (world, resident, machine, mut account) =
                 (world.clone(), resident.clone(), machine.clone(), account.clone());
-            let initial = initial.take();
             async move {
-                let watch = if let Some(initial) = initial {
-                    initial
-                } else {
-                    let mut again = fastctx_client::Again::default();
-                    loop {
-                        match world.watch_goal(resident.clone(), machine.clone(), Some(account.clone())).await {
-                            Ok((watch, view)) => {
-                                if pieces.send(Piece::Snapshot { view: Box::new(view) }).is_err() {
-                                    return;
-                                }
-                                break watch;
+                let mut again = fastctx_client::Again::default();
+                loop {
+                    #[cfg(target_os = "android")]
+                    if let Err(error) = crate::android::readiness::wait(&world, machine.as_ref()).await {
+                        let lost = again.broke(error);
+                        if pieces
+                            .send(Piece::Interrupted {
+                                error: lost.why,
+                                since: crate::epoch_ms(lost.since),
+                                terminal: false,
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
+                        again.pause(&world, machine.as_ref()).await;
+                        continue;
+                    }
+                    let error = match world.watch_goal(resident.clone(), machine.clone(), account.clone()).await {
+                        Ok((mut watch, first)) => {
+                            account = Some(first.account.clone());
+                            if pieces.send(Piece::Snapshot { view: Box::new(first) }).is_err() {
+                                return;
                             }
-                            Err(error) => {
-                                let deleted = error.is_deleted() || error.is_refused();
-                                let interruption = again.broke(error.to_string());
-                                if pieces
-                                    .send(Piece::Interrupted {
-                                        error: interruption.why,
-                                        since: crate::epoch_ms(interruption.since),
-                                    })
-                                    .is_err()
-                                    || deleted
-                                {
-                                    return;
+                            again.came();
+                            loop {
+                                match watch.next().await {
+                                    Ok(Some(view)) => {
+                                        again.came();
+                                        if pieces.send(Piece::Snapshot { view: Box::new(view) }).is_err() {
+                                            return;
+                                        }
+                                    }
+                                    Ok(None) => {
+                                        break fastctx_client::Error::Other(
+                                            fastctx_types::goals::words::WATCH_ENDED.into(),
+                                        );
+                                    }
+                                    Err(error) => break error,
                                 }
-                                again.pause(&world, machine.as_ref()).await;
                             }
                         }
-                    }
-                };
-                follow(world, resident, machine, account, watch, pieces).await;
-            }
-        },
-    )?;
-    Ok(Watching { id, view })
-}
-
-async fn follow(
-    world: World,
-    resident: ResidentId,
-    machine: Option<Written>,
-    account: HubAccount,
-    mut watch: GoalWatch,
-    pieces: crate::watch_delivery::Sender<Piece>,
-) {
-    let mut again = fastctx_client::Again::default();
-    again.came();
-    loop {
-        let ended = match watch.next().await {
-            Ok(Some(view)) => {
-                if pieces.send(Piece::Snapshot { view: Box::new(view) }).is_err() {
-                    return;
-                }
-                continue;
-            }
-            Ok(None) => (fastctx_types::goals::words::WATCH_ENDED.into(), false),
-            Err(error) => (error.to_string(), error.is_deleted()),
-        };
-        let interruption = again.broke(ended.0);
-        if pieces
-            .send(Piece::Interrupted { error: interruption.why, since: crate::epoch_ms(interruption.since) })
-            .is_err()
-            || ended.1
-        {
-            return;
-        }
-        loop {
-            again.pause(&world, machine.as_ref()).await;
-            match world.watch_goal(resident.clone(), machine.clone(), Some(account.clone())).await {
-                Ok((fresh, view)) => {
-                    watch = fresh;
-                    again.came();
-                    if pieces.send(Piece::Snapshot { view: Box::new(view) }).is_err() {
-                        return;
-                    }
-                    break;
-                }
-                Err(error) => {
-                    let deleted = error.is_deleted();
-                    let interruption = again.broke(error.to_string());
+                        Err(error) => error,
+                    };
+                    let terminal = error.is_deleted() || error.is_refused();
+                    let lost = again.broke(error.to_string());
                     if pieces
-                        .send(Piece::Interrupted {
-                            error: interruption.why,
-                            since: crate::epoch_ms(interruption.since),
-                        })
+                        .send(Piece::Interrupted { error: lost.why, since: crate::epoch_ms(lost.since), terminal })
                         .is_err()
-                        || deleted
+                        || terminal
                     {
                         return;
                     }
+                    again.pause(&world, machine.as_ref()).await;
                 }
             }
-        }
-    }
+        },
+    )?;
+    Ok(id)
 }
 
 /// The conversation's earlier goals, oldest first.

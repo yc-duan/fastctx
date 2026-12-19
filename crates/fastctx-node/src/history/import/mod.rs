@@ -43,6 +43,22 @@ pub(crate) async fn lock(node: &Node, scope: &Scope) -> tokio::sync::OwnedMutexG
     gate.lock_owned().await
 }
 
+/// A standalone shelf stays locked while it is read or changed, including
+/// the period before the last batch is handed to the hub. Once the account
+/// owns the shelf, the hub checks revisions and orders writes. No request to
+/// it should serialize this project's other readers behind a network wait.
+pub(super) struct Local {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+    pub pending: bool,
+}
+
+pub(super) async fn local(node: &Node, scope: &Scope) -> Option<Local> {
+    let guard = lock(node, scope).await;
+    let standalone = !node.connected_anywhere();
+    let pending = pending(node, scope);
+    (standalone || pending).then_some(Local { _guard: guard, pending })
+}
+
 pub(crate) fn pending(node: &Node, scope: &Scope) -> bool {
     let pending = !node.links().is_empty()
         && match scope {

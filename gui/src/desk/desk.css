@@ -380,3 +380,24 @@
 :root[data-reduced] .fk-from-turn {
   animation: none;
 }
+
+.desk-pane .memory-return {
+  flex: none;
+  max-width: none;
+  min-height: 40px;
+  white-space: nowrap;
+  color: var(--accent-bright);
+}
+.desk-pane .memory-return span { display: inline; }
+@container talk (max-width: 450px) {
+  .desk-pane .memory-return { gap: 2px; padding-inline: var(--space-1); min-height: var(--touch-target); }
+}
+.desk-pane .memory-return span:last-child { display: none; }
+@container talk (max-width: 360px) {
+  .desk-pane .memory-return span:first-of-type { display: none; }
+  .desk-pane .memory-return span:last-child { display: inline; }
+}
+@container talk (max-width: 285px) {
+  .desk-pane .memory-return span:last-child { display: none; }
+  .desk-pane .memory-return { width: 40px; }
+}

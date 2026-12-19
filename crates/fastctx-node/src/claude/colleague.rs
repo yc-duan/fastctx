@@ -53,8 +53,10 @@ pub(crate) async fn born(
     let agent = AgentName::try_from("claude").expect("a valid agent name");
     let born_as = {
         let (giving, home, working, agent) = (node.clone(), home.clone(), acting.clone(), agent.clone());
-        fastctx_platform::task::blocking(move || crate::assists::born_as(&giving, &working, &agent, home.as_deref()))
-            .await?
+        crate::assists::preparing(node, &acting, move || {
+            crate::assists::born_as(&giving, &working, &agent, home.as_deref())
+        })
+        .await?
     };
     // Let in by one right, it is not born by another (codex-87c8bbd9).
     if admitted.as_ref().is_some_and(|admitted| *admitted != born_as) {
@@ -145,6 +147,8 @@ pub(crate) async fn born(
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,

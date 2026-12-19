@@ -8,3 +8,4 @@
 # Keep object names stable, or pass retired names so recovery removes them too.
 # table	kind	owner	sources	version	rebuild
 conversation_timer_headers	derived.timers	crates/fastctx-node/src/timers/headers.rs	conversation_records WHERE family='timers'	1	crates/fastctx-node/src/timers/headers.rs::REBUILD
+book_changed_jobs	derived.statistics	crates/fastctx-node/src/activity_book/file_index.rs	book_deeds, book_touches	1	crates/fastctx-node/src/activity_book/file_index.rs::REBUILD

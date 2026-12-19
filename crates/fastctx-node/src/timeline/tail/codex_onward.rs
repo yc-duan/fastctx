@@ -421,7 +421,7 @@ pub(super) async fn advance(
     let long_changed = next.runs_version.is_none();
     let bytes = serde_json::to_vec(&next).map_err(failure)?;
     let stood = onward::digest(&bytes);
-    publish(library, name, bytes, epoch, producing).await?;
+    publish(library, name, bytes, epoch, producing, None).await?;
     let (written, gone) = (wrote.written + refreshed, wrote.gone);
     fastctx_platform::readings::counter("timeline.onward.looks").add(1);
     let produced = Produced {

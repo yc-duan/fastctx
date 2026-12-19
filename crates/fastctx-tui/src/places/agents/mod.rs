@@ -7,6 +7,7 @@
 pub mod assist;
 pub mod calls;
 pub mod change;
+mod check;
 pub mod login;
 pub mod risk;
 pub mod sign_in;
@@ -16,7 +17,6 @@ mod words_assist;
 mod words_risk;
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fastctx_types::access::Written;
@@ -100,7 +100,7 @@ pub(super) fn agents(logins: &MachineLogins) -> Vec<AgentName> {
 }
 
 /// A login's limits in a line: a short bar and a share for each window.
-pub(super) fn limits_line(ctx: &Ctx, limits: &Fact<AgentLimits>) -> Vec<Span<'static>> {
+pub(super) fn limits_line(ctx: &Ctx, agent: &str, limits: &Fact<AgentLimits>) -> Vec<Span<'static>> {
     let look = &ctx.look;
     let Fact::Known { value: limits } = limits else { return Vec::new() };
     let mut windows: Vec<_> = limits.windows.iter().collect();
@@ -110,8 +110,10 @@ pub(super) fn limits_line(ctx: &Ctx, limits: &Fact<AgentLimits>) -> Vec<Span<'st
         if !spans.is_empty() {
             spans.push(Span::raw("  "));
         }
-        spans
-            .push(Span::styled(format!("{} ", ctx.words.window(&window.name, window.minutes)), look.text(Role::Faint)));
+        spans.push(Span::styled(
+            format!("{} ", ctx.words.model_window(agent, &window.name, window.minutes)),
+            look.text(Role::Faint),
+        ));
         // Past its reset, what was read of the window no longer holds.
         if window.resets_at.is_some_and(|at| at <= ctx.now) {
             spans.push(Span::styled(ctx.words.limit_reset(), look.text(Role::Faint)));
@@ -124,14 +126,16 @@ pub(super) fn limits_line(ctx: &Ctx, limits: &Fact<AgentLimits>) -> Vec<Span<'st
 }
 
 /// A login's fullest window in a line: its name, a short bar, its share.
-fn fullest(ctx: &Ctx, limits: &Fact<AgentLimits>) -> Vec<Span<'static>> {
+fn fullest(ctx: &Ctx, agent: &str, limits: &Fact<AgentLimits>) -> Vec<Span<'static>> {
     let look = &ctx.look;
     let Fact::Known { value: limits } = limits else { return Vec::new() };
     // Past its reset, what was read of a window no longer holds.
     let live = limits.windows.iter().filter(|window| window.resets_at.is_none_or(|at| at > ctx.now));
     let Some(window) = live.max_by_key(|window| window.used_tenths) else { return Vec::new() };
-    let mut spans =
-        vec![Span::styled(format!("{} ", ctx.words.window(&window.name, window.minutes)), look.text(Role::Faint))];
+    let mut spans = vec![Span::styled(
+        format!("{} ", ctx.words.model_window(agent, &window.name, window.minutes)),
+        look.text(Role::Faint),
+    )];
     spans.extend(bar(ctx, f64::from(window.used_tenths) / 1000.0, 6));
     spans.push(Span::styled(format!(" {:>3}%", (window.used_tenths + 5) / 10), look.text(Role::Muted)));
     spans
@@ -159,7 +163,7 @@ fn about(ctx: &Ctx, line: &Listed<'_>) -> Vec<Row> {
         Row::new(Line::from(Span::styled(login.dir.display().to_string(), look.text(Role::Faint)))),
         Row::blank(),
     ];
-    let tools = if login.integration == Integration::In && login.drift.is_some() {
+    let tools = if login.drift.is_some() {
         Span::styled(words.agents_drift(), look.text(Role::Accent))
     } else {
         let role = if login.integration == Integration::In { Role::Text } else { Role::Muted };
@@ -171,13 +175,23 @@ fn about(ctx: &Ctx, line: &Listed<'_>) -> Vec<Row> {
         rows.push(crate::pages::field(ctx, words.agents_workbench(), vec![Span::styled(bench, look.text(Role::Text))]));
     }
     if let Fact::Known { value: limits } = &login.limits {
+        if line.agent.as_str() == "antigravity" {
+            rows.push(Row::new(Line::from(Span::styled(
+                format!(
+                    "{} · {}",
+                    words.read_ago(&words.ago(limits.observed_at, ctx.now)),
+                    words.pick("官方未提供账号标识", "Account identity unavailable")
+                ),
+                look.text(Role::Faint),
+            ))));
+        }
         let mut windows: Vec<_> = limits.windows.iter().collect();
         windows.sort_by_key(|window| window.minutes.filter(|minutes| *minutes > 0).unwrap_or(u32::MAX));
         if !windows.is_empty() {
             rows.push(Row::blank());
         }
         for window in windows {
-            let name = words.window(&window.name, window.minutes);
+            let name = words.model_window(line.agent.as_str(), &window.name, window.minutes);
             let mut value = Vec::new();
             let mut right = Line::default();
             if window.resets_at.is_some_and(|at| at <= ctx.now) {
@@ -208,9 +222,10 @@ impl AgentsPage {
         Self::default()
     }
 
-    fn read() -> Ask {
-        Ask::new(|world| async move {
-            Came::Logins(world.agent_logins_at_once(None).await.map(Box::new).map_err(|error| error.to_string()))
+    fn retained(&self, machine: &MachineName) -> bool {
+        self.logins.iter().flat_map(|logins| &logins.machines).any(|answer| {
+            matches!(answer, MachineLoginsHeard::Answered { logins, observation: Some(told) }
+                if logins.machine == *machine && (told.retained_at.is_some() || !told.unanswered.is_empty()))
         })
     }
 
@@ -277,28 +292,11 @@ impl AgentsPage {
 }
 
 impl View for AgentsPage {
-    fn start(&mut self, _ctx: &Ctx) -> Vec<Ask> {
-        vec![Self::read()]
-    }
-
     fn subs(&self, _ctx: &Ctx, top: bool) -> Vec<Sub> {
         if !top {
             return Vec::new();
         }
-        // Read again as time passes: a scan goes on, limits are read.
-        vec![Sub::new("logins", |world, tell| async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(8)).await;
-                let logins = world.agent_logins_at_once(None).await.map(Box::new).map_err(|error| error.to_string());
-                if !tell.tell(Came::Logins(logins)) {
-                    return;
-                }
-            }
-        })]
-    }
-
-    fn shown(&mut self, _ctx: &Ctx) -> Vec<Ask> {
-        vec![Self::read()]
+        vec![super::inventory::follow(|world| async move { world.agent_logins_at_once(None).await }, Came::Logins)]
     }
 
     fn typing(&self) -> bool {
@@ -326,7 +324,20 @@ impl View for AgentsPage {
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
         match *came {
             Came::Logins(Ok(logins)) => {
+                let current = self
+                    .listed(ctx)
+                    .get(self.list.selected)
+                    .map(|row| (row.machine.clone(), row.agent.clone(), row.login.dir.clone()));
                 self.logins = Some(logins);
+                if let Some((machine, agent, dir)) = current {
+                    let position = self
+                        .listed(ctx)
+                        .iter()
+                        .position(|row| *row.machine == machine && row.agent == agent && row.login.dir == dir);
+                    if let Some(position) = position {
+                        self.list.selected = position;
+                    }
+                }
                 self.failed = None;
             }
             Came::Logins(Err(why)) => self.failed = Some(why),
@@ -376,6 +387,12 @@ impl View for AgentsPage {
             return Act::Stay;
         }
         self.said = None;
+        if matches!(key.code, KeyCode::Char('s' | 'a'))
+            && self.machine_under(ctx).is_some_and(|target| self.retained(&target))
+        {
+            self.said = Some((words.inventory_previous().to_string(), false));
+            return Act::Stay;
+        }
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => Act::Quit,
             KeyCode::Enter => match self.listed(ctx).get(self.list.selected) {
@@ -444,6 +461,7 @@ impl View for AgentsPage {
                     .find(|logins| logins.machine == *line.machine)
                     .and_then(|logins| logins.scan.as_ref());
                 let scanning = match scan.map(|scan| &scan.usual) {
+                    _ if self.retained(line.machine) => words.inventory_previous().to_string(),
                     Some(Stage::Running) => words.agents_scanning().to_string(),
                     Some(Stage::Failed { reason, .. }) => text::first_line(reason),
                     _ => String::new(),
@@ -465,14 +483,16 @@ impl View for AgentsPage {
                 Span::styled(format!("{agent}{}", " ".repeat(names.saturating_sub(text::width(&agent)) + 2)), name),
                 Span::styled(home_said(login), home),
             ];
-            let right = if line.candidate {
+            let right = if login.refresh_pending.is_some() {
+                vec![Span::styled(words.inventory_previous(), look.text(Role::Muted))]
+            } else if line.candidate && login.integration != Integration::Old {
                 vec![Span::styled(words.login_tools(Integration::Out), look.text(Role::Faint))]
             } else if login.integration != Integration::In {
                 vec![Span::styled(words.login_tools(login.integration), look.text(Role::Caution))]
             } else if login.drift.is_some() {
                 vec![Span::styled(words.agents_drift(), look.text(Role::Accent))]
             } else {
-                fullest(ctx, &login.limits)
+                fullest(ctx, line.agent.as_str(), &login.limits)
             };
             rows.push(Row::new(Line::from(left)).right(Line::from(right)).item(item));
         }
@@ -482,6 +502,7 @@ impl View for AgentsPage {
             .iter()
             .flat_map(|logins| logins.machines.iter())
             .filter_map(|machine| match machine {
+                MachineLoginsHeard::Asking { machine, .. } => Some(format!("{machine}（{}）", words.kit_working())),
                 MachineLoginsHeard::Offline { machine, .. } => Some(format!("{machine}（{}）", words.offline())),
                 MachineLoginsHeard::NoAnswer { machine, .. } => Some(format!("{machine}（{}）", words.no_answer())),
                 _ => None,

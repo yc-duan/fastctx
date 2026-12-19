@@ -117,6 +117,12 @@ async fn read(
             if marked {
                 return Ok(super::copy::anew(&request));
             }
+            if matches!(request, TimelineAsk::Page { .. }) {
+                if let Some(told) = fastctx_client::history_window::local(&held, &request).await? {
+                    return Ok(told);
+                }
+                return elsewhere(node, machine, request, marked, way).await;
+            }
             let object = matches!(request, TimelineAsk::Object { .. });
             let told = from_copy(&held, request.clone()).await;
             // An object the copy has no bytes of — not fetched yet, let go by

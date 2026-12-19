@@ -15,18 +15,14 @@ pub(super) async fn head(
         Some(address) => Some(address.clone()),
         None => {
             let store = hub.store();
-            let mut choices = hub
-                .account_records
-                .owners
-                .lock()
-                .readable(&store.book.directory, actor)
-                .into_iter()
-                .filter(|conversation| conversation.address.resident == *resident);
+            let directory = store.indexed();
+            let owners = hub.account_records.owners.lock();
+            let mut choices = owners.named(&directory, actor, resident.as_str());
             let found = choices.next();
             if choices.next().is_some() {
                 return Err("the plan name identifies more than one visible conversation".into());
             }
-            found.map(|conversation| conversation.address)
+            found.map(|conversation| conversation.address.clone())
         }
     };
     let (access, opened, account) = match address {

@@ -85,6 +85,7 @@ pub(super) fn run(
     // What the guardian last said of a newer program it did not take, said
     // once rather than each time it is asked again.
     let mut refused: Option<String> = None;
+    let mut hub_restart = None;
     // A node that cannot be prepared with none running, as while Windows
     // shuts down or its logon service is still starting, is tried again here
     // after a growing pause, rather than at once by the service manager.
@@ -133,20 +134,27 @@ pub(super) fn run(
                 }
             }
             if refresh && config.kind == Kind::Hub && super::adopt::offered(&config) {
-                match super::adopt::adopt(&config) {
-                    Ok(()) => {
-                        line(&mut log, "took the newer World program by itself; starting again on it");
-                        requests.renewed.store(true, Ordering::SeqCst);
-                        return Ok(());
-                    }
-                    Err(error) => {
-                        let said = format!("did not take the newer World program: {error:#}");
-                        if refused.as_deref() != Some(said.as_str()) {
-                            line(&mut log, &said);
-                            refused = Some(said);
+                let restart = hub_restart
+                    .get_or_insert_with(|| fastctx_platform::hub_packages::Restart::new(&config.directory()));
+                if restart.ready().unwrap_or(true) {
+                    match super::adopt::adopt(&config) {
+                        Ok(()) => {
+                            line(&mut log, "took the newer World program by itself; starting again on it");
+                            requests.renewed.store(true, Ordering::SeqCst);
+                            return Ok(());
+                        }
+                        Err(error) => {
+                            hub_restart = None;
+                            let said = format!("did not take the newer World program: {error:#}");
+                            if refused.as_deref() != Some(said.as_str()) {
+                                line(&mut log, &said);
+                                refused = Some(said);
+                            }
                         }
                     }
                 }
+            } else if refresh {
+                hub_restart = None;
             }
             if refresh || active.is_none() && candidate.is_none() {
                 refresh = false;
@@ -197,6 +205,14 @@ pub(super) fn run(
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                         return Err(anyhow::anyhow!("the guardian's events ended"));
                     }
+                },
+                None if hub_restart.is_some() => match events.recv_timeout(std::time::Duration::from_secs(1)) {
+                    Ok(event) => event,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        refresh = true;
+                        continue;
+                    }
+                    Err(error) => return Err(error.into()),
                 },
                 None => events.recv()?,
             };
@@ -286,6 +302,7 @@ pub(super) fn run(
             line(&mut log, &format!("ending foreground process: {error:#}"));
         }
     }
+    drop(hub_restart);
     drop(profile_lease);
     result
 }

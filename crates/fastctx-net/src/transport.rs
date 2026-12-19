@@ -26,6 +26,17 @@ pub fn pulse_of(socket: &Socket) -> std::sync::Arc<crate::pulse::Pulse> {
     socket.get_ref().get_ref().0.pulse()
 }
 
+/// Limit write-ahead only on sockets selected for a long-lived control link.
+pub(crate) fn control_pulse(socket: &Socket) -> std::sync::Arc<crate::pulse::Pulse> {
+    let transport = socket.get_ref().get_ref().0;
+    let tcp = match transport.0.transport() {
+        Way::Tcp(tcp) => tcp,
+        Way::Forwarded(way) => way.socket.get_ref().get_ref().0,
+    };
+    crate::pulse::control_buffer(tcp);
+    transport.pulse()
+}
+
 /// The WebSocket to a forwarding machine that carries the hub's TLS.
 pub type ForwardSocket = WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
 

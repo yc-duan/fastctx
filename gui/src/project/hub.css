@@ -1,12 +1,10 @@
-/* The project page's picture of now (`hub-view.ts`): a line for each
-   conversation, its way drawn across, and the ground of machines beneath.
-   Names are the only words; one size of type, told apart by ink; clay only
-   for what waits for the user. */
+/* A conversation links to its work. The devices below light up together
+   when the conversation is focused or pointed at. */
 
 .ph-now {
   max-width: 920px;
   margin: 0 auto;
-  padding: var(--space-6) 0 var(--space-10);
+  padding: var(--space-5) var(--space-1) var(--space-10);
 }
 
 .ph-sessions {
@@ -19,25 +17,44 @@
 }
 
 /* A conversation: its mark, its name, its way, and at the end what waits
-   for the user, its colleagues and its senses. */
+   for the user, its colleagues. */
 .ph-row {
   display: grid;
-  grid-template-columns: 28px minmax(6em, 13em) minmax(0, 1fr) auto;
-  grid-template-areas: "mark name way company";
+  grid-template-columns: 32px minmax(7em, 15em) minmax(0, 1fr) minmax(6em,auto);
+  grid-template-areas:"mark name way company";
   align-items: center;
   column-gap: var(--space-3);
-  min-height: 56px;
-  margin: 0 calc(-1 * var(--space-3));
-  padding: var(--space-2) var(--space-3);
+  min-height: 64px;
+  padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-m);
   color: var(--text);
-  text-decoration: none;
+  cursor: pointer;
   transition: background-color var(--hover) var(--ease);
 }
 
+.ph-conversation {
+  display: grid;
+  grid-column: 1 / 4;
+  grid-row: 1;
+  grid-template-columns: 32px minmax(7em, 15em) minmax(0, 1fr);
+  grid-template-columns: subgrid;
+  column-gap: inherit;
+  grid-template-areas:"mark name way";
+  align-items:center;
+  min-width:0;
+  min-height:52px;
+  color:inherit;
+  text-decoration:none;
+}
+
 .ph-row:hover,
-.ph-row:focus-visible {
-  background: var(--fill);
+.ph-row:focus-within {
+  background-color: var(--fill);
+}
+
+.ph-conversation:focus-visible {
+  border-radius: var(--radius-s);
+  outline: 2px solid var(--focus);
 }
 
 .ph-mark {
@@ -75,14 +92,19 @@
 }
 
 .ph-way-ink {
-  flex: none;
-  display: block;
-  max-width: 100%;
-  height: auto;
+  display:block;
+  width:min(100%, 520px);
+  height:28px;
+  overflow:visible;
+  transform-origin: left center;
 }
+
+.ph-stale { gap:var(--space-2); color:var(--caution); }
+.ph-stale .ph-way-ink { opacity:.58; flex:1; min-width:0; }
 
 .ph-company {
   grid-area: company;
+  flex-wrap:wrap;
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -92,12 +114,11 @@
 }
 
 .ph-need,
-.ph-colleague,
-.ph-sense {
+.ph-colleague {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 32px;
 }
 
 .ph-need-ask {
@@ -108,27 +129,8 @@
   color: var(--text);
 }
 
-.ph-colleague.ph-idle,
-.ph-sense {
+.ph-colleague.ph-idle {
   color: var(--text-2);
-}
-
-.ph-sense.found {
-  color: var(--text);
-}
-
-.ph-sense {
-  border-radius: var(--radius-full);
-  cursor: pointer;
-  transition: background-color var(--hover) var(--ease);
-}
-
-.ph-sense:hover {
-  background: var(--hairline);
-}
-
-.ph-sense.trouble {
-  color: var(--caution);
 }
 
 .ph-more {
@@ -142,32 +144,16 @@
   padding: var(--space-6) 0;
 }
 
-/* The ground: one line ruled across, each machine standing on it, what
-   lives on it, watches it and runs there just above its name. A line
-   pointed at darkens the machines its work stands on. */
+/* Machines share a baseline on wide layouts and wrap instead of running
+   off the edge of a narrow screen. */
 .ph-ground {
-  margin-top: var(--space-8);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ph-ground::-webkit-scrollbar {
-  display: none;
-}
-
-.ph-ground-inner {
-  position: relative;
-  min-width: 100%;
-  width: max-content;
+  margin-top: var(--space-6);
+  padding: 0 var(--space-2);
 }
 
 .ph-ground-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 28px;
   height: 12px;
-  pointer-events: none;
+  margin: 0 0 var(--space-4);
 }
 
 .ph-ground-ink {
@@ -177,85 +163,119 @@
 }
 
 .ph-places {
-  display: flex;
-  justify-content: space-around;
-  gap: var(--space-4);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25em), 1fr));
+  align-items: start;
+  gap: var(--space-4) var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.ph-place {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 20px;
-  min-width: 72px;
-  padding: 0 var(--space-2) var(--space-1);
-  border-radius: var(--radius-s);
-  color: var(--text-3);
-  text-decoration: none;
-  transition: color var(--hover) var(--ease);
+.ph-ground.few .ph-places {
+  max-width: 26em;
+  margin-inline: auto;
 }
 
-.ph-place:hover,
-.ph-place:focus-visible,
-.ph-place.lit {
-  color: var(--text);
+.ph-place {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  min-width: 0;
+  border-radius: var(--radius-m);
+  color: var(--text-2);
+  text-decoration: none;
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
 }
+
+.ph-place .film-machine {
+  width: 76px;
+  opacity: .9;
+  transition: opacity var(--quick) var(--ease), translate var(--quick) var(--ease-out);
+}
+
+.ph-place.ph-away { color: var(--text-3); }
+.ph-place.ph-away .film-machine { opacity:.52; }
+.ph-place:is(:hover,:focus-visible,.lit) { color:var(--text-strong); background:var(--fill); }
+.ph-place:is(:hover,:focus-visible,.lit) .film-machine { opacity:1; }
+:root:not([data-reduced]) .ph-place:is(:hover,:focus-visible,.lit) .film-machine { translate:0 -2px; }
 
 .ph-place-marks {
   display: inline-flex;
-  align-items: flex-end;
-  gap: 1px;
-  height: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 22px;
   color: var(--text-3);
 }
 
-.ph-place-agent.ph-busy,
-.ph-place.lit .ph-place-agent {
-  color: var(--text);
-}
-
-.ph-place-agent.ph-idle,
-.ph-place-sense {
-  color: var(--text-2);
-}
-
+.ph-place-agent {display:inline-flex;}
+.ph-place-agent.ph-busy, .ph-place.lit .ph-place-agent { color: var(--text); }
+.ph-place-agent.ph-idle { color: var(--text-2); }
 .ph-place-job {
   flex: none;
   width: 5px;
   height: 5px;
-  margin: 0 2px 6px;
+  margin: 0 2px;
   border-radius: var(--radius-full);
   background: var(--text-2);
 }
 
 .ph-place-name {
-  white-space: nowrap;
+  max-width:100%;
+  min-width:0;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  margin-top:var(--space-1);
 }
 
-/* On a narrow screen the way goes under the name. */
-@container (max-width: 600px) {
-  .ph-now {
-    padding-top: var(--space-4);
-  }
-
+@container (max-width: 43em) {
+  .ph-now { padding: var(--space-3) 0 var(--space-8); }
   .ph-row {
-    grid-template-columns: 28px minmax(0, 1fr) auto;
-    grid-template-areas:
-      "mark name company"
-      ". way way";
-    row-gap: var(--space-1);
+    grid-template-columns: 26px minmax(0, 1fr) minmax(0, auto);
+    grid-template-areas: "mark name company" ". way way";
+    grid-template-rows: auto auto;
+    min-height: 56px;
+    padding-inline: var(--space-1);
+    column-gap:var(--space-2);
   }
 
+  .ph-conversation {
+    grid-template-areas: "mark name ." ". way way";
+    grid-template-rows: auto auto;
+    grid-template-rows: subgrid;
+    grid-row: 1 / 3;
+    min-height: 48px;
+  }
+
+  .ph-row:has(.ph-way:empty) .ph-conversation { min-height:40px; }
+  .ph-company {
+    position:relative;
+    max-width:min(11em, 42cqw);
+    gap:0;
+  }
+  .ph-mark, .ph-name, .ph-company { min-height:36px; }
+  .ph-way-ink { height:22px; }
+  .ph-ground { padding:0; margin-top:var(--space-4); }
   .ph-places {
-    gap: var(--space-1);
+    gap:var(--space-2) 0;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%, 7.75em), 1fr));
   }
+  .ph-place .film-machine { width:62px; }
+  .ph-place .ph-place-marks { gap:1px; }
+  .ph-place .ph-place-marks .glyph {width:16px;height:16px;}
+}
 
-  .ph-place {
-    min-width: 0;
-    padding: 0 var(--space-1) var(--space-1);
+@supports not (grid-template-columns:subgrid) {
+  @container (max-width:43em) {
+    .ph-conversation {
+      grid-column:1 / 3;
+      grid-template-columns:26px minmax(0,1fr);
+      grid-template-areas:"mark name" ". way";
+    }
   }
 }
 

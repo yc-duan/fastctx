@@ -46,12 +46,13 @@
 .sa-title .sa-add {
   order: 2;
   height: 28px;
-  margin-right: calc(-1 * var(--space-2));
   padding: 0 var(--space-2);
   letter-spacing: 0;
 }
 
 .sa-rows {
+  container: sa-rows / inline-size;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   align-content: start;
   gap: 6px;
@@ -86,6 +87,9 @@
 }
 
 .sa-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-emphasis);
   color: var(--text-strong);
   white-space: nowrap;
@@ -96,12 +100,25 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .sa-runs {
   display: inline-flex;
-  gap: 6px;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+:is(.sa-runs,.cp-runs) .tag {
+  padding: 0;
+  min-width: 0;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  background: transparent;
+  font-variant-numeric: tabular-nums;
 }
 
 .sa-none {
@@ -160,10 +177,11 @@
 }
 
 /* A phone: the name and what it runs on, then when it is handed work. */
-@media (max-width: 600px) {
+@container sa-rows (max-width: 37em) {
   .sa-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    row-gap: 2px;
+    grid-template-columns: minmax(0, 1fr) fit-content(48%);
+    row-gap: var(--space-1);
+    column-gap: var(--space-2);
     padding: var(--space-3) var(--space-4);
   }
 

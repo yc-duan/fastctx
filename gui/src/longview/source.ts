@@ -4,6 +4,8 @@ export interface LineExtent {
   /** Lines currently readable, including a command's unfinished last line. */
   length: number;
   complete: boolean;
+  /** The original disappeared while its connection was being restored. */
+  missing?: boolean;
 }
 
 export interface LineChange {

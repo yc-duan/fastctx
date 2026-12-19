@@ -166,10 +166,15 @@ impl Inner {
         call: RemoteCall,
         mut feed: Option<Feed>,
     ) -> Result<RemoteResult, CallFailure> {
-        // A phone links directly with a machine only while it has calls to
-        // it; the first goes through the hub while the link comes up.
+        // Keep demand alive through the call. Small requests need not
+        // wait for a first connection, but file streams usually benefit.
         let _demand = self.demand(to);
+        let file = feed.is_some() && super::direct::file_stream(&call);
+        if file {
+            self.before_file(to, account, purpose).await;
+        }
         let soon = waited_on(&call);
+        let reopenable = follows_link(&call);
         let n = self.number(to)?;
         let ticket = || -> Result<Ticket, CallFailure> {
             let stream = crate::sign::random::<8>().map(u64::from_le_bytes).map_err(|error| {
@@ -193,7 +198,8 @@ impl Inner {
         // asking that again asks this again under the same name. A stream
         // is not submitted work and carries none.
         let submission = crate::submission::current();
-        let plain = envelope(&Body::Call { call: call.clone(), submission: submission.clone() }, None);
+        let packed_reply = super::answer_pack::wanted(&call);
+        let plain = envelope(&Body::Call { call: call.clone(), submission: submission.clone(), packed_reply }, None);
         let large = feed.is_none()
             && wire::encode(&Up::Call { id: u64::MAX, message: plain.clone() }).len() > wire::MAX_CONTROL_FRAME;
         if large && !self.view().call_details {
@@ -235,9 +241,13 @@ impl Inner {
                 None => return Err(CallFailure::NotConnected { reason: self.not_connected() }),
             },
         };
+        if file {
+            let route = if matches!(&via, Via::Peer(_)) { "direct" } else { "through hub" };
+            self.node.log(format!("file stream for {} with {to}: {route}", call.kind()));
+        }
         let (message, side) = if feed.is_some() {
             let ticket = ticket()?;
-            let message = envelope(&Body::StreamCall { call }, Some(ticket.clone()));
+            let message = envelope(&Body::StreamCall { call, packed_reply }, Some(ticket.clone()));
             let (opened, opening) = oneshot::channel();
             let (inner, endpoint) = (self.clone(), via.endpoint(self));
             let task = fastctx_platform::task::spawn(async move {
@@ -279,7 +289,7 @@ impl Inner {
         let sent_as = message.from.clone();
         // The answer, a large one fetched too, within the one time the call
         // is waited for.
-        let reply = self.route(&via, to, n, message, side, &mut feed, soon).await?;
+        let reply = self.route(&via, to, n, message, side, &mut feed, soon, reopenable).await?;
         if let Via::Peer(conn) = &via
             && reply.kind == Kind::Refused
             && sent_as == self.me()
@@ -297,7 +307,7 @@ impl Inner {
             conn.close(format!("{to} holds this machine to a name it had before"));
             self.direct.note_stale(to);
         }
-        self.answer_of(&via, to, reply).await
+        self.answer_of(&via, to, reply, packed_reply && !large).await
     }
 
     /// What `reply`, from `to`, says of the call it answers; a large answer
@@ -307,6 +317,7 @@ impl Inner {
         via: &Via,
         to: &MachineName,
         reply: Envelope,
+        packed_reply: bool,
     ) -> Result<RemoteResult, CallFailure> {
         let broken = |reason: String| CallFailure::Unknown { name: to.clone(), reason };
         match reply.kind {
@@ -317,14 +328,21 @@ impl Inner {
             }
             Kind::Answer => match reply.body::<Body>() {
                 Ok(Body::Answer { result }) => Ok(result),
-                Ok(Body::LargeAnswer { carried }) => {
+                Ok(Body::PackedAnswer { unpacked, data }) if packed_reply && reply.stream.is_none() => self
+                    .blocking(move || super::answer_pack::inline(&data, unpacked))
+                    .await
+                    .map_err(|e| broken(e.to_string()))?
+                    .map_err(|reason| CallFailure::Unreadable { name: to.clone(), reason }),
+                Ok(Body::LargeAnswer { carried, unpacked }) if packed_reply || unpacked.is_none() => {
                     let bytes = self.fetch(via, to, &reply, &carried).await.map_err(|reason| {
                         broken(format!("its answer was too large for a message, and fetching it failed: {reason}"))
                     })?;
                     // It answered: what it said cannot be read, as a newer
                     // release may say, which is not the same as no answer.
-                    serde_json::from_slice(&bytes)
-                        .map_err(|error| CallFailure::Unreadable { name: to.clone(), reason: error.to_string() })
+                    self.blocking(move || super::answer_pack::parse(&bytes, unpacked))
+                        .await
+                        .map_err(|e| broken(e.to_string()))?
+                        .map_err(|reason| CallFailure::Unreadable { name: to.clone(), reason })
                 }
                 Ok(_) => Err(broken("what came back is not an answer".to_string())),
                 Err(_) => Err(CallFailure::Unreadable {
@@ -351,10 +369,11 @@ impl Inner {
         side: Side,
         feed: &mut Option<Feed>,
         soon: bool,
+        reopenable: bool,
     ) -> Result<Envelope, CallFailure> {
         let id = self.next_id();
         let (events, mut received) = mpsc::unbounded_channel();
-        self.calls.lock().insert(id, Waiter { events, on: via.on() });
+        self.calls.lock().insert(id, Waiter { events, on: via.on(), reopenable });
         let (sending, mut opening) = match side {
             Side::None => (None, None),
             Side::Sending(task) => (Some(task), None),
@@ -637,6 +656,18 @@ impl Drop for Waiting {
             self.via.cancel(self.id, self.soon);
         }
     }
+}
+
+/// These observers and idle asset connections follow the link when it
+/// changes. A permanent subscription must not pin a route indefinitely.
+pub(super) fn follows_link(call: &RemoteCall) -> bool {
+    matches!(
+        call,
+        RemoteCall::Assets
+            | RemoteCall::Topics { .. }
+            | RemoteCall::Watch { .. }
+            | RemoteCall::Timeline { request: fastctx_types::timeline_pages::TimelineAsk::Moved { .. } }
+    )
 }
 
 /// Whether a person waits on the call: a stop, words for a conversation, a

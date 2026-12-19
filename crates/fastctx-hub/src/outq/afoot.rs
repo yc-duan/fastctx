@@ -7,7 +7,7 @@ use fastctx_types::town::{AfootSeen, ResidentNow, RunningJob};
 use std::sync::Arc;
 
 pub(super) const LIMIT: usize = 32 * 1024 * 1024;
-const HEADER: usize = 1024;
+pub(super) const HEADER: usize = 1024;
 
 pub(super) struct Pending {
     machine: MachineName,
@@ -36,12 +36,9 @@ impl Pending {
         self.busy = busy;
     }
 
-    pub(super) fn take(&mut self, bytes: &mut usize) -> Result<(Down, bool), String> {
+    pub(super) fn take(&mut self) -> Result<(Down, bool), String> {
         let change = self.frames.next().expect("an active snapshot has a frame")?;
         let done = self.frames.done();
-        if done {
-            *bytes -= HEADER;
-        }
         Ok((Down::Afoot { machine: self.machine.clone(), busy: self.busy, change: Box::new(change) }, done))
     }
 }

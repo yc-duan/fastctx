@@ -11,6 +11,7 @@ use fastctx_platform::sync::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use fastctx_types::ResidentId;
@@ -34,10 +35,42 @@ struct Kept {
     /// it was last written as it was read: one made again under its name
     /// since is read again.
     named: HashMap<String, (ResidentId, Option<SystemTime>)>,
+    batch: Option<ExchangeBatch>,
     /// The directories that could not be read at the last listing.
     problems: Vec<String>,
     /// Why they could not be listed at all, where they could not.
     unlisted: Option<String>,
+}
+
+/// A single listing for a pass that updates multiple conversations. The
+/// active session also comes from each conversation's current binding.
+#[derive(Clone)]
+pub(crate) struct ExchangeBatch {
+    directories: Arc<HashMap<ResidentId, Vec<PathBuf>>>,
+    problem: Option<String>,
+}
+
+impl ExchangeBatch {
+    pub(crate) fn read(node: &crate::Node) -> Self {
+        let root = fastctx_hosts::claude::exchange::sessions(node.world.path());
+        let mut aliases = node.claude.aliases.0.lock();
+        aliases.fresh(&root);
+        if let Some(batch) = &aliases.batch {
+            return batch.clone();
+        }
+        let mut directories: HashMap<ResidentId, Vec<PathBuf>> = HashMap::new();
+        for (name, (resident, _)) in &aliases.named {
+            directories.entry(resident.clone()).or_default().push(root.join(name));
+        }
+        let problem = aliases.problems.first().or(aliases.unlisted.as_ref()).cloned();
+        let batch = Self { directories: Arc::new(directories), problem };
+        aliases.batch = Some(batch.clone());
+        batch
+    }
+
+    pub(crate) fn get(&self, resident: &ResidentId) -> (Vec<PathBuf>, Option<String>) {
+        (self.directories.get(resident).cloned().unwrap_or_default(), self.problem.clone())
+    }
 }
 
 /// The exchange directories of every Claude session `resident` has had, and
@@ -78,7 +111,9 @@ impl Aliases {
     /// `session`'s directory was just written to name `resident`.
     pub(super) fn named(&self, session: &str, resident: &ResidentId) {
         // Read again at the next listing, as written by then.
-        self.0.lock().named.insert(session.to_string(), (resident.clone(), None));
+        let mut kept = self.0.lock();
+        kept.batch = None;
+        kept.named.insert(session.to_string(), (resident.clone(), None));
     }
 }
 
@@ -96,6 +131,7 @@ impl Kept {
         let settled = changed
             .filter(|changed| SystemTime::now().duration_since(*changed).is_ok_and(|since| since >= SETTLED_AFTER));
         self.listed = Some((Instant::now(), settled));
+        self.batch = None;
         self.problems.clear();
         self.unlisted = None;
         let entries = match fastctx_platform::disk::read_dir(root) {

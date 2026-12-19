@@ -196,6 +196,7 @@ pub(super) fn snapshot(hub: &Hub, asker: &crate::origin::Origin, account: &Accou
     rollout_first.sort();
     Ok(View {
         hub: env!("CARGO_PKG_VERSION").into(),
+        minimum_client: Some(fastctx_types::update::MINIMUM_CLIENT.into()),
         stable: network.stable,
         beta,
         releases,

@@ -4,8 +4,8 @@
 //! (`crate::timeline_copy`, `crate::records_copy`). A conversation's
 //! timeline is read from the copy once the copy holds it whole for one
 //! logged in here; a page is read within the stretch the copy holds without
-//! a gap, one reaching below it taken in from the hub first, and the latest
-//! page with enough beneath it held for the pages read after it. Its plan
+//! a gap. Older pages are fetched on demand, never ahead of a usable
+//! first page. Its plan
 //! is read from the copy while the hub is not reached. A conversation the
 //! hub said this device reads no more is not asked of its machine instead.
 
@@ -29,11 +29,6 @@ type Key = (Vec<u8>, Vec<u8>);
 const OLDER_TURNS: usize = 6;
 /// How many records an older page asked of the hub holds.
 const OLDER_LIMIT: u32 = 200;
-/// How many events below the latest the copy holds without a gap before the
-/// latest page is answered: as many as a reader reads on from it to the
-/// turn it is in (the interface's `HELD_EVENTS`), so the pages it reads
-/// after are read as they are held, nothing taken in under them.
-const BENEATH_LATEST: u32 = 800;
 
 fn failure(error: impl std::fmt::Display) -> Failure {
     Failure::new(error.to_string())
@@ -48,6 +43,7 @@ pub(crate) struct Found {
     replica: Arc<Replica>,
     copy: Copy,
     hub: HubId,
+    direct: bool,
 }
 
 /// What the replica holds of a conversation, as a reader reads it.
@@ -86,7 +82,9 @@ impl Device {
         let sessions = self.sessions();
         let mut copies = Vec::new();
         for scope in library.scopes_ending(&format!("/{resident}")).map_err(failure)? {
-            if !timeline_copy::conversation_copy(&scope) || replica.revoked(&scope.key) {
+            if replica.revoked(&scope.key)
+                || !(timeline_copy::conversation_copy(&scope) || timeline_copy::recent_copy(library, &scope))
+            {
                 continue;
             }
             let Some(session) =
@@ -135,14 +133,28 @@ impl Device {
         let library = replica.library().clone();
         let mut found = None;
         for (scope, hub) in self.copies(&replica, resident, machine, None)? {
-            // With a hub that keeps no conversation's streams
-            // (`fastctx_types::assets::DIRECT`), what was written of one
-            // since stays on the machine that orders it, and nothing of it
-            // comes to this device's copy: it is read where it lives.
-            let kept_elsewhere = self.sessions().iter().any(|session| {
-                session.link.membership().id == hub && session.link.asset_version() >= fastctx_types::assets::DIRECT
-            });
-            if kept_elsewhere {
+            if let Some(session) = self.session(&hub)
+                && session.link.asset_version() >= fastctx_types::assets::DIRECT
+            {
+                let view = session.link.view();
+                let owner = library
+                    .orderer(&scope.key, Timeline::STREAM)
+                    .map_err(failure)?
+                    .and_then(|key| view.by_key(&fastctx_net::sign::PublicKey::from_bytes(key)));
+                let reachable =
+                    matches!(session.link.status(), Status::Online { .. }) && owner.is_some_and(|m| m.online);
+                if reachable
+                    && (replica.skips(&hub, &scope.key, Timeline::STREAM)
+                        || owner.is_none_or(|m| !replica.can_follow(&hub, &m.name)))
+                {
+                    continue;
+                }
+            } else if let Some(session) = self.session(&hub)
+                && session.link.view().storage
+                && matches!(session.link.status(), Status::Online { .. })
+                && replica.skips(&hub, &scope.key, Timeline::STREAM)
+                && machine.is_none_or(|m| session.link.view().member(&m.name).is_none_or(|peer| peer.online))
+            {
                 continue;
             }
             let Some(at) = library.view_revision(&scope.key, Timeline::STREAM).map_err(failure)? else { continue };
@@ -154,7 +166,8 @@ impl Device {
             }
         }
         if let Some((key, hub)) = found {
-            return Ok(Held::Copy(Found { replica, copy: Copy::at(library, key), hub }));
+            let direct = self.session(&hub).is_some_and(|s| s.link.asset_version() >= fastctx_types::assets::DIRECT);
+            return Ok(Held::Copy(Found { replica, copy: Copy::at(library, key), hub, direct }));
         }
         // Of none live, one a hub took from this device — of the machine
         // named, where it is (codex-f92d833e phone #10).
@@ -171,7 +184,7 @@ impl Device {
 /// it: from the copy where it holds the conversation, otherwise of the
 /// machine it lives on (`remote`), places of the two sources kept apart.
 pub(crate) async fn timeline<F, Fut>(
-    device: &Device,
+    device: &Arc<Device>,
     machine: Option<Written>,
     request: TimelineAsk,
     remote: F,
@@ -183,17 +196,25 @@ where
     let marked = timeline_copy::after(&request).is_some_and(|after| after & timeline_copy::ELSEWHERE != 0);
     if !matches!(request, TimelineAsk::Running { .. }) {
         let resident = request.resident().clone();
-        match device.conversation_copy(&resident, machine.as_ref()).map_err(failed)? {
+        let (reader, target) = (device.clone(), machine.clone());
+        let held = fastctx_platform::task::blocking(move || reader.conversation_copy(&resident, target.as_ref())).await;
+        match held.map_err(failed)? {
             Held::Copy(found) if marked => {
                 drop(found);
                 return Ok(timeline_copy::anew(&request));
             }
             Held::Copy(found) => {
-                let told = from_copy(&found, request.clone()).await.map_err(failed)?;
+                let told = if found.direct {
+                    crate::history_window::local(&found.copy, &request).await.map_err(failed)?
+                } else {
+                    Some(from_copy(&found, request.clone()).await.map_err(failed)?)
+                };
                 // An object the copy does not hold yet — a light device's
                 // larger ones come as they are read — is read where the
                 // conversation lives (codex-f92d833e phone #3).
-                if !matches!(told, TimelineTold::Object { base64: None }) {
+                if let Some(told) = told
+                    && !matches!(told, TimelineTold::Object { base64: None })
+                {
                     return Ok(told);
                 }
             }
@@ -206,7 +227,25 @@ where
     if timeline_copy::after(&request).is_some_and(|after| after != 0 && !marked) {
         return Ok(timeline_copy::anew(&request));
     }
-    Ok(timeline_copy::marked(remote(machine, timeline_copy::unmarked(request)).await?))
+    let capture = tokio::time::timeout(std::time::Duration::from_millis(5), device.capture(machine.as_ref(), &request))
+        .await
+        .ok()
+        .flatten();
+    let page = match remote(machine, timeline_copy::unmarked(request)).await {
+        Ok(told) => timeline_copy::marked(told),
+        Err(error) => {
+            if (error.is_deleted() || error.is_refused())
+                && let Some(capture) = capture
+            {
+                device.discard_page(capture);
+            }
+            return Err(error);
+        }
+    };
+    if let Some(capture) = capture {
+        device.remember_page(capture, page.clone());
+    }
+    Ok(page)
 }
 
 /// Answers `request` from the copy; a page as `page` reads it.
@@ -224,12 +263,9 @@ async fn from_copy(found: &Found, request: TimelineAsk) -> Result<TimelineTold, 
 /// what lies below that stretch is left out, the page saying more is older,
 /// so the reader asks below it next and that page is taken in from the hub
 /// then. Nothing held where it begins, the page there is taken in first.
-/// The latest page is answered once enough beneath it is held (#5). A page
-/// that cannot be taken in — the hub not reached — fails rather than show
-/// what is held as the beginning (#9).
+/// A missing page remains a gap if the hub cannot be reached.
 async fn page(found: &Found, request: TimelineAsk) -> Result<TimelineTold, Failure> {
     let TimelineAsk::Page { from, .. } = &request else { return timeline_copy::answer(&found.copy, request).await };
-    let latest = matches!(from, TimelineFrom::Latest);
     let begins: Option<Key> = match from {
         TimelineFrom::Before { place } => {
             let place = timeline_copy::decode_place(place.clone())?;
@@ -244,18 +280,13 @@ async fn page(found: &Found, request: TimelineAsk) -> Result<TimelineTold, Failu
             return timeline_copy::answer(&found.copy, request).await;
         }
         let Some(run) = run_of(&runs, begins.as_ref()) else {
-            take_in(found, begins.clone(), latest).await?;
-            continue;
+            if turn < OLDER_TURNS && take_in(found, begins.clone()).await? {
+                continue;
+            }
+            break;
         };
         let low = run.low.clone();
         let bottom = low.0.is_empty() && low.1.is_empty();
-        if latest && !bottom && turn < OLDER_TURNS && held_beneath(found, &low)? < BENEATH_LATEST {
-            // Enough beneath the latest is taken in before it is read; not
-            // reached, what is held is read all the same, cut at its gap.
-            if take_in(found, Some(low.clone()), true).await? {
-                continue;
-            }
-        }
         let mut told = timeline_copy::answer(&found.copy, request.clone()).await?;
         let TimelineTold::Page { events, older, .. } = &mut told else { return Ok(told) };
         if bottom {
@@ -276,7 +307,7 @@ async fn page(found: &Found, request: TimelineAsk) -> Result<TimelineTold, Failu
                 return Ok(told);
             }
             Cut::Nothing => {
-                if turn < OLDER_TURNS && take_in(found, Some(low), latest).await? {
+                if turn < OLDER_TURNS && take_in(found, Some(low)).await? {
                     continue;
                 }
                 return Err(Failure::not_run(
@@ -327,23 +358,12 @@ fn cut(events: &mut Vec<TimelineEvent>, low: &Key) -> Result<Cut, Failure> {
     })
 }
 
-/// How many events the copy holds from `low` up to the latest, up to
-/// `BENEATH_LATEST`.
-fn held_beneath(found: &Found, low: &Key) -> Result<u32, Failure> {
-    let read = found
-        .copy
-        .library()
-        .view_page(found.copy.scope(), Timeline::STREAM, &fastctx_content::Anchor::Latest, BENEATH_LATEST, u32::MAX)
-        .map_err(failure)?;
-    Ok(read.entries.iter().filter(|entry| (entry.order.clone(), entry.item.clone()) >= *low).count() as u32)
-}
-
 /// Takes in the page of the timeline below `below` (the top where none)
-/// from the hub; whether it was. Not taken in is an error unless `quiet`.
-async fn take_in(found: &Found, below: Option<Key>, quiet: bool) -> Result<bool, Failure> {
+/// from the hub; whether it was.
+async fn take_in(found: &Found, below: Option<Key>) -> Result<bool, Failure> {
     match found.replica.older(&found.hub, found.copy.scope(), Timeline::STREAM, below, OLDER_LIMIT).await {
-        Ok(OlderTaken::Taken | OlderTaken::Stale | OlderTaken::Before) => Ok(true),
-        Err(_) if quiet => Ok(false),
+        Ok(OlderTaken::Taken | OlderTaken::Stale) => Ok(true),
+        Ok(OlderTaken::Before) => Ok(false),
         Err(why) => Err(Failure::not_run(format!(
             "the older part of this conversation is not on this device, and the hub is not reached: {why}"
         ))),

@@ -129,37 +129,14 @@ pub(crate) fn seen(node: &Node, path: &Path, record: &JobRecord) {
 /// anything is owed of them. A record that cannot be read now fails the
 /// pass, to be made again.
 pub(crate) fn recover(node: &Node) -> std::io::Result<()> {
-    // Conversations' jobs, and pages' under their projects.
-    let mut owners = Vec::new();
-    for residents in node.world.job_parents()? {
-        owners.extend(entries(&residents)?);
-    }
-    for town in entries(&node.world.path().join("towns"))? {
-        owners.extend(entries(&town.join("pages"))?);
-    }
     let mut unread = None;
-    for owner in owners {
-        for path in entries(&owner.join("jobs"))? {
-            if path.extension().is_none_or(|extension| extension != "json") {
-                continue;
-            }
-            match fastctx_hands::run::record::read(&path) {
-                Ok(record) if record.end.is_none() => seen(node, &path, &record),
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => unread = Some(std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))),
-            }
+    for candidate in crate::job_index::active_in(&node.world, None)? {
+        match candidate {
+            Ok((record, path)) => seen(node, &path, &record),
+            Err(error) => unread = Some(error),
         }
     }
     unread.map_or(Ok(()), Err)
-}
-
-fn entries(path: &Path) -> std::io::Result<Vec<PathBuf>> {
-    match fastctx_platform::disk::read_dir(path) {
-        Ok(entries) => entries.map(|entry| entry.map(|entry| entry.path())).collect(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
-    }
 }
 
 /// How many jobs each account runs here now, with the limit the owner set

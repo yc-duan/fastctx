@@ -295,7 +295,7 @@ async fn reset(
     held: super::serial::Held,
 ) -> Result<(), Failure> {
     let state = serde_json::to_vec(&Following { form: FORM, ..Following::default() }).map_err(failure)?;
-    publish(library, name, state, epoch, held).await
+    publish(library, name, state, epoch, held, None).await
 }
 
 /// Keeps `state` as where the timeline `name` stands, only while what it
@@ -309,6 +309,7 @@ async fn publish(
     state: Vec<u8>,
     epoch: u64,
     held: super::serial::Held,
+    window: Option<PendingWindow>,
 ) -> Result<(), Failure> {
     let (writing, name) = (library.clone(), name.to_string());
     let kept = fastctx_platform::task::blocking(move || {
@@ -316,7 +317,10 @@ async fn publish(
         // Let go meanwhile, what this reading kept beside the checkpoint
         // goes with what was let go: no checkpoint names it, and the
         // conversation may never be read again to sweep it.
-        let kept = writing.keep_checkpoint_in(&name, state, epoch)?;
+        let kept = match window {
+            Some(window) => writing.keep_window_in(&name, state, epoch, window.generation, window.items)?,
+            None => writing.keep_checkpoint_in(&name, state, epoch)?,
+        };
         if !kept {
             writing.sweep_held(&name, None)?;
         }
@@ -587,6 +591,9 @@ struct Stood {
     floor: u64,
     holding: Option<i64>,
     generation: u64,
+    /// A producer that will publish a checkpoint can commit a short
+    /// window with it. Standalone projections need their rows at once.
+    with_checkpoint: bool,
 }
 
 /// Where a reading leaves the timeline: what it wrote, the order key below
@@ -598,8 +605,14 @@ struct Placement {
     wrote: assets::Wrote,
     floor: u64,
     held: u64,
+    pending: Option<PendingWindow>,
     told: Vec<String>,
     before_seam: Option<Vec<u8>>,
+}
+
+struct PendingWindow {
+    generation: u64,
+    items: Vec<fastctx_content::v2::HeldItem>,
 }
 
 /// How many items held in a window are kept beside the checkpoint at once.
@@ -635,6 +648,14 @@ impl<'l> Held<'l> {
         self.library.stage_held(self.name, self.generation, self.fresh, batch).map_err(failure)?;
         self.fresh = false;
         Ok(())
+    }
+
+    fn prepare(self, stood: &Stood) -> Result<(u64, Option<PendingWindow>), Failure> {
+        if self.fresh && stood.with_checkpoint {
+            let generation = self.generation;
+            return Ok((generation, Some(PendingWindow { generation, items: self.batch })));
+        }
+        Ok((self.finish()?, None))
     }
 
     /// All kept: what an attempt before kept under the generation is gone
@@ -739,9 +760,9 @@ fn place(
     {
         open.push(*at, *key)?;
     }
-    let held = open.finish()?;
+    let (held, pending) = open.prepare(stood)?;
     let told = unturned.iter().map(|identity| hex(identity)).collect();
-    Ok(Placement { wrote, floor: settled_floor, held, told, before_seam: None })
+    Ok(Placement { wrote, floor: settled_floor, held, pending, told, before_seam: None })
 }
 
 /// The events of a host kept on disk in the order a history shows them
@@ -867,7 +888,7 @@ fn place_kept(
         Ok(held)
     };
     let wrote = assets::write_kept(library, signer, resident, placed, &mut spill, early.as_ref(), reach, &mut held)?;
-    let held = open.finish()?;
+    let (held, pending) = open.prepare(stood)?;
     let told = unturned.iter().map(|identity| hex(identity)).collect();
     // Read once the writing let go of what it held.
     let before_seam = Some(spill.moved_bytes().map_err(Failure::new)?);
@@ -876,6 +897,7 @@ fn place_kept(
         // Of a window, never below where it began (as `place` settles it).
         floor: wrote.floor.max(floor),
         held,
+        pending,
         told,
         before_seam,
     })
@@ -1264,7 +1286,7 @@ async fn produce_step(
         Vec<SessionEvent>,
         Vec<SessionEvent>,
     )> = None;
-    let (wrote, next, unread, judged) = match window {
+    let (wrote, next, unread, judged, pending) = match window {
         Some((window, world, open)) => {
             // The latest time before the place the record was read through,
             // where it was read through one: what the World tells later than
@@ -1309,9 +1331,10 @@ async fn produce_step(
                 floor: state.floor,
                 holding: state.holding,
                 generation,
+                with_checkpoint: true,
             };
             let mut codex_judged: Option<(Vec<SessionEvent>, Vec<SessionEvent>)> = None;
-            let Placement { wrote, floor: settled_floor, held, told, before_seam } = match window.kept {
+            let Placement { wrote, floor: settled_floor, held, pending, told, before_seam } = match window.kept {
                 // Read whole and kept on disk: made into the history there
                 // and written a batch at a time (design §28.51).
                 Some(kept) => {
@@ -1526,7 +1549,7 @@ async fn produce_step(
                     (next, false, None)
                 }
             };
-            (wrote, next, unread, judged)
+            (wrote, next, unread, judged, pending)
         }
         None => {
             // Read whole into a work store and written from there a batch at
@@ -1694,7 +1717,7 @@ async fn produce_step(
             if follows && agent == "claude" {
                 onward::unseeded("a record not followed past a seam");
             }
-            (wrote, following, unread, None)
+            (wrote, following, unread, None, None)
         }
     };
     // A history read past a seam that changed is checked whole within the
@@ -1710,10 +1733,11 @@ async fn produce_step(
     let verified = next.verified;
     let kept_held = next.held;
     let state = serde_json::to_vec(&next).map_err(failure)?;
-    publish(&library, &name, state.clone(), epoch, producing.clone()).await?;
-    // What the checkpoint no longer names goes (what a stop before this
-    // leaves goes with the next).
-    {
+    let staged = pending.is_none();
+    publish(&library, &name, state.clone(), epoch, producing.clone(), pending).await?;
+    // An inline window already replaced every older generation. A large
+    // projection stages its rows before publication and sweeps in batches.
+    if staged {
         let (sweeping, name, held) = (library.clone(), name.clone(), producing.clone());
         fastctx_platform::task::blocking(move || {
             let _held = held;
@@ -2589,9 +2613,18 @@ pub mod bench {
             }
             let generation = state.held.map_or(1, |held| held.wrapping_add(1));
             let stood = if whole {
-                Stood { name: name.clone(), held: None, told: Vec::new(), floor: 0, holding: None, generation }
+                Stood {
+                    with_checkpoint: false,
+                    name: name.clone(),
+                    held: None,
+                    told: Vec::new(),
+                    floor: 0,
+                    holding: None,
+                    generation,
+                }
             } else {
                 Stood {
+                    with_checkpoint: false,
                     name: name.clone(),
                     held: state.held,
                     told: state.told,
@@ -2736,6 +2769,7 @@ pub mod bench {
                 .map_err(failed)?;
             let receipts = fastctx_types::session::attachments::NoReceipts;
             let stood = Stood {
+                with_checkpoint: false,
                 name: assets::checkpoint(&self.resident),
                 held: None,
                 told: Vec::new(),
@@ -2934,8 +2968,15 @@ pub mod bench {
             self.library.holding(&self.placed.scope).map_err(failed)?;
             let receipts = fastctx_types::session::attachments::NoReceipts;
             let name = assets::checkpoint(&self.resident);
-            let mut stood =
-                Stood { name: name.clone(), held: None, told: Vec::new(), floor: 0, holding: None, generation: 1 };
+            let mut stood = Stood {
+                with_checkpoint: false,
+                name: name.clone(),
+                held: None,
+                told: Vec::new(),
+                floor: 0,
+                holding: None,
+                generation: 1,
+            };
             let (mut seam, mut prefix, mut written) =
                 (follow::Seam::default(), crate::claude::history::PrefixIds::default(), Vec::new());
             let mut window = false;
@@ -3026,6 +3067,7 @@ pub mod bench {
                 prefix.0.sort_unstable();
                 prefix.0.dedup();
                 stood = Stood {
+                    with_checkpoint: false,
                     name: name.clone(),
                     held: Some(placement.held),
                     told: placement.told,
@@ -3061,8 +3103,15 @@ pub mod bench {
             self.library.holding(&self.placed.scope).map_err(failed)?;
             let receipts = fastctx_types::session::attachments::NoReceipts;
             let name = assets::checkpoint(&self.resident);
-            let stood =
-                Stood { name: name.clone(), held: None, told: Vec::new(), floor: 0, holding: None, generation: 1 };
+            let stood = Stood {
+                with_checkpoint: false,
+                name: name.clone(),
+                held: None,
+                told: Vec::new(),
+                floor: 0,
+                holding: None,
+                generation: 1,
+            };
             let mut reading = crate::claude::history::kept::Reading::new(super::super::spill::Spill::new(
                 root.clone(),
                 self.resident.as_str(),
@@ -3250,8 +3299,15 @@ pub mod bench {
             let state = serde_json::to_vec(&Following { form: FORM, ..Following::default() })
                 .map_err(|error| error.to_string())?;
             self.library.keep_checkpoint(&name, state).map_err(failed)?;
-            let stood =
-                Stood { name: name.clone(), held: None, told: Vec::new(), floor: 0, holding: None, generation: 1 };
+            let stood = Stood {
+                with_checkpoint: false,
+                name: name.clone(),
+                held: None,
+                told: Vec::new(),
+                floor: 0,
+                holding: None,
+                generation: 1,
+            };
             let Placement { wrote, floor, held, told, .. } = place_kept(
                 &self.library,
                 self.signer.clone(),
@@ -3757,6 +3813,7 @@ mod tests {
             }
             assert_eq!(kept.finish().unwrap(), generation);
             let stood = Stood {
+                with_checkpoint: false,
                 name: name.to_string(),
                 held: Some(generation),
                 told: Vec::new(),
@@ -3954,6 +4011,7 @@ mod tests {
                 assets::write(library, signer.clone(), &resident, placed, &first, Span::Whole, &none, None).unwrap();
             }
             let stood = Stood {
+                with_checkpoint: false,
                 name: assets::checkpoint(&resident),
                 held: None,
                 told: Vec::new(),
@@ -4102,6 +4160,7 @@ mod tests {
             let history = crate::talk::merged(merged.clone(), Some(placed), "claude", &NoReceipts);
             let host_told: Vec<Value> = held_told.iter().map(|event| serde_json::to_value(event).unwrap()).collect();
             let stood_of = |placement: &Placement| Stood {
+                with_checkpoint: false,
                 name: assets::checkpoint(&resident),
                 held: Some(placement.held),
                 told: placement.told.clone(),

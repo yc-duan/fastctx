@@ -3,9 +3,9 @@
 `[[calls: SERVER/TOOL ...]]` in the user's words calls each tool named, `mcp__SERVER__TOOL` as Claude
 Code names it, one after another, then answers with what each returned: `called: SERVER/TOOL=WHAT;
 ...`, an `mcp-zoo/...` answer where the result holds one, else its first words. Claude Code offers an
-MCP server's tools deferred, by name in the conversation's words alone: where one named is not
-offered, they are loaded first with `ToolSearch`, once, by those names where the words hold them,
-else by the tools' own names. Without the marker it answers "ok". Answers stream as `peak.Model`'s do,
+MCP server's tools deferred, by name in the conversation's words alone. Separate servers can
+appear on different model requests. Ask `ToolSearch` for the names still missing when each
+tool is needed, or search by the tool's own name if no full name is available. Without the marker it answers "ok". Answers stream as `peak.Model`'s do,
 on a port of its own (`serve`).
 """
 import json
@@ -52,15 +52,21 @@ class Messages(Model):
         name = next((offered.get("name") for offered in tools
                      if (offered.get("name") or "").split("__")[-2:] == [server, tool]), None)
         searching = next((offered.get("name") for offered in tools if offered.get("name") == "ToolSearch"), None)
-        searched = any(str(block.get("tool_use_id", "")).startswith(SEARCH) for block in blocks)
-        if name is None and searching and not searched:
-            pairs = {tuple(spec.partition("/")[::2]) for spec in wanted}
+        if name is None and searching:
+            # Deferred tools may arrive between calls. Never repeat a search
+            # for the same set, or treat a name in prose as a callable tool.
+            searched = {block["input"].get("query") for message in messages
+                        for block in (message.get("content") or []) if isinstance(block, dict)
+                        and block.get("type") == "tool_use" and str(block.get("id", "")).startswith(SEARCH)}
+            pairs = {tuple(spec.partition("/")[::2]) for spec in wanted[len(results):]}
             words = texts(request.get("system")) + [text for message in messages for text in texts(message.get("content"))]
+            available = {offered.get("name") for offered in tools}
             named = sorted({found for text in words for found in TOOL_NAME.findall(text)
-                            if tuple(found.split("__")[-2:]) in pairs})
-            query = "select:" + ",".join(named) if named else " ".join(sorted({tool for _, tool in pairs}))
-            return [{"type": "tool_use", "id": f"{SEARCH}{STARTED}_{number}", "name": searching,
-                     "input": {"query": query, "max_results": 50}}]
+                            if found not in available and tuple(found.split("__")[-2:]) in pairs})
+            query = "select:" + ",".join(named) if named else tool
+            if query not in searched and len(searched) <= len(wanted):
+                return [{"type": "tool_use", "id": f"{SEARCH}{STARTED}_{number}", "name": searching,
+                         "input": {"query": query, "max_results": 50}}]
         if name is None:
             offered = ", ".join(sorted(offered.get("name") or "?" for offered in tools))
             return [{"type": "text", "text": f"no tool {server}/{tool} was offered; offered: {offered}"}]

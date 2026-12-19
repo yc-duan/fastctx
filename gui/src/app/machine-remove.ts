@@ -204,7 +204,7 @@ export class RemoveMachineSheet {
         <span class="mr-follow-state">${escape(words.uninstallLeft)}</span>
         <span class="mr-follow-why">${escape(left.replace(/`([^`]+)`/g, "$1"))}</span>${
           command
-            ? `<span class="mr-follow-line"><span class="mr-follow-lead">${escape(words.runThere)}</span><code class="mono">${escape(command)}</code>${copyButton(command, words.copy)}</span>`
+            ? `<span class="mr-follow-line"><span class="mr-follow-lead">${escape(words.runThere)}</span><code>${escape(command)}</code>${copyButton(command, words.copy)}</span>`
             : ""
         }
       </div>`;

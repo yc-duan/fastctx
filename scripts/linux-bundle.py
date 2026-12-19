@@ -163,6 +163,14 @@ def main():
     wrapped = appdir/'AppRun.wrapped'
     if wrapped.exists():
         wrapped.unlink()
+    # Our AppRun selects the packaged scanner, plugin directory and
+    # private registry. Do not ship a second hook that overrides it.
+    (appdir/'apprun-hooks/linuxdeploy-plugin-gstreamer.sh').unlink(missing_ok=True)
+    media = appdir/'usr/lib/gstreamer-1.0'
+    scanner = appdir/'usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner'
+    if not scanner.is_file() or not all((media/f'libgst{name}.so').is_file()
+                                        for name in ('app', 'typefindfunctions', 'playback', 'wavparse', 'autodetect')):
+        raise ValueError('AppImage is missing the audio plugins or their scanner')
     runtime_data, runtime_text = runtime()
     native_text, inventory = native_notices(appdir)
     notices = ROOT/'gui/src-tauri/licenses/THIRD_PARTY_LICENSES.md'

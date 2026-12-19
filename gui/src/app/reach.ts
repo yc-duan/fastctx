@@ -334,6 +334,7 @@ function groupsFrom(world: WorldNow): Group[] {
   const machines = machinesOf(world);
   const assistants = assistantsOf(world);
   const logins = loginsOf(world.accounts);
+  const held = new Map<ProjectSeen, Login[]>();
   const groups = logins.map((login): Group => {
     const hub = world.accounts.hubs.find((hub) => hub.hub === login.hub) ?? null;
     return {
@@ -342,13 +343,18 @@ function groupsFrom(world: WorldNow): Group[] {
       machines: machines.filter((machine) => machine.here || rightsOn(machine, login).hands),
       assistants: assistants.filter((one) => sameLogin(one.login, login)),
       towns: (hub?.projects ?? [])
-        .filter((project) => project.owner === login.account || project.granted.includes(login.account))
+        .filter((project) => {
+          if (project.owner === login.account || project.granted.includes(login.account)) return true;
+          if (!hub || (!project.shared_on && !project.frozen?.length)) return false;
+          if (!held.has(project)) held.set(project, coOwnersOf(world, hub, project));
+          return held.get(project)!.some((one) => sameLogin(one, login));
+        })
         .map((project) => project.name),
     };
   });
   // A project no hub knows yet is this computer's own, on its way to the
   // account it is registered under; it shows with the first.
-  const claimed = new Set(groups.flatMap((group) => group.towns));
+  const claimed = new Set(world.accounts.hubs.flatMap((hub) => hub.projects.map((project) => project.name)));
   const unclaimed = world.towns.map((town) => town.town).filter((town) => !claimed.has(town));
   if (groups[0]) groups[0].towns.push(...unclaimed);
   return groups;
@@ -407,15 +413,6 @@ export function filePlaces(world: WorldNow | null, login: Login): Machine[] {
   return machinesOf(world).filter((machine) => owns(machine, login) && (machine.here || rightsOn(machine, login).hands));
 }
 
-/** Where files other than images go for an assisting agent, which works on no
- *  machine of its own: the machine in front of the user, where it can take
- *  them; else the first of the account's own that is online; else the first
- *  online it may work on. The model is told where they are. */
-export function fileHome(world: WorldNow | null, login: Login): string | null {
-  const places = filePlaces(world, login).filter((machine) => machine.here || machine.online !== false);
-  return (places.find((machine) => machine.here) ?? places.find((machine) => owns(machine, login)) ?? places[0])?.written ?? null;
-}
-
 /** One agent's login on a machine, as the new conversation names it. */
 export function loginKey(machine: string, agent: string, home: string | null): string {
   return `${machine}|${agent}|${home ?? ""}`;
@@ -427,7 +424,11 @@ export function loginKey(machine: string, agent: string, home: string | null): s
  *  paths either way. */
 export function sameHome(home: string | null, dir: string | null): boolean {
   if (home === null || dir === null) return home === dir;
-  const plain = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  // Directory records carry paths from the remote OS, including Linux
+  // directories that differ only by case or contain a literal backslash.
+  const plain = (path: string) => /^[a-z]:[/\\]|^\\\\/i.test(path)
+    ? path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()
+    : path.replace(/\/+$/, "");
   return plain(home) === plain(dir);
 }
 

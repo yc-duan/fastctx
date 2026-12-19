@@ -155,32 +155,37 @@ pub(super) fn put(
     })
 }
 
-pub(super) fn delete(
-    directory: &ConversationDir,
-    family: &'static str,
+pub(super) fn delete(directory: &ConversationDir, family: &'static str, key: &str) -> io::Result<bool> {
+    prepare(directory)?;
+    let key = key.to_owned();
+    records::write_at(directory, Priority::Interactive, 128 + key.len(), move |rows| {
+        delete_in(rows, family, &key, None)
+    })
+}
+
+/// A stale retirement sweep cannot consume a completion already claimed
+/// by its receipt or a different job that reused its key.
+pub(crate) fn retire(rows: &records::Rows<'_>, key: &str, expected: &[u8]) -> fastctx_storage::Result<bool> {
+    delete_in(rows, RUNNING, key, Some(expected))
+}
+
+fn delete_in(
+    rows: &records::Rows<'_>,
+    family: &str,
     key: &str,
     expected: Option<&[u8]>,
-) -> io::Result<bool> {
-    prepare(directory)?;
-    let (key, expected) = (key.to_string(), expected.map(<[u8]>::to_vec));
-    records::write_at(
-        directory,
-        Priority::Interactive,
-        128 + key.len() + expected.as_ref().map_or(0, Vec::len),
-        move |rows| {
-            let bytes: Option<i64> = rows.connection().query_row("SELECT length(body) FROM conversation_records WHERE conversation=?1 AND family=?2 AND identity=?3 AND (?4 IS NULL OR body=?4)", (rows.conversation(), family, &key, &expected), |row| row.get(0)).optional()?;
-            let Some(bytes) = bytes else { return Ok(false) };
-            // The budget only admits new routes; a count behind its rows, as one
-            // taken while an import was still adding them, never holds back a removal.
-            let mut budget = rows.get::<Budget>(COUNTS, "current")?.unwrap_or_default();
-            budget.rows = budget.rows.saturating_sub(1);
-            budget.bytes = budget.bytes.saturating_sub(bytes as u64);
-            rows.delete(family, &key)?;
-            rows.delete("remote-route-retries", &key)?;
-            rows.put(COUNTS, "current", &budget)?;
-            Ok(true)
-        },
-    )
+) -> fastctx_storage::Result<bool> {
+    let bytes: Option<i64> = rows.connection().query_row("SELECT length(body) FROM conversation_records WHERE conversation=?1 AND family=?2 AND identity=?3 AND (?4 IS NULL OR body=?4)", (rows.conversation(), family, key, expected), |row| row.get(0)).optional()?;
+    let Some(bytes) = bytes else { return Ok(false) };
+    // The budget only admits new routes; a count behind its rows, as one
+    // taken while an import was still adding them, never holds back a removal.
+    let mut budget = rows.get::<Budget>(COUNTS, "current")?.unwrap_or_default();
+    budget.rows = budget.rows.saturating_sub(1);
+    budget.bytes = budget.bytes.saturating_sub(bytes as u64);
+    rows.delete(family, key)?;
+    rows.delete("remote-route-retries", key)?;
+    rows.put(COUNTS, "current", &budget)?;
+    Ok(true)
 }
 
 /// Admission keeps the routes near their budget; the few past it, kept for jobs

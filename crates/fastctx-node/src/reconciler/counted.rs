@@ -49,18 +49,26 @@ pub(super) fn looked() {
 
 /// Counts a finding of `law` in `id`, and writes the counts.
 pub(super) fn found(node: &Node, id: &ResidentId, law: &'static str) {
-    write(node, |counted| {
-        *counted.found.entry(law.to_string()).or_default() += 1;
-        counted.latest.push((Timestamp::now(), id.to_string(), law.to_string()));
-        if counted.latest.len() > FOUND_KEPT {
-            counted.latest.remove(0);
-        }
+    fastctx_platform::roles::in_place("saving a reconciler finding", || {
+        let _writing = WRITING.lock();
+        write(node, |counted| {
+            *counted.found.entry(law.to_string()).or_default() += 1;
+            counted.latest.push((Timestamp::now(), id.to_string(), law.to_string()));
+            if counted.latest.len() > FOUND_KEPT {
+                counted.latest.remove(0);
+            }
+        });
     });
 }
 
 /// Writes the looks counted so far: as a reconciler ends, so not at each look.
 pub(super) fn keep(node: &Node) {
-    write(node, |_| {});
+    // Retiring conversations can coincide. One writer collects every
+    // look counted so far; none of the others needs to wait on its file.
+    let Some(_writing) = WRITING.try_lock() else { return };
+    if LOOKS.load(Ordering::Relaxed) != 0 {
+        write(node, |_| {});
+    }
 }
 
 /// What the file counted, with the looks not written yet, for the node's
@@ -85,7 +93,6 @@ pub(super) fn told(node: &Node) -> ReconcilerChecks {
 }
 
 fn write(node: &Node, change: impl FnOnce(&mut Counted)) {
-    let _writing = WRITING.lock();
     let file = node.world.path().join(FILE);
     let earlier = node.world.path().join(EARLIER_FILE);
     let mut counted: Counted = match fastctx_platform::disk::read(&file) {

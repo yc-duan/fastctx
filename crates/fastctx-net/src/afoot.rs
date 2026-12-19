@@ -92,7 +92,7 @@ impl<R, J> Split<R, J> {
 
 /// How many bytes `value` takes in a list: its JSON and a comma.
 fn size(value: &impl Serialize) -> Option<usize> {
-    serde_json::to_vec(value).ok().map(|bytes| bytes.len() + 1)
+    fastctx_types::json_size(value).ok().map(|bytes| bytes + 1)
 }
 
 fn label(id: &impl Serialize) -> String {

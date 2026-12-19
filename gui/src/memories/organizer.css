@@ -1,0 +1,141 @@
+/* The picture and the machine/model labels form one destination. */
+.mem-route {
+  display: grid;
+  grid-template-columns: minmax(104px, .94fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: start;
+  width: 100%;
+  padding: var(--space-3);
+  margin: var(--space-4) 0 var(--space-3);
+  border-radius: var(--radius-m);
+  transition: background var(--hover) var(--ease);
+}
+.mem-route .mem-scene { margin: 0; width: 100%; }
+.mem-engine {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  border-radius: var(--radius-m);
+}
+.mem-engine span {
+  color: var(--text-strong);
+  font-family: var(--font-emphasis);
+}
+.mem-route .glyph { color: var(--text-2); }
+.mem-route { background: var(--fill); }
+.mem-route:hover { background: var(--fill-strong); }
+.mem-desk small, .mem-login-info {
+  color: color-mix(in srgb, var(--text-2) 80%, var(--text));
+  font-size: var(--size-fine);
+  font-family: var(--font-reading);
+}
+.mem-head .mem-status { margin-right: var(--space-1); }
+.mem-meter { margin-inline: 0; }
+.mem-meter summary {
+  display: flex;
+  gap: var(--space-3);
+  min-height: 42px;
+  padding: 5px 0;
+  text-align: start;
+  align-items: center;
+  color: var(--text);
+  list-style: none;
+  border-radius: var(--radius-m);
+}
+.mem-meter summary { cursor: pointer; font-variant-numeric: tabular-nums; }
+.mem-meter summary::-webkit-details-marker { display: none; }
+.mem-meter summary:hover { background: var(--fill); box-shadow: 0 0 0 4px var(--fill); }
+.mem-meter summary > .glyph {
+  flex: none;
+  color: var(--text-2);
+  rotate: -90deg;
+}
+.mem-meter[open] summary > .glyph { rotate: 0deg; }
+.mem-line {
+  flex: 1;
+  background: var(--fill-strong);
+  height: 5px;
+  border-radius: var(--radius-full);
+}
+.mem-line i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.mem-cost { margin-inline: var(--space-2); gap: var(--space-1) var(--space-3); }
+.mem-cost span:nth-child(even) { text-align: right; color: var(--text); }
+.mem-last {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
+}
+.mem-last .text-button { padding-inline-end: 0; }
+.mem-route:disabled, .mem-last button:disabled { opacity: .62; }
+.mem-older .mem-scene { margin: var(--space-4) auto; }
+.mem-older a { text-decoration: none; margin-top: var(--space-2); }
+
+@media (min-width: 761px) {
+  .mem-sheet:has(.mem-fields) .sheet-body {
+    width: min(35em, 100vw - 32px);
+  }
+}
+.mem-fields, .mem-disclosure {
+  display: grid;
+  gap: var(--space-3);
+}
+.mem-fields {
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+}
+.mem-login-info { grid-column: 1/-1; }
+.mem-login-info:empty { display: none; }
+.mem-path summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  width: fit-content;
+  padding-block: var(--space-1);
+  list-style: none;
+}
+.mem-path summary::-webkit-details-marker { display: none; }
+.mem-path summary .glyph { transform: rotate(-90deg); transition: transform var(--quick) var(--ease); }
+.mem-path[open] summary .glyph { transform: none; }
+.mem-path summary:hover { color: var(--text-strong); }
+.mem-path code {
+  display: block;
+  padding: var(--space-1) 0;
+  word-break: break-all;
+  user-select: text;
+}
+.mem-form .mem-limit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.mem-limit span:last-child { white-space: nowrap; color: var(--text-2); }
+.mem-form .mem-limit input { width: 6em; margin-inline-end: var(--space-2); }
+.mem-disclosure {
+  border-top: 1px solid var(--rule);
+  padding-block: var(--space-3) var(--space-1);
+  line-height: var(--leading-prose);
+  color: var(--text-2);
+}
+@media (max-width: 490px) {
+  .mem-fields { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .mem-fields label {
+    grid-template-columns: minmax(5em, .62fr) minmax(0, 1fr);
+    align-items: center;
+  }
+}
+@container memories (max-width: 24em) {
+  .mem-route { grid-template-columns: 31% minmax(0, 1fr) auto; gap: var(--space-2); }
+  .mem-meter summary { gap: var(--space-2); }
+  .mem-import-go { gap: var(--space-2); }
+}

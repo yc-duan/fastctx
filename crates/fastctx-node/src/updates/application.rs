@@ -53,6 +53,19 @@ pub(crate) fn open() -> bool {
     OPEN.load(Ordering::Relaxed) > 0
 }
 
+/// A running interface installs its own updates. A kernel repair or a
+/// repair of the installed version still belongs to the detached controller.
+pub(super) fn handles(app: Option<&fastctx_types::update::App>, failed: &Failed) -> bool {
+    app.is_some_and(|app| {
+        app.target == failed.target
+            && fastctx_types::kernel::later(&failed.version, &app.version)
+            && !matches!(
+                failed.reason,
+                Some(FailureReason::NoPackage | FailureReason::Withdrawn | FailureReason::NotNewer)
+            )
+    })
+}
+
 /// What is kept of a release the application here is to take.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Take {

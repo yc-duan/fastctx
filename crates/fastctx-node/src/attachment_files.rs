@@ -13,6 +13,16 @@ mod record_read;
 
 static READING: std::sync::LazyLock<crate::ranked::Pictures> = std::sync::LazyLock::new(Default::default);
 
+/// Stop a background receipt check if the async request is cancelled.
+#[derive(Default)]
+pub(crate) struct Cancel(pub Arc<AtomicBool>);
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub(crate) struct File {
     pub path: PathBuf,
     pub snapshot: fastctx_platform::file_read::Snapshot,
@@ -36,7 +46,7 @@ pub(crate) async fn resolve(
         return Err(Failure::not_run("the attachment names another holding machine"));
     }
     if let AttachmentSource::Upload(attachment) = &source {
-        let is_image = attachment.is_image();
+        let is_image = attachment.is_image() && attachment.original.is_none();
         let (node, attachment, cancelled) = (node.clone(), attachment.clone(), cancel.clone());
         match fastctx_platform::task::spawn_blocking(move || {
             crate::attachments::verified_original(&node, &attachment, &cancelled)

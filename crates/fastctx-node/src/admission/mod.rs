@@ -46,11 +46,12 @@ pub struct Asker {
 /// The resident of this machine `call` is about, if it is about one.
 fn resident_of(call: &RemoteCall) -> Option<&ResidentId> {
     match call {
-        RemoteCall::SentinelControl {
-            request: fastctx_types::sentinel_control::Request::Conversation { owner, .. },
-        } => Some(&owner.resident),
         RemoteCall::GoalCommand { actor, request, .. } => Some(request.resident(actor)),
+        RemoteCall::MemorySource { request } => Some(request.resident()),
         RemoteCall::Timeline { request } => Some(request.resident()),
+        RemoteCall::Lines { request: fastctx_types::lines::Request::Open { decoding, .. } } => {
+            decoding.output()?.1.map(|archive| &archive.owner.resident)
+        }
         RemoteCall::Plan { resident: who, .. }
         | RemoteCall::Goal { resident: who, .. }
         | RemoteCall::ConversationDebt { resident: who, .. }
@@ -62,6 +63,7 @@ fn resident_of(call: &RemoteCall) -> Option<&ResidentId> {
         | RemoteCall::Stop { resident: who, .. }
         | RemoteCall::Control { resident: who, .. }
         | RemoteCall::Manage { resident: who, .. }
+        | RemoteCall::GivenAttachment { resident: who, .. }
         | RemoteCall::Offers { resident: who }
         | RemoteCall::ItemDetail { resident: who, .. }
         | RemoteCall::AgentActivity { resident: who, .. } => Some(who),
@@ -108,6 +110,33 @@ pub fn admit(node: &Arc<Node>, link: &Arc<Link>, caller: &Caller, call: &RemoteC
     admit_inner(node, link, caller, call, true, true)
 }
 
+/// Between the envelope check and this call a new grant can have
+/// invalidated the directory. Wait on its publication outside the blocking
+/// pool and recheck on the same link before doing any work.
+pub(crate) async fn incoming(
+    node: &Arc<Node>,
+    link: &Arc<Link>,
+    caller: &Caller,
+    mut call: RemoteCall,
+) -> Result<(RemoteCall, Result<Asker, Failure>), Failure> {
+    let mut retried = false;
+    loop {
+        let (working, connection, authenticated) = (node.clone(), link.clone(), caller.clone());
+        let (original, admission) = fastctx_platform::task::spawn_blocking(move || {
+            let admission = admit(&working, &connection, &authenticated, &call);
+            (call, admission)
+        })
+        .await
+        .map_err(|e| Failure::not_run(e.to_string()))?;
+        if retried || !admission.as_ref().is_err_and(crate::authorization::view_pending) {
+            return Ok((original, admission));
+        }
+        link.await_publication().await;
+        call = original;
+        retried = true;
+    }
+}
+
 /// Admission before durable submission. Project membership is checked by the
 /// worker after the same refresh the synchronous entrance used to perform.
 pub(crate) fn admit_for_submission(
@@ -146,6 +175,7 @@ fn admit_inner(
     let reached = match call {
         RemoteCall::AttachmentThumbnail { attachment, .. } => Some(attachment.thumbnail_owner()),
         RemoteCall::ReadAttachment { attachment, .. } => Some(attachment.owner()),
+        RemoteCall::ReadMedia { input: fastctx_types::media::Input::Upload { receipt }, .. } => Some(&receipt.owner),
         _ => None,
     };
     if reached.is_some_and(|owner| !node.is_me(&owner.machine)) {
@@ -154,6 +184,22 @@ fn admit_inner(
     let view = crate::authorization::current_view(link)?;
     // Its hub's assets sealed, nothing of an account's goes between machines
     // until they are opened: not over a direct link either (design §28.41).
+    if let RemoteCall::ReadAttachment { attachment: fastctx_types::attachments::AttachmentSource::Upload(file), .. }
+    | RemoteCall::AttachmentThumbnail {
+        attachment: fastctx_types::attachments::AttachmentSource::Upload(file),
+        ..
+    } = call
+        && let Some(key) = &file.original
+        && (key.account.hub != view.hub || key.account.account != caller.account)
+    {
+        return Err(refuse("the file belongs to a different account".into()));
+    }
+    if let RemoteCall::ReadMedia { input: fastctx_types::media::Input::Upload { receipt }, .. } = call
+        && let Some(key) = &receipt.original
+        && (key.account.hub != view.hub || key.account.account != caller.account)
+    {
+        return Err(refuse("the media belongs to a different account".into()));
+    }
     if sealing
         && let Some(why) = view.assets_sealed.as_ref()
         && !view.same(&caller.machine, &here)

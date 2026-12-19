@@ -39,7 +39,7 @@ pub(super) async fn frames(
     let mut line = link.asset_line().await?;
     // Paused while a line was waited for, nothing of it is asked for
     // (`copies`), and it is not taken as caught up.
-    if assets.copies.paused_now().contains(scope) {
+    if assets.copies.skips(scope, stream) {
         return Err(format!("{}{scope}", super::session::PAUSED));
     }
     let reply = line.frames(scope, stream, from, FRAMES as u32).await?;

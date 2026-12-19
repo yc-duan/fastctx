@@ -20,10 +20,10 @@ const VERSION = SPECIMEN_VERSION;
 const RELEASES: { version: string; day: string; size: number | null }[] = [
   { version: "1.1.0-beta.1", day: "2026-11-05T09:00:00Z", size: 15_100_000 },
   { version: "1.0.1", day: "2026-10-30T09:00:00Z", size: 14_600_000 },
-  { version: "1.0.1-beta.4", day: "2026-10-22T09:00:00Z", size: null },
+  { version: "1.0.1-beta.34", day: "2026-10-22T09:00:00Z", size: null },
   { version: VERSION, day: "2026-10-17T09:00:00Z", size: 14_200_000 },
-  { version: "1.0.1-beta.2", day: "2026-10-16T06:33:00Z", size: 14_100_000 },
-  { version: "1.0.1-beta.1", day: "2026-10-15T13:26:00Z", size: 14_000_000 },
+  { version: "1.0.1-beta.32", day: "2026-10-16T06:33:00Z", size: 14_100_000 },
+  { version: "1.0.1-beta.31", day: "2026-10-15T13:26:00Z", size: 14_000_000 },
 ];
 const MAJOR = { version: "2.0.0-beta.1", day: "2026-11-20T09:00:00Z", size: 16_000_000 };
 
@@ -83,7 +83,7 @@ export function specimenUpdates(params: URLSearchParams, phone: boolean): { seam
   };
   const network = (): import("../world/updates").UpdateNetwork => ({
     ...(newest(VERSION) ? { beta: newest(VERSION)! } : {}),
-    policy: { channel: "beta" as const, minimum: "1.0.1-beta.2", managed_auto: true },
+    policy: { channel: "beta" as const, minimum: "1.0.1-beta.32", managed_auto: true },
     machines: Object.fromEntries(Object.entries(MACHINES).map(([name, one]) => [name, { kernel: one.running, ...(one.app ? { app: one.app } : {}) }])),
     hub: VERSION,
   });

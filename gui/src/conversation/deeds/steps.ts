@@ -139,7 +139,7 @@ export function stepsGiven(text: string): number {
 
 /** What an `on` told of how it went. */
 export function onSaid(step: OnStep | null, piped: boolean): OnSaid {
-  return { end: step?.end ?? null, piped: piped || !!step?.fed_by, tail: step?.tail ?? null, going: !!step && step.ended === undefined };
+  return { ...(step ? { step: step.id } : {}), end: step?.end ?? null, piped: piped || !!step?.fed_by, tail: step?.tail ?? null, going: !!step && step.ended === undefined };
 }
 
 /** The things a step did, as deeds; `command` is what gave it. */
@@ -195,16 +195,15 @@ export function deedsOfStep(step: RunStep, command: string | null, steps: RunSte
       return [deed];
     }
     case "plan": {
-      const deed: WorldDeed = { kind: "world", command, act: "plan", said: null };
+      const deed: WorldDeed = { kind: "world", command, act: "plan" };
       return [deed];
     }
     case "goal": {
-      const deed: WorldDeed = { kind: "world", command, act: step.mark === "complete" ? "goal-complete" : step.mark === "blocked" ? "goal-blocked" : "goal-pause", said: null };
+      const deed: WorldDeed = { kind: "world", command, act: step.mark === "complete" ? "goal-complete" : step.mark === "blocked" ? "goal-blocked" : "goal-pause" };
       return [deed];
     }
-    case "sense": {
-      const deed: WorldDeed = { kind: "world", command, act: "sense", said: step.condition };
-      return [deed];
-    }
+    // Older records keep the command and its original output.
+    case "sense":
+      return [{ kind: "plain", command: command ?? step.condition }];
   }
 }

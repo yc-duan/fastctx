@@ -20,7 +20,7 @@ use fastctx_platform::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// What the file holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +58,9 @@ pub(crate) struct Witness {
     path: PathBuf,
     kept: Mutex<Kept>,
     frozen: AtomicBool,
+    // Both directory commits and asset checkpoints advance this file.
+    // Start with one outstanding check in case the last writer stopped.
+    failed: AtomicU64,
 }
 
 /// An absolute directory named by the variable `name`, if it names one.
@@ -188,9 +191,15 @@ impl Witness {
             }
         };
         if let Some(kept) = read(&path)? {
-            return Ok(Self { path, kept: Mutex::new(kept), frozen: AtomicBool::new(false) });
+            return Ok(Self {
+                path,
+                kept: Mutex::new(kept),
+                frozen: AtomicBool::new(false),
+                failed: AtomicU64::new(1),
+            });
         }
-        let witness = Self { path, kept: Mutex::new(Kept::default()), frozen: AtomicBool::new(false) };
+        let witness =
+            Self { path, kept: Mutex::new(Kept::default()), frozen: AtomicBool::new(false), failed: AtomicU64::new(1) };
         if let Some(earlier) = earlier_location(dir, id)?
             && let Some(kept) = read(&earlier)?
         {
@@ -267,6 +276,20 @@ impl Witness {
         fastctx_platform::publish(&self.path, &bytes, Permissions::Private)
     }
 
+    pub(super) fn failures(&self) -> u64 {
+        self.failed.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn follow(&self, control: &fastctx_storage::Database) -> io::Result<()> {
+        let latest = control.read_now(super::chain::latest).map_err(io::Error::other).inspect_err(|_| {
+            self.failed.fetch_add(1, Ordering::AcqRel);
+        })?;
+        if let Some((seq, head)) = latest {
+            self.advanced(seq, &head)?;
+        }
+        Ok(())
+    }
+
     /// The chain reached (`seq`, `head`): written and on the disk before it
     /// returns. An older head than the file's is left out.
     pub(crate) fn advanced(&self, seq: u64, head: &[u8; 32]) -> io::Result<()> {
@@ -278,7 +301,9 @@ impl Witness {
             return Ok(());
         }
         let next = Kept { seq, head: hex(head), recoveries: kept.recoveries };
-        self.write(&next)?;
+        self.write(&next).inspect_err(|_| {
+            self.failed.fetch_add(1, Ordering::AcqRel);
+        })?;
         *kept = next;
         Ok(())
     }

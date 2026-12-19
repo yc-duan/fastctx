@@ -36,6 +36,7 @@ pub mod health;
 pub mod home;
 pub mod host_process;
 pub mod hostname;
+pub mod hub_packages;
 pub mod identity;
 pub mod image_usage;
 pub mod ipc;

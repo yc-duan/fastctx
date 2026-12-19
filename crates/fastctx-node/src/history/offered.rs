@@ -28,9 +28,12 @@ pub(crate) fn to_conversation(node: &Node, id: &ResidentId) -> bool {
 
 fn open_to(node: &Node, acting: &Acting, agent: &str, home: Option<&std::path::Path>) -> bool {
     let enabled = if node.connected_anywhere() {
-        node.links()
-            .iter()
-            .any(|link| node.accounts_on(link, acting).iter().any(|account| super::switch::on(link, account)))
+        // Another login on the same computer cannot opt this conversation
+        // into notes. Resolve Here the same way as its working copies.
+        crate::placement::account(node, acting, None)
+            .ok()
+            .flatten()
+            .is_some_and(|account| super::switch::enabled(node, &account))
     } else {
         super::switch::alone(node)
     };

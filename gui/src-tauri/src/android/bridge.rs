@@ -84,6 +84,27 @@ impl Bridge {
     }
 }
 
+pub(crate) fn open_document(key: &str) -> Result<std::fs::File, String> {
+    use std::os::fd::FromRawFd;
+    let bridge = BRIDGE.get().ok_or("Android has not started its native bridge")?;
+    let fd = bridge.with(|env, object| {
+        let id = env.new_string(key)?;
+        env.call_method(object, "openDocument", "(Ljava/lang/String;)I", &[JValue::Object(&id)])?.i()
+    })?;
+    if fd < 0 {
+        return Err("the document provider did not open this file".into());
+    }
+    // SAFETY: ParcelFileDescriptor.detachFd transfers sole ownership to
+    // this caller. The surrounding Java object no longer closes it.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+pub(crate) fn clear_documents() {
+    if let Some(bridge) = BRIDGE.get() {
+        let _ = bridge.with(|env, object| env.call_method(object, "clearDocuments", "()V", &[]).map(|_| ()));
+    }
+}
+
 impl fastctx_net::android::Platform for Bridge {
     fn choices(&self, target: SocketAddr) -> Result<fastctx_net::android::Choices, String> {
         serde_json::from_str(&self.string_arg("networkChoices", &target.to_string())?)

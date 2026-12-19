@@ -33,7 +33,6 @@ pub(super) async fn apply(
     view: &View,
     installed: Option<&str>,
 ) -> Result<(String, Option<View>), Failure> {
-    let enabled = crate::account_features::read(node, &view.account).await?.goals;
     let (working, resident, view, installed) = (node.clone(), id.clone(), view.clone(), installed.map(str::to_string));
     let (text, accepted, published) = work(move || {
         let (directory, claude, fallback) = prepare(&working, &resident)?;
@@ -41,7 +40,7 @@ pub(super) async fn apply(
         records::write_then_at(
             &directory,
             fastctx_storage::Priority::Interactive,
-            serde_json::to_vec(&view)?.len(),
+            fastctx_types::json_size(&view)?,
             move |rows| {
                 // A view read before the one kept here is not taken: what the
                 // account decided since stays, and is applied again.
@@ -51,7 +50,7 @@ pub(super) async fn apply(
                 };
                 let held = local::hold(rows)?;
                 let holds = held.as_ref().is_some_and(|held| !held.superseded(&view));
-                let text = if !enabled || holds || working.residents.removed(&resident).is_some() {
+                let text = if holds || working.residents.removed(&resident).is_some() {
                     String::new()
                 } else {
                     view.goal.as_ref().map(words::context).unwrap_or_default()
@@ -111,9 +110,19 @@ pub(crate) async fn stop(node: &Arc<Node>, id: &ResidentId, turn: Option<String>
     let (working, resident) = (node.clone(), id.clone());
     let runtime = tokio::runtime::Handle::current();
     let result = work(move || {
+        // A conversation with no goal has nothing to pause. Take that
+        // decision at a committed snapshot, without lining up a no-op
+        // behind other conversations' writes on the way to an interrupt.
+        let directory = working.world.conversation(&resident);
+        let cached = working.goals.views.lock().get(&resident).cloned();
+        let current = local::get(&directory)?;
+        if current.as_ref().or(cached.as_ref()).and_then(|view| view.goal.as_ref()).is_none() {
+            return Ok(None);
+        }
+        // A goal may have changed since the read. The transaction below
+        // decides which live goal to pause and records the hold atomically.
         let (directory, claude, fallback) = prepare(&working, &resident)?;
         intents::prepare(&directory)?;
-        let cached = working.goals.views.lock().get(&resident).cloned();
         let (committed, shown) = (working.clone(), resident.clone());
         records::write_then_at(
             &directory,

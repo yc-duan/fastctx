@@ -1,0 +1,238 @@
+/* Initial setup, migration progress and the account tabs. */
+.mem-desk {
+  grid-template-columns: minmax(18em, 0.75fr) minmax(0, 1.25fr);
+  column-gap: var(--mem-gap);
+  row-gap: var(--space-4);
+  align-items: start;
+}
+.mem-desk [hidden],
+.mem-desk > :empty,
+.mem-desk .mem-classic:empty,
+.mem-desk > .mem-alerts:not(:has(> :not(:empty))),
+.mem-desk:not(.shows-classic) :is(.mem-classic, .mem-classic-error) {
+  display: none;
+}
+.mem-alerts,
+.mem-introductory,
+.mem-desk > .mem-account {
+  grid-column: 1/-1;
+}
+.mem-alerts > :not(:empty) {
+  margin-top: 0;
+}
+.mem-desk:is([data-phase="start"], [data-phase="migrate"], [data-phase="loading"]):not(.shows-classic) .mem-options {
+  display: none;
+}
+.mem-introductory {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: var(--mem-gap);
+  margin: clamp(30px, 9vh, 120px) auto var(--space-4);
+  max-width: 54em;
+}
+.mem-desk[data-phase="loading"] .mem-introductory:not([hidden]) {
+  display: block;
+}
+.mem-welcome {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+.mem-welcome p {
+  max-width: 30em;
+  text-wrap: pretty;
+}
+.mem-welcome .mem-begin {
+  margin-top: var(--space-2);
+  min-height: 42px;
+}
+.mem-desk .mem-welcome h2,
+.mem-desk .mem-stage h2 {
+  font-size: max(var(--size-head), var(--size-title));
+}
+.mem-start-art .mem-transfer {
+  width: 100%;
+}
+.mem-start-art .mem-cabinet {
+  width: min(78%, 16em);
+  margin: auto;
+}
+.mem-desk:is([data-phase="start"], [data-phase="migrate"]) .mem-options {
+  position: static;
+  grid-column: 1/-1;
+  width: min(100%, 54em);
+  margin-inline: auto;
+}
+.mem-desk:not([data-phase="old"]) .mem-classic {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--rule);
+}
+.mem-tally {
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  display: flex;
+  gap: var(--space-2) var(--space-4);
+  justify-content: space-evenly;
+  align-items: start;
+}
+.mem-tally > div {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+}
+.mem-tally dt {
+  color: var(--text-2);
+  text-align: center;
+}
+.mem-tally dd {
+  font-size: var(--size-figure);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+.mem-stage .mem-start-art {
+  max-width: 19em;
+  margin: 0 auto var(--space-6);
+}
+.mem-stage h2 {
+  margin-bottom: var(--space-4);
+}
+.mem-stage p {
+  margin-block: var(--space-2);
+}
+.mem-tracking {
+  margin-bottom: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+.mem-tracking progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  margin-block: var(--space-1) var(--space-2);
+  background: var(--fill-strong);
+  border: 0;
+  border-radius: var(--radius-full);
+  color: var(--accent);
+  accent-color: var(--accent);
+}
+.mem-tracking progress::-webkit-progress-bar {
+  background: var(--fill-strong);
+}
+.mem-tracking progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: inherit;
+}
+.mem-tracking progress::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: inherit;
+}
+.mem-resume {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.mem-resume .text-button:first-child {
+  padding-inline-start: 0;
+}
+.mem-desk[data-phase="working"] {
+  grid-template-columns: 1fr 1fr;
+  row-gap: var(--space-5);
+}
+.mem-desk[data-phase="working"] .mem-process {
+  grid-row: span 2;
+}
+.mem-desk[data-phase="working"] .mem-options {
+  position: static;
+}
+:root:not([data-reduced]) .mem-stage.is-progressing .mem-slip {
+  animation: mem-file var(--flow) var(--ease-in-out) infinite;
+}
+@keyframes mem-file {
+  0%,
+  100% {
+    transform: translate(-3px, 0);
+  }
+  50% {
+    transform: translate(5px, -5px);
+  }
+}
+.mem-activity,
+.mem-book,
+.mem-options,
+.mem-finding {
+  min-width: 0;
+}
+.mem-activity > h2 {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  margin-bottom: var(--space-3);
+}
+.mem-activity :is(.mem-working, .mem-delivered) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+.mem-activity :is(.mem-working, .mem-delivered) .glyph {
+  color: var(--accent-bright);
+  flex: none;
+}
+.mem-finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+.mem-finding .mem-action {
+  padding-inline: var(--space-3);
+}
+.mem-finding .mem-action > :first-child {
+  display: none;
+}
+.mem-permanent {
+  display: block;
+  text-wrap: pretty;
+}
+.mem-disclosure strong,
+.mem-permanent {
+  color: var(--text-strong);
+  font: inherit;
+  font-family: var(--font-emphasis);
+}
+@container memories (max-width: 46em) {
+  .mem-desk {
+    gap: var(--space-4);
+    align-items: stretch;
+  }
+  .mem-desk > .mem-options {
+    position: static;
+  }
+  .mem-desk .mem-classic {
+    margin-top: 0;
+  }
+  .mem-introductory {
+    display: flex;
+    flex-direction: column;
+    margin: var(--space-4) auto 0;
+    gap: var(--space-5);
+    width: min(100%, 30em);
+  }
+  .mem-start-art {
+    width: min(100%, 21em);
+  }
+  .mem-start-art .mem-cabinet {
+    max-width: 11em;
+  }
+  .mem-welcome {
+    gap: var(--space-2);
+  }
+  .mem-desk:is([data-phase="start"], [data-phase="migrate"]) .mem-options {
+    max-width: 30em;
+  }
+  .mem-stage .mem-start-art {
+    width: min(85%, 15em);
+    margin-bottom: var(--space-3);
+  }
+}

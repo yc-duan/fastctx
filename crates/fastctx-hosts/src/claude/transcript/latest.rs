@@ -153,12 +153,14 @@ fn window<L: Keep>(
     base: usize,
     beside: &subagents::Beside,
 ) -> io::Result<Window> {
+    let measurement = super::measurement::Reading::start(end, end - from);
     let mut reading = file.try_clone()?;
     reading.seek(SeekFrom::Start(from))?;
     let mut reader = BufReader::with_capacity(1 << 20, Hashed::new(reading.take(end - from)));
     let mut scanned = Scanned::with(rows, base, from, Titles::default(), Vec::new(), 0);
     scan(&mut reader, None, true, &mut scanned, None)?;
     scanned.rows.scanned()?;
+    measurement.sample();
     // As a whole reading of the context fails on a line larger than World
     // reads, so does this one that reaches it.
     if let Some(why) = scanned.refused() {

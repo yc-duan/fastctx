@@ -40,13 +40,14 @@ pub(crate) fn changed(node: &Arc<Node>, hub: &HubId, change: &Changed) {
     if change.metadata.kind != fastctx_types::plan::KIND && change.metadata.kind != fastctx_types::placement::KIND {
         return;
     }
-    for resident in node.residents.everyone().filter(|resident| resident.removed.is_none()) {
-        if resident.id.as_str() == change.metadata.key && node.serves(&resident.about.acting, hub, &change.account) {
-            node.plan_reads.invalidate(&resident.id);
-            if change.metadata.kind == fastctx_types::placement::KIND {
-                node.locations.invalidate(&resident.id);
-            }
-            crate::context::request_plan(node, &resident.id);
-        }
+    let Ok(id) = change.metadata.key.parse::<ResidentId>() else { return };
+    let Some((about, _)) = node.residents.about(&id) else { return };
+    if !node.serves(&about.acting, hub, &change.account) {
+        return;
     }
+    node.plan_reads.invalidate(&id);
+    if change.metadata.kind == fastctx_types::placement::KIND {
+        node.locations.invalidate(&id);
+    }
+    crate::context::request_plan(node, &id);
 }

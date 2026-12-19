@@ -15,6 +15,8 @@
 // item without an id) is named by its place in its fold, under the fold's
 // scope, so two folds never name two things alike.
 
+import { restoreInFlight } from "./in-flight";
+import { LAST_WORDS, lastWordsKey, sameWords } from "./last-words";
 import type { Health, HostAgentEnd, MachineName, Notice, SessionChange, SessionEvent, Speaker, Step, Tool, TurnEnd } from "../world/events";
 import type { Attachment, AttachmentSource } from "../world/attachments";
 import type { JsonValue } from "../world/wire";
@@ -64,6 +66,7 @@ export interface Settler {
 export interface KeptWords {
   id: string;
   state: "waiting" | "handing" | "unknown";
+  undelivered?: { at: string; job?: [string, string] };
   /** Present once their host has failed to start for a minute; they are
    *  still on their way (`world-lifecycle.md`, 用户看到的只是在发送). */
   host_retry?: { since: string; reason: string };
@@ -144,9 +147,7 @@ export type Entry = {
        *  on the machine they went to, `null` where it gave none. */
       delivery?: string | null;
       messageId?: string;
-      /** Words sent from here while a turn was under way: they wait below
-       *  the turn's line until a turn takes them in. Words sent to a
-       *  conversation at rest begin the next turn, above it. */
+      /** A local send placed between activities of the running turn. */
       intoTurn?: boolean;
       attached?: ShownAttachment[];
       /** The attachments as the World answered for them, kept where they
@@ -185,7 +186,7 @@ export type Entry = {
   | { kind: "activity"; key: string; item: string; turn: string; text: string }
   | { kind: "ended"; key: string; turn: string; end: TurnEnd }
   | { kind: "health"; key: string; health: Health }
-  | { kind: "uncertain"; key: string; why: string }
+  | { kind: "uncertain"; key: string; why: string; opening?: import("./opening").Opening }
   /** This conversation was forked from another one: from where in it, and
    *  the last words between the user and the agent it carries on from,
    *  where its record holds them. */
@@ -269,7 +270,7 @@ export interface Say {
   attachments: { machine: string; path: string }[];
 }
 
-export type Block = Entry | Activity | Gap | Say;
+export type Block = Entry | Activity | Gap | Say | import("../plan/brief/place").BriefBlock;
 
 /** Whether `server` names the World's own tools, as either host lists them:
  *  Codex as they are served, Claude Code under its plugin. */
@@ -526,7 +527,8 @@ export class Fold {
       return [];
     })) : null;
     const waiting = keepWaiting ? this.entries.filter((entry) => entry.kind === "ask" && entry.state.state === "waiting") : [];
-    const pending = this.entries.filter((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined);
+    const previous = this.entries;
+    const pending = previous.filter((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined);
     const known = new Set(this.entries.filter((entry) => entry.kind === "heard").map((entry) => entry.key));
     const halted = this.halted;
     this.entries = [];
@@ -622,6 +624,7 @@ export class Fold {
       if (heard) claimed.add(heard.key);
       else this.add(sent);
     }
+    if (!places && pending.length) this.entries = restoreInFlight(previous, this.entries);
   }
 
   /** More of what came before, after what is shown: a reading given in
@@ -762,7 +765,7 @@ export class Fold {
       const arrived = next.entries.some((entry) => {
         if (entry.kind !== "heard" || entry.sending !== undefined) return false;
         if (typeof sent.delivery === "string" && typeof entry.delivery === "string") return entry.delivery === sent.delivery;
-        return entry.text.trim() === sent.text.trim() && !this.byKey.has(entry.key);
+        return (!entry.from || entry.from.kind === "user") && entry.text.trim() === sent.text.trim() && !this.byKey.has(entry.key);
       });
       if (!arrived) next.add(sent);
     }
@@ -865,10 +868,11 @@ export class Fold {
 
   /** Events told after this fold's part, in the order they came, each read
    *  as `late` reads it: the turns' order is put right once, after the last. */
-  lateAll(events: readonly SessionEvent[]): void {
+  lateAll(events: readonly SessionEvent[], previous: readonly Entry[]): void {
     this.batching = true;
     try {
       for (const event of events) this.late(event);
+      this.entries = restoreInFlight(previous, this.entries);
     } finally {
       this.batching = false;
       if (this.reorderPending) {
@@ -948,7 +952,7 @@ export class Fold {
           // they say.
           const sent =
             this.entries.find((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined && !!heard.delivery && entry.delivery === heard.delivery) ??
-            this.entries.find((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined && entry.text.trim() === said);
+            this.entries.find((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined && !(entry.delivery && heard.delivery) && entry.text.trim() === said);
           if (sent) {
             delete sent.sending;
             delete sent.intoTurn;
@@ -956,6 +960,8 @@ export class Fold {
             sent.from = heard.from;
             sent.at = this.current;
             sent.time = at;
+            if (heard.delivery) sent.delivery = heard.delivery;
+            if (heard.message?.id) sent.messageId = heard.message.id;
             // Its files as the World kept them, which its pictures are drawn
             // from: sent, they were known only by name.
             const attached = this.attachedOf(heard);
@@ -963,10 +969,8 @@ export class Fold {
               sent.attached = attached;
               sent.kept = heard.message?.attachments ?? [];
             }
-            // Heard now: it stands where the session took it in, after what
-            // the turn did before it read them.
-            this.entries.splice(this.entries.indexOf(sent), 1);
-            this.entries.push(sent);
+            // The receipt may trail a later progress message. Keep the
+            // bubble where it was drawn until the timeline supplies its order.
             this.reindex();
             this.touch(sent);
             return;
@@ -1791,9 +1795,8 @@ export class Fold {
     return (entry.tool.does.agents ?? []).flatMap((name) => this.agents.named(name) ?? []);
   }
 
-  /** The conversation could not begin: why, as it was given, under the
-   *  first words. */
-  failedToStart(why: string): void {
+  /** Keep the original words visible through a delay or a final refusal. */
+  openingStatus(why: string, opening?: import("./opening").Opening): void {
     this.remove((entry) => entry.key === "u:start");
     // The words stand as they were said; what became of them is said
     // beneath, once.
@@ -1804,7 +1807,7 @@ export class Fold {
         this.touch(entry);
       }
     }
-    this.add({ kind: "uncertain", key: "u:start", stamp: 0, at: 0, why });
+    this.add({ kind: "uncertain", key: "u:start", stamp: 0, at: 0, why, ...(opening ? { opening } : {}) });
   }
 
   /** Whether any turn has been seen to begin or end. */
@@ -2207,15 +2210,12 @@ export class Fold {
    *  A stretch keeps its key while it lasts, whatever comes and goes in it;
    *  thinking shows the moment it begins, whether or not its words are
    *  given, so a stretch and its heading are there from its first member.
-   *  A message not yet begun is nothing to show. Words sent into a turn
-   *  under way and not yet taken in come last, in the order sent: they
-   *  stand below the turn's line and divide nothing. */
+   *  A local send separates the surrounding activity immediately. */
   private pagedGroups = false;
   private previousGroups = new Map<string, string>();
   blocks(): Block[] {
     if (this.blocksCache?.clock === this.clock) return this.blocksCache.blocks;
     const blocks: Block[] = [];
-    const below: Entry[] = [];
     let group: Activity | null = null;
     const ordinal = new Map<string, number>();
     const keyFor = (turn: string, first: string): string => {
@@ -2232,10 +2232,6 @@ export class Fold {
       // A job's end is the World's word to the model alone; the jobs still
       // running are in the composer's panel (`world-gui.md`, 对话).
       if (entry.kind === "heard" && entry.notice?.kind === "job_ended" && entry.from?.kind !== "user") continue;
-      if (entry.kind === "heard" && entry.sending !== undefined && entry.intoTurn) {
-        below.push(entry);
-        continue;
-      }
       // Words the agent said to the user stand on their own, as its answer,
       // and divide its work as any words said do (`world-voice.md`); what it
       // asked without stopping is said the same way.
@@ -2266,7 +2262,6 @@ export class Fold {
         blocks.push(entry);
       }
     }
-    blocks.push(...below);
     if (this.pagedGroups) this.previousGroups = keepStretchKeys(blocks, this.previousGroups);
     this.blocksCache = { clock: this.clock, blocks };
     return blocks;
@@ -2460,41 +2455,4 @@ function askedText(words: string, questions: Asked[]): string {
 /** What was asked without stopping, as words said to the user. */
 function askedSay(entry: Extract<Entry, { kind: "question" }>): Say {
   return { kind: "say", key: entry.key, item: entry.item, turn: entry.turn, stamp: entry.stamp, at: entry.at, time: null, text: entry.text, status: "info", attachments: [] };
-}
-
-/** What ends a text a preview cut short (`timeline::preview`). */
-const CUT = "…";
-/** The fewest first characters a message cut short, or still coming in,
- *  must share with the other to be taken for it. */
-const WORDS_AT_LEAST = 40;
-
-/** Whether a message saying `message` says the words a turn's end told it
- *  ended with: the same whole; or, where either was cut short (and marked
- *  so) or the message is still `coming` in, the same as far as it goes.
- *  Two whole messages that differ anywhere are two. One saying nothing yet,
- *  or too little to tell, is not. */
-function sameWords(message: string, told: string, coming: boolean): boolean {
-  const said = message.trim();
-  const words = told.trim();
-  if (said === "" || words === "") return false;
-  if (said === words) return true;
-  const cut = (text: string) => (text.endsWith(CUT) ? text.slice(0, -CUT.length).trimEnd() : null);
-  const begins = (part: string, whole: string) => part.length >= WORDS_AT_LEAST && whole.startsWith(part);
-  const saidCut = cut(said);
-  const wordsCut = cut(words);
-  if (saidCut !== null && wordsCut !== null) {
-    const shared = Math.min(saidCut.length, wordsCut.length);
-    return shared >= WORDS_AT_LEAST && saidCut.slice(0, shared) === wordsCut.slice(0, shared);
-  }
-  if (saidCut !== null) return begins(saidCut, words);
-  if (wordsCut !== null) return begins(wordsCut, said);
-  return coming && begins(said, words);
-}
-
-/** The item a turn's last words shown from its end stand as (`Fold.lastWords`). */
-const LAST_WORDS = "last-words";
-
-/** Where a turn's last words shown from its end are kept. */
-function lastWordsKey(turn: string): string {
-  return `w:${turn}`;
 }

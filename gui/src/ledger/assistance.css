@@ -1,0 +1,311 @@
+/* Scope the layout to the width of the reading column, including split windows. */
+.lg-people {
+  min-width: 0;
+  --la-columns: minmax(7em, 1.1fr) minmax(4em, .48fr) repeat(2, minmax(10em, 1.55fr)) minmax(7em, .96fr) 1em;
+}
+
+.la-title,
+.la-common h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-inline: var(--space-3);
+}
+
+.la-title {
+  justify-content: space-between;
+  min-height: 52px;
+  margin-bottom: var(--space-2);
+}
+
+.la-title h2,
+.la-common h3 {
+  margin: 0;
+  font: inherit;
+  font-family: var(--font-emphasis);
+  font-size: var(--size-title);
+  color: var(--text-strong);
+}
+
+.la-title h2 span {
+  margin-inline-start: var(--space-3);
+  font-family: var(--font-reading);
+  color: var(--text-2);
+  font-size: var(--body-size);
+}
+
+.la-meters { display: contents; }
+
+.la-row {
+  display: grid;
+  grid-template-columns: var(--la-columns);
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.la-no-quota {
+  --la-columns: minmax(0, 1fr) 0 minmax(8em, .5fr) 1em;
+}
+
+.la-person {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.la-person strong,
+.la-share,
+.la-term > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.la-person strong {
+  color: var(--text-strong);
+  font: inherit;
+  font-family: var(--font-emphasis);
+}
+
+.la-person > span,
+.la-term,
+.la-meter > span:first-child,
+.la-saving {
+  color: var(--text-2);
+  font-family: inherit;
+  font-size: var(--size-fine);
+}
+
+.la-term {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.la-saving {
+  color: var(--accent);
+}
+
+.la-meter {
+  min-width: 0;
+}
+
+.la-meter > span:first-child {
+  display: none;
+}
+
+.la-meter .lg-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.la-meter .lg-cell small {
+  color: var(--text-2);
+  font-size: var(--size-fine);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.la-options {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: var(--space-6);
+  row-gap: var(--space-3);
+  padding: var(--space-4) var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.la-options > *,
+.la-common > * {
+  min-width: 0;
+}
+
+:is(.lg, .lg-app) :is(.la-options, .la-common) .choice-row {
+  align-items: baseline;
+  grid-template-columns: 6em minmax(0, 1fr);
+  column-gap: var(--space-2);
+}
+
+.la-span {
+  grid-column: 1 / -1;
+}
+
+.la-options .la-revoke {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+.la-sheet .choice-options {
+  gap: 4px;
+  align-items: center;
+}
+
+.la-sheet .choice {
+  min-height: 34px;
+  padding-inline: 12px;
+  justify-content: center;
+  align-items: center;
+}
+
+.la-sheet .choice-name {
+  color: var(--text-2);
+}
+
+.la-sheet .as-custom {
+  margin-left: 0;
+  background: var(--field);
+  height: 34px;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+
+.la-sheet .as-custom.chosen {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.la-sheet .as-limit {
+  column-gap: var(--space-2);
+}
+
+.la-sheet .lg-edit-note {
+  margin: var(--space-1) 0 0;
+  font-size: var(--size-fine);
+  line-height: var(--leading-prose);
+  color: var(--text-2);
+}
+
+.la-sheet .lg-edit-note.lg-wrong {
+  color: var(--caution);
+}
+
+.la-common {
+  margin-top: var(--space-8);
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-3) 0;
+}
+
+.la-common h3 {
+  font-size: var(--body-size);
+  padding-inline: 0;
+}
+
+@container ledger (max-width: 55em) {
+  :is(.lg, .lg-app) .lg-head-login {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    min-height: 0;
+    gap: var(--space-3);
+    padding-inline: var(--space-1);
+    padding-top: calc(var(--safe-top) + var(--space-3));
+    padding-bottom: var(--space-3);
+  }
+
+  .lg-head-login .lg-ident {
+    margin: 0;
+  }
+
+  .lg-head-login .segmented {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    display: flex;
+    justify-self: start;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+  }
+
+  .lg-head-login .lg-head-end {
+    grid-row: 1;
+    grid-column: 4;
+  }
+
+  .lg-people .lg-heads,
+  .lg-people > .lg-rule {
+    display: none;
+  }
+
+  .lg-people .lg-row.la-row {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.25fr) 1.1em;
+    grid-template-areas: "who share term arrow";
+    row-gap: var(--space-3);
+    padding-block: var(--space-3);
+    column-gap: var(--space-2);
+  }
+
+  .la-meters {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-5);
+  }
+
+  .lg-people .lg-item:not(.open) + .lg-item:not(.open) {
+    box-shadow: inset 0 1px 0 var(--hairline);
+  }
+
+  .la-person { grid-area: who; }
+  .la-share { grid-area: share; }
+  .la-term { grid-area: term; justify-content: flex-end; }
+  .la-row > .lg-mark-end { grid-area: arrow; }
+  .la-meter > span:first-child { display: inline-block; }
+  .la-options { grid-template-columns: minmax(0, 1fr); }
+  .la-sheet .la-term { font-size: var(--size-fine); }
+  .la-term > span { overflow-wrap: anywhere; white-space: normal; text-align: right; }
+}
+
+@container ledger (max-width: 33em) {
+  .la-title {
+    margin-bottom: 0;
+    min-height: 44px;
+  }
+  .la-title h2 { font-size: var(--body-size); }
+  .la-common { margin-top: var(--space-4); }
+  .la-sheet .choice {
+    min-height: 40px;
+    padding-inline: var(--space-2);
+  }
+  .la-sheet .lg-word { min-height: 40px; }
+  .la-sheet .as-custom { height: 40px; }
+  .la-sheet .la-span .as-limit { column-gap: var(--space-2); }
+  :is(.lg, .lg-app) :is(.la-options, .la-common) .choice-row {
+    grid-template-columns: 4.5em minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+  .lg-head-login .segment {
+    padding-inline: var(--space-3);
+    flex-shrink: 0;
+    min-height: 36px;
+  }
+  .lg-head-login .lg-go {
+    min-height: 40px;
+    padding-inline: var(--space-3);
+  }
+  .lg-head-login .lg-ident .lg-title {
+    font-size: var(--body-size);
+  }
+  .lg-head-login .lg-ident p {
+    font-size: var(--size-fine);
+  }
+}
+
+@container ledger (max-width: 23em) {
+  :is(.lg, .lg-app) .lg-head-login {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-2);
+  }
+  .lg-head-login .lg-head-mark { display: none; }
+  .lg-head-login .lg-head-end { grid-column: 3; }
+}
+
+@container ledger (max-width: 21em) {
+  :is(.lg, .lg-app) :is(.la-options, .la-common) .choice-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .lg { grid-template-columns: minmax(0, 1fr); }
+  .lg > .lg-side { display: none; }
+}

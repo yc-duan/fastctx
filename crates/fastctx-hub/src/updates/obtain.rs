@@ -119,6 +119,11 @@ pub(super) async fn obtain(
     held: Held,
     progress: Option<tokio::sync::watch::Sender<fastctx_types::update::PackageProgress>>,
 ) -> Result<u64, String> {
+    let transfer = hub
+        .packages
+        .begin()
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| fastctx_net::link::versions::PACKAGE_RESTARTING.to_string())?;
     let cache = hub.updates.lock().cache.clone();
     if let Some(size) = size_of(&cache, &held).await? {
         return Ok(size);
@@ -146,7 +151,9 @@ pub(super) async fn obtain(
                 updates
                     .obtaining
                     .insert(held.clone(), Obtaining { waiters: vec![waiting], expired: false, started: false, id });
-                fastctx_platform::task::spawn(own(hub.clone(), held.clone(), id));
+                // The inbound download outlives its first waiter. Hold its
+                // restart reservation even if that waiter disconnects.
+                fastctx_platform::task::spawn(own(hub.clone(), held.clone(), id, transfer));
                 fastctx_platform::task::spawn(unstarted(hub.clone(), held.clone(), id));
             }
         }
@@ -155,7 +162,7 @@ pub(super) async fn obtain(
 }
 
 /// The deadline answers waiters; it never drops the actual package owner.
-async fn own(hub: Arc<Hub>, held: Held, id: u64) {
+async fn own(hub: Arc<Hub>, held: Held, id: u64, _transfer: Arc<fastctx_platform::FileLock>) {
     // One package comes in at a time; its time counts from its turn.
     let coming = hub.updates.lock().coming.clone();
     let _turn = coming.lock_owned().await;

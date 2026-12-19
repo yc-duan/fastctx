@@ -248,7 +248,7 @@ impl Library {
             }
             let mut hashes = BTreeSet::new();
             for record in &records {
-                if let State::Is { objects, .. } = &record.record.state {
+                if let State::Is { objects, body } = &record.record.state {
                     for object in objects {
                         hashes.insert(object.hash);
                         let here = present(db, &object.hash)?;
@@ -260,12 +260,7 @@ impl Library {
                             }
                             (None, Holder::Replica) => {
                                 // The scope it is read through, for whoever fetches it.
-                                db.prepare_cached(
-                                    "INSERT OR IGNORE INTO wanted (hash, size, role, priority, hint) VALUES (?1, ?2, 'record', 1, ?3)",
-                                )?
-                                .execute(params![&object.hash[..], object.size as i64, scope])?;
-                                db.prepare_cached("INSERT OR IGNORE INTO wanted_in (scope, hash) VALUES (?1, ?2)")?
-                                    .execute(params![scope_id, &object.hash[..]])?;
+                                super::demand::consider(db, scope_id, &scope, record.kind, body, object, 1)?;
                             }
                         }
                     }

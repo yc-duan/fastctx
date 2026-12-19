@@ -73,6 +73,19 @@ impl<T: ?Sized> Mutex<T> {
         guard
     }
 
+    /// For a lock whose holder can be on the disk. A contended waiter on
+    /// the work runtime hands off its other tasks before parking. Keep the
+    /// ordinary fast path for in-memory locks, including the runtime's own
+    /// measurements.
+    #[track_caller]
+    pub fn lock_for_io(&self) -> MutexGuard<'_, T> {
+        let guard =
+            self.try_lock().unwrap_or_else(|| crate::roles::in_place("waiting for file access", || self.lock_spared()));
+        let at = Location::caller();
+        crate::lab::panic_at("held", || taker(at));
+        guard
+    }
+
     /// Takes the lock as `lock` does, but is never where a drill makes its
     /// holder panic (`crate::lab::panic_at`): for the registry of waits and
     /// holds (`crate::doing`), which a panic there would leave telling of a

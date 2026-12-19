@@ -8,22 +8,30 @@
 // durations, and the window clips what moves (`.main`), so no scrollbar
 // flickers in.
 
+import { reducedMotion } from "../motion";
 import type { Place } from "./places";
 
 export type Arrival = "page" | "forward" | "back" | "right" | "left" | "quiet";
 
-/** Marks `element` as coming in `how`, from the start again if it already
- *  was, and clears the mark once its own animation ends. */
-export function arrive(element: HTMLElement, how: Arrival): void {
+/** One handler per element even when its animation was cut short by a
+ *  tab switch. A child finishing its own animation never ends the parent's. */
+function arrived(event: AnimationEvent): void {
+  if (event.target !== event.currentTarget || !event.animationName.startsWith("arrive-")) return;
+  const element = event.currentTarget as HTMLElement;
+  element.removeEventListener("animationend", arrived);
   delete element.dataset.arriving;
-  void element.offsetWidth;
+}
+
+export function arrive(element: HTMLElement, how: Arrival): void {
+  if (element.hasAttribute("data-arriving")) {
+    element.removeEventListener("animationend", arrived);
+    delete element.dataset.arriving;
+    // Only restarting an active animation needs a layout between states.
+    if (element.isConnected) void element.offsetWidth;
+  }
+  if (reducedMotion()) return;
   element.dataset.arriving = how;
-  const ended = (event: AnimationEvent) => {
-    if (event.target !== element) return;
-    element.removeEventListener("animationend", ended);
-    if (element.dataset.arriving === how) delete element.dataset.arriving;
-  };
-  element.addEventListener("animationend", ended);
+  element.addEventListener("animationend", arrived);
 }
 
 /** Where a place stands: the places above it, then itself. One under
@@ -51,12 +59,10 @@ export function lineage(place: Place): string[] {
       return ["agents", "subagents"];
     case "feature":
       return ["features", `feature:${place.feature}`];
-    case "data":
-      return ["settings", "data"];
+    case "storage":
+      return ["storage"];
     case "archived":
       return ["talks", "archived"];
-    case "sentinel":
-      return ["sentinels", `sentinel:${place.home}/${place.id}`];
     default:
       return [place.kind];
   }

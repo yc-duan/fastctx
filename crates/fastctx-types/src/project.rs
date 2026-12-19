@@ -153,6 +153,10 @@ pub struct Stamp {
 /// What a version of a town's record says, before the World stamps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordFields {
+    /// Version the editor opened. Scripts can leave it out for a change to
+    /// the current record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<u32>,
     pub name: Option<String>,
     pub what: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

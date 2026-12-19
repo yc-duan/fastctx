@@ -122,7 +122,28 @@ impl Cache {
         hub: &fastctx_types::access::HubId,
         allowed: impl Fn(&LastPageKey) -> bool,
     ) -> io::Result<()> {
+        self.filter_pages(hub, allowed, false)
+    }
+
+    /// An explicit withdrawal cancels in-flight saves even if the directory is empty.
+    pub fn withdraw_last_pages(
+        &self,
+        hub: &fastctx_types::access::HubId,
+        allowed: impl Fn(&LastPageKey) -> bool,
+    ) -> io::Result<()> {
+        self.filter_pages(hub, allowed, true)
+    }
+
+    fn filter_pages(
+        &self,
+        hub: &fastctx_types::access::HubId,
+        allowed: impl Fn(&LastPageKey) -> bool,
+        withdraw: bool,
+    ) -> io::Result<()> {
         let mut turn = self.turn()?;
+        if withdraw {
+            turn.invalidate()?;
+        }
         let Some(entries) = self.last_pages()? else { return Ok(()) };
         let mut gone = Vec::new();
         for entry in entries {
@@ -138,7 +159,9 @@ impl Cache {
             }
         }
         if !gone.is_empty() {
-            turn.invalidate()?;
+            if !withdraw {
+                turn.invalidate()?;
+            }
             for path in gone {
                 std::fs::remove_file(path)?;
             }

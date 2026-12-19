@@ -24,6 +24,17 @@ pub(super) fn prepare(
     next: Next,
 ) -> Result<Encoded, String> {
     let (frames, last) = match next {
+        Next::Answer(reply) => {
+            let size = reply.bytes.len();
+            if size > wire::MAX_CONTROL_FRAME {
+                return Err(format!("outgoing reply is {size} bytes, over the control frame limit"));
+            }
+            hub.health.egress.wrote(name, &[(reply.kind, size, reply.last)]);
+            let (frames, bytes) = queue.expired();
+            hub.health.egress.added(name, "dropped/expired", frames, bytes);
+            let message = Message::Binary(reply.bytes.into());
+            return Ok((vec![(Outgoing::from(message), false)], false));
+        }
         Next::Frames(frames) => (frames, false),
         Next::End(reason) => (vec![Down::Refused { reason }], true),
         Next::Overflowed(why) => {
@@ -74,14 +85,14 @@ pub(super) fn prepare(
                 wire::MAX_CONTROL_FRAME
             ));
         }
-        let (kind, whole) = match &frame {
-            Down::Part { id, index, total, .. } => {
-                let last = index.saturating_add(1) >= *total;
-                (queue.part_kind(*id, last), last)
-            }
-            frame => (crate::egress::kind(frame), true),
+        let bytes = if queue.packed_control()
+            && matches!(frame, Down::Afoot { .. } | Down::View { .. } | Down::Versions { .. })
+        {
+            wire::pack_control(bytes)
+        } else {
+            bytes
         };
-        written.push((kind, bytes.len(), whole));
+        written.push((crate::egress::kind(&frame), bytes.len(), true));
         let dissolved = matches!(&frame, Down::Refused { reason } if crate::dissolve::tells(reason));
         encoded.push((Outgoing { message: Message::Binary(bytes.into()), guard }, dissolved));
     }

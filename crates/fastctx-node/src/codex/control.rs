@@ -46,7 +46,7 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
     let (codex, thread) = thread(node, resident).await?;
     let (about, _) = node.residents.about(resident).ok_or_else(|| Failure::new("unknown conversation"))?;
     crate::logins::workbench::works(node, &about)?;
-    let goals = crate::account_features::conversation(node, resident).await.goals;
+    let goals = about.world_managed() && !about.side;
     // Looking at a conversation never waits for Codex to start: after the
     // node restarted, or once the app-server stopped for want of work, that
     // took from seconds to two minutes, with the conversation's menus empty
@@ -255,9 +255,6 @@ pub async fn control(node: &Arc<Node>, resident: &ResidentId, mut control: Contr
             ))
         }
         Control::Command { name, args, path: None } if name == "goal" => {
-            if !crate::account_features::conversation(node, resident).await.goals {
-                return Err(Failure::not_run(fastctx_types::goals::words::DISABLED));
-            }
             done(&codex.goal(&thread, &args).await.map_err(Failure::new)?.to_string())
         }
         Control::Command { name, args, path: None } if name == "debug-config" => {
@@ -272,10 +269,7 @@ pub async fn control(node: &Arc<Node>, resident: &ResidentId, mut control: Contr
         }
         Control::Command { name, args, path } => {
             if path.is_none() {
-                let catalog = codex
-                    .offers(&thread, crate::account_features::conversation(node, resident).await.goals)
-                    .await
-                    .map_err(Failure::new)?;
+                let catalog = codex.offers(&thread, true).await.map_err(Failure::new)?;
                 if name == "tier" {
                     if args.trim().is_empty() {
                         let model = catalog.models.iter().find(|model| Some(&model.id) == catalog.model.as_ref());
@@ -335,7 +329,7 @@ async fn fork(
     let (login, born_as) = {
         let (giving, home, working, agent) =
             (node.clone(), source.home.clone(), source.acting.clone(), source.host.agent.clone());
-        fastctx_platform::task::blocking(move || {
+        crate::assists::preparing(node, &source.acting, move || {
             let born_as = crate::assists::born_as(&giving, &working, &agent, home.as_deref())?;
             let login = crate::logins::ids::codex_born(&giving, home.as_deref());
             crate::assists::evidenced(&born_as, login.as_ref())?;
@@ -416,6 +410,8 @@ async fn fork(
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,
@@ -430,16 +426,18 @@ async fn fork(
     created.map_err(|error| {
         Failure::new(format!("Codex created thread {fork}, but recording its resident {id} failed: {error}"))
     })?;
-    let inherited =
-        codex.history(&fork, &Address { machine: node.machine(), resident: id.clone() }).await.map_err(Failure::new)?;
+    let inherited = codex
+        .fork_inputs(&fork, &Address { machine: node.machine(), resident: id.clone() })
+        .await
+        .map_err(Failure::new)?;
     let (working, source, child, held_target) = (node.clone(), parent.clone(), id.clone(), target_place.clone());
     fastctx_platform::task::spawn_blocking(move || {
         let (_gate, _source_guard, _target) = (gate, source_guard, held_target);
-        crate::attachments::inherit(&working, &source, &child, &inherited)?;
+        crate::attachments::inherit_envelopes(&working, &source, &child, inherited.files)?;
         crate::context::input::inherit(
             &working.world.conversation(&source),
             &working.world.conversation(&child),
-            &inherited,
+            &inherited.clients,
         )
         .map_err(|error| Failure::new(error.to_string()))
     })

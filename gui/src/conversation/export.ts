@@ -10,6 +10,7 @@ import type { Words } from "../words";
 import type { Conversation } from "./conversation";
 import { toldSaid } from "./agents";
 import { headline } from "./tool";
+import { ExportAnswers } from "./last-words";
 
 export interface ExportNames {
   title: string;
@@ -35,73 +36,89 @@ export function markdownFileName(markdown: string): string {
   return `${name || "conversation"}.md`;
 }
 
-export async function markdownOf(conversation: Conversation, words: Words, names: ExportNames): Promise<string> {
-  const out: string[] = [`# ${names.title}`];
-  let speaker = "";
-  let tools: string[] = [];
-  const flush = () => {
-    if (tools.length) out.push(tools.join("\n"));
-    tools = [];
-  };
-  const turnTo = (who: string) => {
-    flush();
-    if (who !== speaker) out.push(`## ${who}`);
-    speaker = who;
-  };
-  for await (const reading of conversation.everything()) {
-    if ("restart" in reading) { out.splice(1); tools = []; speaker = ""; continue; }
-    if ("previewBytes" in reading) {
-      flush();
-      out.push(words.english
-        ? `> This event is ${reading.previewBytes} bytes, exceeding 8 MiB. Only its available preview is included. Use the complete output file when one is provided.`
-        : `> 此条内容共 ${reading.previewBytes} 字节，超过 8 MiB，仅导出可用的预览；如有完整输出文件，请从该文件读取全文。`);
-      continue;
-    }
-    for (const entry of reading) {
-    switch (entry.kind) {
-      case "heard":
-        turnTo(
-          !entry.from || entry.from.kind === "user"
-            ? names.you
-            : entry.from.kind === "world"
-              ? words.world
-              : entry.from.kind === "page"
-                ? words.aPage(entry.from.page.page)
-                : `${entry.from.address.resident} (${entry.from.address.machine})`,
-        );
-        out.push(entry.text);
-        break;
-      case "prose":
-        if (entry.prose === "thinking" || !entry.text.trim()) break;
-        turnTo(names.agent);
-        out.push(entry.prose === "plan" ? `**${names.plan}**\n\n${entry.text}` : entry.text);
-        break;
-      case "tool": {
-        if (speaker !== names.agent) turnTo(names.agent);
-        const line = headline(entry.tool, entry.ended, words);
-        tools.push(`- ${line.action}${line.object ? ` \`${line.object.replace(/`/g, "'")}\`` : ""}`);
+/** Page-sized Markdown parts. Null resets the destination after a rebuild. */
+export async function* markdownOf(conversation: Conversation, words: Words, names: ExportNames): AsyncGenerator<string | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const answers = new ExportAnswers();
+    let speaker = "";
+    let list = false;
+    let restart = false;
+    const out = [`# ${names.title}`];
+    const block = (text: string) => {
+      list = false;
+      out.push("\n\n", text);
+    };
+    const turnTo = (who: string) => {
+      if (who !== speaker) block(`## ${who}`);
+      speaker = who;
+    };
+    for await (const reading of conversation.everything()) {
+      if ("restart" in reading) {
+        restart = true;
         break;
       }
-      case "steps":
-        turnTo(names.agent);
-        out.push(entry.steps.map((step) => `- [${step.status === "done" ? "x" : " "}] ${step.text}`).join("\n"));
-        break;
-      case "ask":
-        turnTo(names.agent);
-        out.push(`> ${names.waiting}: ${entry.request}`);
-        break;
-      case "agent-told": {
-        flush();
-        const said = toldSaid(entry.end, entry.end.task ?? conversation.agent(entry.agent)?.label() ?? null, words);
-        const handed = entry.end.answer ?? entry.end.reason;
-        out.push([`> ${said}`, ...(handed ? [">", ...handed.split("\n").map((row) => `> ${row}`.trimEnd())] : [])].join("\n"));
-        break;
+      if ("previewBytes" in reading) {
+        block(words.english
+          ? `> Only the preview is available for this event (${reading.previewBytes} bytes).`
+          : `> 此条内容共 ${reading.previewBytes} 字节，仅包含可用的预览。`);
+      } else {
+        for (const entry of reading) {
+          if (!answers.include(entry)) continue;
+          switch (entry.kind) {
+            case "heard":
+              turnTo(
+                !entry.from || entry.from.kind === "user"
+                  ? names.you
+                  : entry.from.kind === "world"
+                    ? words.world
+                    : entry.from.kind === "page"
+                      ? words.aPage(entry.from.page.page)
+                      : `${entry.from.address.resident} (${entry.from.address.machine})`,
+              );
+              block(entry.text);
+              break;
+            case "prose":
+              if (entry.prose === "thinking" || !entry.text.trim()) break;
+              turnTo(names.agent);
+              block(entry.prose === "plan" ? `**${names.plan}**\n\n${entry.text}` : entry.text);
+              break;
+            case "tool": {
+              if (speaker !== names.agent) turnTo(names.agent);
+              const line = headline(entry.tool, entry.ended, words);
+              out.push((list ? "\n" : "\n\n") + `- ${line.action}${line.object ? ` \`${line.object.replace(/`/g, "'")}\`` : ""}`);
+              list = true;
+              break;
+            }
+            case "steps":
+              turnTo(names.agent);
+              block(entry.steps.map((step) => `- [${step.status === "done" ? "x" : " "}] ${step.text}`).join("\n"));
+              break;
+            case "ask":
+              turnTo(names.agent);
+              block(`> ${names.waiting}: ${entry.request}`);
+              break;
+            case "agent-told": {
+              const said = toldSaid(entry.end, entry.end.task ?? conversation.agent(entry.agent)?.label() ?? null, words);
+              const handed = entry.end.answer ?? entry.end.reason;
+              block([`> ${said}`, ...(handed ? [">", ...handed.split("\n").map((row) => `> ${row}`.trimEnd())] : [])].join("\n"));
+              break;
+            }
+            default:
+              break;
+          }
+        }
       }
-      default:
-        break;
+      if (out.length) {
+        yield out.join("");
+        out.length = 0;
+      }
     }
+    if (!restart) {
+      yield `${out.join("")}\n`;
+      return;
+    }
+    yield null;
+    await new Promise((resolve) => setTimeout(resolve, 150 * (attempt + 1)));
   }
-  }
-  flush();
-  return `${out.join("\n\n")}\n`;
+  throw new Error(words.english ? "Conversation history is updating. Try exporting again shortly." : "对话记录正在更新，请稍后重新导出。");
 }

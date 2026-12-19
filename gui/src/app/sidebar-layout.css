@@ -1,0 +1,100 @@
+/* Keep the header reachable even when a long project list is scrolled. */
+.sidebar {
+  container: navigation / inline-size;
+}
+.sidebar-head .sidebar-search {
+  margin-left: auto;
+}
+.sidebar .place-brief {
+  display: none;
+}
+.side-begin kbd {
+  display: none;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--size-fine);
+}
+@media (hover: hover) and (min-height: 821px) {
+  .side-begin:is(:hover, :focus-visible) kbd { display: block; }
+}
+.sidebar .sidebar-places {
+  padding-block-end: var(--space-5);
+  scroll-padding: var(--space-3);
+}
+.sidebar .sidebar-group {
+  margin-top: var(--space-4);
+}
+.sidebar .side-group-title {
+  min-height: 24px;
+  padding-right: var(--space-2);
+  color: var(--text-2);
+}
+.sidebar .side-begin .place-mark {
+  color: var(--accent);
+}
+.sidebar .side-begin .place-name {
+  color: var(--text-strong);
+  font-family: var(--font-emphasis);
+}
+.sidebar :is(.place, .talk-row, .project-link, .talk-all, .side-add, .side-account-fold):focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.sidebar .sidebar-foot {
+  padding-top: var(--space-1);
+}
+.sidebar .sidebar-update {
+  padding-top: var(--space-1);
+}
+.sidebar .place.home {
+  min-width: 0;
+}
+
+@media (max-width: 760px), (max-height: 820px) {
+  .sidebar-places:has(.side-bench) .side-places {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+  }
+  .sidebar-places:has(.side-bench) .place.home {
+    padding-inline: var(--space-2);
+    gap: var(--space-1);
+  }
+  .sidebar-places:has(.side-bench) .place-full { display: none; }
+  .sidebar-places:has(.side-bench) .place-brief { display: inline; }
+  .sidebar .place.home .place-name {
+    white-space: normal;
+    line-height: 1.28;
+    overflow-wrap: anywhere;
+  }
+  .sidebar .sidebar-group {
+    margin-top: var(--space-3);
+  }
+  .sidebar .side-begin kbd { display: none; }
+}
+@media (pointer: coarse) {
+  .sidebar :is(.sidebar-head > button,.side-places .place,.talk-row,.talk-all,.project-link,.side-account-fold,.sidebar-foot .place,.update-place) {
+    min-height: var(--touch-target);
+  }
+  .sidebar :is(.icon-button,.side-add,.side-project-more,.sync-place,.project-fold) {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+  .sidebar .side-add { margin-block: -6px; }
+  .sidebar .sidebar-foot:has(.account-row) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sidebar .sidebar-foot > .account-row { min-width: 0; }
+  .sidebar .sidebar-foot .settings { gap: var(--space-1); }
+  .sidebar .account-place { padding-inline-end: var(--space-1); }
+  .sidebar .sync-place { justify-content: center; }
+  .sidebar .sidebar-foot .place { min-width: var(--touch-target); }
+  .sidebar .account-row .account-place { min-width: 0; }
+  .sidebar .account-row { gap: 0; }
+  @container navigation (max-width: 296px) {
+    .sidebar-foot:has(.account-row) .settings .place-name { display: none; }
+    .sidebar .sidebar-foot .settings { padding: 0; justify-content: center; }
+  }
+}
+@container navigation (max-width: 238px) {
+  .sidebar-places:has(.side-bench) .side-places { grid-template-columns: minmax(0,1fr); }
+}

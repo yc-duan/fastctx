@@ -174,7 +174,14 @@ fn phase(root: &Path, plan: &mut Plan, phase: Phase) -> anyhow::Result<()> {
 
 async fn complete(root: &Path, plan: &mut Plan) -> anyhow::Result<()> {
     let (folder, digest) = (root.to_path_buf(), plan.candidate.build.digest.clone());
-    tokio::task::spawn_blocking(move || follow_hubs(&folder, &digest)).await??;
+    tokio::task::spawn_blocking(move || {
+        follow_hubs(&folder, &digest)?;
+        if let Err(error) = fastctx_install::terminal_path::recover(&folder) {
+            eprintln!("fastctx: terminal command: {error}");
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
     phase(root, plan, Phase::Complete)
 }
 
@@ -567,7 +574,27 @@ fn follow_hub(hub: &fastctx_install::service::Service, digest: &str) -> anyhow::
         }
         hub.may_restart()?;
     }
+    let mut restart = fastctx_platform::hub_packages::Restart::new(&hub.directory);
+    let mut waiting = false;
+    while !restart.ready()? {
+        if !waiting {
+            eprintln!("waiting for {} to finish its package transfers before restarting", status.name);
+            waiting = true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if restart.expired() {
+        eprintln!("{} still has active package transfers after the restart grace period", status.name);
+    }
+    // The hub may have switched by itself while we waited.
+    if (cfg!(windows) && hub.guardian_current(digest)?) || (!cfg!(windows) && hub.runs(digest)? == Some(true)) {
+        return Ok(());
+    }
+    if cfg!(target_os = "linux") && !hub.status()?.enabled {
+        return Ok(());
+    }
     hub.restart_guardian(digest)?;
+    drop(restart);
     if cfg!(target_os = "linux") {
         hub_settled(hub, digest, &status.name);
     }

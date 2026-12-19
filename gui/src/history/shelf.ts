@@ -36,6 +36,7 @@ export interface Chosen {
 
 export interface ShelfSeams {
   choose(chosen: Chosen): void;
+  download(): void;
   /** Begins a new document; absent where none is written here. */
   begin?: (() => void) | undefined;
   /** How long ago a moment was, short. */
@@ -71,13 +72,14 @@ export class HistoryShelf {
   ) {
     this.element.className = "hb-shelf";
     const begin = seams.begin ? `<button class="icon-button hb-new" type="button" data-hb-new aria-label="${escape(words.newDocument)}" title="${escape(words.newDocument)}">${glyph("plus", 18)}</button>` : "";
-    this.element.innerHTML = `<div class="hb-find"><label class="focus-search hb-search">${glyph("search", 16)}<input class="focus-filter" type="search" placeholder="${escape(words.find)}" aria-label="${escape(words.find)}" autocomplete="off" spellcheck="false"></label>${begin}</div>`;
+    this.element.innerHTML = `<div class="hb-find"><label class="focus-search hb-search">${glyph("search", 16)}<input class="focus-filter" type="search" placeholder="${escape(words.find)}" aria-label="${escape(words.find)}" autocomplete="off" spellcheck="false"></label><button type="button" class="icon-button hb-download" data-hb-download aria-label="${escape(words.export)}" title="${escape(words.export)}">${glyph("save", 17)}</button>${begin}</div>`;
     this.list.className = "hb-list scroller";
     this.element.append(this.list);
     this.box = this.element.querySelector<HTMLInputElement>(".focus-filter")!;
     this.box.addEventListener("input", () => this.filter());
     this.element.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
+      if (target.closest("[data-hb-download]")) return seams.download();
       if (target.closest("[data-hb-new]")) return seams.begin?.();
       const key = target.closest<HTMLElement>("[data-hb-row]")?.dataset.hbRow;
       if (key === undefined) return;

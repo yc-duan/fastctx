@@ -7,7 +7,7 @@
 
 import type { Address, SessionEvent } from "../world/events";
 import { after, whyOf } from "../world/again";
-import { conversationPreview, conversationSearch, conversationCut, conversationFiles, conversationFind, conversationIndex, conversationLocate, conversationObject, conversationPage, conversationPart, onComputer, unwatch, watch, type Piece } from "../world/bridge";
+import { conversationPreview, conversationSearch, conversationCut, conversationFiles, conversationFind, conversationIndex, conversationLocate, conversationObject, conversationPage, conversationPart, unwatch, watch, type Piece } from "../world/bridge";
 import type { PartSource, Window } from "./conversation";
 import type { ReplicaPart, ReplicaRecord } from "./replica";
 import type { Tape } from "./tape";
@@ -212,7 +212,7 @@ export const watched: ConversationSource = {
       let ready = false;
       const early: Piece[] = [];
       let earlyBytes = 0;
-      if (onComputer() && !authoritative && !previewBlocked && !preview) {
+      if (!authoritative && !previewBlocked && !preview) {
         void conversationPreview(address).then((part) => {
           if (part && !closed && !refused && !authoritative && !previewBlocked && mine === reading) {
             preview = part;
@@ -240,7 +240,8 @@ export const watched: ConversationSource = {
           if (started.replica) tape?.put({ kind: "replica", part: started.replica }, true);
           else if (started.window) tape?.put({ kind: "window", window: started.window }, true);
           if (started.replica) {
-            if (preview?.stamp && preview.stamp === started.replica.stamp && preview.preparing === started.replica.preparing) {
+            if (preview?.stamp && preview.stamp === started.replica.stamp &&
+                preview.preparing === started.replica.preparing && preview.generation === started.replica.generation) {
               feed.attached(parts);
             } else feed.replica(started.replica, parts);
           } else if (started.window) feed.window(started.window, parts);

@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Fastctx</title>
+    <link rel="icon" type="image/png" href="/src-tauri/icons/32x32.png" />
     <link rel="preload" href="/fonts/ibm-plex-serif/IBMPlexSerif-400.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/fonts/noto-sans-sc/NotoSansSC-400.woff2" as="font" type="font/woff2" crossorigin />
     <script>
@@ -30,7 +31,7 @@
         }
         try {
           var size = localStorage.getItem("bodySize");
-          if (["14", "15", "16", "17"].indexOf(size) >= 0) document.documentElement.style.setProperty("--body-size", size + "px");
+          if (["15", "16", "17", "18"].indexOf(size) >= 0) document.documentElement.style.setProperty("--body-size", size + "px");
         } catch (e) {}
         // So is whether the interface moves less: not at all unless the user
         // chose so, or chose to follow the system and it asks (`motion.ts`).

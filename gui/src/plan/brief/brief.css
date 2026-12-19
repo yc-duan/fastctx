@@ -1,0 +1,226 @@
+.brief {
+  width: 100%;
+  margin: 0 auto;
+  max-width: var(--column, 100%);
+  font-family: var(--font-reading);
+  font-size: var(--body-size);
+  color: var(--text);
+  line-height: 1.55;
+  container: brief/inline-size;
+  flex: none;
+  pointer-events: none;
+}
+.brief .summary-paper {
+  margin: 0;
+  background: var(--bg-sunken);
+  display: grid;
+  grid-template-columns: 36% 1fr;
+  align-items: center;
+  column-gap: 5%;
+  border-radius: var(--radius-l);
+  padding: 21px 28px 23px;
+}
+.brief figure {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
+.brief .cover {
+  display: block;
+  width: 90%;
+  max-width: 207px;
+}
+.brief .faint {
+  opacity: 0.78;
+}
+.brief .summary-list {
+  min-width: 0;
+}
+.brief .lead {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.brief time {
+  font: var(--size-fine) / 1.5 var(--font-reading);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.brief h2 {
+  font: 21px/1.45 var(--font-emphasis);
+  color: var(--text-strong);
+  text-wrap: balance;
+  margin: 0;
+}
+.brief ul {
+  list-style: none;
+  margin: 11px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.brief li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 25px;
+  color: var(--text-2);
+  text-wrap: pretty;
+  margin: 0;
+  padding: 0;
+}
+.brief li svg {
+  flex: none;
+  width: 21px;
+}
+.brief .d {
+  color: var(--text-3);
+}
+.brief .d .fl-ink {
+  fill: var(--text-2);
+}
+.brief .h {
+  color: var(--accent-bright);
+  font: inherit;
+  line-height: 1.6;
+  font-family: var(--font-emphasis);
+}
+.brief .h .fl-clay {
+  fill: var(--accent);
+}
+.brief .w .fl-graphite {
+  fill: var(--text-3);
+  opacity: 0.74;
+}
+.brief .sr {
+  position: absolute;
+  clip-path: inset(50%);
+  height: 1px;
+  width: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+@container brief (max-width:675px) {
+  .brief .summary-paper {
+    padding: 18px 20px;
+    grid-template-columns: 30% 1fr;
+    gap: 5%;
+  }
+  .brief .cover {
+    width: 100%;
+  }
+  .brief li,
+  .brief .h {
+    font-size: max(15px, var(--size-under));
+  }
+  .brief h2 {
+    font-size: 19px;
+  }
+  .brief time {
+    font-size: var(--size-fine);
+  }
+}
+@container brief (max-width:535px) {
+  .brief .summary-paper {
+    grid-template-columns: minmax(0, 1fr) 28%;
+    grid-template-rows: auto auto;
+    gap: 9px 6px;
+    padding: 14px 18px 17px;
+  }
+  .brief .summary-list {
+    display: contents;
+  }
+  .brief figure {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .brief .cover {
+    max-width: 94px;
+  }
+  .brief .lead {
+    grid-column: 1;
+    grid-row: 1;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .brief h2 {
+    font-size: 19px;
+  }
+  .brief ul {
+    grid-column: 1/-1;
+    grid-row: 2;
+    margin: 0;
+    gap: 5px;
+  }
+  .brief li {
+    gap: 8px;
+  }
+}
+@container brief (max-width:325px) {
+  .brief .summary-paper {
+    padding-inline: 13px;
+    gap: 9px 4px;
+  }
+  .brief li,
+  .brief .h {
+    font-size: max(15px, var(--size-under));
+    gap: 6px;
+  }
+  .brief li svg {
+    width: 19px;
+  }
+  .brief h2 {
+    font-size: 18px;
+  }
+}
+
+.block-brief {
+  flex: none;
+  overflow-wrap: anywhere;
+}
+.brief :is(figure, ul, h2) {
+  min-width: 0;
+}
+.brief .cover {
+  overflow: visible;
+}
+.brief .cover.film-still {
+  overflow: hidden;
+}
+.brief .lead {
+  row-gap: 2px;
+}
+.brief .lead time {
+  color: var(--text-2);
+}
+@container brief (max-width: 301px) {
+  .brief .summary-paper {
+    padding-inline: 10px;
+  }
+  .brief li,
+  .brief .h {
+    font-size: max(14px, var(--size-fine));
+    gap: 5px;
+  }
+  .brief li svg {
+    width: 17px;
+  }
+}
+@media (max-width: 550px) {
+  .brief .lead {
+    gap: 2px;
+  }
+}
+
+/* Keep the same status marks and date. No cover, fallback or reserved
+   picture column is needed for a text-only summary. */
+.brief .summary-paper.summary-text {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+}
+.brief .summary-text .summary-list { display: block; }
+.brief .summary-text .lead { flex-direction: row; gap: var(--space-1) var(--space-3); }
+.brief .summary-text ul { margin-top: var(--space-2); }

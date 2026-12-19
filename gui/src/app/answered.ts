@@ -7,16 +7,19 @@ import type { WorldNow } from "../world/bridge";
 import type { Address } from "../world/events";
 import type { ResidentNow } from "../world/world";
 import { assistingOwner } from "./reach";
+import { readSources, replaced, sourcesOf, type Source } from "./answer-source";
 import { isUnreached, machineReach } from "./reachability";
 import { indexOf } from "./world-index";
 
 interface Answered {
   residents: ResidentNow[];
+  sources?: Source[];
   logins: { hub: string; account: string }[] | null;
   assisting: string | null;
 }
 
 const lastAnswered = new Map<string, Answered>();
+const identities = new WeakMap<Answered, Set<string>>();
 const keptKey = "fastctx.last-answered";
 
 function loginsThere(world: WorldNow, machine: string): { hub: string; account: string }[] {
@@ -31,11 +34,18 @@ function loginsThere(world: WorldNow, machine: string): { hub: string; account: 
  *  account reads no more, by the directory's own word (its assistance ended
  *  for good, it left the network, the grant was taken back), keeps nothing. */
 export function remember(world: WorldNow): void {
+  for (const [machine, kept] of lastAnswered) {
+    if (replaced(world, machine, kept.sources)) lastAnswered.delete(machine);
+  }
   const answered = (machine: string, residents: ResidentNow[], whole: boolean) => {
     const previous = lastAnswered.get(machine);
     const named = new Set(residents.map((resident) => resident.about.id));
-    const logins = loginsThere(world, machine);
+    // A partial list may add rows but must not reattribute the existing
+    // ones to a different login while their machine is unreachable.
+    const logins = !whole && previous?.logins?.length ? previous.logins : loginsThere(world, machine);
+    const sources = !whole && previous?.sources?.length ? previous.sources : sourcesOf(world, machine);
     lastAnswered.set(machine, {
+      sources: sources.length ? sources : (previous?.sources ?? []),
       residents: whole
         ? residents
         : [...residents, ...(previous?.residents.filter((resident) => !named.has(resident.about.id)) ?? [])],
@@ -70,8 +80,8 @@ export function recall(): void {
     for (const [machine, one] of Object.entries(kept)) {
       if (Array.isArray(one)) lastAnswered.set(machine, { residents: one.filter(whole), logins: null, assisting: null });
       else if (one && typeof one === "object" && Array.isArray((one as Answered).residents)) {
-        const { residents, logins, assisting } = one as Answered;
-        lastAnswered.set(machine, { residents: residents.filter(whole), logins: Array.isArray(logins) ? logins : null, assisting: typeof assisting === "string" ? assisting : null });
+        const { residents, logins, assisting, sources } = one as Answered;
+        lastAnswered.set(machine, { sources: readSources(sources), residents: residents.filter(whole), logins: Array.isArray(logins) ? logins : null, assisting: typeof assisting === "string" ? assisting : null });
       }
     }
   } catch {
@@ -91,7 +101,9 @@ function accountsFor(world: WorldNow, resident: ResidentNow, kept: Answered): { 
   const acting = resident.about.acting;
   if (acting && acting.kind !== "here") return acting.accounts;
   const named = loginsThere(world, resident.about.machine);
-  return named.length ? named : (kept.logins ?? []);
+  if (!kept.logins?.length) return named;
+  if (!named.length) return kept.logins;
+  return kept.logins.filter((old) => named.some((now) => now.hub === old.hub && now.account === old.account));
 }
 
 /** Content not in this answer is retained without declaring its machine gone. */
@@ -116,7 +128,13 @@ export function assistedBy(world: WorldNow | null, resident: ResidentNow): strin
 export function unreachedFor(world: WorldNow | null, resident: ResidentNow, login: { hub: string; account: string }): boolean {
   if (!world || !isUnreached(world, resident)) return false;
   const kept = lastAnswered.get(resident.about.machine);
-  return !!kept && accountsFor(world, resident, kept).some((account) => account.hub === login.hub && account.account === login.account);
+  if (!kept) return false;
+  let ids = identities.get(kept);
+  if (!ids) {
+    ids = new Set(kept.residents.map((r) => r.about.id));
+    identities.set(kept, ids);
+  }
+  return ids.has(resident.about.id) && accountsFor(world, resident, kept).some((account) => account.hub === login.hub && account.account === login.account);
 }
 
 export function forgetAnswered(): void {

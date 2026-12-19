@@ -42,9 +42,18 @@ impl Identity {
         names.sort();
         names.dedup();
         let previous = names.iter().map(|name| crate::speech::fixed_id("letter", &[name.key(), original])).collect();
-        let encoded = serde_json::to_string(&key).expect("public identities serialize");
-        let id = crate::speech::fixed_id("letter", &["machine-key", &encoded, original]);
+        let id = Self::stable(&key, original);
         Self { id, key, original: original.to_string(), names, previous }
+    }
+
+    fn stable(key: &PublicKey, original: &str) -> NoticeId {
+        let encoded = serde_json::to_string(key).expect("public identities serialize");
+        crate::speech::fixed_id("letter", &["machine-key", &encoded, original])
+    }
+
+    /// The same identity an outstanding remote job recorded at dispatch.
+    pub(crate) fn computer(key: &PublicKey) -> NoticeId {
+        Self::stable(key, "")
     }
 
     pub fn local(node: &Node, original: &str) -> io::Result<Self> {

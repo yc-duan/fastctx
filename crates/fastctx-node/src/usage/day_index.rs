@@ -32,7 +32,7 @@ use super::ledger::{Entry, Use};
 
 /// The directory of the index, beside the day files.
 const DIR: &str = "days";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// How much of a day file's end its stamp holds a digest of: a row written,
 /// or a torn one mended, changes it.
 const TAIL: u64 = 64 * 1024;
@@ -66,6 +66,7 @@ struct Group {
     key: String,
     who: Option<HubAccount>,
     model: String,
+    fast: Option<fastctx_types::usage_calls::FastBilling>,
     points: Vec<Point>,
 }
 
@@ -173,6 +174,7 @@ impl Saved {
                     who: who.clone(),
                     // A group is of one model (`Day::extend`).
                     model: points.first().map(|(_, usage)| usage.model.clone()).unwrap_or_default(),
+                    fast: points.first().and_then(|(_, usage)| usage.fast),
                     points: points.iter().map(|(at, usage)| point(*at, usage)).collect(),
                 })
                 .collect(),
@@ -210,7 +212,7 @@ impl Saved {
                 let points = group
                     .points
                     .iter()
-                    .map(|point| Some((Timestamp::new(point.0, point.1).ok()?, usage(&group.model, point))))
+                    .map(|point| Some((Timestamp::new(point.0, point.1).ok()?, usage(&group.model, group.fast, point))))
                     .collect::<Option<Vec<_>>>()?;
                 Some((group.key, group.who, points))
             })
@@ -239,8 +241,9 @@ fn point(at: Timestamp, usage: &Use) -> Point {
     )
 }
 
-fn usage(model: &str, point: &Point) -> Use {
+fn usage(model: &str, fast: Option<fastctx_types::usage_calls::FastBilling>, point: &Point) -> Use {
     Use {
+        fast,
         model: model.to_string(),
         usd: point.7.map(Usd),
         tokens: Tokens {

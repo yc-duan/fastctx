@@ -4,7 +4,6 @@ use clap::{Args, Subcommand};
 
 mod collab;
 mod notes;
-mod sentinels;
 mod settings_file;
 mod subagents;
 
@@ -16,9 +15,6 @@ enum ProfileCommand {
     Collab(collab::CollabArgs),
     /// Whether the account keeps notes: on or off.
     Notes(notes::NotesArgs),
-    /// The account's sentinels: where they live, their model and search,
-    /// the keys these take, and trying them once.
-    Sentinels(sentinels::SentinelsArgs),
 }
 use fastctx_types::{AccountName, Call, HubName, Reply};
 
@@ -56,7 +52,6 @@ pub(crate) fn run(args: ProfileArgs) -> anyhow::Result<()> {
             ProfileCommand::Subagents(command) => subagents::run(args.hub, args.account, command),
             ProfileCommand::Collab(command) => collab::run(args.hub, args.account, command),
             ProfileCommand::Notes(command) => notes::run(args.hub, args.account, command),
-            ProfileCommand::Sentinels(command) => sentinels::run(args.hub, args.account, command),
         };
     }
     let (reply, _) = crate::ask::call(Call::ProfileRead { hub: args.hub.clone(), account: args.account.clone() })?;

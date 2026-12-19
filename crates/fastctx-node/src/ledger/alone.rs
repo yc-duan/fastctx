@@ -125,6 +125,7 @@ fn write_checked(
     }
     let key = super::own_key(world).map_err(|error| format!("this machine's key: {error}"))?;
     let entry = Entry {
+        submission: None,
         hub: place.hub.clone(),
         town: place.town.clone(),
         author: here.clone(),

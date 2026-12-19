@@ -80,7 +80,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     std::fs::copy(home.join("config.toml"), other.join("config.toml"))?;
     let agent: AgentName = "codex".parse()?;
     for login in [&home, &other] {
-        wo.add_agent_login("host".parse()?, agent.clone(), login.clone()).await.context("adding a mock login")?;
+        registration::add_login(&wo, "host", &agent, login).await?;
         wo.change_agent_login("host".parse()?, agent.clone(), login.clone(), true, true, true, None, Some(true))
             .await
             .context("enabling a mock login")?;
@@ -102,6 +102,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
                 manages: None,
                 direct: None,
                 purge: false,
+                all_assists: false,
                 shown: Vec::new(),
             },
         )

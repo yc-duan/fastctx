@@ -50,7 +50,7 @@ pub(super) fn consumed(path: &Path) -> io::Result<Vec<NoticeId>> {
 }
 pub(super) fn bind(path: &Path, child: Child) -> io::Result<()> {
     let job = prepare(path)?;
-    job.change("waited", serde_json::to_vec(&child)?.len(), move |rows, family| {
+    job.change("waited", fastctx_types::json_size(&child)?, move |rows, family| {
         let key = child_key(&child);
         if rows.get_raw(family, &key)?.is_none() {
             rows.put(family, &key, &child)?;
@@ -85,7 +85,7 @@ pub(super) fn freeze(path: &Path, receipt: ExitReceipt) -> io::Result<()> {
     }
     for chunk in receipt.children.chunks(16) {
         let chunk = chunk.to_vec();
-        job.change("exit-children", serde_json::to_vec(&chunk)?.len(), move |rows, family| {
+        job.change("exit-children", fastctx_types::json_size(&chunk)?, move |rows, family| {
             for child in chunk {
                 rows.put(family, &child_key(&child), &child)?;
             }

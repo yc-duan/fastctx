@@ -31,6 +31,7 @@ export interface ComposerQueued {
   readonly editing: boolean;
   readonly sending: boolean;
   readonly error: string | null;
+  readonly returned?: "not_recorded" | "unconfirmed";
 }
 
 /** A command the node took to do once a turn ends, where it stands among

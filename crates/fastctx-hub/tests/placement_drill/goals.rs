@@ -1,46 +1,36 @@
-//! Exercise the actual sentinel read path with a loopback internal-agent model.
+//! A private Codex workbench reviews a goal on an assisting host.
 use super::*;
 use fastctx_types::{
     ResidentId,
-    agent::{ModelProtocol, ModelSettings, OutputLimit},
+    background::{Action, Role},
     goals::{Request, Updated, UserChange},
-    sentinel_settings::{KeyName, Secret, Settings, SettingsReply, WriteSettings},
+    memories::Runner,
 };
+
 pub(super) async fn exercise(
     world: &World,
     host: &Path,
     working_plan: &Path,
     id: &ResidentId,
-    endpoint: &str,
+    login: &Path,
 ) -> Result<()> {
-    let account = Some(name("alice"));
-    let SettingsReply::View { view } = world.sentinel_settings(None, account.clone(), None).await? else {
-        anyhow::bail!("sentinel settings conflicted")
+    let account = name("alice");
+    let storage = fastctx_client::storage::settings(world, None, Some(account.clone())).await?;
+    let computer = storage.devices.iter().find(|d| d.name == machine("alice-pc")).context("review computer")?;
+    let runner = Runner {
+        device: computer.id.clone(),
+        machine: computer.name.clone(),
+        dir: login.into(),
+        model: None,
+        effort: None,
     };
-    world
-        .sentinel_settings(
-            None,
-            account.clone(),
-            Some(WriteSettings {
-                expected: view.version,
-                settings: Settings {
-                    sentinels: true,
-                    goals: true,
-                    home: Some(machine("alice-two")),
-                    model: Some(ModelSettings {
-                        protocol: ModelProtocol::OpenAi,
-                        endpoint: endpoint.into(),
-                        model: "placement-mock".into(),
-                        output_limit: OutputLimit::MaxCompletionTokens,
-                    }),
-                    search: None,
-                },
-            }),
-        )
-        .await?;
-    world
-        .sentinel_key(None, account, KeyName::Model, Some(Secret("placement-fixture-not-a-credential".into())))
-        .await?;
+    fastctx_client::background::request(
+        world,
+        &storage.hub,
+        &account,
+        Action::Configure { role: Role::Goal, expected: None, runner, illustrate: None },
+    )
+    .await?;
     let Updated::Goal { view } = world.goal(id.clone(), Some("host".parse()?), None, Request::Read).await? else {
         anyhow::bail!("goal read conflicted")
     };
@@ -66,7 +56,7 @@ pub(super) async fn exercise(
         }
         pause().await;
     }
-    record("the real goal sentinel read the working materials and reported its judgment", reviewed, json!(null));
+    record("the assigned Codex reviewer read the goal evidence and returned its verdict", reviewed, json!(null));
     let artifacts = working_plan.parent().unwrap().join("artifacts");
     let material = std::fs::read_dir(artifacts)?
         .filter_map(Result::ok)

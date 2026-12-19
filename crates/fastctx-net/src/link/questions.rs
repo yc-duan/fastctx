@@ -72,6 +72,10 @@ struct Parts {
 }
 
 impl Questions {
+    pub(super) fn pending_on(&self, generation: u64) -> bool {
+        self.pending.lock().values().any(|question| question.generation == generation)
+    }
+
     pub(super) fn insert(
         &self,
         id: u64,

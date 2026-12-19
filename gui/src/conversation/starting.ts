@@ -65,18 +65,29 @@ export class Starting {
     // conversation already there.
     this.view.update();
     this.conversation.sending(seed.text, this.here(), seed.attached);
-    requestAnimationFrame(() => this.view.update());
+    const view = this.view;
+    requestAnimationFrame(() => {
+      if (this.seeded === seed && this.element.isConnected) view.update();
+    });
   }
 
-  /** It could not begin: why, as it was given, under the words. */
-  failed(why: string): void {
-    this.conversation.failedToStart(why);
-    this.view.update();
+  status(why: string, opening?: import("./opening").Opening): void {
+    this.conversation.openingStatus(why, opening);
+    this.resume();
+  }
+
+  resume(): void {
+    if (this.seeded && this.element.isConnected) this.view.update(true);
   }
 
   /** The words being carried to the conversation's page. */
   seed(): Seed | null {
     return this.seeded;
+  }
+
+  destroy(): void {
+    this.seeded = null;
+    this.view.destroy();
   }
 
   /** Empty again, for the next conversation begun here. */

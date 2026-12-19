@@ -125,11 +125,11 @@ async fn settled(
     // A Codex compaction only started: its place stays among the words, and
     // the words after it wait, until its turn tells how it ended
     // (`after_compaction`).
-    let later = matches!(result, Ok(done) if compacts_later(node, id, &row.control, done));
+    let later = matches!(result, Ok(Controlled::Done { .. })) && compacts_later(node, id, &row.control);
     if !later {
         crate::composer::forget_command(node, id, &row.id, failed).await?;
+        settle(node, id, row.clone(), result).await?;
     }
-    settle(node, id, row.clone(), result).await?;
     crate::lifecycle::retry::clear(node, id, &control_key(row)?).await.map_err(failure)?;
     node.watchers.changed.tell(id);
     Ok(())
@@ -278,10 +278,6 @@ async fn settle(
     result: &Result<Controlled, Failure>,
 ) -> Result<(), Failure> {
     match result {
-        Ok(done) if compacts_later(node, id, &row.control, done) => {
-            after_compaction(node.clone(), id.clone(), row);
-            return Ok(());
-        }
         Ok(done) => {
             row.state = ControlState::Completed;
             row.result = Some(Box::new(done.clone()));
@@ -296,26 +292,60 @@ async fn settle(
 
 /// Whether what a control answered is only the start of a compaction that
 /// ends with a turn of its own: Codex's.
-fn compacts_later(node: &Node, id: &ResidentId, control: &Control, done: &Controlled) -> bool {
-    matches!(done, Controlled::Done { .. })
-        && (matches!(control, Control::Compact)
-            || matches!(control, Control::Command { name, path: None, .. } if name == "compact"))
+fn compacts_later(node: &Node, id: &ResidentId, control: &Control) -> bool {
+    (matches!(control, Control::Compact)
+        || matches!(control, Control::Command { name, path: None, .. } if name == "compact"))
         && node.residents.about(id).is_some_and(|(about, _)| about.host.agent.as_str() == "codex")
+}
+
+/// A host turn can start and end before the first poll. Record the
+/// previous identity just before dispatch, not when the control was queued.
+/// Host timestamps may have only second precision.
+pub(crate) async fn execute(node: &Arc<Node>, id: &ResidentId, row: &PendingControl) -> Result<Controlled, Failure> {
+    let before = compacts_later(node, id, &row.control)
+        .then(|| (node.residents.now(id).and_then(|now| now.last_turn), node.residents.last_compaction(id)));
+    let result = Box::pin(crate::control::execute(node, id, row.control.clone())).await?;
+    if let Some((previous, boundary)) = before
+        && matches!(result, Controlled::Done { .. })
+    {
+        after_compaction(node.clone(), id.clone(), row.clone(), previous, boundary);
+    }
+    Ok(result)
+}
+
+/// An idle compaction starts only on an empty queue. While this turn
+/// is current, its running control cannot be a later compaction.
+pub(crate) async fn idle_turn(node: &Arc<Node>, id: &ResidentId, turn: &str) -> std::io::Result<bool> {
+    let rows = pending(node, id).await.map_err(std::io::Error::other)?;
+    if !rows
+        .iter()
+        .any(|row| row.automatic && row.state == ControlState::Running && matches!(row.control, Control::Compact))
+    {
+        return Ok(false);
+    }
+    let (node, id, turn) = (node.clone(), id.clone(), turn.to_owned());
+    fastctx_platform::task::blocking(move || crate::stops::requested_turn(&node, &id, &turn).map(|stop| !stop)).await
 }
 
 /// Tells the compaction a control started once its turn has ended: done
 /// where it compacted, failed where it did not.
-fn after_compaction(node: Arc<Node>, id: ResidentId, row: PendingControl) {
+fn after_compaction(
+    node: Arc<Node>,
+    id: ResidentId,
+    row: PendingControl,
+    previous: Option<String>,
+    boundary: Option<jiff::Timestamp>,
+) {
     fastctx_platform::lasting::spawn(move || {
-        let (node, id, mut row) = (node.clone(), id.clone(), row.clone());
+        let (node, id, mut row, previous) = (node.clone(), id.clone(), row.clone(), previous.clone());
         async move {
             let began = std::time::Instant::now();
             let mut seen = false;
             loop {
                 let Some(now) = node.residents.now(&id) else { return };
-                let compacted = node.residents.last_compaction(&id).is_some_and(|at| at > row.at);
-                seen |= now.turn.is_some() || compacted;
-                if seen && now.turn.is_none() && now.since > row.at {
+                let compacted = node.residents.last_compaction(&id).is_some_and(|at| Some(at) != boundary);
+                seen |= now.turn.is_some() || compacted || now.last_turn != previous;
+                if now.turn.is_none() && now.last_turn != previous {
                     if compacted {
                         row.state = ControlState::Completed;
                         row.result = Some(Box::new(Controlled::Done { said: None }));
@@ -626,7 +656,7 @@ fn drain_now<'a>(
                 crate::control_long::start(node, id, row);
                 return Ok(());
             }
-            let result = Box::pin(crate::control::execute(node, id, row.control.clone())).await;
+            let result = execute(node, id, &row).await;
             let deferred = result.as_ref().err().is_some_and(|error| error.code == Some(FailureCode::HostUnavailable));
             // How it ended is told in its conversation; the queue goes on.
             if let Err(error) = end(node, id, row, result).await

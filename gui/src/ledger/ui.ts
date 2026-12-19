@@ -1,5 +1,6 @@
 // The few marks every page of the ledger draws the same way.
 
+import { t } from "../labels";
 import { ActsMenu } from "../app/acts-menu";
 import { meter } from "../app/usage/draw";
 import { agentGlyph, glyph } from "../conversation/glyphs";
@@ -50,7 +51,7 @@ export function toggle(act: string, on: boolean, word: string, more = ""): strin
 /** A few words to choose one of: the chosen one washed. */
 export function choices(act: string, options: [string, string][], chosen: string, more = ""): string {
   return `<div class="choice-options">${options
-    .map(([value, word]) => `<button type="button" class="choice${value === chosen ? " chosen" : ""}" data-act="${act}" data-value="${escape(value)}" ${more}>${escape(word)}</button>`)
+    .map(([value, word]) => `<button type="button" aria-pressed="${value === chosen}" class="choice${value === chosen ? " chosen" : ""}" data-act="${act}" data-value="${escape(value)}" ${more}>${escape(word)}</button>`)
     .join("")}</div>`;
 }
 
@@ -74,8 +75,8 @@ export function dayPicker(picked: (day: Date) => void, chosen: Date | null = nul
       const day = new Date(month.getFullYear(), month.getMonth(), index + 1);
       return `<button type="button" data-day="${index + 1}" class="${at && day.getTime() === at.getTime() ? "chosen" : ""}"${day < today ? " disabled" : ""}>${index + 1}</button>`;
     });
-    element.innerHTML = `<header><button type="button" data-month="-1" aria-label="上个月">${glyph("back", 14)}</button><b>${month.getFullYear()} 年 ${month.getMonth() + 1} 月</b><button type="button" class="lg-next" data-month="1" aria-label="下个月">${glyph("back", 14)}</button></header>
-      <div class="lg-cal-grid">${["一", "二", "三", "四", "五", "六", "日"].map((name) => `<i>${name}</i>`).join("")}${"<span></span>".repeat(lead)}${days.join("")}</div>`;
+    element.innerHTML = `<header><button type="button" data-month="-1" aria-label="${t("上个月","Previous month")}">${glyph("back", 14)}</button><b>${month.toLocaleDateString(t("zh-CN","en-US"),{year:"numeric",month:"long"})}</b><button type="button" class="lg-next" data-month="1" aria-label="${t("下个月","Next month")}">${glyph("back", 14)}</button></header>
+      <div class="lg-cal-grid">${[t("一", "M"), t("二", "T"), t("三", "W"), t("四", "T"), t("五", "F"), t("六", "S"), t("日", "S")].map((name) => `<i>${name}</i>`).join("")}${"<span></span>".repeat(lead)}${days.join("")}</div>`;
   };
   element.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>("button");

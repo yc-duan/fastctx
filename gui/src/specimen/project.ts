@@ -1,5 +1,4 @@
-// A project to look at: the map of mark50 and one of its
-// journals, in the shapes the node answers `project map` and `journal read`.
+// The project list and the map use the same sample names and locations.
 
 import type { EntryStamp, JournalView, MapView, ProjectRecord, Writer } from "../world/world";
 
@@ -7,22 +6,37 @@ const at = (time: string) => `2026-10-${time}Z`;
 const claude: Writer = { kind: "resident", address: { machine: "laptop", resident: "claude-2b1c" } };
 const codex: Writer = { kind: "resident", address: { machine: "laptop", resident: "codex-91c0" } };
 
-const record: ProjectRecord = {
-  version: 3,
-  name: "mark50 研发",
-  what: "为 Mark 50 战衣研发纳米单元的控制固件，并在真机上验证。",
-  machines: ["desktop", "laptop", "lab"],
-  places: [
-    { what: "固件源码（git 仓库）", machine: "laptop", path: "/home/me/mark50" },
-    { what: "定论", machine: "laptop", path: "/home/me/mark50/specs" },
-    { what: "仿真与训练数据", machine: "lab", path: "/data/mark50-sim" },
-    { what: "持续集成", machine: "lab", path: "/srv/mark50-ci" },
-  ],
-  canon: { machine: "laptop", path: "/home/me/mark50/specs" },
-  by: { kind: "user" },
-  on: "desktop",
-  at: at("01T09:12:00"),
-};
+export function sampleRecord(town: string, english: boolean): ProjectRecord {
+  const t = (zh: string, en: string) => english ? en : zh;
+  const shared = { version: 3, by: { kind: "user" as const }, on: "desktop", at: at("01T09:12:00") };
+  if (town === "ingest") {
+    return {
+      ...shared,
+      name: t("ingest 服务", "Sensor ingest"),
+      what: t("把传感器日志批量写进时序库的服务，跑在 lab 上。", "A service on lab that writes batches of sensor logs to a time series database."),
+      machines: ["laptop", "desktop", "lab"],
+      places: [
+        { what: t("源码", "Source"), machine: "laptop", path: "/srv/ingest" },
+        { what: t("测试数据", "Test data"), machine: "lab", path: "/srv/ingest/fixtures" },
+        { what: t("部署配置", "Deployment"), machine: "desktop", path: "D:/work/ingest/deploy" },
+      ],
+      canon: null,
+    };
+  }
+  return {
+    ...shared,
+    name: t("mark50 研发", "Mark 50 firmware"),
+    what: t("为 Mark 50 战衣研发纳米单元的控制固件，并在真机上验证。", "Develop and test the Mark 50 controller firmware on real hardware."),
+    machines: ["desktop", "laptop", "lab"],
+    places: [
+      { what: t("固件源码（git 仓库）", "Firmware repository"), machine: "laptop", path: "/home/me/mark50" },
+      { what: t("定论", "Decisions"), machine: "laptop", path: "/home/me/mark50/specs" },
+      { what: t("仿真与训练数据", "Simulation and training data"), machine: "lab", path: "/data/mark50-sim" },
+      { what: t("持续集成", "Continuous integration"), machine: "lab", path: "/srv/mark50-ci" },
+    ],
+    canon: { machine: "laptop", path: "/home/me/mark50/specs" },
+  };
+}
 
 function stamp(id: string, time: string, by: Writer, agent: "claude" | "codex", extra: Partial<EntryStamp> = {}): EntryStamp {
   return {
@@ -39,12 +53,16 @@ function stamp(id: string, time: string, by: Writer, agent: "claude" | "codex", 
   };
 }
 
-export function specimenMap(): MapView {
+export function specimenMap(town: string, english: boolean): MapView {
+  const common = {
+    town,
+    ledger: `/home/me/.fastctx/world/towns/${town}/ledger`,
+    record: sampleRecord(town, english),
+    opened: { by: { kind: "user" as const }, on: "desktop", at: at("01T09:12:00") },
+  };
+  if (town === "ingest") return { ...common, pages: [], journals: [], canon: null };
   return {
-    town: "mark50",
-    ledger: "/home/me/.fastctx/world/towns/mark50/ledger",
-    record,
-    opened: { by: { kind: "user" }, on: "desktop", at: at("01T09:12:00") },
+    ...common,
     pages: [],
     journals: [
       {

@@ -37,6 +37,8 @@ use crate::run::window::bytes;
 /// How to look.
 #[derive(Clone, Debug)]
 pub struct Options {
+    /// Return a contiguous page instead of an outline when no range is given.
+    pub paged: bool,
     /// Lines `first..=last`, counting from 1, of every text file.
     pub lines: Option<(u64, u64)>,
     /// Characters `first..=last` of each line shown, counting from 1 as the
@@ -79,6 +81,7 @@ impl Default for Options {
     fn default() -> Self {
         let standard = crate::run::allowance::Allowance::STANDARD;
         Self {
+            paged: false,
             lines: None,
             chars: None,
             pages: None,
@@ -99,7 +102,8 @@ impl Default for Options {
 
 impl Options {
     fn exploring(&self) -> bool {
-        self.lines.is_none()
+        !self.paged
+            && self.lines.is_none()
             && self.chars.is_none()
             && self.pages.is_none()
             && self.sheet.is_none()
@@ -270,26 +274,49 @@ fn write_answer(
     Ok(Viewed { seen, failed, pictures })
 }
 
+/// A reader continuing through text uses line counts from the decoder,
+/// never line numbers parsed from the contents of the file.
+pub(crate) struct LineWindow {
+    pub shown: u64,
+    pub total: u64,
+    pub next_character: Option<u64>,
+}
+
+pub(crate) fn page(path: &Path, options: &Options) -> io::Result<Section> {
+    let budget = bytes(options.budget);
+    look(path, options, budget, explore::Limits::alone(budget)).map(|(section, _)| section)
+}
+
 /// One path's part of the answer.
-struct Section {
-    text: String,
+pub(crate) struct Section {
+    pub text: String,
+    pub lines: Option<LineWindow>,
     /// What it costs against the budget, in bytes, an image at its fixed
     /// cost.
     cost: usize,
     /// Whether any of the file's content is shown.
-    shown: bool,
+    pub shown: bool,
     /// Whether the budget ran out in it, so later files are not shown.
-    partial: bool,
-    failed: bool,
+    pub partial: bool,
+    pub failed: bool,
     /// Whether all of the file is shown.
     whole: bool,
-    pictures: Vec<fastctx_types::run_facts::StepPicture>,
+    pub pictures: Vec<fastctx_types::run_facts::StepPicture>,
 }
 
 impl Section {
     fn note(path: &Path, options: &Options, facts: &str) -> Self {
         let text = format!("{}\n", head(path, options, facts));
-        Self { cost: text.len(), text, shown: false, partial: false, failed: false, whole: false, pictures: Vec::new() }
+        Self {
+            cost: text.len(),
+            text,
+            lines: None,
+            shown: false,
+            partial: false,
+            failed: false,
+            whole: false,
+            pictures: Vec::new(),
+        }
     }
 
     fn error(path: &Path, options: &Options, facts: &str) -> Self {
@@ -488,7 +515,16 @@ fn image(
         mime: mime.to_string(),
     };
     Ok((
-        Section { text, cost, shown: true, partial: false, failed: false, whole: true, pictures: vec![picture] },
+        Section {
+            text,
+            cost,
+            lines: None,
+            shown: true,
+            partial: false,
+            failed: false,
+            whole: true,
+            pictures: vec![picture],
+        },
         Some(seen),
     ))
 }

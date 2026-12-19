@@ -60,32 +60,42 @@ async fn save_inner(
         if !file.metadata().map_err(|error| error.to_string())?.is_file() {
             return Err("the source must be an ordinary file".into());
         }
-        #[cfg(windows)]
-        let destination = {
-            let _ = app;
-            windows::choose(window, suggested_name).await?
-        };
-        #[cfg(target_os = "linux")]
-        let destination = {
-            let _ = (app, window);
-            linux::choose(suggested_name).await?
-        };
-        #[cfg(target_os = "macos")]
-        let destination = {
-            let _ = window;
-            macos::choose(app, suggested_name).await?
-        };
-        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-        let destination: Option<std::path::PathBuf> = {
-            let _ = (app, window);
-            return Err("save as is not supported on this platform".into());
-        };
+        let destination = choose(app, window, suggested_name).await?;
         let Some(destination) = destination else { return Ok(Outcome::Cancelled) };
         tokio::task::spawn_blocking(move || copy(file, &source, &destination))
             .await
             .map_err(|error| error.to_string())??;
         Ok(Outcome::Saved)
     }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) async fn choose(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    suggested_name: String,
+) -> Result<Option<std::path::PathBuf>, String> {
+    #[cfg(windows)]
+    let destination = {
+        let _ = app;
+        windows::choose(window, suggested_name).await?
+    };
+    #[cfg(target_os = "linux")]
+    let destination = {
+        let _ = (app, window);
+        linux::choose(suggested_name).await?
+    };
+    #[cfg(target_os = "macos")]
+    let destination = {
+        let _ = window;
+        macos::choose(app, suggested_name).await?
+    };
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let destination: Option<std::path::PathBuf> = {
+        let _ = (app, window);
+        return Err("save as is not supported on this platform".into());
+    };
+    Ok(destination)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -98,6 +108,7 @@ fn copy(mut source: std::fs::File, source_path: &Path, destination: &Path) -> Re
     let bytes = std::io::copy(&mut std::io::Read::take(&mut source, before.size), temporary.as_file_mut())
         .map_err(|error| error.to_string())?;
     temporary.flush().map_err(|error| error.to_string())?;
+    temporary.as_file().sync_all().map_err(|error| error.to_string())?;
     let after = fastctx_platform::file_read::snapshot(&source, &source.metadata().map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())?;
     let current = {

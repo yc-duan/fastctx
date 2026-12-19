@@ -8,6 +8,7 @@ mod claude_session_cache;
 mod claude_work_cache;
 mod execute;
 mod helper;
+mod integrations;
 mod inventory;
 mod logout;
 #[cfg(target_os = "linux")]
@@ -33,7 +34,13 @@ pub fn managed(world: &fastctx_types::layout::WorldDir) -> anyhow::Result<Option
 
 pub(crate) fn entries(path: &std::path::Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
     match std::fs::read_dir(path) {
-        Ok(entries) => entries.collect(),
+        Ok(entries) => {
+            // A preview and its execution can enumerate the same directory
+            // in different orders. Step ids are assigned in this order.
+            let mut entries = entries.collect::<std::io::Result<Vec<_>>>()?;
+            entries.sort_by_key(std::fs::DirEntry::file_name);
+            Ok(entries)
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }

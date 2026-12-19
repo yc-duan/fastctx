@@ -13,6 +13,8 @@
 
 import type { DiffRow } from "../conversation/diff";
 import { fileKind, leafOf } from "../conversation/file-kind";
+import { BookReader } from "./book-reader";
+import type { ReadWindow } from "./book-pages";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { LineSource } from "../longview";
@@ -50,6 +52,8 @@ export interface FileViewOptions {
   path: string;
   /** Its changes, the latest first. */
   changes: FileChange[];
+  /** A dedicated path query on the computer's files page. */
+  history?: ReadWindow | undefined;
   tab?: ViewTab | undefined;
   now(): number;
   /** Where it is shown among its machine's folders, offered in the head. */
@@ -78,6 +82,8 @@ export class FileView {
   private interrupted = false;
   private tab: ViewTab;
   private changes: FileChange[];
+  private readonly history: BookReader | null;
+  private count = LISTED;
   /** The changes opened, and those whose lines were read. */
   private readonly opened = new Set<string>();
   private readonly rows = new Map<string, DiffRow[] | null | "reading">();
@@ -91,7 +97,10 @@ export class FileView {
     this.changes = options.changes;
     const gone = this.changes[0]?.how === "removed";
     this.tab = options.tab ?? (gone ? "changes" : "content");
-    if (!this.changes.length) this.tab = "content";
+    this.history = options.history ? new BookReader(words, options.history, machine, (changes) => {
+      this.replaceChanges(changes);
+    }, path) : null;
+    if (!this.changes.length && !this.history) this.tab = "content";
     for (const change of this.changes.slice(0, OPEN)) this.opened.add(change.id);
     this.element.className = "fx-view";
     // Where it is, quiet, and the way to it among its machine's folders;
@@ -137,6 +146,7 @@ export class FileView {
   }
 
   leave(): void {
+    this.history?.stop();
     this.request.abort();
     for (const stop of this.stops) stop();
     this.stops = [];
@@ -149,7 +159,7 @@ export class FileView {
 
   /** Turns it to what it holds, or to its changes where it has any. */
   turn(tab: ViewTab): void {
-    if (tab === this.tab || (tab === "changes" && !this.changes.length)) return;
+    if (tab === this.tab || (tab === "changes" && !this.changes.length && !this.history)) return;
     this.tab = tab;
     this.drawTabs();
     this.show();
@@ -157,8 +167,23 @@ export class FileView {
 
   /** Its changes as they now stand: drawn again only where they differ. */
   update(changes: FileChange[]): void {
-    const same = changes.length === this.changes.length && changes.every((change, index) => change.id === this.changes[index]!.id && change.added === this.changes[index]!.added && change.removed === this.changes[index]!.removed);
-    if (same) return;
+    if (this.history?.ready) {
+      if (this.tab === "changes") void this.history.load();
+      return;
+    }
+    this.replaceChanges(changes);
+  }
+
+  private replaceChanges(changes: FileChange[]): void {
+    const same = changes.length === this.changes.length && changes.every((change, index) => {
+      const old = this.changes[index]!;
+      return change.id === old.id && change.at === old.at && change.how === old.how && change.session === old.session &&
+        change.agent === old.agent && change.seen === old.seen && change.added === old.added && change.removed === old.removed;
+    });
+    if (same) {
+      if (this.history?.ready) this.drawTabs();
+      return;
+    }
     const first = !this.changes.length;
     this.changes = changes;
     if (first) for (const change of changes.slice(0, OPEN)) this.opened.add(change.id);
@@ -172,11 +197,12 @@ export class FileView {
     const sum = this.element.querySelector<HTMLElement>(".fx-sum")!;
     const added = this.changes.reduce((total, change) => total + change.added, 0);
     const removed = this.changes.reduce((total, change) => total + change.removed, 0);
-    sum.innerHTML = this.changes.length ? figures(added, removed) : "";
-    tabs.hidden = !this.changes.length;
+    sum.innerHTML = this.changes.length && (!this.history || this.history.ready && !this.history.partial) ? figures(added, removed) : "";
+    tabs.hidden = !this.changes.length && !this.history;
     const tab = (id: ViewTab, said: string) => `<button type="button" class="segment${id === this.tab ? " chosen" : ""}" role="radio" aria-checked="${id === this.tab}" data-tab="${id}">${escape(said)}</button>`;
     // How many changes is said only where there are several.
-    tabs.innerHTML = `${tab("content", words.view.content)}${tab("changes", words.view.changes(this.changes.length > 1 ? this.changes.length : 0))}`;
+    const showCount = !this.history || (this.history.ready && !this.history.partial);
+    tabs.innerHTML = `${tab("content", words.view.content)}${tab("changes", words.view.changes(showCount && this.changes.length > 1 ? this.changes.length : 0))}`;
   }
 
   private show(): void {
@@ -187,7 +213,10 @@ export class FileView {
         this.contentDrawn = true;
         void this.read();
       }
-    } else this.drawChanges();
+    } else {
+      this.drawChanges();
+      if (this.history) void this.history.load();
+    }
   }
 
   private pressed(event: MouseEvent): void {
@@ -201,6 +230,11 @@ export class FileView {
       this.tab = tab;
       this.drawTabs();
       this.show();
+      return;
+    }
+    if (target.closest("[data-show-changes]")) {
+      this.count += LISTED;
+      this.drawChanges();
       return;
     }
     if (target.closest(".fx-change-head a")) return;
@@ -222,13 +256,18 @@ export class FileView {
   // The changes.
 
   private drawChanges(): void {
+    this.displayChanges();
+    if (this.history) this.changed.append(this.history.element);
+  }
+
+  private displayChanges(): void {
     const { words, seams } = this.options;
     const now = this.options.now();
     if (!this.changes.length) {
       this.changed.innerHTML = `<p class="fx-note">${escape(words.view.noChanges)}</p>`;
       return;
     }
-    const listed = this.changes.slice(0, LISTED);
+    const listed = this.changes.slice(0, this.count);
     // A conversation's one change of the file needs no line of its own: the
     // head already says how many lines.
     const lone = !!this.options.own && this.changes.length === 1;
@@ -244,7 +283,7 @@ export class FileView {
         const head = lone ? "" : `<div class="fx-change-head" role="button" tabindex="0" aria-expanded="${open}">${line}${glyph("chevron", 16)}</div>`;
         return `<section class="fx-change${open ? " open" : ""}" data-change="${escape(change.id)}">${head}<div class="fx-change-fold"><div class="fx-change-body"></div></div></section>`;
       })
-      .join("")}${this.changes.length > LISTED ? `<p class="fx-note">${escape(words.view.earlier(this.changes.length - LISTED))}</p>` : ""}`;
+      .join("")}${this.changes.length > this.count ? `<button class="text-button fx-note" type="button" data-show-changes>${escape(words.view.earlier(this.changes.length - this.count))}</button>` : ""}`;
     for (const section of this.changed.querySelectorAll<HTMLElement>(".fx-change.open")) this.fill(section, section.dataset.change!);
   }
 

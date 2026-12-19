@@ -77,6 +77,7 @@ pub(crate) fn user(goal: &mut Goal, requested: UserChange, change: Change<'_>) -
                 )
             }) {
                 goal.runtime.pending = None;
+                goal.claim = None;
             }
             remember(goal, change, "edited", String::new());
         }
@@ -85,6 +86,9 @@ pub(crate) fn user(goal: &mut Goal, requested: UserChange, change: Change<'_>) -
             remember(goal, change, "resumed", String::new());
         }
         UserChange::Pause => {
+            if matches!(&change.author, Author::Resident { address } if *address == goal.resident) {
+                return mark(goal, Mark::Pause, change);
+            }
             let reason = if matches!(change.author, Author::Resident { .. }) {
                 words::REQUESTER_PAUSED
             } else {
@@ -118,14 +122,23 @@ pub(crate) fn mark(goal: &mut Goal, mark: Mark, change: Change<'_>) -> Result<()
             nonempty(&statement, words::BLANK_STATEMENT)?;
             (Status::Blocked, Some(statement.clone()), "blocked", statement)
         }
-        Mark::Pause => (Status::Paused, None, "pause_claimed", words::AGENT_PAUSED.into()),
+        Mark::Pause => {
+            if goal.status == Status::Complete {
+                return Err(Failure::not_run("this goal has ended"));
+            }
+            if goal.status == Status::Paused {
+                return Err(Failure::not_run("this goal is already paused"));
+            }
+            goal.runtime.retry = None;
+            (Status::Paused, None, "paused", words::AGENT_PAUSED.into())
+        }
     };
     goal.status = status;
     goal.runtime.pending = None;
     goal.statement = statement;
     goal.stop =
         (status != Status::Complete).then(|| Stop { kind: StopKind::Claimed, reason: reason.clone(), resume_at: None });
-    goal.claim = (status != Status::Complete).then(|| Claim { status, turn: change.turn.clone(), at: change.at });
+    goal.claim = (status == Status::Blocked).then(|| Claim { status, turn: change.turn.clone(), at: change.at });
     if goal.claim.is_some() {
         goal.runtime.settled_turn = None;
     }

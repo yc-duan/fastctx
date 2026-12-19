@@ -99,7 +99,7 @@ export class FindContent {
       ({ key: `${block.key}/${key}`, stamp, target: { block: block.key, ...target }, read });
     const stamp = String(block.stamp);
     // Turns not held are found by the shell, not here.
-    if (block.kind === "gap") return;
+    if (block.kind === "gap" || block.kind === "brief") return;
     if (block.kind === "say") {
       yield part("body", stamp, {}, () => htmlText(render(block.text)));
       return;

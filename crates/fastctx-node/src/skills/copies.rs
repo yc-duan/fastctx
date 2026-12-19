@@ -219,7 +219,7 @@ pub(crate) async fn prepare(
                 generation.users.push(owner.clone());
             }
         }
-        let metadata = serde_json::to_vec(&kept).map_err(failure)?.len() as u64;
+        let metadata = fastctx_types::json_size(&kept).map_err(failure)? as u64;
         let held = kept
             .generations
             .values()

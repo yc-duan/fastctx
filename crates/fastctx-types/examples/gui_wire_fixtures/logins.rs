@@ -90,6 +90,8 @@ pub fn fixtures() -> Fixtures {
             ],
             end: Some(ChangeEnd::Done {
                 at,
+                workbench: Some(true),
+                leftovers: vec!["AGENTS.md.old is still in use".into()],
                 kept: vec![Kept { location: "AGENTS.md".into(), reason: "changed since apply; left untouched".into() }],
             }),
         }),
@@ -112,6 +114,7 @@ pub fn fixtures() -> Fixtures {
             cause: fastctx_types::risk::Cause::Event { event: "ev-0123456789abcdef0123".into() },
         }],
         auto_off: true,
+        refresh_pending: None,
     };
     let candidate = Login {
         dir: "/home/me/.claude-work".into(),
@@ -151,6 +154,10 @@ pub fn fixtures() -> Fixtures {
         workbench: false,
         // Past the whole login's line: held there.
         ledger: Some(LedgerWeek {
+            total: Some(fastctx_types::logins::WeekEstimate {
+                figure: fastctx_types::usage::Usd(3_000_000_000),
+                spent: fastctx_types::usage::Usd(1_960_000_000),
+            }),
             fable: 101,
             fable_held: true,
             shares: vec![WeekShare {
@@ -166,6 +173,7 @@ pub fn fixtures() -> Fixtures {
         mine: None,
         pauses: Vec::new(),
         auto_off: false,
+        refresh_pending: None,
     };
     // What one the owner's login assists with a part of it is told of it.
     let assisted = Login {
@@ -211,8 +219,10 @@ pub fn fixtures() -> Fixtures {
         mine: None,
         pauses: Vec::new(),
         auto_off: false,
+        refresh_pending: None,
     };
     let record = MachineLogins {
+        background_codex: false,
         machine: machine.clone(),
         by_login: true,
         scan: Some(Scan {
@@ -301,6 +311,7 @@ pub fn fixtures() -> Fixtures {
                     mine: None,
                     pauses: Vec::new(),
                     auto_off: false,
+                    refresh_pending: Some(fastctx_types::logins::RefreshPending::Inventory),
                 }],
                 candidates: vec![],
                 elsewhere: vec![],
@@ -341,6 +352,7 @@ pub fn fixtures() -> Fixtures {
         ],
     };
     let empty = MachineLogins {
+        background_codex: false,
         machine: "laptop".parse().unwrap(),
         scan: Some(Scan {
             started_at: at,
@@ -462,7 +474,7 @@ pub fn fixtures() -> Fixtures {
         into: false,
         started_at: at,
         steps: vec![ChangeStep { step: Step::Files { changed: vec![] }, state: StepState::Done }],
-        end: Some(ChangeEnd::Done { at, kept: vec![] }),
+        end: Some(ChangeEnd::Done { at, workbench: None, leftovers: vec![], kept: vec![] }),
     };
     Fixtures {
         calls: vec![

@@ -69,7 +69,7 @@ export interface FocusServers {
   /** A switch was turned: every server it goes without now. */
   changed(off: string[]): void;
   /** Draws the panel again once the list has come. */
-  watch(redraw: () => void): void;
+  watch(redraw: () => void): () => void;
 }
 
 export interface FocusPanelOptions {
@@ -106,6 +106,7 @@ export class FocusPanel {
   private reach = CHOICE_ROWS;
   private inside = new Map<string, number>();
   private unwatch = () => {};
+  private stopServers?: (() => void) | undefined;
 
   constructor(
     private readonly options: FocusPanelOptions,
@@ -131,7 +132,6 @@ export class FocusPanel {
       if (event.key === "Enter") event.preventDefault();
     });
     this.element.addEventListener("click", (event) => this.click(event));
-    options.servers?.watch(() => this.draw());
     this.draw();
   }
 
@@ -148,8 +148,16 @@ export class FocusPanel {
     this.draw();
   }
 
+  leave(): void {
+    this.stopServers?.();
+    this.stopServers = undefined;
+    this.unwatch();
+    this.picker.close();
+  }
+
   /** Drawn again for the machines as they stand now. */
   refresh(): void {
+    this.stopServers ??= this.options.servers?.watch(() => this.draw());
     this.draw();
   }
 

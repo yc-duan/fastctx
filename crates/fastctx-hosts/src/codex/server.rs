@@ -45,6 +45,7 @@ pub enum Inbound {
 }
 
 pub struct AppServer {
+    pub(super) address: String,
     instance: String,
     process: Option<fastctx_types::ProcessIdentity>,
     child: Arc<Child>,
@@ -149,6 +150,7 @@ impl AppServer {
             }
         };
         let server = Arc::new(Self {
+            address: transport.address,
             process,
             instance: format!("{}:{}", transport.child.pid(), jiff::Timestamp::now()),
             child: transport.child,

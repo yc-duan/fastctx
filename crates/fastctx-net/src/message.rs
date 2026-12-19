@@ -14,6 +14,8 @@ pub enum Body {
     /// Asks the receiver to do something now.
     Call {
         call: RemoteCall,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        packed_reply: bool,
         /// The name its caller gives the call when it submits work
         /// (`fastctx_types::submission`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,13 +33,23 @@ pub enum Body {
     /// A call that comes with the envelope's data connection, whose source
     /// is the caller: the two ends exchange what the call is about, such as
     /// the files of a copy, while the call waits for its answer.
-    StreamCall { call: RemoteCall },
+    StreamCall {
+        call: RemoteCall,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        packed_reply: bool,
+    },
     /// The answer to the call the envelope names.
     Answer { result: RemoteResult },
     /// The answer to the call the envelope names, too large for a message:
     /// it follows over the envelope's data connection, as the JSON of a
     /// `RemoteResult`.
-    LargeAnswer { carried: Carried },
+    LargeAnswer {
+        carried: Carried,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unpacked: Option<u32>,
+    },
+    /// A zstd frame of the result, only for callers that explicitly asked.
+    PackedAnswer { unpacked: u32, data: String },
 }
 
 /// What a letter holds. The sender names it with `id`: the receiver takes a
@@ -97,12 +109,6 @@ pub fn worked_for(from: &fastctx_types::MachineName, call: &RemoteCall) -> Optio
         RemoteCall::On { origin, .. } | RemoteCall::Follow { origin, .. } => Some(origin.resident.clone()),
         RemoteCall::Run { resident, .. } | RemoteCall::Place { resident, .. } => Some(address(resident)),
         RemoteCall::Ask { asker, .. } => Some(address(asker)),
-        RemoteCall::SentinelHome { request: fastctx_types::sentinel_control::HomeRequest::Begin { owner, .. } } => {
-            Some(owner.clone())
-        }
-        RemoteCall::SentinelHome { request: fastctx_types::sentinel_control::HomeRequest::Judge { request } } => {
-            Some(request.owner.clone())
-        }
         _ => None,
     }
 }

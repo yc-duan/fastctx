@@ -1,12 +1,10 @@
 //! Scenes of the places whose states the development World cannot show:
 //! a host's own agents under a conversation, pauses Claude's safety
-//! classifier set and the conversations they sealed, and sentinels that
-//! watched and woke. What they show is made up here.
+//! classifier set and the conversations they sealed. What they show is made up here.
 
 use fastctx_types::access::{HubAccount, HubId};
 use fastctx_types::collaboration::{Branch, NativeAgent, Tree};
 use fastctx_types::risk::{Cause, PauseEvent, PauseState, Subject};
-use fastctx_types::sentinel_control::Watched;
 use fastctx_types::{AccountName, Address, AgentName, MachineName};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
@@ -15,7 +13,6 @@ use crate::app::Ctx;
 use crate::pages::Page;
 use crate::places::agents::Key;
 use crate::places::agents::risk::RiskPage;
-use crate::places::settings::watched::WatchedPage;
 use crate::places::side::Of;
 use crate::places::side::team::TeamPage;
 
@@ -25,10 +22,6 @@ fn address(resident: &str, on: &str) -> Address {
 
 fn ago(now: Timestamp, minutes: i64) -> Timestamp {
     now - SignedDuration::from_mins(minutes)
-}
-
-fn millis(at: Timestamp) -> i64 {
-    at.as_millisecond()
 }
 
 fn branch(address: Address, label: Option<&str>, born: Timestamp, agents: Vec<NativeAgent>) -> Branch {
@@ -126,47 +119,7 @@ fn risk(now: Timestamp) -> RiskPage {
     RiskPage::new(vec!["智能体".into()], key, None, by, pauses, false, "风控").with_events(events)
 }
 
-/// Sentinels of the account: one watching a page, one that woke on its
-/// time and was satisfied, one that could not watch any more.
-fn watched(now: Timestamp) -> WatchedPage {
-    let summary =
-        |id: &str, kind: &str, tell: &str, condition: &str, phase: &str, owner: &str, reason: Option<&str>| {
-            json!({
-                "definition": {
-                    "id": id, "hub": "test", "account": "dyc", "owner": address(owner, "desktop"),
-                    "home": "desktop", "kind": kind, "generation": 1, "tell": tell,
-                    "condition": condition, "at": [millis(ago(now, 10))]
-                },
-                "phase": phase,
-                "plan": "Look at the page every few minutes; wake the owner when it says the run passed.",
-                "latest": null,
-                "reason": reason
-            })
-        };
-    let wake = |minutes: i64, why: serde_json::Value, input: u64, output: u64| json!({ "at": millis(ago(now, minutes)), "why": why, "input": input, "output": output, "cached": input / 2, "requests": 2, "elapsed_ms": 4200 });
-    let watched: Vec<Watched> = serde_json::from_value(json!([
-        {
-            "summary": summary("s-690e0370854e9901", "web", "CI 跑完时叫醒我", "the run on ci/beta33 has passed or failed", "watching", "claude-2b1c", None),
-            "wakes": [ wake(180, json!({"kind": "started"}), 9200, 310), wake(60, json!({"kind": "due"}), 8800, 120), wake(5, json!({"kind": "due"}), 8900, 140) ]
-        },
-        {
-            "summary": summary("s-690e0370854e9902", "local", "十分钟后回来看部署", "", "satisfied", "codex-7f3a", None),
-            "wakes": [ wake(60 * 26, json!({"kind": "due"}), 0, 0) ]
-        },
-        {
-            "summary": summary("s-690e0370854e9903", "web", "包发到镜像站时告诉我", "the mirror lists 1.0.1-beta.33", "unable", "claude-2b1c", Some("the mirror's page needs a login")),
-            "wakes": [ wake(60 * 50, json!({"kind": "started"}), 7000, 260), wake(60 * 49, json!({"kind": "broken", "reason": "the mirror's page needs a login"}), 6900, 90) ]
-        }
-    ]))
-    .expect("watched sentinels");
-    WatchedPage::showing(vec!["设置".into()], "全部观测", watched)
-}
-
 pub(crate) fn scenes(ctx: &Ctx) -> Vec<(&'static str, Page)> {
     let now = ctx.now;
-    vec![
-        ("side-team-agents", Page::View(Box::new(team(now)))),
-        ("agents-risk-events", Page::View(Box::new(risk(now)))),
-        ("settings-watched", Page::View(Box::new(watched(now)))),
-    ]
+    vec![("side-team-agents", Page::View(Box::new(team(now)))), ("agents-risk-events", Page::View(Box::new(risk(now))))]
 }

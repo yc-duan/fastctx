@@ -3,7 +3,6 @@
 use crate::Node;
 use fastctx_client::cache::{Cache, LastPageKey};
 use fastctx_types::access::{HubId, Written};
-use fastctx_types::assets::{Holders, conversation_classes};
 use fastctx_types::timeline_pages::{TimelineAsk, TimelineFrom, TimelineTold};
 use fastctx_types::{Address, ResidentId};
 use std::sync::Arc;
@@ -17,50 +16,14 @@ fn identity(node: &Node, machine: &Written, resident: &ResidentId) -> Option<Las
     let links = node.locate(machine).ok()?;
     let [link] = links.as_slice() else { return None };
     let view = crate::authorization::current_view(link).ok()?;
-    let target = view.member(&machine.name)?;
-    let accounts: Vec<_> = view.me()?.logins.iter().cloned().collect();
     let library = &node.assets.as_ref()?.library;
-    let hub = link.membership().id.clone();
-    // A host-only holding and an ambiguous account have no private display page.
     if node.links().iter().any(|link| {
         let view = link.view();
         view.directory.shares.iter().any(|share| view.is_me(&share.machine))
     }) {
         return None;
     }
-    let classes = conversation_classes();
-    let mut found = None;
-    for scope in library.scopes_ending(&format!("/{resident}")).ok()? {
-        if !scope.key.starts_with("c/")
-            || scope.hub.as_deref() != Some(hub.as_str())
-            || !scope.allowed.as_ref().is_some_and(|allowed| {
-                allowed
-                    .lines()
-                    .any(|name| classes.iter().any(|class| class.holders == Holders::Logged && class.prefix == name))
-            })
-            || !fastctx_client::timeline_copy::lives_on(library, &scope, &target.name, Some(&view.directory))
-        {
-            continue;
-        }
-        for account in &accounts {
-            if !fastctx_client::timeline_copy::read_by(&view.directory, &scope, &accounts, Some(account)) {
-                continue;
-            }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(LastPageKey {
-                hub: hub.clone(),
-                address: Address { machine: target.name.clone(), resident: resident.clone() },
-                scope: scope.key.clone(),
-                holding: scope.holding,
-                machine_key: target.key.to_string(),
-                account: account.clone(),
-                opened: view.directory.account(account)?.opened.as_millisecond(),
-            });
-        }
-    }
-    found
+    LastPageKey::for_reader(library, &view, &machine.name, resident, |_| false)
 }
 
 pub(crate) async fn get(node: &Arc<Node>, machine: Written, resident: ResidentId) -> Option<TimelineTold> {

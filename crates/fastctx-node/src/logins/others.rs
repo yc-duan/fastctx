@@ -9,10 +9,9 @@ use std::path::{Path, PathBuf};
 
 use fastctx_install::agents::Agent;
 use fastctx_install::apply;
-use fastctx_types::AgentName;
 use fastctx_types::agents::{Fact, Integration};
 use fastctx_types::ipc::Failure;
-use fastctx_types::logins::{AgentLogins, Found, Identified, Login, LoginChange};
+use fastctx_types::logins::{AgentLogins, Found, Identified, Login};
 use jiff::Timestamp;
 
 use super::Context;
@@ -146,13 +145,7 @@ pub(super) fn listed(node: &crate::Node, context: &Context, dir: Option<&Path>) 
 
 /// The agent's logins as the interface lists them: connected ones listed,
 /// the rest candidates, and what a connected one waits for the user for.
-pub(super) fn side(
-    node: &crate::Node,
-    context: &Context,
-    kept: &Kept,
-    agent: &Agent,
-    changes: &[(AgentName, PathBuf, LoginChange)],
-) -> Result<AgentLogins, Failure> {
+pub(super) fn side(node: &crate::Node, context: &Context, kept: &Kept, agent: &Agent) -> Result<AgentLogins, Failure> {
     let mut side = AgentLogins { title: Some(agent.title.to_owned()), ..AgentLogins::default() };
     let default = default_home(context, agent);
     for (dir, found) in dirs(context, kept, agent)? {
@@ -167,11 +160,9 @@ pub(super) fn side(
                     .map(|login| login.identified.clone())
                     .unwrap_or_else(|| asked(context, dir.clone(), found, agent).identified),
             ),
-            limits: if agent.name == crate::antigravity::HOST && connected {
-                crate::antigravity::limits::kept(node, &dir)
-            } else {
-                Fact::unavailable("only the workbench reads limits")
-            },
+            // Interactive readings are overlaid at access time, never
+            // persisted as if the directory proved the login's identity.
+            limits: Fact::unavailable("no current usage reading"),
             programs: Vec::new(),
             integration: if connected { Integration::In } else { Integration::Absent },
             unattended: None,
@@ -190,13 +181,14 @@ pub(super) fn side(
             },
             model_edits: None,
             idle_compaction: None,
-            change: change_of(changes, agent, &dir),
+            change: None,
             drift: if connected { super::refresh::of(node, agent.name, &dir) } else { None },
             workbench: connected && super::workbench::known(node, agent.name, &dir) == Some(true),
             ledger: None,
             mine: None,
             pauses: Vec::new(),
             auto_off: false,
+            refresh_pending: None,
             dir,
         };
         if connected {
@@ -206,11 +198,4 @@ pub(super) fn side(
         }
     }
     Ok(side)
-}
-
-fn change_of(changes: &[(AgentName, PathBuf, LoginChange)], agent: &Agent, dir: &Path) -> Option<LoginChange> {
-    changes
-        .iter()
-        .find(|(owner, path, _)| owner.as_str() == agent.name && crate::homes::same_dir(path, dir))
-        .map(|(_, _, change)| change.clone())
 }

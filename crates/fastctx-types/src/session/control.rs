@@ -229,6 +229,9 @@ pub struct Offers {
     /// The host's automatic route while the saved model override is suspended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automatic_model: Option<String>,
+    /// The session's native summarizer when it does not follow per-turn overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_model: Option<String>,
     /// Selected service tier for the next World turn, or the host's report
     /// without a World choice. Catalog defaults do not mean a tier is active.
     #[serde(default)]
@@ -287,6 +290,9 @@ pub enum CommandArguments {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOffer {
     pub id: String,
+    /// Input kinds reported by the host, absent for an older catalog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_modalities: Vec<String>,
     /// The name to show, when the host gives one apart from the id.
     pub name: Option<String>,
     pub description: Option<String>,

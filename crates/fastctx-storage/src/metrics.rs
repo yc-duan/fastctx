@@ -96,9 +96,11 @@ impl Metrics {
         }
     }
 
-    pub fn commit(&self, took: Duration) {
+    pub fn commit(&self, took: Duration, full: bool) {
         self.commit_micros.record(took);
         self.readings.commit.record(took);
+        let mode = if full { self.readings.commit_full } else { self.readings.commit_relaxed };
+        mode.record(took);
         self.commits.fetch_add(1, Ordering::Relaxed);
         self.readings.commits.add(1);
     }

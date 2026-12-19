@@ -155,6 +155,9 @@ async fn edit(node: &Arc<Node>, caller: &Caller, town: TownName, fields: RecordF
     let Some((latest, opened)) = blocking(node, &town, read::current).await? else {
         return Err(map::no_ledger(node, &town));
     };
+    if fields.base.is_some_and(|base| base != latest.version) {
+        return Err(Failure::new("the project changed elsewhere; reopen it before saving"));
+    }
     // The user's instructions are the user's: an agent writes the project's
     // description instead (`town::description`).
     if *caller != Caller::User && fields.what.as_ref().is_some_and(|what| *what != latest.what) {
@@ -167,8 +170,13 @@ async fn edit(node: &Arc<Node>, caller: &Caller, town: TownName, fields: RecordF
     if let Some(description) = &fields.description {
         described(description)?;
     }
+    let acting = crate::around::acting_of(node, caller);
+    let mut latest = latest;
+    crate::ledger::query::seen(node, &acting, &town, &mut latest).map_err(|why| Failure::new(why.to_string()))?;
+    let machines = fields.machines.as_ref().is_some_and(|value| value != &latest.machines);
+    let places = fields.places.as_ref().is_some_and(|value| value != &latest.places);
     let record = Record {
-        version: latest.version + 1,
+        version: latest.version.checked_add(1).ok_or_else(|| Failure::new("project version exhausted"))?,
         name: fields.name.unwrap_or_else(|| latest.name.clone()),
         what: fields.what.unwrap_or_else(|| latest.what.clone()),
         description: fields.description.unwrap_or_else(|| latest.description.clone()),
@@ -181,7 +189,7 @@ async fn edit(node: &Arc<Node>, caller: &Caller, town: TownName, fields: RecordF
     };
     let hub = crate::ledger::names::place(&node.world, &town).ok().flatten().map(|place| place.hub);
     let record = checked(node, caller, hub.as_ref(), record).await?;
-    write(node, &town, &record).await.map_err(|failure| {
+    write_edit(node, &town, &record, &acting, machines, places).await.map_err(|failure| {
         if failure.message.contains("already") {
             Failure::new(format!(
                 "another version {} of {town}'s record was written first; see it with `fastctx project show {town}` and edit from there",
@@ -202,7 +210,7 @@ async fn checked(
     hub: Option<&HubId>,
     mut record: Record,
 ) -> Result<Record, Failure> {
-    if record.machines.is_empty() {
+    if record.machines.is_empty() && (record.version == 1 || hub.is_none_or(|id| node.link_of(id).is_none())) {
         return Err(Failure::new("a project spans at least one machine"));
     }
     let known = machines(node, &crate::around::acting_of(node, caller), hub).await;
@@ -361,10 +369,37 @@ fn described(description: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-pub(super) async fn write(node: &Arc<Node>, town: &TownName, record: &Record) -> Result<(), Failure> {
+/// A description edit never changes the project's locations.
+pub(super) async fn write(node: &Arc<Node>, town: &TownName, record: &Record, caller: &Caller) -> Result<(), Failure> {
+    write_edit(node, town, record, &crate::around::acting_of(node, caller), false, false).await
+}
+
+async fn write_edit(
+    node: &Arc<Node>,
+    town: &TownName,
+    record: &Record,
+    acting: &Acting,
+    machines: bool,
+    places: bool,
+) -> Result<(), Failure> {
+    let place = crate::ledger::names::place(&node.world, town).map_err(|why| Failure::new(why.to_string()))?;
+    let mut edit = None;
+    if let Some(place) = place
+        && let Some(link) = node.link_of(&place.hub)
+    {
+        let view = link.view();
+        let accounts = node.accounts_on(&link, acting);
+        let account = accounts
+            .into_iter()
+            .filter(|account| view.in_project(account, &place.town))
+            .min_by_key(|account| view.project(&place.town).is_none_or(|p| &p.owner != account))
+            .ok_or_else(|| Failure::refused("the account cannot edit this project"))?;
+        edit = Some(fastctx_net::ledger::ProjectEdit { account, machines, places });
+    }
     let mut bytes = serde_json::to_vec_pretty(record).map_err(|error| Failure::new(error.to_string()))?;
     bytes.push(b'\n');
-    crate::ledger::write(node, town, vec![(record_path(record.version), bytes)], Some(record.machines.clone())).await
+    crate::ledger::write_project(node, town, vec![(record_path(record.version), bytes)], record.machines.clone(), edit)
+        .await
 }
 
 /// The first version of a project's record, as its hub accepts it.

@@ -69,14 +69,15 @@ impl<'a> Projection<'a> {
     }
 }
 
-pub(crate) fn inherit(parent: &ConversationDir, child: &ConversationDir, events: &[SessionEvent]) -> io::Result<()> {
+pub(crate) fn inherit(
+    parent: &ConversationDir,
+    child: &ConversationDir,
+    clients: &std::collections::BTreeSet<String>,
+) -> io::Result<()> {
     let source = Projection::open(parent)?;
     let mut inherited = BTreeMap::new();
-    for event in events {
-        if let Happened::Heard { message: Some(message), .. } = &event.happened
-            && let Some(client) = &message.client_id
-            && let Some(stamp) = source.get(client)?
-        {
+    for client in clients {
+        if let Some(stamp) = source.get(client)? {
             inherited.insert(client.clone(), stamp);
             if inherited.len() > stamps::ROWS {
                 return Err(io::Error::new(io::ErrorKind::StorageFull, "too many inherited context input proofs"));

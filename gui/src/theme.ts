@@ -61,6 +61,11 @@ export function applyTheme(onChange: () => void): void {
 }
 
 export function chooseTheme(theme: Theme | null): void {
+  const page = new URL(location.href);
+  if (page.searchParams.has("theme")) {
+    page.searchParams.delete("theme");
+    history.replaceState(history.state, "", page);
+  }
   store("theme", theme);
   apply();
 }

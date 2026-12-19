@@ -9,8 +9,12 @@ use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::Path;
 
-use fastctx_types::kernel::{AARCH64_ARCHIVE, HELD_ARCHIVES, KernelRelease, SUMS, X86_64_ARCHIVE, release_version};
+use fastctx_types::kernel::{
+    AARCH64_ARCHIVE, HELD_ARCHIVES, KernelRelease, SUMS, WINDOWS_X86_64_ARCHIVE, X86_64_ARCHIVE, release_version,
+};
 use sha2::{Digest as _, Sha256};
+
+const SIGNED_WINDOWS: &str = "fastctx-x86_64-pc-windows-msvc.signed.zip";
 
 pub(crate) struct Releases {
     files: files::Files,
@@ -35,8 +39,8 @@ impl Releases {
     /// anyone keep the hub's processors busy with a few bytes each. The
     /// running kernel's own archive is packed at most once per process.
     pub fn file(&self, version: &str, name: &str) -> io::Result<File> {
-        match self.files.open(version, name) {
-            Ok(file) => Ok(file),
+        match self.download(version, name) {
+            Ok((file, _)) => Ok(file),
             #[cfg(target_os = "linux")]
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
@@ -52,8 +56,30 @@ impl Releases {
         }
     }
 
-    /// An archive placed among the releases by hand, and only that.
+    /// Installation lines use a fixed public name. The hash must belong to
+    /// the same file as the download, even if only the signed zip was copied.
+    fn download<'a>(&self, version: &str, name: &'a str) -> io::Result<(File, &'a str)> {
+        match self.files.open(version, name) {
+            Err(error)
+                if name == WINDOWS_X86_64_ARCHIVE
+                    && !version.contains('-')
+                    && error.kind() == io::ErrorKind::NotFound =>
+            {
+                self.files.open(version, SIGNED_WINDOWS).map(|file| (file, SIGNED_WINDOWS))
+            }
+            opened => opened.map(|file| (file, name)),
+        }
+    }
+
+    /// For updates the release manifest signs the zip containing the service
+    /// signature. A stable release may also contain a four-file legacy zip.
     pub fn placed(&self, version: &str, name: &str) -> io::Result<File> {
+        if name == WINDOWS_X86_64_ARCHIVE && !version.contains('-') {
+            match self.files.open(version, SIGNED_WINDOWS) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                opened => return opened,
+            }
+        }
         self.files.open(version, name)
     }
 
@@ -124,8 +150,8 @@ impl Releases {
     }
 
     fn archive(&self, version: &str, name: &str, sums: Option<&str>) -> Result<Option<String>, String> {
-        match self.files.open(version, name) {
-            Ok(mut file) => {
+        match self.download(version, name) {
+            Ok((mut file, name)) => {
                 let digest = checksum(sums.ok_or_else(|| format!("missing {SUMS}"))?, name)?;
                 verify(&mut file, name, &digest)?;
                 Ok(Some(digest))

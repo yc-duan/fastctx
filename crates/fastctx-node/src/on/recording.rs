@@ -16,25 +16,14 @@ pub(super) async fn job(node: &Arc<Node>, origin: &OnOrigin, job: &JobId) -> Res
 
 pub(super) async fn taken(waiting: &Arc<Mutex<Following>>, job: &JobId) -> Result<(), Failure> {
     let path = waiting.lock().receipt_path(job);
-    let Some(path) = path else { return Ok(()) };
     let waiting = waiting.clone();
     fastctx_platform::task::spawn_blocking(move || {
-        crate::records::items::exists(&path)?;
-        let (directory, family, key, _) = crate::record_database::item(&path)?;
+        let (directory, family, key) = crate::records::items::prepare(&path)?;
         crate::records::write_then_at(
             &directory,
             fastctx_storage::Priority::Normal,
             256,
-            move |rows| {
-                let now = jiff::Timestamp::now();
-                rows.put_raw(&family, &key, b"")?;
-                rows.expire(&family, &key, now + jiff::SignedDuration::from_hours(30 * 24))?;
-                rows.connection().execute(
-                    "UPDATE conversation_records SET modified=?4 WHERE conversation=?1 AND family=?2 AND identity=?3",
-                    (rows.conversation(), &family, &key, now.to_string()),
-                )?;
-                Ok(())
-            },
+            move |rows| crate::records::items::write_in(rows, &family, &key, b""),
             move |_| {
                 // Registration outlives cancellation and OutcomeUnknown until the
                 // writer resolves the FULL commit, as the receipt reader requires.

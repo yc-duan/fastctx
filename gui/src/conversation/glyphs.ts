@@ -183,9 +183,6 @@ const paths: Record<Named, string> = {
   camera: '<path d="M3.75 7.5a1 1 0 0 1 1-1h2.1l1.2-1.75h3.9l1.2 1.75h2.1a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H4.75a1 1 0 0 1-1-1z"/><circle cx="10" cy="10.75" r="2.6"/>',
 };
 
-/** A glyph at its nominal `size`; the interface draws every glyph at that
- *  size times one scale (`--icon-scale` in the design tokens), so the set
- *  grows together and keeps its proportions. */
 /** The agents with a mark of their own. */
 const AGENT_MARKS: readonly string[] = ["claude", "codex", "antigravity"];
 
@@ -199,6 +196,12 @@ export function agentGlyph(agent: string, size = 20): string {
   return glyph(agentMark(agent), size);
 }
 
-export function glyph(name: keyof typeof paths, size = 20): string {
+/** Geometry on the shared 20-unit grid, for use inside a larger drawing. */
+export function glyphPaths(name: GlyphName): string {
+  return paths[name];
+}
+
+/** The interface scales every glyph from its nominal size by `--icon-scale`. */
+export function glyph(name: GlyphName, size = 20): string {
   return `<svg class="glyph" width="${size}" height="${size}" style="--glyph:${size}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
 }

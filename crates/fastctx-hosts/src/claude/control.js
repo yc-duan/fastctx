@@ -369,6 +369,7 @@ async function controlExecute($, state, control, handoff = false) {
     const commands = await controlCatalog($, state)
     const rows = await $.config.list()
     const usage = await $.session.usage({ breakdown: 'summary' })
+    const engine = await $.session.model()
     // Availability is independent of the current turn or process lifetime.
     const controls = ['command', 'compact', 'model', 'agents', 'agent_messages']
     if (commands.some((command) => command.name === 'rename')) controls.push('rename')
@@ -379,7 +380,8 @@ async function controlExecute($, state, control, handoff = false) {
       controls, commands: commands.map((command) => ({ name: command.name, description: command.description,
         args: command.args, argument_forms: command.argument_forms, arguments: command.arguments, source: command.source })),
       models: modelOffers(rows),
-      model: state.selection.model ?? await $.session.model(), effort: state.selection.effort ?? (typeof state.observedEffort === 'string' ? state.observedEffort : null), service_tier: null,
+      compaction_model: engine,
+      model: state.selection.model ?? engine, effort: state.selection.effort ?? (typeof state.observedEffort === 'string' ? state.observedEffort : null), service_tier: null,
       automatic_model: state.automaticModel ? state.routedModel ?? state.routing?.model ?? null : state.routing?.model ?? null,
       usage: {
         context: usage.context.tokens === undefined ? null : { used: usage.context.tokens, window: usage.context.window },

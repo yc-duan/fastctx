@@ -24,6 +24,7 @@ pub(super) fn run(directory: &ConversationDir) -> io::Result<()> {
                     end: old.end.clone(),
                     ended_at: old.ended_at,
                     settles_queue: old.settles_queue,
+                    idle_compaction: false,
                     imported: Some((old.at, old.queue_order)),
                     usage: None,
                 },

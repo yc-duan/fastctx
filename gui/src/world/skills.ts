@@ -9,7 +9,7 @@
 // turned on or off.
 
 import { invoke } from "@tauri-apps/api/core";
-import { onComputer, pickFolder } from "./bridge";
+import { withLocalNode, pickFolder } from "./bridge";
 import { openLocal } from "./files";
 
 /** A skill's name and when it applies, as the list shows it. */
@@ -318,9 +318,9 @@ export const skillCalls: SkillCalls = {
   sources: async (hub, account) => sourcesOf(await ask(hub, account, { operation: "sources" })),
   setSource: async (hub, account, source, enabled, off) => sourcesOf(await ask(hub, account, { operation: "use_source", source, enabled, off })),
   setSkill: async (hub, account, source, name, on) => sourcesOf(await ask(hub, account, { operation: "source_skill", source, name, on })),
-  edits: onComputer(),
+  edits: withLocalNode(),
   // A phone has no folder of its own to take in, to name, nor to open.
-  ...(onComputer()
+  ...(withLocalNode()
     ? {
         nameFolder: async (hub: string, account: string, path: string, named: boolean) => sourcesOf(await ask(hub, account, { operation: "source_folder", path, named })),
         pickPath: () => pickFolder(),

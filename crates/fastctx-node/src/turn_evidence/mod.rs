@@ -46,24 +46,15 @@ pub(crate) fn ended(node: &Node, resident: &ResidentId, turn: &str) {
 }
 
 /// Whether `resident` waits on anything now: a command here or elsewhere, a
-/// colleague's answer, a sentinel or a timer (`waiting::collect`), any of
+/// colleague's answer or a timer (`waiting::collect`), any of
 /// which may be asked of other machines. One already come (`Ended`) is
 /// waited on no more.
 pub(crate) async fn waits(
     node: &std::sync::Arc<Node>,
     resident: &ResidentId,
 ) -> Result<bool, fastctx_types::ipc::Failure> {
-    use fastctx_types::ipc::Failure;
-    let _place = node.places.using(resident.as_str()).await;
-    let (reading, subject) = (node.clone(), resident.clone());
-    let actions = fastctx_platform::task::spawn_blocking(move || records::actions(&reading, &subject))
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?
-        .map_err(|error| Failure::new(error.to_string()))?;
-    Ok(waiting::collect(node, resident, &actions)
-        .await?
-        .iter()
-        .any(|handle| handle.liveness != fastctx_types::turn_evidence::Liveness::Ended))
+    let (_, handles) = waiting::collect(node, resident).await?;
+    Ok(handles.iter().any(|handle| handle.liveness != fastctx_types::turn_evidence::Liveness::Ended))
 }
 
 pub(crate) async fn snapshot(
@@ -72,51 +63,22 @@ pub(crate) async fn snapshot(
     requested: Option<String>,
     refresh_limits: bool,
 ) -> Result<fastctx_types::turn_evidence::TurnEvidence, fastctx_types::ipc::Failure> {
-    let _place = node.places.using(resident.as_str()).await;
-    snapshot_locked(node, resident, requested, refresh_limits).await
-}
-
-/// The caller holds the conversation's place gate.
-pub(crate) async fn snapshot_locked(
-    node: &std::sync::Arc<Node>,
-    resident: &ResidentId,
-    requested: Option<String>,
-    refresh_limits: bool,
-) -> Result<fastctx_types::turn_evidence::TurnEvidence, fastctx_types::ipc::Failure> {
     use fastctx_types::ipc::Failure;
     use fastctx_types::turn_evidence::TurnEvidence;
     node.residents.active(resident)?;
+    let requested = current_turn(node, resident, requested);
+    let (actions, waiting) = waiting::collect(node, resident).await?;
+    let place = node.places.using(resident.as_str()).await;
+    node.residents.active(resident)?;
     let (about, _) = node.residents.about(resident).ok_or_else(|| Failure::new("unknown conversation"))?;
-    let now = node.residents.now(resident);
-    let mut turn = requested.or_else(|| now.as_ref().and_then(|now| now.turn.clone().or(now.last_turn.clone())));
     let directory = node.world.conversation(resident);
-    let (reading, subject, path) = (node.clone(), resident.clone(), directory.clone());
-    let (turn, actions) = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<_> {
-        if turn.is_none() {
-            turn = crate::delivery::terminals(&path)?
-                .into_iter()
-                .max_by_key(|finished| finished.queue_order)
-                .map(|finished| finished.turn);
-        }
-        Ok((turn, records::actions(&reading, &subject)?))
-    })
-    .await
-    .map_err(|error| Failure::new(error.to_string()))?
-    .map_err(|error| Failure::new(error.to_string()))?;
-    let waiting = waiting::collect(node, resident, &actions).await?;
     let waiting = growth::measure(directory.clone(), waiting).await.map_err(|error| Failure::new(error.to_string()))?;
     let (reading, subject) = (node.clone(), resident.clone());
     let read = move || -> std::io::Result<_> {
         let (node, resident) = (&reading, &subject);
-        let finished = turn.as_deref().map(|turn| crate::delivery::terminal(&directory, turn)).transpose()?.flatten();
-        let mut end = finished.as_ref().map(|finished| finished.end.clone());
-        if let (Some(turn), Some(end)) = (turn.as_deref(), end.as_mut())
-            && let Some(error) = diagnostics::get(node, resident, turn)?
-        {
-            diagnostics::augment(end, error);
-        }
-        let requested = turn.as_deref().map(|turn| source(node, resident, turn)).transpose()?.flatten();
-        let stop = end.as_ref().map(|end| classify(end, requested, about.host.agent.as_str()));
+        let turn = subject_turn(node, resident, requested)?;
+        let (finished, stop) = outcome(node, resident, turn.as_deref(), about.host.agent.as_str())?;
+        let end = finished.as_ref().map(|outcome| outcome.end.clone());
         let activity =
             node.turn_activity.get(resident).filter(|activity| Some(activity.turn.as_str()) == turn.as_deref());
         let facts = end.as_ref().and_then(|end| end.facts.as_deref());
@@ -162,12 +124,70 @@ pub(crate) async fn snapshot_locked(
             quota: None,
         })
     };
-    let mut evidence = fastctx_platform::task::spawn_blocking(read)
+    let mut facts = fastctx_platform::task::spawn_blocking(read)
         .await
         .map_err(|error| Failure::new(error.to_string()))?
         .map_err(|error| Failure::new(error.to_string()))?;
-    if refresh_limits && now.as_ref().is_some_and(|now| now.turn.is_none()) {
-        evidence.quota = Some(quota::read(node, resident).await);
+    if refresh_limits && let Some(source) = quota::Source::stopped(node, resident) {
+        drop(place);
+        let reading = quota::read(node, resident).await;
+        if source.still(node, resident) {
+            facts.quota = Some(reading);
+        }
     }
-    Ok(evidence)
+    Ok(facts)
+}
+
+fn current_turn(node: &Node, resident: &ResidentId, requested: Option<String>) -> Option<String> {
+    requested.or_else(|| node.residents.now(resident).and_then(|now| now.turn.or(now.last_turn)))
+}
+
+fn subject_turn(node: &Node, resident: &ResidentId, requested: Option<String>) -> std::io::Result<Option<String>> {
+    if requested.is_some() {
+        return Ok(requested);
+    }
+    Ok(crate::delivery::terminals(&node.world.conversation(resident))?
+        .into_iter()
+        .max_by_key(|finished| finished.queue_order)
+        .map(|finished| finished.turn))
+}
+
+fn outcome(
+    node: &Node,
+    resident: &ResidentId,
+    turn: Option<&str>,
+    agent: &str,
+) -> std::io::Result<(Option<crate::delivery::Finished>, Option<fastctx_types::turn_evidence::StopReason>)> {
+    let Some(turn) = turn else { return Ok((None, None)) };
+    let mut finished = crate::delivery::terminal(&node.world.conversation(resident), turn)?;
+    if let Some(finished) = &mut finished
+        && let Some(error) = diagnostics::get(node, resident, turn)?
+    {
+        diagnostics::augment(&mut finished.end, error);
+    }
+    let requested = source(node, resident, turn)?;
+    let stop = finished.as_ref().map(|finished| classify(&finished.end, requested, agent));
+    Ok((finished, stop))
+}
+
+/// The caller holds the room. A claim about the end of a turn requires
+/// no network lookup of unrelated jobs or timers.
+pub(crate) async fn ending(
+    node: &std::sync::Arc<Node>,
+    resident: &ResidentId,
+    requested: Option<String>,
+) -> Result<(Option<TurnEnd>, Option<fastctx_types::turn_evidence::StopReason>), fastctx_types::ipc::Failure> {
+    use fastctx_types::ipc::Failure;
+    node.residents.active(resident)?;
+    let (about, _) = node.residents.about(resident).ok_or_else(|| Failure::new("unknown conversation"))?;
+    let requested = current_turn(node, resident, requested);
+    let (node, id) = (node.clone(), resident.clone());
+    fastctx_platform::task::spawn_blocking(move || {
+        let turn = subject_turn(&node, &id, requested)?;
+        let (finished, stop) = outcome(&node, &id, turn.as_deref(), about.host.agent.as_str())?;
+        Ok::<_, std::io::Error>((finished.map(|f| f.end), stop))
+    })
+    .await
+    .map_err(|e| Failure::new(e.to_string()))?
+    .map_err(|e| Failure::new(e.to_string()))
 }

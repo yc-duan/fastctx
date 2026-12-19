@@ -17,6 +17,15 @@ fn spelling(path: &Path) -> String {
     }
 }
 
+/// When an older grant might be a second spelling of the same login,
+/// ask the machine before combining or changing those grants.
+pub(super) fn may_alias(a: &Option<PathBuf>, b: &Option<PathBuf>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => spelling(a) == spelling(b),
+        _ => true,
+    }
+}
+
 pub(super) fn canonical(home: Option<&Path>, homes: &[(PathBuf, bool)]) -> Option<PathBuf> {
     let home = home?;
     match homes.iter().find(|(dir, _)| spelling(dir) == spelling(home)) {
@@ -59,22 +68,23 @@ impl Link {
             _ => return Ok(call),
         };
         let view = self.view();
-        let whole = view.rights(account, to).hands;
-        if home.is_none() && (whole || view.assisting(account, to).any(|entry| entry.is(agent, None))) {
+        // With machine access the destination resolves the chosen directory
+        // against its current settings. A newly connected login may not yet
+        // appear in its last published inventory.
+        if view.rights(account, to).hands
+            || (home.is_none() && view.assisting(account, to).any(|entry| entry.is(agent, None)))
+        {
             return Ok(call);
         }
         let homes = self.login_homes(to, account, agent).await?;
         let identity = canonical(home.as_deref(), &homes);
         // Older hubs compare the original spelling. Use the matching grant's
         // spelling on the wire; the execution node records the canonical one.
-        *home = if whole {
-            identity
-        } else {
-            view.assisting(account, to)
-                .find(|entry| entry.agent == *agent && canonical(entry.home.as_deref(), &homes) == identity)
-                .map(|entry| entry.home.clone())
-                .unwrap_or(identity)
-        };
+        *home = view
+            .assisting(account, to)
+            .find(|entry| entry.agent == *agent && canonical(entry.home.as_deref(), &homes) == identity)
+            .map(|entry| entry.home.clone())
+            .unwrap_or(identity);
         Ok(call)
     }
 }

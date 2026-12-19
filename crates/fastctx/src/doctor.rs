@@ -2,6 +2,20 @@
 
 #[derive(clap::Subcommand)]
 pub enum Doctor {
+    /// Collect a local JSON report of selected timings, health and recovery counts.
+    Report {
+        /// Save to a new file instead of printing. Nothing is uploaded.
+        #[arg(long, value_name = "FILE.json")]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Start Fastctx's MCP server, list its tools and verify run on a machine.
+    Run {
+        /// The computer to check. Defaults to this one.
+        machine: Option<fastctx_types::MachineName>,
+        /// Print the result and the stage reached.
+        #[arg(long)]
+        json: bool,
+    },
     /// Export one stopped node's conversation before moving its directory.
     ExportConversation {
         /// The conversation directory's name.
@@ -69,6 +83,8 @@ pub enum Doctor {
 
 pub fn run(command: Doctor) -> anyhow::Result<()> {
     let (call, json) = match command {
+        Doctor::Report { out } => return report(out.as_deref()),
+        Doctor::Run { machine, json } => return run_check(machine, json),
         Doctor::ExportConversation { conversation, dir, to } => {
             let exported = fastctx_node::export_conversation(&dir, &conversation, to.as_deref())?;
             println!("{}", exported.bundle.display());
@@ -132,6 +148,40 @@ pub fn run(command: Doctor) -> anyhow::Result<()> {
         }
         _ => anyhow::bail!("the node returned no diagnostics"),
     }
+}
+
+fn report(path: Option<&std::path::Path>) -> anyhow::Result<()> {
+    let world = fastctx_client::World::here()?;
+    let snapshot = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(fastctx_client::diagnostics::report(&world));
+    if let Some(path) = path {
+        fastctx_client::diagnostics::save(&snapshot, path)?;
+        println!("Saved a local report to {}", path.display());
+    } else {
+        println!("{}", serde_json::to_string_pretty(&snapshot)?);
+    }
+    Ok(())
+}
+
+fn run_check(machine: Option<fastctx_types::MachineName>, json: bool) -> anyhow::Result<()> {
+    let report = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(fastctx_install::check_run::from_cli(machine))?;
+    if json {
+        println!("{}", serde_json::to_string(&report)?);
+    }
+    if let Some(problem) = report.problem {
+        anyhow::bail!("run check stopped at {:?}: {problem}", report.stage);
+    }
+    if !json {
+        let target = report.target.expect("verified location");
+        let version = report.server.as_deref().unwrap_or("unknown version");
+        println!("MCP fastctx {version} offered run. {target} confirmed execution in {} ms.", report.elapsed_ms);
+    }
+    Ok(())
 }
 
 fn calls_out(calls: Vec<fastctx_types::stats::CallWork>, json: bool, partial: bool) -> anyhow::Result<()> {

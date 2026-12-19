@@ -87,13 +87,13 @@ pub(crate) async fn change(
     workbench: Option<bool>,
 ) -> Result<LoginChange, Failure> {
     let _changing = node.logins.changing.lock().await;
-    {
+    let dir = {
         let node = node.clone();
-        let (agent, dir) = (agent.clone(), dir.clone());
-        fastctx_platform::task::spawn_blocking(move || super::known(&node, &agent, &dir))
+        let agent = agent.clone();
+        fastctx_platform::task::spawn_blocking(move || super::known_dir(&node, &agent, &dir))
             .await
-            .map_err(|error| Failure::new(error.to_string()))??;
-    }
+            .map_err(|error| Failure::new(error.to_string()))??
+    };
     let started = LoginChange { into, started_at: Timestamp::now(), steps: Vec::new(), end: None };
     set(node, &agent, &dir, |change| *change = started.clone());
 
@@ -142,7 +142,7 @@ pub(crate) async fn change(
             Ok::<_, Failure>(done)
         })
         .await
-        .map_err(|error| Failure::new(format!("changing the login: {error}")))?
+        .unwrap_or_else(|error| Err(Failure::new(format!("changing the login: {error}"))))
     };
     node.logins.rewatch.notify_one();
     let at = Timestamp::now();
@@ -158,6 +158,8 @@ pub(crate) async fn change(
             match opened {
                 Ok(()) => ChangeEnd::Done {
                     at,
+                    workbench: after.or_else(|| super::workbench::known(node, agent.as_str(), &dir)),
+                    leftovers: report.leftovers,
                     kept: report
                         .notices
                         .into_iter()
@@ -190,9 +192,12 @@ pub(crate) async fn change(
     {
         node.log.line(format_args!("opening the workbench again after a failed change: {error}"));
     }
+    if matches!(end, ChangeEnd::Done { .. }) {
+        super::snapshot::committed(node, agent.as_str(), &dir, into, after);
+    }
+    let result = ended(node, &agent, &dir, end);
     super::snapshot::ask(node);
-    super::snapshot::refresh(node).await;
-    Ok(ended(node, &agent, &dir, end))
+    Ok(result)
 }
 
 /// Opens or closes the workbench in the login, and tells what waited on it.
@@ -227,21 +232,7 @@ fn edits(take_back: bool) -> apply::Edits {
 
 /// Changes the record of the change running in a login.
 fn set(node: &Node, agent: &AgentName, dir: &Path, edit: impl FnOnce(&mut LoginChange)) {
-    let mut changes = node.logins.changes.lock();
-    let index = changes.iter().position(|(owner, path, _)| owner == agent && crate::homes::same_dir(path, dir));
-    let index = match index {
-        Some(index) => index,
-        None => {
-            let blank = LoginChange { into: true, started_at: Timestamp::now(), steps: Vec::new(), end: None };
-            changes.push((agent.clone(), dir.to_path_buf(), blank));
-            changes.len() - 1
-        }
-    };
-    edit(&mut changes[index].2);
-    let progress = changes[index].2.clone();
-    drop(changes);
-    super::snapshot::progress(node, agent.as_str(), dir, progress);
-    crate::logins::changed(node);
+    super::snapshot::progress(node, agent.as_str(), dir, edit);
 }
 
 /// A step told: the same step told again while running replaces its state.

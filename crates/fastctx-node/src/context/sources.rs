@@ -37,7 +37,7 @@ fn local_current(node: &Node, id: &ResidentId, town: Option<&TownName>, acting: 
     for part in [super::parts::Part::User, super::parts::Part::Project, super::parts::Part::Focus] {
         local_part(node, id, town, acting, part)?;
     }
-    Ok(())
+    crate::memories::project(node, id, town, acting)
 }
 
 fn local_part(
@@ -146,6 +146,7 @@ pub(crate) async fn prepare(
     if let Some(town) = town {
         crate::town::access::ready(node, acting, town).await?;
     }
+    let memory = crate::memories::prepare(node, id, town, acting);
     if node.residents.about(id).is_some() {
         crate::focus::refresh(node, id).await?;
     }
@@ -196,9 +197,14 @@ pub(crate) async fn prepare(
             HISTORY_WAITS.as_secs()
         )),
     }
-    super::blocking::with(node, id, |node, id| storage::opening(&node.world, id, &node.context_bodies))
-        .await
-        .map_err(crate::record_migration::failure)
+    memory.await;
+    let (current, owner) = (town.cloned(), acting.clone());
+    super::blocking::with(node, id, move |node, id| {
+        crate::memories::project(node, id, current.as_ref(), &owner)?;
+        storage::opening(&node.world, id, &node.context_bodies)
+    })
+    .await
+    .map_err(crate::record_migration::failure)
 }
 
 /// The names and sentences of the skills of the account the conversation
@@ -333,8 +339,7 @@ pub(crate) async fn plan_guide(
                 let path=crate::placement::plan_path(&location);
                 let replicated = crate::plan::load_account(node, id, acting).await.ok().flatten().and_then(|account| node.link_of(&account.hub)).is_some_and(|link| link.view().shared_records);
                 (words::plan_guide(&path,location.machine.as_str(),replicated,asker,
-                    crate::account_features::conversation(node, id).await.sentinels,
-                    crate::history::offered::to_conversation(node, id)),format!("The plan file is now on {} at {path}.",location.machine))
+                    crate::history::offered::to_conversation(node, id) && !crate::memories::automatic(node,id,acting)),format!("The plan file is now on {} at {path}.",location.machine))
             },
             Ok(None) => ("YOUR PLAN\n\nYour plan remains in your account. There is no online working computer for its file now; the app can still read and edit it.".into(),"There is no online working computer for the plan file now.".into()),
             Err(error) => {
@@ -372,6 +377,9 @@ pub(crate) async fn map(
 
 pub(super) fn observed(node: &Node, id: &ResidentId, receipt: &Receipt) -> io::Result<()> {
     crate::history::context::observed(node, id, receipt)?;
+    if let (Some(revision), Some(hash)) = (receipt.revision("memory"), receipt.version("memory")) {
+        node.context_bodies.confirm_directory(id, "memory", revision, hash);
+    }
     if let Some(version) = receipt.versions.get("plan").filter(|version| !version.is_empty()) {
         crate::plan::context_seen(node, id, version).map_err(|error| io::Error::other(error.message))?;
     }

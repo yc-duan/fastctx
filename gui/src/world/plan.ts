@@ -3,6 +3,7 @@
 // agent's own machine is offline; only metadata is pushed, and the page reads
 // the Markdown when it changes.
 
+import { timed } from "../measurements";
 import { invoke } from "@tauri-apps/api/core";
 import { observe } from "./delivery";
 import type { Address, MachineName, ResidentId, Timestamp } from "./wire";
@@ -47,13 +48,13 @@ export interface PlanAccount {
 /** The plan as it stands, for the conversation whose resident is `owner` on
  *  `machine`: another conversation's of the same short name reads as none. */
 export function planRead(owner: ResidentId, at: PlanAccount | null = null, machine: string | null = null): Promise<PlanPage> {
-  return invoke<PlanPage>("plan_read", { owner, machine, hub: at?.hub ?? null, account: at?.account ?? null });
+  return timed("plan_read", () => invoke<PlanPage>("plan_read", { owner, machine, hub: at?.hub ?? null, account: at?.account ?? null }));
 }
 
 /** Puts the edited plan up as the next version. `expected` is the version the
  *  edit began at; a newer version in the meantime comes back as a conflict. */
 export function planWrite(owner: ResidentId, expected: number | null, markdown: string, at: PlanAccount | null = null, machine: string | null = null): Promise<PlanResult> {
-  return invoke<PlanResult>("plan_write", { owner, expected, markdown, machine, hub: at?.hub ?? null, account: at?.account ?? null });
+  return timed("plan_write", () => invoke<PlanResult>("plan_write", { owner, expected, markdown, machine, hub: at?.hub ?? null, account: at?.account ?? null }));
 }
 
 /** Follows the plan: its metadata now, then after each change. The id resolves

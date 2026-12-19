@@ -54,7 +54,7 @@ export class RenewalRow {
   ) {
     element.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-renew]");
-      if (button && !button.disabled) this.act();
+      if (button && !button.disabled) this.act(button.dataset.renew === "path");
     });
     this.ask();
   }
@@ -98,13 +98,14 @@ export class RenewalRow {
     );
   }
 
-  private act(): void {
+  private act(path: boolean): void {
     if (this.busy) return;
     this.busy = true;
     this.said = "";
     this.why = "";
     this.draw();
     this.renewing.renew()
+      .then(() => { if (path) this.said = this.words.checkPath; })
       .catch((error: unknown) => {
         this.said = this.words.renewFailed(String(error));
         this.why = String(error);
@@ -139,14 +140,15 @@ export class RenewalRow {
     const differs = node ? !sameBuild(status?.client, node) : Boolean(status?.client && !sameBuild(status.client, status.installed));
     const pending = status?.pending && !sameBuild(status.pending, node ?? status.installed);
     const offer = (mismatch || pending || differs) && (!phase || phase === "staged" || phase === "failed" || phase === "complete");
-    const buttons = offer ? `<button class="text-button quiet-button" type="button" data-renew="renew"${this.busy ? " disabled" : ""}>${escape(words.renew)}</button>` : "";
+    const paths = pathFacts(status?.commands, words);
+    const legacy = paths.some((fact) => fact.legacy);
+    const buttons = (offer || legacy) ? `<button class="text-button quiet-button" type="button" data-renew="${legacy ? "path" : "renew"}"${this.busy ? " disabled" : ""}>${escape(legacy ? words.fixPath : words.renew)}</button>` : "";
     const why = [phase === "failed" ? (status?.error ?? "") : "", this.why].filter(Boolean).join("\n");
     const installed = status?.client && status.installed && !sameBuild(status.client, status.installed);
-    const paths = pathFacts(status?.commands, words);
     const notes: { text: string; title: string; warn?: boolean }[] = [
       ...(installed ? [{ text: words.versionInstalled, title: `${buildLabel(status!.client)}\n${buildLabel(status!.installed)}` }] : []),
       ...paths.map((fact) => ({ text: fact.text, title: fact.detail })),
-      ...(paths.some((fact) => fact.legacy) ? [{ text: words.pathLegacy, title: "", warn: true }] : []),
+      ...(legacy ? [{ text: words.pathLegacy, title: "", warn: true }] : []),
       ...[step, failed, this.said].filter(Boolean).map((text) => ({ text, title: why })),
     ];
     this.element.hidden = !state && !notes.length;

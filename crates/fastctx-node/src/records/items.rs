@@ -90,22 +90,25 @@ pub(crate) fn exists(path: &Path) -> io::Result<bool> {
 }
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let bytes = bytes.to_vec();
-    change(path, bytes.len(), move |rows, family, key| {
-        rows.put_raw(family, key, &bytes)?;
-        if Path::new(key)
-            .extension()
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| matches!(value, "done" | "taken" | "stopped"))
-        {
-            let now = jiff::Timestamp::now();
-            rows.expire(family, key, now + jiff::SignedDuration::from_hours(30 * 24))?;
-            rows.connection().execute(
-                "UPDATE conversation_records SET modified=?4 WHERE conversation=?1 AND family=?2 AND identity=?3",
-                (rows.conversation(), family, key, now.to_string()),
-            )?;
-        }
-        Ok(())
-    })
+    change(path, bytes.len(), move |rows, family, key| write_in(rows, family, key, &bytes))
+}
+
+/// Write a queue item and its receipt lifetime as part of another commit.
+pub(crate) fn write_in(rows: &Rows<'_>, family: &str, key: &str, bytes: &[u8]) -> Result<()> {
+    rows.put_raw(family, key, bytes)?;
+    if Path::new(key)
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| matches!(value, "done" | "taken" | "stopped"))
+    {
+        let now = jiff::Timestamp::now();
+        rows.expire(family, key, now + jiff::SignedDuration::from_hours(30 * 24))?;
+        rows.connection().execute(
+            "UPDATE conversation_records SET modified=?4 WHERE conversation=?1 AND family=?2 AND identity=?3",
+            (rows.conversation(), family, key, now.to_string()),
+        )?;
+    }
+    Ok(())
 }
 pub(crate) fn create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let bytes = bytes.to_vec();
@@ -196,34 +199,43 @@ pub(crate) enum Enqueued {
 }
 /// Reserve the queue ordinal and insert the immutable envelope in one commit.
 pub(crate) fn enqueue(path: &Path, bytes: Vec<u8>, at: Option<jiff::Timestamp>) -> io::Result<Enqueued> {
-    change(path, bytes.len() + 64, move |rows, family, key| {
-        let done = Path::new(key).with_extension("done").to_string_lossy().into_owned();
-        if rows.get_raw(family, &done)?.is_some() {
-            return Ok(Enqueued::Finished);
-        }
-        if let Some(prior) = rows.get_raw(family, key)? {
-            return Ok(Enqueued::Existing(prior));
-        }
-        let order = match rows.get_raw(family, "sequence")? {
-            Some(bytes) => std::str::from_utf8(&bytes)
-                .map_err(|error| Error::new(error.to_string()))?
-                .parse::<u64>()
-                .map_err(|error| Error::new(error.to_string()))?,
-            None => {
-                let last:Option<Vec<u8>>=rows.connection().query_row("SELECT arrival FROM conversation_records WHERE conversation=?1 AND family=?2 AND category='json' ORDER BY arrival DESC LIMIT 1",(rows.conversation(),family),|row|row.get(0)).optional()?;
-                match last {
-                    Some(last) if last.len() >= 8 => u64::from_be_bytes(last[..8].try_into().expect("ordinal bytes"))
-                        .checked_add(1)
-                        .ok_or_else(|| Error::new("queue sequence exhausted"))?,
-                    _ => 0,
-                }
+    change(path, bytes.len() + 64, move |rows, family, key| enqueue_in(rows, family, key, &bytes, at))
+}
+
+/// Enqueue inside the transaction that settled the source record.
+pub(crate) fn enqueue_in(
+    rows: &Rows<'_>,
+    family: &str,
+    key: &str,
+    bytes: &[u8],
+    at: Option<jiff::Timestamp>,
+) -> Result<Enqueued> {
+    let done = Path::new(key).with_extension("done").to_string_lossy().into_owned();
+    if rows.get_raw(family, &done)?.is_some() {
+        return Ok(Enqueued::Finished);
+    }
+    if let Some(prior) = rows.get_raw(family, key)? {
+        return Ok(Enqueued::Existing(prior));
+    }
+    let order = match rows.get_raw(family, "sequence")? {
+        Some(bytes) => std::str::from_utf8(&bytes)
+            .map_err(|error| Error::new(error.to_string()))?
+            .parse::<u64>()
+            .map_err(|error| Error::new(error.to_string()))?,
+        None => {
+            let last:Option<Vec<u8>>=rows.connection().query_row("SELECT arrival FROM conversation_records WHERE conversation=?1 AND family=?2 AND category='json' ORDER BY arrival DESC LIMIT 1",(rows.conversation(),family),|row|row.get(0)).optional()?;
+            match last {
+                Some(last) if last.len() >= 8 => u64::from_be_bytes(last[..8].try_into().expect("ordinal bytes"))
+                    .checked_add(1)
+                    .ok_or_else(|| Error::new("queue sequence exhausted"))?,
+                _ => 0,
             }
-        };
-        let next = order.checked_add(1).ok_or_else(|| Error::new("queue sequence exhausted"))?;
-        rows.put_raw(family, "sequence", next.to_string().as_bytes())?;
-        rows.put_raw_ordered(family, key, &bytes, &order_key(order, at))?;
-        Ok(Enqueued::Inserted)
-    })
+        }
+    };
+    let next = order.checked_add(1).ok_or_else(|| Error::new("queue sequence exhausted"))?;
+    rows.put_raw(family, "sequence", next.to_string().as_bytes())?;
+    rows.put_raw_ordered(family, key, bytes, &order_key(order, at))?;
+    Ok(Enqueued::Inserted)
 }
 
 pub(crate) struct Queued {

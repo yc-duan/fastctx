@@ -25,7 +25,7 @@
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 300px;
+  min-height: 0;
   border-radius: var(--radius-l);
   overflow: hidden;
 }
@@ -1080,7 +1080,8 @@
   pointer-events: none;
 }
 
-.map-words > * {
+.map-words > *,
+.map-blocks > .mw-machine {
   position: absolute;
   left: 0;
   top: 0;

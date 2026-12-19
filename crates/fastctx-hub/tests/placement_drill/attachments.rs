@@ -1,9 +1,11 @@
-//! Phone uploads and command copies follow the actual working computer.
+//! The conversation, its file storage and its commands can live on three different computers.
 use super::*;
 use fastctx_types::{
     ResidentId,
     attachments::{UploadFile, UploadTarget},
+    data::{DataCall, DataReply},
     file_read::{FileRange, ReadFileRequest},
+    storage::{Answer, Request, View},
 };
 use sha2::{Digest, Sha256};
 async fn bytes(mut reading: fastctx_client::file_read::Reading) -> Result<Vec<u8>> {
@@ -17,7 +19,24 @@ async fn bytes(mut reading: fastctx_client::file_read::Reading) -> Result<Vec<u8
     anyhow::ensure!(reading.complete().is_some(), "file stream ended without verified completion");
     Ok(bytes)
 }
-pub(super) async fn exercise(world: &World, host: &Path, plan: &Path, id: &ResidentId) -> Result<()> {
+async fn storage(world: &World, request: Request) -> Result<View> {
+    match world.data(DataCall::Storage { hub: None, account: None, request: Box::new(request) }).await? {
+        DataReply::Storage { answer } => match *answer {
+            Answer::Settings { view } => Ok(*view),
+            _ => anyhow::bail!("expected storage settings"),
+        },
+        _ => anyhow::bail!("expected a storage reply"),
+    }
+}
+
+pub(super) async fn exercise(world: &World, host: &Path, store: &Path, plan: &Path, id: &ResidentId) -> Result<()> {
+    let settings = storage(world, Request::Settings).await?;
+    let mut policy = settings.policy;
+    policy.computer = Some(
+        settings.devices.iter().find(|d| d.name == machine("alice-pc")).context("the storage computer")?.id.clone(),
+    );
+    storage(world, Request::Save { expected: settings.version, policy }).await?;
+
     let data = b"ASSISTED_ATTACHMENT_CANARY\n";
     let receipt = world
         .upload(
@@ -33,8 +52,11 @@ pub(super) async fn exercise(world: &World, host: &Path, plan: &Path, id: &Resid
         )
         .await?;
     record(
-        "a phone's non-image attachment is stored on its selected working computer",
-        Path::new(&receipt.path).starts_with(plan.parent().unwrap()) && std::fs::read(&receipt.path)? == data,
+        "a phone uploads to the storage computer independently of the conversation and the working computer",
+        receipt.original.is_some()
+            && receipt.owner.machine == machine("alice-pc")
+            && Path::new(&receipt.path).starts_with(store.join("world/assets/originals"))
+            && std::fs::read(&receipt.path)? == data,
         json!(receipt.path),
     );
     record(
@@ -48,8 +70,7 @@ pub(super) async fn exercise(world: &World, host: &Path, plan: &Path, id: &Resid
     world.plan_write(None, None, id.clone(), page.version(), changed_plan.clone(), Some(machine("host"))).await?;
     anyhow::ensure!(plan_is(world, id, &changed_plan).await, "attachment context did not sync");
     let relative = fastctx_types::session::attachments::place(&receipt);
-    let command =
-        format!("ALICE_ATTACHMENT [[run: on alice-two <<'ATTACH'\ncat \"$FASTCTX_SCRATCH/{relative}\"\nATTACH]]");
+    let command = "ALICE_ATTACHMENT [[run: on alice-two pwd]]".to_string();
     let before = last_turn(host, id.as_str());
     world
         .talk_with_attachments(
@@ -76,6 +97,16 @@ pub(super) async fn exercise(world: &World, host: &Path, plan: &Path, id: &Resid
     world.plan_write(None, None, id.clone(), page.version(), original_plan.clone(), Some(machine("host"))).await?;
     anyhow::ensure!(plan_is(world, id, &original_plan).await, "the attachment fixture did not restore its plan");
     let copy = plan.parent().unwrap().join("scratch").join(relative);
+    record("ordinary commands do not download attachments", !copy.exists(), json!(copy));
+    let before = last_turn(host, id.as_str());
+    world
+        .talk(
+            id.clone(),
+            Some("host".parse()?),
+            format!("ALICE_READ [[run: on alice-two fastctx view --attachment {}]]", receipt.id),
+        )
+        .await?;
+    anyhow::ensure!(idle_after(host, id.as_str(), before).await, "reading a supplied file did not finish");
     let read = world.read_file(
         Some("alice-two".parse()?),
         ReadFileRequest { path: copy.to_string_lossy().into_owned(), range: FileRange::All },

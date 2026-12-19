@@ -457,24 +457,21 @@ impl Risk {
         if !view.any() && view.auto.is_empty() {
             return;
         }
-        let logins: BTreeSet<&LoginId> =
-            view.pauses.values().map(|pause| &pause.login).chain(view.auto.values().map(|set| &set.login)).collect();
-        let mut moved: BTreeMap<LoginId, PathBuf> = BTreeMap::new();
-        for login in logins {
-            match crate::logins::ids::dir_of(node, login) {
-                Ok(Some(dir)) => {
-                    if view
-                        .pauses
-                        .values()
-                        .map(|pause| (&pause.login, &pause.dir))
-                        .chain(view.auto.values().map(|set| (&set.login, &set.dir)))
-                        .any(|(of, kept)| of == login && !crate::homes::same_dir(&dir, kept))
-                    {
-                        moved.insert(login.clone(), dir);
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => node.log.line(format_args!("finding where a paused login is: {error}")),
+        let directories = match crate::logins::ids::directories(node) {
+            Ok(directories) => directories,
+            Err(error) => {
+                node.log.line(format_args!("finding paused logins: {error}"));
+                return;
+            }
+        };
+        let mut moved = BTreeMap::new();
+        for (id, prior) in
+            view.pauses.values().map(|p| (&p.login, &p.dir)).chain(view.auto.values().map(|s| (&s.login, &s.dir)))
+        {
+            if let Some(dir) = directories.get(id)
+                && !crate::homes::same_dir(dir, prior)
+            {
+                moved.insert(id.clone(), dir.clone());
             }
         }
         if moved.is_empty() {

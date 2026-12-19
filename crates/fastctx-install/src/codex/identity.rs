@@ -4,6 +4,9 @@ use super::*;
 
 pub(crate) fn forward_home(config: File<'_>, receipt: &Receipt) -> Result<Option<(Vec<u8>, Receipt)>, Error> {
     receipt.check(config.path)?;
+    if receipt.files_only() {
+        return Ok(None);
+    }
     let Some(server) = &receipt.server else { return Ok(None) };
     let Some(bytes) = config.bytes else { return Ok(None) };
     let source = Source::parse(bytes, config.path)?;

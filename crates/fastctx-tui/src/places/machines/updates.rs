@@ -3,7 +3,7 @@
 //! each machine's update stands, and, for those ticked or the one the keys
 //! are on, updating them to a version, taking an arrangement back,
 //! repairing, and whether they update by themselves. Its super
-//! administrator also sets the version the network requires at least,
+//! administrator also sets the version below which to remind users,
 //! whether managed machines update by themselves, a version rolled out a
 //! batch at a time, and versions withdrawn (`updates_acts.rs`). Beside the
 //! list, the machine the keys are on.
@@ -286,6 +286,9 @@ impl UpdatesPage {
                 Span::styled(said, look.text(role)),
             ])
         };
+        if let Some(floor) = &view.minimum_client {
+            rows.push(Row::new(line(words.connection_minimum(), floor.clone(), Role::Muted)));
+        }
         let minimum = policy.minimum.clone().unwrap_or_else(|| words.updates_no_minimum().into());
         rows.push(Row::new(line(words.updates_minimum(), minimum, Role::Muted)).item(first));
         let managed = if policy.managed_auto { words.kit_on() } else { words.kit_off() };

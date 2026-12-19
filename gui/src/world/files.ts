@@ -73,10 +73,39 @@ export function saveAs(path: string, suggestedName: string): Promise<Saved> {
   return invoke("save_as", { path, suggestedName });
 }
 
-/** Saves a text the page made, such as a conversation as Markdown, where
- *  the user picks on this device, through the system's own dialog. */
-export function exportText(text: string, suggestedName: string): Promise<Saved> {
-  return invoke("export_text", { text, suggestedName });
+/** A null part discards a superseded reading. The file picker sees only
+ *  the full, last reading, even when the source changes mid-export. */
+export async function exportText(parts: AsyncIterable<string | null>, suggestedName: string): Promise<Saved> {
+  const encoder = new TextEncoder();
+  let id: number | null = null;
+  let size = 0;
+  const discard = async () => {
+    if (id !== null) await invoke("export_text", { id, size, suggestedName: null }).catch(() => {});
+    id = null;
+    size = 0;
+  };
+  try {
+    for await (const part of parts) {
+      if (part === null) {
+        await discard();
+        continue;
+      }
+      for (let at = 0; at < part.length;) {
+        let end = Math.min(part.length, at + 256 * 1024);
+        if (end < part.length && /[\ud800-\udbff]/.test(part[end - 1]!)) end--;
+        const text = part.slice(at, end);
+        id = await invoke<number>("write_export", { id, offset: size, text });
+        size += encoder.encode(text).length;
+        at = end;
+      }
+    }
+    if (id === null) throw new Error("the conversation could not be exported");
+    const saved = await invoke<Saved>("export_text", { id, size, suggestedName });
+    id = null;
+    return saved;
+  } finally {
+    await discard();
+  }
 }
 
 /** Brings a file to this device and says where it now is; one on this

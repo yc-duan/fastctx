@@ -3,6 +3,8 @@
 //! work never holds a shared lock, and readers always retain a committed
 //! snapshot. Returning ownership admits the next edit.
 
+mod publication;
+
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -13,6 +15,7 @@ use crate::store::{Snapshot, Store};
 
 pub(crate) struct Catalog {
     current: Arc<ArcSwap<Snapshot>>,
+    publishing: Arc<fastctx_platform::sync::RwLock<()>>,
     edits: mpsc::Sender<oneshot::Sender<Editing>>,
 }
 
@@ -25,6 +28,7 @@ impl Catalog {
     pub(crate) fn new(mut store: Store) -> std::io::Result<Self> {
         let current = Arc::new(ArcSwap::from_pointee(store.snapshot()));
         store.published = Some(current.clone());
+        let publishing = store.publishing.clone();
         let (edits, mut receive) = mpsc::channel::<oneshot::Sender<Editing>>(256);
         let runtime = tokio::runtime::Handle::current();
         std::thread::Builder::new().name("hub-catalog".into()).spawn(move || {
@@ -41,7 +45,7 @@ impl Catalog {
                 }
             }
         })?;
-        Ok(Self { current, edits })
+        Ok(Self { current, publishing, edits })
     }
 
     pub(crate) fn reader(&self) -> Arc<ArcSwap<Snapshot>> {

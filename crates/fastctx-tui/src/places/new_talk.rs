@@ -6,16 +6,19 @@
 //! go with the words. Claude is given leave to work unattended first where
 //! its login has none yet.
 
+mod attachments;
+mod layout;
+mod picker;
+use super::stored;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use fastctx_client::{Said, World};
+use fastctx_client::Said;
 use fastctx_types::access::{HubAccount, Written};
 use fastctx_types::agents::{
     AgentFacts, AgentModel, Choices, Fact, Integration, LoginStatus, MachineAgents, SessionOptions, WorldAgents,
 };
-use fastctx_types::attachments::{Attachment, UploadTarget};
 use fastctx_types::focus::{Focus, FocusedMachine};
 use fastctx_types::mcp::{Listed, McpCall, McpReply, ProfileView};
 use fastctx_types::{AccountName, AgentName, HubName, TownName};
@@ -34,10 +37,10 @@ use crate::pages::talk::file_named;
 use crate::pages::{Page, talk};
 use crate::paint::{self, Row};
 use crate::text;
-use crate::view::{Ask, Got, View};
+use crate::view::{Ask, Got, Sub, View};
 
 /// The agents a conversation can be opened with.
-const AGENTS: [&str; 3] = ["claude", "codex", "antigravity"];
+const AGENTS: [&str; 3] = ["codex", "claude", "antigravity"];
 
 /// The most characters the first words hold when files go with them: longer
 /// ones go as a file themselves, which is done only where they go alone.
@@ -116,6 +119,17 @@ enum Setting {
     Files,
 }
 
+enum OpeningFailure {
+    Unknown,
+    Failed(String),
+}
+
+impl From<fastctx_client::Error> for OpeningFailure {
+    fn from(error: fastctx_client::Error) -> Self {
+        if error.is_unconfirmed() { Self::Unknown } else { Self::Failed(error.to_string()) }
+    }
+}
+
 enum Came {
     Agents(Result<Box<WorldAgents>, String>),
     Servers(Vec<Listed>),
@@ -126,12 +140,15 @@ enum Came {
     Profile(Result<Box<ProfileView>, String>),
     /// What the clipboard of this computer gave.
     Clipped(Clipped),
-    Opened(Result<(Said, String), String>),
+    Library(Box<Result<Menu<stored::Original>, String>>),
+    Opened(Result<(Said, String), OpeningFailure>),
 }
 
 /// A choice in the files that go with the words.
 #[derive(Clone)]
 enum FileChoice {
+    Stored,
+    Unlink(usize),
     /// A file by its path.
     Path,
     /// The picture on the clipboard.
@@ -141,7 +158,7 @@ enum FileChoice {
 }
 
 enum Over {
-    Agent(Menu<usize>),
+    Agent(Box<picker::Picker>),
     Account(Menu<usize>),
     Project(Menu<Option<TownName>>),
     /// What it is pointed at: one to take away, or another to add.
@@ -153,6 +170,7 @@ enum Over {
     Mcp(Form),
     /// The files that go with the words: one to take away, or another.
     Files(Menu<FileChoice>),
+    Stored(Menu<stored::Original>),
     File(Form),
     /// Leave for Claude to work unattended.
     Consent(Confirm),
@@ -174,44 +192,13 @@ pub struct NewTalkPage {
     servers: Vec<Listed>,
     mcp_off: BTreeSet<String>,
     files: Vec<PathBuf>,
+    stored: Vec<stored::Original>,
     editor: Editor,
     /// The line the keys are on, while they are on what it begins with.
     at: Option<usize>,
     over: Option<Over>,
     starting: bool,
     said: Option<(String, bool)>,
-}
-
-/// Keeps the files `paths` for a conversation yet to be opened: the first
-/// makes the place the rest are kept in.
-async fn attached(
-    world: &World,
-    agent: &AgentName,
-    town: &Option<TownName>,
-    machine: &Written,
-    choices: &Choices,
-    paths: &[PathBuf],
-) -> Result<Vec<Attachment>, String> {
-    let mut attachments: Vec<Attachment> = Vec::new();
-    for path in paths {
-        let file = fastctx_client::attachments::describe(path).await.map_err(|error| error.to_string())?;
-        let source = tokio::fs::File::open(path).await.map_err(|error| error.to_string())?;
-        let inner = match attachments.first() {
-            None => UploadTarget::New { agent: agent.clone(), town: town.clone() },
-            Some(first) => UploadTarget::Draft { resident: first.owner.resident.clone(), town: town.clone() },
-        };
-        let target = UploadTarget::Sent {
-            machine: machine.clone(),
-            target: Box::new(inner),
-            operation: fastctx_client::attachments::words_id(),
-            account: choices.account.clone(),
-            files_on: choices.files_on.clone(),
-        };
-        let kept =
-            world.upload(target, Some(machine.clone()), file, source).await.map_err(|error| error.to_string())?;
-        attachments.push(kept);
-    }
-    Ok(attachments)
 }
 
 impl NewTalkPage {
@@ -230,6 +217,7 @@ impl NewTalkPage {
             servers: Vec::new(),
             mcp_off: BTreeSet::new(),
             files: Vec::new(),
+            stored: Vec::new(),
             editor: Editor::multi(),
             at: None,
             over: None,
@@ -238,20 +226,35 @@ impl NewTalkPage {
         }
     }
 
+    pub(crate) fn with_originals(ctx: &Ctx, files: Vec<stored::Original>) -> Self {
+        let mut page = Self::new(None);
+        if let Some(first) = files.first()
+            && let Some(at) = Self::accounts(ctx).iter().position(|(id, ..)| first.belongs(id))
+        {
+            page.account = at;
+        }
+        page.stored = files;
+        page
+    }
+
     /// Every login the World told of, those a conversation opens on first.
     fn logins(&self, ctx: &Ctx) -> Vec<Login> {
         let words = &ctx.words;
         let Some(agents) = &self.agents else { return Vec::new() };
         let mut logins = Vec::new();
         for machine in &agents.machines {
-            let MachineAgents::Answered { reply, .. } = machine else { continue };
+            let MachineAgents::Answered { reply, observation } = machine else { continue };
+            let retained =
+                observation.as_ref().is_some_and(|told| told.retained_at.is_some() || !told.unanswered.is_empty());
             for facts in &reply.agents {
                 if !AGENTS.contains(&facts.agent.as_str()) {
                     continue;
                 }
                 let gone = matches!(&facts.program, Fact::Known { value: None })
                     || matches!(&facts.program, Fact::Known { value: Some(program) } if !program.exists);
-                let off = if gone {
+                let off = if retained {
+                    Some(words.inventory_previous())
+                } else if gone {
                     Some(words.agent_not_installed())
                 } else if !matches!(&facts.integration, Fact::Known { value: Integration::In }) {
                     Some(words.new_not_applied())
@@ -262,7 +265,11 @@ impl NewTalkPage {
                 } else {
                     None
                 };
-                logins.push(Login { machine: Written::from(&reply.machine), facts: facts.clone(), off, assists: None });
+                let machine = fastctx_types::observation::written(
+                    &reply.machine,
+                    observation.as_ref().map(|known| &known.source),
+                );
+                logins.push(Login { machine, facts: facts.clone(), off, assists: None });
             }
         }
         // The logins others lent to this computer's accounts, where the
@@ -273,9 +280,11 @@ impl NewTalkPage {
                     continue;
                 }
                 let machine = Written::from(&assist.machine);
-                let listed = logins
-                    .iter()
-                    .any(|login| login.machine == machine && login.facts.agent == assist.agent && login.off.is_none());
+                let listed = logins.iter().any(|login| {
+                    login.machine.name == machine.name
+                        && login.facts.agent == assist.agent
+                        && login.home() == assist.home
+                });
                 if listed {
                     continue;
                 }
@@ -424,7 +433,12 @@ impl NewTalkPage {
             .map(|window| {
                 // A length of nothing is a length not told.
                 let minutes = window.minutes.filter(|minutes| *minutes > 0);
-                format!("{} {}%", ctx.words.window(&window.name, minutes), (window.used_tenths + 5) / 10)
+                let label = ctx.words.model_window(facts.agent.as_str(), &window.name, minutes);
+                if window.resets_at.is_some_and(|at| at <= ctx.now) {
+                    format!("{label} {}", ctx.words.limit_reset())
+                } else {
+                    format!("{label} {}%", (window.used_tenths + 5) / 10)
+                }
             })
             .collect::<Vec<_>>()
             .join(" · ")
@@ -455,23 +469,7 @@ impl NewTalkPage {
         let words = &ctx.words;
         self.said = None;
         self.over = match setting {
-            Setting::Agent => {
-                let logins = self.logins(ctx);
-                let chosen = self.login.as_ref().and_then(|login| logins.iter().position(|one| one.is(login)));
-                let items = logins
-                    .iter()
-                    .enumerate()
-                    .map(|(index, login)| {
-                        let about = [Self::whose(&login.facts), Self::limits(ctx, &login.facts)]
-                            .into_iter()
-                            .filter(|part| !part.is_empty())
-                            .collect::<Vec<_>>()
-                            .join("   ");
-                        Item::new(Self::named(ctx, login), index).about(about).off(login.off.map(str::to_string))
-                    })
-                    .collect();
-                Some(Over::Agent(Menu::new(words.new_agent(), items).finding().on(move |index| Some(*index) == chosen)))
-            }
+            Setting::Agent => Some(Over::Agent(Box::new(picker::Picker::new(self.logins(ctx), self.login.as_ref())))),
             Setting::Account => {
                 let chosen = self.account;
                 let items = Self::accounts(ctx)
@@ -541,6 +539,15 @@ impl NewTalkPage {
                     Item::new(words.attach_add(), FileChoice::Path),
                     Item::new(words.clip_picture(), FileChoice::Clipboard).about("Ctrl+V  Alt+V"),
                 ];
+                if self.works_for(ctx).is_some() {
+                    items.push(Item::new(stored::label(words), FileChoice::Stored));
+                }
+                for (i, file) in self.stored.iter().enumerate() {
+                    items.push(
+                        Item::new(words.new_place_remove(file.name()), FileChoice::Unlink(i))
+                            .about(file.entry.file.name.to_string()),
+                    );
+                }
                 // A file by its name, where it is beside it: a picture kept
                 // from the clipboard lies deep in a temporary folder.
                 for (at, path) in self.files.iter().enumerate() {
@@ -570,11 +577,15 @@ impl NewTalkPage {
             self.said = Some((words.new_no_agent().to_string(), true));
             return Act::Stay;
         };
+        if let Some(reason) = login.off {
+            self.said = Some((reason.to_string(), true));
+            return Act::Stay;
+        }
         if self.editor.text().trim().is_empty() {
             self.said = Some((words.say_something_first().to_string(), true));
             return Act::Stay;
         }
-        if !self.files.is_empty() && self.editor.text().chars().count() > WORDS {
+        if (!self.files.is_empty() || !self.stored.is_empty()) && self.editor.text().chars().count() > WORDS {
             self.said = Some((words.new_words_long().to_string(), true));
             return Act::Stay;
         }
@@ -610,9 +621,24 @@ impl NewTalkPage {
         let accounts = Self::accounts(ctx);
         let account = match &login.assists {
             Some((to, _)) => Some(to.clone()),
-            None if accounts.len() > 1 => accounts.get(self.account).map(|(account, ..)| account.clone()),
+            None if accounts.len() > 1 || !self.stored.is_empty() => {
+                accounts.get(self.account).map(|(account, ..)| account.clone())
+            }
             None => None,
         };
+        if self.stored.iter().any(|file| account.as_ref().is_none_or(|a| !file.belongs(a))) {
+            self.starting = false;
+            self.said = Some((
+                ctx.words
+                    .pick(
+                        "请选择原件所属的账号，或移除后重新选择文件",
+                        "Choose the originals’ account or remove them and select again",
+                    )
+                    .into(),
+                true,
+            ));
+            return Act::Stay;
+        }
         let choices = Choices {
             account,
             focus: self.focus.clone(),
@@ -620,22 +646,25 @@ impl NewTalkPage {
             files_on: None,
             mcp_off: self.mcp_off.clone(),
         };
+        let stored = self.stored.clone();
         let (agent, town, machine, files) =
             (login.facts.agent.clone(), self.town.clone(), login.machine.clone(), self.files.clone());
         Act::Ask(Ask::new(move |world| async move {
             let opened = async {
-                if files.is_empty() {
+                if files.is_empty() && stored.is_empty() {
                     return world
                         .open_long(agent, town, Some(machine), text, options, choices)
                         .await
-                        .map_err(|error| error.to_string());
+                        .map_err(OpeningFailure::from);
                 }
-                let attachments = attached(&world, &agent, &town, &machine, &choices, &files).await?;
+                let attachments = attachments::prepare(&world, &agent, &town, &machine, &choices, &files, &stored)
+                    .await
+                    .map_err(OpeningFailure::Failed)?;
                 let opened = world
                     .open_with_attachments(agent, town, Some(machine), text.clone(), options, attachments, choices)
                     .await
                     .map(|said| (said, text))
-                    .map_err(|error| error.to_string());
+                    .map_err(OpeningFailure::from);
                 if opened.is_ok() {
                     files.iter().for_each(|path| clipboard::forget(path));
                 }
@@ -653,9 +682,10 @@ impl NewTalkPage {
             Over::Agent(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
-                Chose::Took(index) => {
+                Chose::Took(selected) => {
                     self.over = None;
-                    if let Some(login) = self.logins(ctx).into_iter().nth(index) {
+                    if let Some(login) = self.logins(ctx).into_iter().find(|one| one.is(&selected) && one.off.is_none())
+                    {
                         // Another login has other models.
                         if self.login.as_ref().is_none_or(|held| !held.is(&login)) {
                             self.model = None;
@@ -784,6 +814,20 @@ impl NewTalkPage {
             Over::Files(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
+                Chose::Took(FileChoice::Stored) => {
+                    self.over = None;
+                    if let Some(account) = self.works_for(ctx) {
+                        let w = *words;
+                        self.said = Some((w.lines_reading().to_owned(), false));
+                        return Act::Ask(Ask::new(move |world| async move {
+                            Came::Library(Box::new(stored::picker(&world, account, w).await))
+                        }));
+                    }
+                }
+                Chose::Took(FileChoice::Unlink(at)) => {
+                    self.stored.remove(at);
+                    self.over = None;
+                }
                 Chose::Took(FileChoice::Path) => {
                     let fields =
                         vec![Field::text("path", words.attach_path(), "").hint(words.attach_path_hint()).needed()];
@@ -796,6 +840,16 @@ impl NewTalkPage {
                 Chose::Took(FileChoice::Remove(at)) => {
                     self.over = None;
                     self.files.remove(at);
+                }
+            },
+            Over::Stored(menu) => match menu.key(key) {
+                Chose::Left => self.over = None,
+                Chose::Nothing => {}
+                Chose::Took(file) => {
+                    if !self.stored.iter().any(|f| f.entry.file.original == file.entry.file.original) {
+                        self.stored.push(file);
+                    }
+                    self.over = None
                 }
             },
             Over::File(form) => match form.key(ctx, key) {
@@ -836,12 +890,14 @@ impl NewTalkPage {
 
 impl View for NewTalkPage {
     fn start(&mut self, ctx: &Ctx) -> Vec<Ask> {
-        vec![
-            Ask::new(|world| async move {
-                Came::Agents(world.agents_at_once(None).await.map(Box::new).map_err(|error| error.to_string()))
-            }),
-            self.ask_servers(ctx),
-        ]
+        vec![self.ask_servers(ctx)]
+    }
+
+    fn subs(&self, _ctx: &Ctx, top: bool) -> Vec<Sub> {
+        if !top {
+            return Vec::new();
+        }
+        vec![super::inventory::follow(|world| async move { world.agents_at_once(None).await }, Came::Agents)]
     }
 
     fn of_conversations(&self) -> bool {
@@ -853,13 +909,15 @@ impl View for NewTalkPage {
     }
 
     fn unsaved(&self) -> bool {
-        !self.editor.is_empty() && !self.starting
+        (!self.editor.is_empty() || !self.stored.is_empty() || !self.files.is_empty()) && !self.starting
     }
 
     fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
         match &mut self.over {
-            Some(Over::Agent(menu) | Over::Account(menu)) => menu.paste(&pasted),
+            Some(Over::Agent(menu)) => menu.paste(&pasted),
+            Some(Over::Account(menu)) => menu.paste(&pasted),
             Some(Over::Project(menu)) => menu.paste(&pasted),
+            Some(Over::Stored(menu)) => menu.paste(&pasted),
             Some(Over::Machine(menu)) => menu.paste(&pasted),
             Some(Over::Model(menu) | Over::Effort(menu)) => menu.paste(&pasted),
             Some(Over::Folder(_, pick)) => return pick.paste(&pasted).map_or(Act::Stay, Act::Ask),
@@ -895,6 +953,24 @@ impl View for NewTalkPage {
             Came::Agents(Ok(agents)) => {
                 self.agents = Some(agents);
                 self.agents_failed = None;
+                if matches!(self.over, Some(Over::Agent(_))) {
+                    let items = self.logins(ctx);
+                    if let Some(Over::Agent(menu)) = &mut self.over {
+                        menu.refill(items);
+                    }
+                }
+                if !self.starting
+                    && let Some(selected) = self.login.as_ref()
+                {
+                    // A late answer may insert rows before the current one.
+                    // Never redirect a draft to another account or machine.
+                    let found = self.logins(ctx).into_iter().find(|one| one.is(selected));
+                    if let Some(found) = found {
+                        self.login = Some(found);
+                    } else if let Some(prior) = &mut self.login {
+                        prior.off = Some(words.login_gone());
+                    }
+                }
                 // The first login a conversation opens on, this computer's
                 // before another's, until one is chosen.
                 if self.login.is_none() {
@@ -918,6 +994,14 @@ impl View for NewTalkPage {
             // login and this computer would have it.
             Came::Profile(Err(_)) => {}
             Came::Servers(servers) => self.servers = servers,
+            Came::Library(result) => {
+                self.said = None;
+                match *result {
+                    Ok(menu) if self.over.is_none() && !self.starting => self.over = Some(Over::Stored(menu)),
+                    Ok(_) => {}
+                    Err(failure) => self.said = Some((crate::problem::said(words, &failure), true)),
+                }
+            }
             Came::Clipped(clipped) => {
                 self.said = Some(match clipped {
                     Clipped::Picture(path) => {
@@ -960,7 +1044,11 @@ impl View for NewTalkPage {
                 );
                 return Act::Replace(Page::Talk(Box::new(page)));
             }
-            Came::Opened(Err(why)) => {
+            Came::Opened(Err(OpeningFailure::Unknown)) => {
+                self.starting = false;
+                self.said = Some((words.new_unconfirmed().into(), true));
+            }
+            Came::Opened(Err(OpeningFailure::Failed(why))) => {
                 self.starting = false;
                 self.said = Some((
                     format!("{}{}{}", words.new_failed(), words.colon(), crate::problem::said(&ctx.words, &why)),
@@ -986,6 +1074,8 @@ impl View for NewTalkPage {
             match key.code {
                 KeyCode::Up => self.at = Some(at.saturating_sub(1)),
                 KeyCode::Down => self.at = Some((at + 1).min(settings.len() - 1)),
+                KeyCode::Home => self.at = Some(0),
+                KeyCode::End => self.at = Some(settings.len() - 1),
                 KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right => self.open(ctx, settings[at]),
                 KeyCode::Tab | KeyCode::Esc | KeyCode::BackTab => self.at = None,
                 _ => {}
@@ -1000,8 +1090,12 @@ impl View for NewTalkPage {
         }
         match key.code {
             KeyCode::Esc => return Act::Back,
-            KeyCode::Tab => {
-                self.at = Some(0);
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.at = Some(if key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT) {
+                    settings.len() - 1
+                } else {
+                    0
+                });
                 return Act::Stay;
             }
             _ => {}
@@ -1017,6 +1111,10 @@ impl View for NewTalkPage {
     }
 
     fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
+        if let Some(Over::Agent(menu)) = &mut self.over {
+            menu.draw(ctx, frame, area);
+            return;
+        }
         let look = &ctx.look;
         let words = &ctx.words;
         let parts = paint::frame(area);
@@ -1024,23 +1122,6 @@ impl View for NewTalkPage {
         let buffer = frame.buffer_mut();
         let crumbs = vec![words.world().to_string(), words.new_title().to_string()];
         paint::header(buffer, parts.header, look, &crumbs, &Line::default());
-
-        // What it begins with, a line each.
-        let settings = self.settings(ctx);
-        let muted = look.text(Role::Muted);
-        let label = settings.iter().map(|setting| text::width(self.label(ctx, *setting))).max().unwrap_or(0) + 3;
-        let mut rows = Vec::new();
-        for (index, setting) in settings.iter().enumerate() {
-            let name = self.label(ctx, *setting);
-            let (value, about) = self.value(ctx, *setting);
-            let left = Line::from(vec![
-                Span::styled(format!("{name}{}", " ".repeat(label - text::width(name))), muted),
-                Span::styled(value, look.text(Role::Text)),
-            ]);
-            rows.push(Row::new(left).right(Line::from(Span::styled(about, look.text(Role::Faint)))).item(index));
-        }
-        let rows_area = Rect { height: rows.len() as u16, ..column };
-        paint::rows(buffer, rows_area, &rows, 0, self.at.map(|at| at.min(settings.len() - 1)), look);
 
         // The place to type, at the foot, as a conversation's is: a block
         // on a raised ground, half a row of it above and below, the words
@@ -1061,6 +1142,7 @@ impl View for NewTalkPage {
         let words_top = box_bottom.saturating_sub(shown as u16);
         let box_top = words_top.saturating_sub(1);
         let block = Rect { x: left, y: words_top, width: outer, height: shown as u16 };
+        self.setup_sheet(ctx, buffer, area, box_top.saturating_sub(1));
         let layout = text::Layout::default();
         if let Some(ground) = look.color(Role::Raised) {
             let half = look.text(Role::Ground).fg(ground);
@@ -1104,7 +1186,8 @@ impl View for NewTalkPage {
         };
         paint::footer(buffer, footer, look, &keys);
         match &mut self.over {
-            Some(Over::Agent(menu) | Over::Account(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Agent(_)) => {}
+            Some(Over::Account(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Project(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Places(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Machine(menu)) => menu.draw(ctx, frame, area),
@@ -1112,6 +1195,7 @@ impl View for NewTalkPage {
             Some(Over::Model(menu) | Over::Effort(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Mcp(form) | Over::File(form)) => form.draw_panel(ctx, frame, area, None),
             Some(Over::Files(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Stored(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Consent(confirm)) => confirm.draw(ctx, frame, area),
             None if self.at.is_none() && !self.starting => {
                 let row = caret.0.saturating_sub(first_shown) as u16;
@@ -1203,10 +1287,15 @@ impl NewTalkPage {
                 (words.new_mcp_on(on, self.servers.len()), String::new())
             }
             Setting::Files => match self.files.split_first() {
+                None if !self.stored.is_empty() => {
+                    let n = self.stored.len() - 1;
+                    (self.stored[0].name().to_owned(), if n == 0 { String::new() } else { format!("+{n}") })
+                }
                 None => (words.new_files_none().to_string(), String::new()),
                 Some((first, rest)) => {
                     let name = first.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
-                    (name, if rest.is_empty() { String::new() } else { format!("+{}", rest.len()) })
+                    let n = rest.len() + self.stored.len();
+                    (name, if n == 0 { String::new() } else { format!("+{n}") })
                 }
             },
         }

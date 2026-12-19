@@ -55,8 +55,8 @@ fn to_its_end<T: Clone + Send + 'static>(
     bytes: usize,
     write: impl FnOnce(&Connection) -> fastctx_storage::Result<T> + Send + 'static,
 ) -> fastctx_storage::Result<T> {
-    use std::sync::Arc;
     use fastctx_platform::sync::{Condvar, Mutex};
+    use std::sync::Arc;
     let shared: Arc<(Mutex<Stage<T>>, Condvar)> = Arc::new((Mutex::new(Stage::Waiting), Condvar::new()));
     let (begins, ends) = (shared.clone(), Ends(shared.clone()));
     let result = database.write_now_then_at(
@@ -148,12 +148,6 @@ pub struct Settled {
     pub next: Option<([u8; 32], i64)>,
 }
 
-/// Whether a scope's key is a conversation's: a machine's, or a body's but
-/// for the body's log and records.
-fn conversation(key: &str) -> bool {
-    key.starts_with("c/") || (key.starts_with("b/") && !key.ends_with("/log") && !key.ends_with("/records"))
-}
-
 /// The streams that refer to `hash`: by its frames, or by index rows that
 /// count it.
 fn referring(db: &Connection, hash: &[u8]) -> fastctx_storage::Result<BTreeSet<i64>> {
@@ -171,21 +165,27 @@ fn referring(db: &Connection, hash: &[u8]) -> fastctx_storage::Result<BTreeSet<i
 
 /// Who vouched for `hash` as the device ordering `stream` now, in its epoch
 /// now, and the stream's scope: none where none did, or not as it orders now.
-fn voucher(db: &Connection, stream: i64, hash: &[u8]) -> fastctx_storage::Result<std::result::Result<(Voucher, i64), &'static str>> {
+fn voucher(
+    db: &Connection,
+    stream: i64,
+    hash: &[u8],
+) -> fastctx_storage::Result<std::result::Result<(Voucher, i64), &'static str>> {
     let found: Option<(String, String)> = db
         .prepare_cached("SELECT c.key, s.name FROM streams s JOIN scopes c ON c.id = s.scope WHERE s.id = ?1")?
         .query_row([stream], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     let Some((key, name)) = found else { return Ok(Err("a stream that refers to it is not known")) };
-    if !conversation(&key) {
+    if !super::scopes::conversation(&key) {
         return Ok(Err("something not a conversation's refers to it"));
     }
     if super::hub_ordered::hub_orders(&name) {
         return Ok(Err("a stream the hub orders refers to it"));
     }
-    let last: Option<i64> =
-        db.prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?.query_row([stream], |row| row.get(0))?;
-    let Some(epoch) = last.and_then(|last| u64::try_from(last).ok()).map(|last| epoch_of(db, stream, last)).transpose()?.flatten()
+    let last: Option<i64> = db
+        .prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?
+        .query_row([stream], |row| row.get(0))?;
+    let Some(epoch) =
+        last.and_then(|last| u64::try_from(last).ok()).map(|last| epoch_of(db, stream, last)).transpose()?.flatten()
     else {
         return Ok(Err("no epoch of a stream that refers to it is signed"));
     };
@@ -194,7 +194,9 @@ fn voucher(db: &Connection, stream: i64, hash: &[u8]) -> fastctx_storage::Result
         .query_row(params![stream, hash], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .optional()?;
     match vouched {
-        Some((at, key_said, when)) if at as u64 == epoch.epoch && key_said[..] == epoch.key[..] => Ok(Ok(((key, epoch.key), when))),
+        Some((at, key_said, when)) if at as u64 == epoch.epoch && key_said[..] == epoch.key[..] => {
+            Ok(Ok(((key, epoch.key), when)))
+        }
         Some(_) => Ok(Err("vouched for in an epoch that is not the stream's now")),
         None => Ok(Err("not vouched for by the device ordering a stream that refers to it")),
     }
@@ -296,7 +298,7 @@ impl Library {
             };
             let mut found = Vec::new();
             for (scope_id, key, holding) in scopes {
-                if !conversation(&key) || after.as_ref().is_some_and(|(scope, _)| key < *scope) {
+                if !super::scopes::conversation(&key) || after.as_ref().is_some_and(|(scope, _)| key < *scope) {
                     continue;
                 }
                 for (stream_id, name, _) in super::device::own(db, scope_id, holding, &device)? {
@@ -372,8 +374,9 @@ impl Library {
             else {
                 return Ok(None);
             };
-            let last: Option<i64> =
-                db.prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?.query_row([stream_id], |row| row.get(0))?;
+            let last: Option<i64> = db
+                .prepare_cached("SELECT MAX(epoch) FROM hub_epochs WHERE stream = ?1")?
+                .query_row([stream_id], |row| row.get(0))?;
             let now_ordering = last
                 .and_then(|last| u64::try_from(last).ok())
                 .map(|last| epoch_of(db, stream_id, last))
@@ -408,8 +411,9 @@ impl Library {
         Ok(self.database().read_now(move |db| {
             let start = after.map(|hash| hash.to_vec()).unwrap_or_default();
             let large: Vec<Vec<u8>> = {
-                let mut statement =
-                    db.prepare_cached("SELECT hash FROM objects WHERE +state = 1 AND size > ?1 AND hash > ?2 ORDER BY hash LIMIT ?3")?;
+                let mut statement = db.prepare_cached(
+                    "SELECT hash FROM objects WHERE +state = 1 AND size > ?1 AND hash > ?2 ORDER BY hash LIMIT ?3",
+                )?;
                 let rows = statement.query_map(params![row_bytes, start, limit as i64], |row| row.get(0))?;
                 rows.collect::<std::result::Result<_, _>>()?
             };
@@ -447,7 +451,14 @@ impl Library {
     /// longer than `longest` is kept: the machines take none so long from one
     /// another. Their bytes are deleted apart (`let_go_marked`), outside
     /// whatever the caller judged `able` under.
-    pub fn mark_vouched(&self, after: Option<[u8; 32]>, limit: usize, longest: u64, apply: bool, able: Able) -> Result<Marked> {
+    pub fn mark_vouched(
+        &self,
+        after: Option<[u8; 32]>,
+        limit: usize,
+        longest: u64,
+        apply: bool,
+        able: Able,
+    ) -> Result<Marked> {
         let row_bytes = super::ROW_BYTES as i64;
         let longest = i64::try_from(longest).unwrap_or(i64::MAX);
         let (next, found, doomed) = to_its_end(self.database(), Priority::Normal, 1024, move |db| {
@@ -465,7 +476,11 @@ impl Library {
             let mut found = Reclaimed::default();
             let mut doomed = Vec::new();
             for (hash, life, size) in large {
-                let why = if size > longest { Some("longer than the machines take from one another") } else { kept_why(db, &hash, &able)? };
+                let why = if size > longest {
+                    Some("longer than the machines take from one another")
+                } else {
+                    kept_why(db, &hash, &able)?
+                };
                 match why {
                     Some(why) => {
                         let entry = found.kept.entry(why).or_default();
@@ -476,8 +491,10 @@ impl Library {
                         found.objects += 1;
                         found.bytes += size.max(0) as u64;
                         if apply {
-                            db.prepare_cached("UPDATE objects SET state = ?3 WHERE hash = ?1 AND life = ?2 AND state = 1")?
-                                .execute(params![&hash, life, TOMBSTONE])?;
+                            db.prepare_cached(
+                                "UPDATE objects SET state = ?3 WHERE hash = ?1 AND life = ?2 AND state = 1",
+                            )?
+                            .execute(params![&hash, life, TOMBSTONE])?;
                             doomed.push((hash, life, size.max(0) as u64));
                         }
                     }
@@ -485,7 +502,9 @@ impl Library {
             }
             Ok((next, found, doomed))
         })?;
-        let next = next.map(|hash| hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into()))).transpose()?;
+        let next = next
+            .map(|hash| hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into())))
+            .transpose()?;
         Ok(Marked { next, found, doomed })
     }
 
@@ -519,8 +538,9 @@ impl Library {
                 "SELECT hash, life, size FROM objects WHERE state = ?1 AND (hash > ?2 OR (hash = ?2 AND life > ?3))
                  ORDER BY hash, life LIMIT ?4",
             )?;
-            let rows = statement
-                .query_map(params![TOMBSTONE, start, start_life, limit as i64], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            let rows = statement.query_map(params![TOMBSTONE, start, start_life, limit as i64], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
             Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
         })?;
         let full = tombstones.len() == limit;

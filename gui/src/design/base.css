@@ -49,15 +49,10 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Code is in the World's code face wherever it appears, save inline code
-   in prose, which is among the words (`.prose :not(pre) > code`); the
-   browser's own monospace (a Song face on Chinese systems) never shows. */
-code,
-kbd,
-samp,
-pre {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
+/* Paths, identifiers, key names and inline code belong to the surrounding
+   sentence. Only the actual contents of a code or file view opt into mono. */
+code, kbd, samp, pre, input, textarea {
+  font-family: inherit;
 }
 
 ::selection {
@@ -83,7 +78,6 @@ button:disabled {
 :focus-visible {
   outline: 1px solid var(--focus);
   outline-offset: 2px;
-  border-radius: var(--radius-s);
 }
 
 /* A field the user types in or picks from shows its caret or its menu, and
@@ -91,7 +85,6 @@ button:disabled {
    or press. The ring above is for walking the buttons by keyboard. */
 input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="color"]):focus-visible,
 textarea:focus-visible,
-select:focus-visible,
 [contenteditable]:focus-visible {
   outline: 0;
 }
@@ -246,14 +239,6 @@ b {
 
 .prose a:hover {
   background-color: var(--accent-wash);
-}
-
-/* Inline code is one of the words, in the words' own face and nothing
-   around it: the prose has a single face, and only fenced code and what a
-   tool shows are in the code face. */
-.prose :not(pre) > code {
-  font-family: inherit;
-  font-variation-settings: normal;
 }
 
 /* Fenced code: a solid surface, wrapped rather than scrolled, so a phone
@@ -433,6 +418,7 @@ pre code {
 }
 
 .diagram.drawn {
+  font-family: inherit;
   display: flex;
   justify-content: center;
   white-space: normal;

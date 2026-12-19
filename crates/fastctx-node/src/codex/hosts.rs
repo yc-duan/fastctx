@@ -86,7 +86,7 @@ impl CodexHosts {
         let Some(dir) = dir.filter(|dir| !crate::homes::same_dir(dir, self.default.config_home())) else {
             return Ok(self.default.clone());
         };
-        let mut others = self.others.lock();
+        let mut others = self.others.lock_for_io();
         if let Some(host) = others.iter().find(|host| crate::homes::same_dir(host.config_home(), dir)) {
             return Ok(host.clone());
         }
@@ -111,7 +111,7 @@ impl CodexHosts {
         if crate::homes::same_dir(dir, self.default.config_home()) {
             return Some(self.default.clone());
         }
-        self.others.lock().iter().find(|host| crate::homes::same_dir(host.config_home(), dir)).cloned()
+        self.others.lock_for_io().iter().find(|host| crate::homes::same_dir(host.config_home(), dir)).cloned()
     }
 
     /// The Codex program the host of the home written `dir` starts, as it
@@ -162,7 +162,7 @@ impl CodexHosts {
         if !assisting {
             return Ok(owner);
         }
-        let mut assisted = self.assisted.lock();
+        let mut assisted = self.assisted.lock_for_io();
         if let Some(host) = assisted.iter().find(|host| crate::homes::same_dir(host.config_home(), owner.config_home()))
         {
             return Ok(host.clone());
@@ -178,8 +178,8 @@ impl CodexHosts {
 
     pub(crate) fn all(&self) -> Vec<Arc<CodexHost>> {
         let mut all = vec![self.default.clone()];
-        all.extend(self.others.lock().iter().cloned());
-        all.extend(self.assisted.lock().iter().cloned());
+        all.extend(self.others.lock_for_io().iter().cloned());
+        all.extend(self.assisted.lock_for_io().iter().cloned());
         all
     }
 

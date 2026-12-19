@@ -68,7 +68,11 @@ pub(super) fn next_write(db: &Connection) -> fastctx_storage::Result<i64> {
 
 /// The library's last write number.
 pub(super) fn last_write(db: &Connection) -> fastctx_storage::Result<i64> {
-    Ok(db.prepare_cached("SELECT last FROM writes WHERE id = 1")?.query_row([], |row| row.get(0)).optional()?.unwrap_or(0))
+    Ok(db
+        .prepare_cached("SELECT last FROM writes WHERE id = 1")?
+        .query_row([], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0))
 }
 
 /// A write number for a row of `stream`, which its stream notes.
@@ -124,10 +128,12 @@ impl Numbers {
     pub(super) fn finish(self, db: &Connection) -> fastctx_storage::Result<()> {
         if self.next <= self.end {
             let kept = self.next - 1;
-            db.prepare_cached("UPDATE OR FAIL writes SET last = ?1 WHERE id = 1 AND last = ?2")?.execute(params![kept, self.end])?;
+            db.prepare_cached("UPDATE OR FAIL writes SET last = ?1 WHERE id = 1 AND last = ?2")?
+                .execute(params![kept, self.end])?;
         }
         if let Some(last) = self.last {
-            db.prepare_cached("UPDATE OR FAIL streams SET written = ?2 WHERE id = ?1")?.execute(params![self.stream, last])?;
+            db.prepare_cached("UPDATE OR FAIL streams SET written = ?2 WHERE id = ?1")?
+                .execute(params![self.stream, last])?;
         }
         Ok(())
     }
@@ -222,13 +228,24 @@ fn existing(db: &Connection, at: Applying, item: &[u8]) -> fastctx_storage::Resu
     Ok(db
         .prepare_cached("SELECT place, revision, state, objects, holding FROM items WHERE stream = ?1 AND item = ?2")?
         .query_row(params![at.stream, item], |row| {
-            Ok(Row { place: row.get(0)?, revision: row.get(1)?, state: row.get(2)?, objects: row.get(3)?, holding: row.get(4)? })
+            Ok(Row {
+                place: row.get(0)?,
+                revision: row.get(1)?,
+                state: row.get(2)?,
+                objects: row.get(3)?,
+                holding: row.get(4)?,
+            })
         })
         .optional()?)
 }
 
 /// Applies `record` at `revision`; whether it changed the index.
-pub(super) fn apply(db: &Connection, at: Applying, revision: u64, record: &KindRecord) -> fastctx_storage::Result<bool> {
+pub(super) fn apply(
+    db: &Connection,
+    at: Applying,
+    revision: u64,
+    record: &KindRecord,
+) -> fastctx_storage::Result<bool> {
     let Some(existing) = replaced(db, at, revision, record)? else { return Ok(false) };
     replace(db, at, existing, revision, record)?;
     Ok(true)
@@ -251,7 +268,12 @@ pub(super) fn apply_numbered(
 /// The row `record` at `revision` replaces, as `apply` judges it: none
 /// where it does not replace what is there.
 #[allow(clippy::option_option)]
-fn replaced(db: &Connection, at: Applying, revision: u64, record: &KindRecord) -> fastctx_storage::Result<Option<Option<Row>>> {
+fn replaced(
+    db: &Connection,
+    at: Applying,
+    revision: u64,
+    record: &KindRecord,
+) -> fastctx_storage::Result<Option<Option<Row>>> {
     let existing = existing(db, at, &record.record.item)?;
     if let Some(Row { revision: known, state, holding, .. }) = &existing {
         let current = *holding == at.holding && *state != FLOOR;
@@ -323,7 +345,13 @@ pub(super) fn apply_judged_known<'r>(
     indexed: Option<Indexed>,
     inserts: &mut Inserts<'r>,
 ) -> fastctx_storage::Result<bool> {
-    let existing = indexed.map(|Indexed { place, revision, state, objects, holding, .. }| Row { place, revision, state, objects, holding });
+    let existing = indexed.map(|Indexed { place, revision, state, objects, holding, .. }| Row {
+        place,
+        revision,
+        state,
+        objects,
+        holding,
+    });
     apply_judged_over(db, at, revision, record, numbers, existing, inserts)
 }
 
@@ -361,7 +389,9 @@ const INSERTED_AT_ONCE: usize = 32;
 /// One `INSERT` of `INSERTED_AT_ONCE` rows of `items`.
 static INSERT_MANY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let rows = vec!["(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"; INSERTED_AT_ONCE].join(", ");
-    format!("INSERT OR FAIL INTO items (stream, place, item, revision, state, kind, schema, body, objects, holding, local) VALUES {rows}")
+    format!(
+        "INSERT OR FAIL INTO items (stream, place, item, revision, state, kind, schema, body, objects, holding, local) VALUES {rows}"
+    )
 });
 
 /// The rows of new items a frame writes (`judged::frame`), each as
@@ -391,7 +421,14 @@ struct NewRow<'r> {
 }
 
 impl<'r> Inserts<'r> {
-    fn push(&mut self, db: &Connection, at: Applying, revision: u64, record: &'r KindRecord, local: i64) -> fastctx_storage::Result<()> {
+    fn push(
+        &mut self,
+        db: &Connection,
+        at: Applying,
+        revision: u64,
+        record: &'r KindRecord,
+        local: i64,
+    ) -> fastctx_storage::Result<()> {
         let (state, body, objects) = match &record.record.state {
             State::Is { body, objects } => {
                 for object in objects {
@@ -465,7 +502,13 @@ impl<'r> Inserts<'r> {
 }
 
 /// Writes `record` at `revision` over the row `existing`, if any.
-fn replace(db: &Connection, at: Applying, existing: Option<Row>, revision: u64, record: &KindRecord) -> fastctx_storage::Result<()> {
+fn replace(
+    db: &Connection,
+    at: Applying,
+    existing: Option<Row>,
+    revision: u64,
+    record: &KindRecord,
+) -> fastctx_storage::Result<()> {
     let local = written(db, at.stream)?;
     replace_at(db, at, existing, revision, record, local)
 }
@@ -481,12 +524,18 @@ fn replace_at(
 ) -> fastctx_storage::Result<()> {
     let record_item = &record.record.item;
     if let Some(Row { place, objects, holding, .. }) = existing {
-        db.prepare_cached("DELETE FROM items WHERE stream = ?1 AND place = ?2 AND item = ?3")?
-            .execute(params![at.stream, place, record_item])?;
+        db.prepare_cached("DELETE FROM items WHERE stream = ?1 AND place = ?2 AND item = ?3")?.execute(params![
+            at.stream,
+            place,
+            record_item
+        ])?;
         if let Some(objects) = objects {
             let objects = unpack(&objects).map_err(crate::error::invalid)?;
             for object in objects {
                 unrefer(db, at.scope, holding, at.stream, &object.hash)?;
+                if holding == at.holding {
+                    super::legacy_files::replaced(db, at, record, &object, local)?;
+                }
             }
         }
     }
@@ -528,11 +577,21 @@ fn refer(db: &Connection, scope: i64, holding: i64, stream: i64, hash: &[u8; 32]
     Ok(())
 }
 
-pub(super) fn unrefer(db: &Connection, scope: i64, holding: i64, stream: i64, hash: &[u8; 32]) -> fastctx_storage::Result<()> {
-    db.prepare_cached("UPDATE object_refs SET count = count - 1 WHERE scope = ?1 AND holding = ?2 AND stream = ?3 AND hash = ?4")?
-        .execute(params![scope, holding, stream, &hash[..]])?;
+pub(super) fn unrefer(
+    db: &Connection,
+    scope: i64,
+    holding: i64,
+    stream: i64,
+    hash: &[u8; 32],
+) -> fastctx_storage::Result<()> {
+    db.prepare_cached(
+        "UPDATE object_refs SET count = count - 1 WHERE scope = ?1 AND holding = ?2 AND stream = ?3 AND hash = ?4",
+    )?
+    .execute(params![scope, holding, stream, &hash[..]])?;
     let gone = db
-        .prepare_cached("DELETE FROM object_refs WHERE scope = ?1 AND holding = ?2 AND stream = ?3 AND hash = ?4 AND count <= 0")?
+        .prepare_cached(
+            "DELETE FROM object_refs WHERE scope = ?1 AND holding = ?2 AND stream = ?3 AND hash = ?4 AND count <= 0",
+        )?
         .execute(params![scope, holding, stream, &hash[..]])?;
     if gone > 0 {
         // Collection waits a grace after the last reference went (I2).

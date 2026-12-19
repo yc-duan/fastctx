@@ -1,12 +1,14 @@
-// The activity book of each machine (`world-layers.md`, 活动账本): one deed
-// for each script `run` ran there, kept 90 days, and counts by the hour
-// kept a year. Each machine answers for itself; the activity page asks each
-// and puts them together.
-
+// Each execution machine keeps its own activity until deletion.
 import { invoke } from "@tauri-apps/api/core";
 
+export interface ChangeCursor {
+  at: number;
+  number: number;
+  path: string;
+}
+
 export type BookQuery =
-  | { ask: "deeds"; from: string; to: string; limit: number }
+  | { ask: "deeds"; from: string; to: string; limit: number; files?: { before?: ChangeCursor; path?: string } }
   | { ask: "hours"; from: string; to: string };
 
 export type Outcome = "running" | "done" | "failed" | "stopped" | "lost";
@@ -24,13 +26,14 @@ export interface Touched {
 
 export interface Deed {
   job: string;
+  number?: number;
   began: string;
   ended?: string;
   /** The machine of the calling session, when not the deed's own. */
   from?: string;
   /** The calling session, `resident@machine`. */
   session?: string;
-  agent?: "claude" | "codex";
+  agent?: string;
   /** One of Fastctx's conversations, not one the user opened on their own. */
   held?: boolean;
   project?: string;
@@ -49,7 +52,7 @@ export interface Deed {
 export interface Hour {
   at: string;
   session?: string;
-  agent?: "claude" | "codex";
+  agent?: string;
   held?: boolean;
   runs: number;
   failed: number;
@@ -58,7 +61,7 @@ export interface Hour {
 }
 
 export type BookAnswer =
-  | { kind: "deeds"; machine: string; deeds: Deed[]; more: boolean }
+  | { kind: "deeds"; machine: string; deeds: Deed[]; more: boolean; files?: { next?: ChangeCursor; copied?: boolean } }
   | { kind: "hours"; machine: string; hours: Hour[] };
 
 /** The book of `machine`, or of this computer when none. */

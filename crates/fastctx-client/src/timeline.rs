@@ -30,6 +30,11 @@ impl World {
         machine: Written,
         resident: fastctx_types::ResidentId,
     ) -> Option<TimelineTold> {
+        #[cfg(feature = "replica")]
+        if let Some(device) = self.device() {
+            return device.preview(machine, resident).await;
+        }
+        #[cfg(not(feature = "replica"))]
         if self.device().is_some() {
             return None;
         }

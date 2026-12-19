@@ -64,6 +64,10 @@ impl Answers {
                         Some(merged) => {
                             merge_logins(&mut merged.codex, reply.codex);
                             merge_logins(&mut merged.claude, reply.claude);
+                            for (name, side) in reply.others {
+                                merge_logins(merged.others.entry(name).or_default(), side);
+                            }
+                            merged.by_login |= reply.by_login;
                             merged.scan = reply.scan.or(merged.scan.take());
                             union(&mut merged.folders, reply.folders);
                         }
@@ -90,6 +94,9 @@ impl Answers {
 }
 
 fn merge_logins(into: &mut AgentLogins, mut more: AgentLogins) {
+    if into.title.is_none() {
+        into.title = more.title.take();
+    }
     // Program references are indexes into each answer's inventory.
     let indices: Vec<_> = more
         .programs
@@ -116,7 +123,19 @@ fn merge_logins(into: &mut AgentLogins, mut more: AgentLogins) {
                 // switch, which another's answer leaves out.
                 let mut pauses = std::mem::take(&mut held.pauses);
                 let auto_off = held.auto_off || login.auto_off;
-                *held = login;
+                // A restricted reply cannot overwrite another account's
+                // more complete reading for the same sign-in.
+                let keep = held.identity == login.identity
+                    && held.workbench == login.workbench
+                    && ((held.ledger.is_some() && login.mine.is_some())
+                        || (matches!(held.limits, fastctx_types::agents::Fact::Known { .. })
+                            && matches!(login.limits, fastctx_types::agents::Fact::Unavailable { .. })
+                            && held.ledger.is_some()));
+                if keep {
+                    held.pauses = login.pauses;
+                } else {
+                    *held = login;
+                }
                 for pause in std::mem::take(&mut held.pauses) {
                     match pauses.iter_mut().find(|kept| kept.subject == pause.subject) {
                         Some(kept) if kept.version < pause.version => *kept = pause,

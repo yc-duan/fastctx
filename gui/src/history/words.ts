@@ -3,6 +3,7 @@
 // taken down and brought back, and a new one written.
 
 export interface HistoryWords {
+  export: string;
   history: string;
   noDocuments: string;
   newDocument: string;
@@ -80,6 +81,7 @@ export interface HistoryWords {
 }
 
 export const zhHistory: HistoryWords = {
+  export: "导出笔记",
   history: "笔记",
   noDocuments: "暂无笔记",
   newDocument: "新建笔记",
@@ -130,6 +132,7 @@ export const zhHistory: HistoryWords = {
 };
 
 export const enHistory: HistoryWords = {
+  export: "Export notes",
   history: "Notes",
   noDocuments: "Nothing recorded yet",
   newDocument: "Write one",

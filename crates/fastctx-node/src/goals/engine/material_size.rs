@@ -83,7 +83,7 @@ fn project(full: &Materials, scale: usize) -> Materials {
 pub(super) fn freeze(full: Materials) -> Result<Materials, Failure> {
     for scale in [1, 2, 4, 8, 16, 32, 64] {
         let projected = project(&full, scale);
-        if serde_json::to_vec(&projected).map_err(failure)?.len() <= MAX_BYTES {
+        if fastctx_types::json_size(&projected).map_err(failure)? <= MAX_BYTES {
             return Ok(projected);
         }
     }
@@ -93,7 +93,7 @@ pub(super) fn freeze(full: Materials) -> Result<Materials, Failure> {
 /// Old frozen requests have no comparison snapshot. Their original data can
 /// be bounded without claiming newly read observations were already reviewed.
 pub(super) fn cached(materials: Materials) -> Result<Materials, Failure> {
-    if materials.full_path.is_some() && serde_json::to_vec(&materials).map_err(failure)?.len() <= MAX_BYTES {
+    if materials.full_path.is_some() && fastctx_types::json_size(&materials).map_err(failure)? <= MAX_BYTES {
         return Ok(materials);
     }
     freeze(materials)

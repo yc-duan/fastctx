@@ -10,7 +10,7 @@ pub(crate) fn keep(directory: &Path, fact: &WriteFact) -> io::Result<()> {
     let record = directory.with_extension("json");
     let job = prepare(&record)?;
     let fact = fact.clone();
-    job.change("writes", serde_json::to_vec(&fact)?.len(), move |rows, family| {
+    job.change("writes", fastctx_types::json_size(&fact)?, move |rows, family| {
         if let Some(previous) = rows.get::<WriteFact>(family, &fact.id)? {
             if previous != fact {
                 return Err(fastctx_storage::Error::new("write fact identity changed"));

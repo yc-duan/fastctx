@@ -204,7 +204,14 @@ async fn chosen(
             }
         }
     };
-    if !fastctx_hosts::claude::models::efforts_of(&model).is_empty() {
+    let supported = fastctx_hosts::claude::models::efforts_of(&model);
+    if !supported.is_empty() {
+        if let Some(level) = effort.as_deref()
+            && !level.is_empty()
+            && !supported.contains(&level)
+        {
+            return Err(Failure::not_run(format!("{model} does not offer reasoning effort {level}")));
+        }
         return Ok((model, effort));
     }
     let clears = match &directory {
@@ -325,6 +332,7 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
         Offers {
             controls: catalog.controls,
             commands: catalog.commands,
+            compaction_model: catalog.compaction_model,
             checkpoints: checkpoints.as_ref().map(|value| {
                 value["turns"]
                     .as_object()

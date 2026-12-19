@@ -154,7 +154,11 @@ impl crate::Surface for Grid {
                 covered = 0;
             }
             // Only cells drawn tell where the keys are.
-            if covered == 0 && self.cursor.is_some_and(|cursor| cell.bg == cursor) {
+            let selected = match self.cursor {
+                Some(cursor) => cell.bg == cursor,
+                None => cell.modifier.contains(Modifier::REVERSED),
+            };
+            if covered == 0 && selected {
                 *on.last_mut().expect("a line was begun") = true;
             }
             if covered > 0 {

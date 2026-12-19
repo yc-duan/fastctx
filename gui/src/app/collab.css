@@ -15,8 +15,7 @@
 
 .cp-title .cp-act {
   order: 2;
-  height: 28px;
-  margin-right: calc(-1 * var(--space-2));
+  min-height: 36px;
   padding: 0 var(--space-2);
   letter-spacing: 0;
 }
@@ -28,6 +27,8 @@
 }
 
 .cp-rows {
+  container: presets / inline-size;
+  grid-template-columns: minmax(0,1fr);
   display: grid;
   gap: 6px;
   margin: 0;
@@ -61,7 +62,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: 5.5em minmax(4.5em, max-content) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(5.5em, max-content) minmax(4.5em, max-content) minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--space-4);
   padding: 6px 0 6px var(--space-4);
@@ -110,7 +111,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .cp-runs {
@@ -371,7 +372,7 @@
 
 /* A phone: which it is, its name and its switch, then when it is asked;
    what it runs with is on its sheet. */
-@media (max-width: 600px) {
+@container presets (max-width: 38em) {
   .cp-open {
     grid-template-columns: auto minmax(0, 1fr);
     row-gap: 2px;
@@ -394,4 +395,19 @@
     align-items: flex-start;
     padding-top: var(--space-4);
   }
+}
+
+@container presets (max-width: 25em) {
+  .cp-open {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+
+  .cp-kind, .cp-name > span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .cp-name { max-width: 100%; }
+  .cp-switch { width: 3em; min-width: var(--touch-target); }
 }

@@ -65,8 +65,11 @@ pub(super) fn project(
     if let Some(state) = state {
         publish_changed(&super::storage::state_path(world, id), &serde_json::to_vec(&state)?)?;
     }
-    super::archived::clear(world, id, directory)?;
-    families::write_at(directory, fastctx_storage::Priority::Background, 64, |rows| {
+    let cleared = super::archived::clear(world, id, directory)?;
+    // The context and the intent are already durable. Losing just this
+    // completion on power failure repeats the same idempotent projection.
+    families::write_relaxed_at(directory, fastctx_storage::Priority::Background, 64 + cleared.len() * 64, move |rows| {
+        super::archived::cleared(rows, cleared)?;
         rows.connection()
             .execute("DELETE FROM context_projection_dirty WHERE conversation=?1", [rows.conversation()])?;
         Ok(())

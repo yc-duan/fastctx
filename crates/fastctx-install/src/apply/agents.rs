@@ -41,10 +41,14 @@ struct Read {
     snapshots: Vec<(&'static str, Snapshot)>,
 }
 
-fn record_path(places: &Places, agent: &Agent, home: &Path) -> PathBuf {
+pub(super) fn record_id(name: &str, home: &Path) -> String {
     let spelled = home.to_string_lossy();
     let digest: String = Sha256::digest(spelled.as_bytes())[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-    places.root.join(format!("applied-agent-{}-{digest}.json", agent.name))
+    format!("agent-{name}-{digest}")
+}
+
+fn record_path(places: &Places, agent: &Agent, home: &Path) -> PathBuf {
+    places.root.join(format!("applied-{}.json", record_id(agent.name, home)))
 }
 
 fn read(places: &Places, agent: &Agent, home: &Path) -> Result<Read, Error> {
@@ -158,6 +162,16 @@ pub fn agent_connected(places: &Places, agent: &Agent, home: &Path) -> Result<bo
 /// Every home of these agents Fastctx is connected to: the agent's name and
 /// the home, as their records say.
 pub fn agent_integrations(places: &Places) -> Result<Vec<(String, PathBuf)>, Error> {
+    list_integrations(places, false)
+}
+
+/// A partial list suffices for discovery. Removal needs every receipt
+/// before retiring the executable those configurations still reference.
+pub fn uninstall_agents(places: &Places) -> Result<Vec<(String, PathBuf)>, Error> {
+    list_integrations(places, true)
+}
+
+fn list_integrations(places: &Places, removing: bool) -> Result<Vec<(String, PathBuf)>, Error> {
     let entries = match std::fs::read_dir(&places.root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -170,12 +184,24 @@ pub fn agent_integrations(places: &Places) -> Result<Vec<(String, PathBuf)>, Err
         if !(name.starts_with("applied-agent-") && name.ends_with(".json")) {
             continue;
         }
-        let Ok(bytes) = fastctx_platform::disk::read(entry.path()) else { continue };
-        if let Ok(record) = serde_json::from_slice::<Record>(&bytes)
-            && agents::find(&record.agent).is_some()
-            && record.receipt.holds()
-        {
-            found.push((record.agent, record.home));
+        let record = fastctx_platform::disk::read(entry.path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Record>(&bytes).ok())
+            .filter(|record| {
+                record.version == VERSION
+                    && agents::find(&record.agent).is_some()
+                    && record.home.is_absolute()
+                    && name == format!("applied-{}.json", record_id(&record.agent, &record.home))
+            });
+        match record {
+            Some(record) if record.receipt.holds() => found.push((record.agent, record.home)),
+            None if removing => {
+                return Err(Error::Io(format!(
+                    "cannot verify the agent connection receipt {}. Restore it or use the version that wrote it before uninstalling",
+                    entry.path().display()
+                )));
+            }
+            _ => {}
         }
     }
     found.sort();
@@ -269,7 +295,8 @@ fn made(
 ) -> Result<Report, Error> {
     crate::disk::ensure_private_dir(&places.root).map_err(io("making fastctx's directory"))?;
     let _lock = places.locked()?;
-    if places.root.join("uninstalled.json").try_exists().map_err(io("checking uninstall state"))? {
+    // Uninstall itself withdraws each recorded configuration under this lock.
+    if into && places.root.join("uninstalled.json").try_exists().map_err(io("checking uninstall state"))? {
         return Err(Error::Io("this World is being uninstalled".into()));
     }
     let mut report = recovery::before(places)?;

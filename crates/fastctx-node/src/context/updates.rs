@@ -298,6 +298,7 @@ async fn refresh_giving_way(
     if let Some(took) = fastctx_platform::lab::slow_at("context-refresh") {
         tokio::time::sleep(took).await;
     }
+    let mut deferred = None;
     for part in parts::ALL {
         let index = part as usize;
         if revision[index] == loaded[index] {
@@ -333,7 +334,13 @@ async fn refresh_giving_way(
                     node.contexts.owe_guide(id);
                 }
             }
-            Part::Plan => crate::plan::context(node, id, &about.acting).await?,
+            Part::Plan => {
+                if let crate::plan::Projection::Deferred(why) = crate::plan::project(node, id, &about.acting).await? {
+                    // An unavailable plan must not hold up skills and history.
+                    deferred = Some(Failure::new(why));
+                    continue;
+                }
+            }
             Part::Skills => super::sources::skills(node, id, &about.acting).await?,
             Part::History => super::map(node, id, town.as_ref(), &about.origin, &about.acting).await?,
         }
@@ -346,7 +353,7 @@ async fn refresh_giving_way(
             pending.loaded[index] = revision[index];
         }
     }
-    Ok(())
+    deferred.map_or(Ok(()), Err)
 }
 
 fn start_pending(node: &Arc<Node>, id: &ResidentId) {

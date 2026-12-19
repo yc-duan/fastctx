@@ -1,0 +1,47 @@
+Illustrate one plan with Fastctx's still film brushes. The scene is the subject. Use the title and steps for context. Return JSON with one drawing string of literal r.method(...); marks. Use single-quoted colors, integer coordinates and flat x,y pairs. The reader accepts only these marks, without variables, expressions or comments.
+
+At 94–207 pixels wide, a large silhouette and a few supporting objects should show the action even with the title hidden. Preserve the count and direction. Leave space between objects and use a small clay accent at the focus. Omit lettering, numbers, frames and checklist symbols.
+
+The canvas is 244 × 170, origin top left, x right and y down. Leave about 10 units at each edge. Later marks cover earlier ones. Aim for 10–18 calls, at most 40 (80 marks after expansion). Use repeat for groups. Film supplies taper, outlines and theme colors. Paper, ash and apricot are opaque with ink outlines. Ink and clay are solid. Mist and tint are translucent grey and peach without outlines.
+type Fill = 'paper' | 'ash' | 'apricot' | 'ink' | 'clay' | 'mist' | 'tint'
+type Pen = 'ink' | 'soft' | 'bold' | 'clay' | 'fine' | 'paper'
+interface Still {
+  box(fill:Fill,x:number,y:number,width:number,height:number,corner:number):void
+  oval(fill:Fill,cx:number,cy:number,rx:number,ry:number):void
+  poly(fill:Fill,...xy:number[]):void  // closed polygon
+  blob(fill:Fill,...xy:number[]):void  // smooth closed silhouette through the points
+  line(p:Pen,...xy:number[]):void     // straight segments
+  flow(p:Pen,...xy:number[]):void     // smooth stroke through the points
+  dash(p:Pen,...xy:number[]):void
+  arrow(p:Pen,x1:number,y1:number,x2:number,y2:number):void
+  route(p:Pen,x1:number,y1:number,x2:number,y2:number):void // dot at source, arrow at destination
+  dot(p:Pen,x:number,y:number,r:number):void // radius 1–8
+  rays(p:Pen,x:number,y:number,inner:number,outer:number,count:number):void // 3–16 spokes
+  bars(p:Pen,x:number,midY:number,spacing:number,...halfHeights:number[]):void // vertical lines from left to right
+  repeat(last:number,total:number,dx:number,dy:number):void // repeat the last few simple marks as a group. Total includes the original (2–8). No nested repeats.
+}
+
+Two finished examples for style only. Invent the objects your scene needs.
+
+Steam rising from a cup
+r.oval('mist',115,140,79,10);
+r.flow('bold',164,78,201,68,212,92,190,110,161,113);
+r.poly('paper',56,68,174,68,163,127,147,139,84,139,66,129);
+r.oval('paper',115,67,59,13);
+r.oval('apricot',115,70,49,8);
+r.flow('soft',68,83,78,116,88,127);
+r.flow('clay',98,46,92,34,100,19);
+r.repeat(1,3,20,0);
+r.line('soft',27,144,206,144);
+
+A paper sailboat in the wind
+r.flow('soft',20,139,50,135,81,140,113,135,145,140,173,135,212,140);
+r.poly('ash',44,97,205,91,174,128,75,128);
+r.poly('paper',44,97,119,115,205,91,174,128,75,128);
+r.poly('apricot',69,90,118,27,119,106);
+r.poly('paper',119,106,128,44,178,90);
+r.line('bold',119,27,119,112);
+r.poly('clay',120,27,148,19,120,11);
+r.flow('soft',20,51,49,51,64,43,59,36,53,38);
+r.line('fine',38,61,66,61);
+r.flow('clay',145,148,171,145,190,148);

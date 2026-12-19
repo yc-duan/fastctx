@@ -121,7 +121,7 @@ impl Words {
     }
 
     pub(crate) fn goal_paused_asked(&self) -> &'static str {
-        self.pick("按指示暂停", "Paused on request")
+        self.pick("智能体暂停", "Paused by agent")
     }
 
     pub(crate) fn goal_paused_by_hand(&self) -> &'static str {
@@ -154,9 +154,9 @@ impl Words {
         self.pick("阻碍说明", "What blocks it")
     }
 
-    /// Over what the goal's sentinel made of a stop.
-    pub(crate) fn goal_sentinel(&self) -> &'static str {
-        self.pick("观测", "Watcher")
+    /// Over what the reviewer made of a stop.
+    pub(crate) fn goal_review(&self) -> &'static str {
+        self.pick("目标复核", "Goal review")
     }
 
     pub(crate) fn goal_looked_at(&self, at: &str) -> String {
@@ -221,8 +221,12 @@ impl Words {
         self.pick("目标已清除", "Goal cleared")
     }
 
+    pub(crate) fn goal_current(&self) -> &'static str {
+        self.pick("当前目标", "Current goal")
+    }
+
     pub(crate) fn goal_changed_elsewhere(&self) -> &'static str {
-        self.pick("目标已在别处修改，请确认后再改", "Changed elsewhere; review before changing")
+        self.pick("目标已在别处修改，请确认后再改", "The goal changed elsewhere. Review it first.")
     }
 
     pub(crate) fn goal_failed(&self) -> &'static str {
@@ -252,25 +256,6 @@ impl Words {
         )
     }
 
-    pub(crate) fn goal_off(&self) -> &'static str {
-        self.pick("此账号未开启目标功能", "Goals are off for this account")
-    }
-
-    pub(crate) fn goal_off_what(&self) -> &'static str {
-        self.pick(
-            "开启后，对话由目标推动持续工作，直到完成或确实无法继续。此开关属于账号，也可在对话设置的「观测」中更改。",
-            "Once on, a goal keeps a conversation working until it is done or truly cannot go on. The switch is the account's, and is also under Watchers in the conversation settings.",
-        )
-    }
-
-    pub(crate) fn goal_turn_on(&self) -> &'static str {
-        self.pick("开启目标功能", "turn goals on")
-    }
-
-    pub(crate) fn goal_turned_on(&self) -> &'static str {
-        self.pick("目标功能已开启", "Goals are on")
-    }
-
     // What still runs.
 
     pub(crate) fn running_title(&self) -> &'static str {
@@ -281,12 +266,8 @@ impl Words {
         self.pick("后台命令", "Background commands")
     }
 
-    pub(crate) fn running_watches(&self) -> &'static str {
-        self.pick("观测", "Watchers")
-    }
-
     pub(crate) fn running_none(&self) -> &'static str {
-        self.pick("没有运行中的后台命令或观测", "No background command or watcher is running")
+        self.pick("没有运行中的后台命令", "No background command is running")
     }
 
     /// A command whose shell exited while `count` processes it started
@@ -300,10 +281,6 @@ impl Words {
 
     pub(crate) fn running_key_output(&self) -> &'static str {
         self.pick("查看输出", "output")
-    }
-
-    pub(crate) fn running_key_record(&self) -> &'static str {
-        self.pick("查看记录", "record")
     }
 
     pub(crate) fn running_stop(&self) -> &'static str {
@@ -320,76 +297,6 @@ impl Words {
 
     pub(crate) fn running_stop_asked(&self) -> &'static str {
         self.pick("已停止", "Stopped")
-    }
-
-    pub(crate) fn running_withdraw(&self) -> &'static str {
-        self.pick("撤销", "Withdraw")
-    }
-
-    pub(crate) fn running_withdraw_title(&self) -> &'static str {
-        self.pick("撤销这项观测？", "Withdraw this watcher?")
-    }
-
-    pub(crate) fn running_withdraw_what(&self) -> &'static str {
-        self.pick(
-            "撤销后停止巡检，不再唤醒对话；已有记录保留。",
-            "It stops looking and no longer wakes the conversation; what it recorded is kept.",
-        )
-    }
-
-    pub(crate) fn running_withdrawn(&self) -> &'static str {
-        self.pick("已撤销", "Withdrawn")
-    }
-
-    pub(crate) fn watch_phase(&self, phase: &fastctx_types::sentinel_control::Phase) -> &'static str {
-        use fastctx_types::sentinel_control::Phase;
-        match phase {
-            Phase::Starting => self.pick("启动中", "Starting"),
-            Phase::Watching => self.pick("观测中", "Watching"),
-            Phase::Satisfied => self.pick("已成立", "Met"),
-            Phase::Unable => self.pick("无法观测", "Cannot watch"),
-            Phase::Withdrawn => self.pick("已撤销", "Withdrawn"),
-            Phase::Unavailable => self.pick("暂不可达", "Unreachable for now"),
-        }
-    }
-
-    /// When a sentinel wakes its conversation at a time set for it.
-    pub(crate) fn watch_wakes_at(&self, at: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("定时唤醒对话：{at}"),
-            Lang::En => format!("wakes the conversation at {at}"),
-        }
-    }
-
-    /// When a sentinel next looks or is woken.
-    pub(crate) fn watch_next(&self, at: &str) -> String {
-        match self.lang {
-            Lang::Zh => format!("下次 {at}"),
-            Lang::En => format!("next at {at}"),
-        }
-    }
-
-    pub(crate) fn watch_nothing(&self) -> &'static str {
-        self.pick("尚无记录", "Nothing recorded yet")
-    }
-
-    pub(crate) fn watch_unreadable(&self) -> &'static str {
-        self.pick("无法读取记录", "The record could not be read")
-    }
-
-    pub(crate) fn watch_older(&self) -> &'static str {
-        self.pick("更早的记录", "earlier")
-    }
-
-    /// A sentinel that only wakes its conversation at set times, with the
-    /// line it tells then.
-    pub(crate) fn watch_alarm(&self, tell: &str) -> String {
-        match (self.lang, tell.is_empty()) {
-            (Lang::Zh, true) => "闹钟".to_string(),
-            (Lang::Zh, false) => format!("闹钟：{tell}"),
-            (Lang::En, true) => "Alarm".to_string(),
-            (Lang::En, false) => format!("Alarm: {tell}"),
-        }
     }
 
     // Those it works with.

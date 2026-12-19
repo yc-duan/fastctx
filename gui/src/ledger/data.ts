@@ -10,8 +10,9 @@
 // conversation that made it works for an assisted account; a conversation
 // is named only to the one it belongs to.
 
+import { t } from "../labels";
 import type { PauseEvent, PauseState, SealedOn } from "../world/risk";
-import { readerNow } from "../app/usage/kept";
+import { readerNow } from "./reader";
 import type { IdleCompaction } from "../world/logins";
 import type { RetentionAnswer } from "../world/retention";
 
@@ -36,6 +37,12 @@ export interface Machine {
   /** Mine, or one whose agent assists me, named by its owner. */
   owner: string | null;
   scanned: boolean;
+  group?: string;
+  sharedBy?: string;
+  loading?: boolean;
+  refreshing?: boolean;
+  retained?: string;
+  partial?: boolean;
   /** Why it did not answer, where it is on but said nothing. */
   silent?: string;
   /** A scan running there now. */
@@ -52,7 +59,7 @@ export interface Reading {
   used: number;
   /** When it starts over, as the page says it. */
   resets: string;
-  /** Cleared by the vendor before its end; drawn empty. */
+  /** The previous interval ended. Usage in the new interval is unknown. */
   reset?: boolean;
 }
 
@@ -91,8 +98,11 @@ export interface Login {
   planSet?: PlanLabel | null;
   /** The folder it was found under, where it is not in the usual place. */
   under?: string;
+  pending?: "inventory" | "usage";
   five?: Reading;
   week?: Reading;
+  /** One window per reported model group, including equal durations. */
+  reported?: { label: string; reading: Reading }[];
   /** Why its windows are not shown, where they were not read. */
   unread?: string;
   /** What Codex may still spend past its windows. */
@@ -105,6 +115,7 @@ export interface Login {
    *  fetch nothing to show it then. When the week ends, where a reading
    *  told it. */
   ledgerTold?: boolean;
+  weekEstimate?: number;
   weekEnds?: Date;
   /** Another person's login that assists me. `limit` is the part of its
    *  week I may use, of a hundred. Where its owner has me manage it with
@@ -201,10 +212,16 @@ export interface Reset {
   undo?: boolean;
 }
 
-export type Outcome = "done" | "failed" | "stopped" | "held";
+export type Outcome = "done" | "failed" | "stopped" | "held" | "unknown";
 export type Source = "main" | "agent" | "background";
 
 export interface Call {
+  key?: string;
+  reasoning?: number;
+  missingTokens?: boolean;
+  missingPrice?: boolean;
+  approximate?: boolean;
+  fast?: "credits" | "api" | "unknown";
   at: Date;
   /** The assisted person it worked for; none is the machine's own. */
   who: string | null;
@@ -230,11 +247,11 @@ export interface Call {
   /** The conversation's name, to the one it belongs to. */
   talk: string | null;
   /** Where its conversation can be opened, to the one it belongs to. */
-  opens?: { conversation: string; turn: string } | null;
+  opens?: { conversation: string; turn: string | null } | null;
 }
 
 export type Split = "model" | "person" | "kind" | "source";
-export const splitNames: Record<Split, string> = { model: "型号", person: "人", kind: "输入与输出", source: "来源" };
+export const splitNames: Record<Split, string> = { model: t("型号", "Model"), person: t("人", "Person"), kind: t("输入与输出", "Input and output"), source: t("来源", "Source") };
 export type Unit = "quota" | "tokens";
 
 export interface Series {
@@ -244,6 +261,7 @@ export interface Series {
 
 /** What a login used, as its usage page draws it. */
 export interface Days {
+  weekCredits?: number;
   dates: Date[];
   /** A day's whole, in each unit. */
   total: Record<Unit, number[]>;
@@ -304,7 +322,7 @@ export interface CallsPage {
   /** All the rows the query matches, where the ledger counts them. */
   total: number | null;
   /** What all of them add up to, where the ledger says. */
-  sum: { input: number; output: number; quota: number } | null;
+  sum: { input: number; output: number; quota: number; credits?: number } | null;
   /** The models and people seen in the ledger, to filter by. */
   models: string[];
   people: string[];
@@ -314,6 +332,7 @@ export interface CallsPage {
 export interface Feed {
   days(login: Login): Promise<Days>;
   calls(login: Login, query: CallsQuery): Promise<CallsPage>;
+  csv?(login: Login, query: CallsQuery, before: import("../world/usage-calls").CallCursor | null): Promise<import("../world/usage-calls").CallsCsvPart>;
   /** The pauses Claude's safety classifier set on a login, the newest
    *  first, read by one who holds its machine; absent where none can be
    *  asked. */
@@ -323,10 +342,14 @@ export interface Feed {
 /** What a press asks of the host. Each answers once the World has, the page
  *  drawn again from what it now holds. */
 export interface Deeds {
+  pending?(login: Login): import("./changes").Edit | undefined;
   attach(login: Login): void;
   detach(login: Login): void;
   bench(login: Login, open: boolean): void;
   scan(machine: Machine): void;
+  retry?(machine?: string): void;
+  checkRun?(machine: Machine): void;
+  showLimits?(): boolean;
   addFolder(machine: Machine): void;
   /** Stops a folder's search, or no longer searches it. */
   folder(machine: Machine, dir: string, change: "stop" | "forget"): void;
@@ -510,15 +533,23 @@ function fetched<T>(key: string, ask: () => Promise<T>, lasting?: Lasting<T>): F
       keepAs(key, had);
     }
   }
-  const stale = !had || Date.now() - had.at > FRESH;
+  const stale = !had || had.kept || Date.now() - had.at > FRESH;
   if (stale && !had?.waiting) {
+    const reader = readerNow();
     const entry: Kept = { at: had?.at ?? 0, value: had?.value ?? null, waiting: true, ...(had?.kept ? { kept: true } : {}) };
     keepAs(key, entry);
     // An answer to what was forgotten meanwhile is let go.
     const settle = (value: unknown) => {
       if (kept.get(key) !== entry) return;
+      // The page may have left before the account watcher could retire
+      // this request. Never store its result under the next reader's name.
+      if (reader !== readerNow()) {
+        kept.delete(key);
+        return;
+      }
       keepAs(key, { at: Date.now(), value, waiting: false });
-      if (lasting && !(value instanceof Error)) lasting.keep(key, value as T);
+      if (value instanceof Error) lasting?.remove(key);
+      else lasting?.keep(key, value as T);
       arrived(key);
     };
     ask().then(settle, (error: unknown) => settle(error instanceof Error ? error : new Error(String(error))));
@@ -531,6 +562,7 @@ function fetched<T>(key: string, ask: () => Promise<T>, lasting?: Lasting<T>): F
 interface Lasting<T> {
   restore(key: string): { at: number; value: T } | null;
   keep(key: string, value: T): void;
+  remove(key: string): void;
 }
 
 /** The usage of the logins drawn last, kept across restarts for the accounts
@@ -553,13 +585,22 @@ const lastingDays: Lasting<Days> = {
       return null;
     }
   },
+  remove(key) {
+    const who = readerNow();
+    if (who) {
+      try { localStorage.removeItem(`${KEPT_DAYS}:${who}\n${key}`); } catch { /* Storage is unavailable. */ }
+    }
+  },
   keep(key, days) {
     const who = readerNow();
     if (!who) return;
     const name = `${who}\n${key}`;
     try {
       const text = JSON.stringify({ at: Date.now(), days });
-      if (text.length > KEPT_DAYS_MOST) return;
+      if (text.length > KEPT_DAYS_MOST) {
+        this.remove(key);
+        return;
+      }
       localStorage.setItem(`${KEPT_DAYS}:${name}`, text);
       const order = (JSON.parse(localStorage.getItem(KEPT_DAYS) ?? "[]") as string[]).filter((one) => one !== name);
       order.unshift(name);
@@ -583,12 +624,13 @@ function revived(days: Days): Days {
 
 /** A login's usage, fetched when first wanted and again once a minute old;
  *  after a restart, drawn first as the run before left it. */
+export const knownDays = (login: Login): Days | null => usable(kept.get(`days:${login.id}`)?.value as Fetched<Days>) ?? null;
 export const daysOf = (login: Login): Fetched<Days> => fetched(`days:${login.id}`, () => feed.days(login), lastingDays);
 /** When the usage drawn for a login was read, where what is drawn is a copy
  *  an earlier run kept and its fresh read is still on its way. */
 export function daysKeptAt(login: Login): number | null {
   const had = kept.get(`days:${login.id}`);
-  return had?.kept && had.waiting ? had.at : null;
+  return had?.waiting && had.at > 0 ? had.at : null;
 }
 /** A page of a login's requests. */
 export const callsOf = (login: Login, query: CallsQuery): Fetched<CallsPage> => fetched(`calls:${login.id}:${JSON.stringify(query)}`, () => feed.calls(login, query));
@@ -602,7 +644,7 @@ const eventsKey = (login: Login) =>
     .map((pause) => `${subjectKey(pause.subject)}@${pause.version}${pause.paused ? "p" : "g"}`)
     .join(",")}`;
 export const eventsOf = (login: Login): Fetched<PauseEvent[]> =>
-  fetched(eventsKey(login), () => (feed.events ? feed.events(login) : Promise.reject(new Error("当前版本不支持读取暂停事件"))));
+  fetched(eventsKey(login), () => (feed.events ? feed.events(login) : Promise.reject(new Error(t("当前版本不支持读取暂停事件", "This version cannot show pause events")))));
 /** Lets what was read of a login's pause events go: they changed. */
 export function forgetEvents(login: Login): void {
   for (const key of [...kept.keys()]) if (key.startsWith(`events:${login.id}:`)) kept.delete(key);

@@ -146,7 +146,7 @@ fn enqueue(node: &Node, sending: Sending) -> io::Result<()> {
 }
 
 fn queue(path: &Path, sending: Sending) -> io::Result<()> {
-    let bytes = serde_json::to_vec(&sending)?.len();
+    let bytes = fastctx_types::json_size(&sending)?;
     items::change(path, bytes, move |rows, family, key| {
         let prior = rows
             .get_raw(family, key)?

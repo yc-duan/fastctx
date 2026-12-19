@@ -101,17 +101,5 @@ fn encode(cursor: &Cursor) -> Result<String> {
 }
 
 fn encoded_size(value: &impl Serialize) -> Result<usize> {
-    struct Size(usize);
-    impl std::io::Write for Size {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut size = Size(0);
-    serde_json::to_writer(&mut size, value).map_err(|error| Error::new(error.to_string()))?;
-    Ok(size.0)
+    fastctx_types::json_size(value).map_err(|error| Error::new(error.to_string()))
 }

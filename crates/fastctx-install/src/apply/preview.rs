@@ -116,6 +116,7 @@ fn codex(
         let ownership = match (&record.codex, &old) {
             (Some(receipt), _) if edits == Edits::TakeBack => Ownership::TakeBack(receipt),
             (Some(receipt), _) => Ownership::Current(receipt),
+            (None, Some(receipt)) if edits == Edits::TakeBack => Ownership::ReviewedLegacy(receipt),
             (None, Some(receipt)) => Ownership::Legacy(receipt),
             (None, None) => Ownership::None,
         };

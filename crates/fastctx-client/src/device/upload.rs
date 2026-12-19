@@ -47,17 +47,15 @@ impl Device {
             }
             selected.account.clone()
         } else {
-            match target.conversation_target() {
-                UploadTarget::Resident { resident } => session.link.account_of(&machine, resident).map_err(failed)?,
-                _ => {
-                    if session.link.view().me().is_some_and(|member| member.logins.len() > 1) {
-                        return Err(failed("choose the account this upload belongs to"));
-                    }
-                    session.account_for(&machine, fastctx_types::access::Purpose::Agents)?
-                }
-            }
+            session.upload_account(&machine, target.conversation_target())?
         };
-        if !file.media_type.starts_with("image/") || matches!(&target, UploadTarget::Sent { files_on: Some(_), .. }) {
+        let preferred = match &target {
+            UploadTarget::Sent { files_on, .. } => files_on.as_ref().map(|at| &at.name),
+            _ => None,
+        };
+        let storage =
+            fastctx_net::storage::route(&session.link, &account, &machine, preferred).await.map_err(failed)?;
+        if storage.is_none() && (!file.media_type.starts_with("image/") || preferred.is_some()) {
             match session.link.call(&machine, &account, fastctx_types::access::Purpose::Look, RemoteCall::Facts).await {
                 Ok(Ok(RemoteReply::Facts(facts))) if facts.attachment_places => {}
                 Ok(Ok(_)) => {
@@ -69,8 +67,9 @@ impl Device {
                 Err(error) => return Err(failed(error)),
             }
         }
-        let resumes = (composer.is_some() || matches!(target, UploadTarget::Sent { .. }))
-            && resumes_there(&session, &machine).await?;
+        let resumes = storage.is_some()
+            || (composer.is_some() || matches!(target, UploadTarget::Sent { .. }))
+                && resumes_there(&session, &machine).await?;
         let size = file.size;
         let (sender, mut receiver) = mpsc::channel::<Option<Vec<u8>>>(1);
         let stream_error = Arc::new(Mutex::new(None));
@@ -105,9 +104,29 @@ impl Device {
                 Ok(())
             })
         });
-        let remote = RemoteCall::Upload { target: target.clone(), file: file.clone(), composer, resumes };
-        let answer =
-            session.link.call_with_stream(&machine, &account, fastctx_types::access::Purpose::Agents, remote, feed);
+        let destination = storage.as_ref().unwrap_or(&machine);
+        let remote = if storage.is_some() {
+            let operation = match &target {
+                UploadTarget::Sent { operation, .. } => operation.clone(),
+                _ => match &composer {
+                    Some(scope) => scope.operation.clone(),
+                    None => {
+                        format!("upload-{:032x}", u128::from_le_bytes(fastctx_net::sign::random().map_err(failed)?))
+                    }
+                },
+            };
+            let upload = fastctx_types::storage::Upload {
+                home: machine.clone(),
+                target: target.conversation_target().clone(),
+                operation,
+                file: file.clone(),
+                composer,
+            };
+            RemoteCall::StoreUpload { upload: Box::new(upload) }
+        } else {
+            RemoteCall::Upload { target: target.clone(), file: file.clone(), composer, resumes }
+        };
+        let answer = session.link.call_with_stream(destination, &account, remote.purpose(), remote, feed);
         let sending = async {
             let mut buffer = vec![0u8; UPLOAD_CHUNK];
             let mut sent = 0u64;
@@ -176,7 +195,14 @@ impl Device {
         };
         // Its machine as the destination names itself now: the name it was
         // asked by may be one it had.
-        let same_machine = session.link.view().same(&attachment.owner.machine, &machine);
+        let view = session.link.view();
+        let same_machine = view.same(&attachment.owner.machine, destination)
+            && view.same(&attachment.conversation().machine, &machine)
+            && storage.as_ref().is_none_or(|_| {
+                attachment.original.as_ref().is_some_and(|key| {
+                    key.account.hub == session.link.membership().id && key.account.account == account
+                })
+            });
         if !same_machine || attachment.file != file || !owner_matches {
             return Err(failed("the upload receipt differs from the requested file or destination"));
         }
@@ -193,5 +219,24 @@ async fn resumes_there(session: &super::Session, machine: &MachineName) -> Resul
         Ok(Ok(RemoteReply::Facts(facts))) => Ok(facts.upload_resumes),
         Ok(_) => Ok(false),
         Err(error) => Err(crate::CallError::Failed(Failure::unanswered(error.to_string())).into()),
+    }
+}
+
+impl super::Session {
+    /// Immediately after opening a conversation the presence listing
+    /// may still be in flight. Only multiple logins need it to choose
+    /// among accounts. The conversation home checks the reservation.
+    pub(super) fn upload_account(
+        &self,
+        machine: &MachineName,
+        target: &UploadTarget,
+    ) -> Result<fastctx_types::AccountName, Error> {
+        if self.link.view().me().is_some_and(|me| me.logins.len() > 1) {
+            if let UploadTarget::Resident { resident } = target {
+                return self.link.account_of(machine, resident).map_err(failed);
+            }
+            return Err(failed("choose the account this upload belongs to"));
+        }
+        self.account_for(machine, fastctx_types::access::Purpose::Agents)
     }
 }

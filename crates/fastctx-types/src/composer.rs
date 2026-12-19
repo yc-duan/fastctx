@@ -71,6 +71,14 @@ pub struct UploadResult {
     pub updated: Result<Updated, crate::ipc::Failure>,
 }
 
+/// Why words were returned for an explicit decision after being steered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Returned {
+    NotRecorded,
+    Unconfirmed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queued {
     pub id: NoticeId,
@@ -79,6 +87,8 @@ pub struct Queued {
     pub editing: bool,
     pub sending: bool,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<Returned>,
 }
 
 /// A command the node took to do once a turn ends, where it stands among

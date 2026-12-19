@@ -162,7 +162,7 @@ impl Three {
     }
 
     fn next_of(library: &Library) -> Result<u64, String> {
-        Ok(library.streams(SCOPE).map_err(error)?.into_iter().find(|(name, _)| name == Timeline::STREAM).map_or(0, |(_, next)| next))
+        Ok(library.stream_next(SCOPE, Timeline::STREAM).map_err(error)?.unwrap_or(0))
     }
 
     /// Gives the hub everything the producer has, untimed.

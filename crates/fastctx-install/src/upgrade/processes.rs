@@ -139,7 +139,7 @@ pub(super) fn known_binary(hash: &str) -> bool {
     include_str!("released-sha256.txt").lines().any(|line| line.split_whitespace().next() == Some(hash))
 }
 
-pub(super) fn classify(path: &Path) -> io::Result<bool> {
+pub(crate) fn classify(path: &Path) -> io::Result<bool> {
     let metadata = std::fs::metadata(path)?;
     let size_matches = include_str!("released-sha256.txt")
         .lines()

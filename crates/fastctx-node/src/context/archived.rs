@@ -1,7 +1,7 @@
 //! A context body withdrawn from disk also withdraws its migration originals.
 //! The SQL intent survives until the file projection and archive cleanup finish.
 use crate::records::Rows;
-use fastctx_storage::{Priority, Result};
+use fastctx_storage::Result;
 use fastctx_types::{
     ResidentId,
     layout::{ConversationDir, WorldDir},
@@ -21,7 +21,7 @@ pub(super) fn mark(rows: &Rows<'_>, name: &str) -> Result<()> {
 }
 
 /// Called under the same file gate as publication of the current SQL projection.
-pub(super) fn clear(world: &WorldDir, id: &ResidentId, directory: &ConversationDir) -> io::Result<()> {
+pub(super) fn clear(world: &WorldDir, id: &ResidentId, directory: &ConversationDir) -> io::Result<Vec<String>> {
     let names = crate::records::read(directory, |rows| {
         Ok(rows
             .connection()
@@ -36,16 +36,15 @@ pub(super) fn clear(world: &WorldDir, id: &ResidentId, directory: &ConversationD
         let path = super::storage::directory(world, id).join(format!("{name}.json"));
         crate::record_migration::withdrawal::source(world.path(), id.as_str(), &path)?;
     }
-    if !names.is_empty() {
-        crate::records::write_at(directory, Priority::Background, names.len() * 64, move |rows| {
-            for name in names {
-                rows.connection().execute(
-                    "DELETE FROM context_archive_withdrawals WHERE conversation=?1 AND name=?2",
-                    (rows.conversation(), name),
-                )?;
-            }
-            Ok(())
-        })?;
+    Ok(names)
+}
+
+pub(super) fn cleared(rows: &Rows<'_>, names: Vec<String>) -> Result<()> {
+    for name in names {
+        rows.connection().execute(
+            "DELETE FROM context_archive_withdrawals WHERE conversation=?1 AND name=?2",
+            (rows.conversation(), name),
+        )?;
     }
     Ok(())
 }

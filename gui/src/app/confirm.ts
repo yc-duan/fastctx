@@ -10,6 +10,7 @@ import { Steady } from "./steady";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { within } from "../world/again";
+import { accountProblem } from "./account-writes";
 
 export class Sheet {
   readonly dialog: HTMLDialogElement;
@@ -70,6 +71,14 @@ export class Sheet {
     leave(this.dialog, () => this.dialog.close(), { as: "sheet-leaving", moving: this.body });
   }
 
+  /** Release a form whose account or page no longer exists. Already
+   *  submitted work can finish, but the next form has its own state. */
+  dismiss(): void {
+    this.busy = false;
+    if (this.dialog.open) this.dialog.close();
+    this.body.replaceChildren();
+  }
+
   /** What it holds became another stage, as a sheet opened anew: it takes
    *  its size from what is drawn now. */
   anew(): void {
@@ -95,6 +104,9 @@ export interface Asked {
    *  doing it; otherwise in the colour of what cannot be undone. */
   gentle?: boolean;
   act(): Promise<void>;
+  /** Batch operations bound each request independently. Their total
+   *  duration is not the timeout of a single request. */
+  batch?: (update:(status:string)=>void)=>Promise<void>;
   /** It was done; the sheet has closed. */
   done(): void;
   /** The sheet closed with it not done. */
@@ -103,6 +115,7 @@ export interface Asked {
 
 export class Confirm {
   private readonly sheet = new Sheet("device-sheet confirm-sheet");
+  private current: Asked | null = null;
 
   constructor(private readonly words: ConfirmWords) {}
 
@@ -112,7 +125,13 @@ export class Confirm {
   }
 
   ask(asked: Asked): void {
+    this.question(asked);
+  }
+
+  /** Cancel only this question when the choice it belongs to goes away. */
+  question(asked: Asked): () => void {
     const { words, sheet } = this;
+    this.current = asked;
     sheet.body.innerHTML = `
       ${sheet.head(asked.title, words.close)}
       <p class="confirm-what">${escape(asked.what)}</p>
@@ -123,7 +142,9 @@ export class Confirm {
     sheet.dialog.onclose = () => {
       // The closing of the question asked before this one, told late, is
       // not this one's.
-      if (!done && !sheet.dialog.open) asked.left?.();
+      if (this.current !== asked || sheet.dialog.open) return;
+      this.current = null;
+      if (!done) asked.left?.();
     };
     sheet.body.onsubmit = (event) => {
       event.preventDefault();
@@ -135,22 +156,32 @@ export class Confirm {
       button.textContent = words.working;
       // An answer that does not come in time ends the waiting: not known to
       // be done, and the button is there to try again.
-      within(asked.act())
+      const pending = asked.batch
+        ? asked.batch((text) => button.textContent = text)
+        : within(Promise.resolve().then(() => asked.act()));
+      pending
         .then(() => {
+          if (this.current !== asked) return;
           sheet.busy = false;
           done = true;
           sheet.close();
           asked.done();
         })
         .catch((error: unknown) => {
+          if (this.current !== asked) return;
           sheet.busy = false;
           button.disabled = false;
           button.textContent = asked.go;
-          note.textContent = words.failed(error instanceof Error ? error.message : String(error));
+          note.textContent = accountProblem(error, words.failed);
           note.title = error instanceof Error ? error.message : String(error);
           note.hidden = false;
         });
     };
     sheet.show();
+    return () => {
+      if (this.current !== asked) return;
+      this.current = null;
+      sheet.dismiss();
+    };
   }
 }

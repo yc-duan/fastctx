@@ -79,7 +79,10 @@ pub(crate) async fn plan_watch(
         page,
         id,
         pieces,
-        |_: &Piece| Some("plan".into()),
+        |piece: &Piece| match piece {
+            Piece::Changed { .. } => Some("plan".into()),
+            Piece::Interrupted { .. } => None,
+        },
         move |pieces, _| {
             let (world, hub, account, owner) = (world.clone(), hub.clone(), account.clone(), owner.clone());
             async move {

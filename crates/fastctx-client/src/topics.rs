@@ -7,11 +7,11 @@ use fastctx_types::{
 };
 
 impl World {
-    /// Waits on topics when this local node advertised them. Devices and
-    /// older nodes return none so a reader can keep its timed reads.
+    /// Devices understand inventory changes. Other unsupported topics use
+    /// their readers' timed reads.
     pub async fn topics_when_supported(&self, request: TopicsAsk) -> Result<Option<TopicsTold>, Error> {
-        if self.device().is_some() {
-            return Ok(None);
+        if let Some(device) = self.device() {
+            return device.inventory_topics(request).await;
         }
         let mut client = self.connect().await?;
         if !client.topics {

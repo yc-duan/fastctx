@@ -4,6 +4,7 @@
 //! job, as long as its conversation is.
 
 mod legacy;
+pub(crate) mod owed;
 
 use crate::records::{self, Rows, Source};
 use fastctx_storage::{Priority, Result};
@@ -31,16 +32,50 @@ pub(crate) struct Job {
     sequence_key: String,
 }
 
+fn sequence_key(family: &str, key: &str) -> io::Result<String> {
+    Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&(family, key))?)))
+}
+
+/// A guest's files expire after collection. Its sequence remains with the
+/// conversation and identifies paths that still occur in archived answers.
+pub(crate) fn previously_used(path: &Path) -> io::Result<bool> {
+    let (directory, family, key, _) = crate::record_database::item(path)?;
+    let id = sequence_key(&family, &key)?;
+    records::read(&directory, |rows| rows.exists("job-sequences", &id))
+}
+
 impl Job {
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
         Self::of(path, &fastctx_hands::run::record::read(path)?)
     }
     pub(crate) fn of(path: &Path, record: &JobRecord) -> io::Result<Self> {
         let (directory, family, key, _) = crate::record_database::item(path)?;
-        let sequence_key = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&family, &key))?));
+        let sequence_key = sequence_key(&family, &key)?;
         let identity = serde_json::to_vec(&(family, key, record.started_at, &record.owner))?;
         let prefix = format!("jobs/{:x}/", Sha256::digest(identity));
         Ok(Self { directory, prefix, record: path.to_path_buf(), sequence_key })
+    }
+    /// A wait's local suppression and its obligation to forward the receipt
+    /// survive together, even if an earlier completion already left the outbox.
+    pub(crate) fn record_wait(&self, receipt: &Path, notice: &fastctx_types::NoticeId) -> io::Result<()> {
+        let (directory, source, key) = records::items::prepare(receipt)?;
+        if directory.path() != self.directory.path() {
+            return Err(io::Error::other("wait receipt and job belong to different conversations"));
+        }
+        self.scalar("wait-taken")?;
+        self.scalar("owed")?;
+        let (owed, listed) = (self.family("owed"), self.record.to_string_lossy().into_owned());
+        let id = notice.to_string();
+        fastctx_storage::waited(|| {
+            self.change("wait-taken", listed.len() * 2 + id.len() + 256, move |rows, family| {
+                rows.put_raw(family, "value", id.as_bytes())?;
+                if !rows.exists(&owed, "value")? {
+                    rows.put_raw(&owed, "value", b"")?;
+                }
+                rows.put(OWED, &listed, &listed)?;
+                records::items::write_in(rows, &source, &key, b"")
+            })
+        })
     }
     pub(crate) fn next_sequence(&self, minimum: u64) -> io::Result<u64> {
         let key = self.sequence_key.clone();
@@ -213,7 +248,9 @@ impl Job {
             }
         }
         let prefix = self.prefix.clone();
+        let record = self.record.to_string_lossy().into_owned();
         records::write_at(&self.directory, Priority::Background, 256, move |rows| {
+            rows.delete(OWED, &record)?;
             for table in ["conversation_record_imports", "conversation_record_versions"] {
                 rows.connection().execute(
                     &format!("DELETE FROM {table} WHERE conversation=?1 AND family>=?2 AND family<?3"),
@@ -236,7 +273,7 @@ impl Job {
 /// the list is complete for it. An entry may outlive its marker (one owed
 /// while the list was being made, and paid meanwhile), so each is still
 /// checked against its marker by the reader.
-pub(crate) fn owed_listed(jobs: &Path) -> io::Result<Option<Vec<PathBuf>>> {
+fn owed_listed(jobs: &Path) -> io::Result<Option<Vec<PathBuf>>> {
     let (directory, ..) = crate::record_database::item(&jobs.join("listed.json"))?;
     let at = jobs.to_string_lossy().into_owned();
     records::read(&directory, |rows| {
@@ -250,7 +287,7 @@ pub(crate) fn owed_listed(jobs: &Path) -> io::Result<Option<Vec<PathBuf>>> {
 
 /// Lists `owed`, the records with an owed marker found in the job
 /// directory `jobs`, and marks the list complete for it.
-pub(crate) fn complete_owed(jobs: &Path, owed: &[PathBuf]) -> io::Result<()> {
+fn complete_owed(jobs: &Path, owed: &[PathBuf]) -> io::Result<()> {
     let (directory, ..) = crate::record_database::item(&jobs.join("listed.json"))?;
     let at = jobs.to_string_lossy().into_owned();
     let owed: Vec<String> = owed.iter().map(|path| path.to_string_lossy().into_owned()).collect();

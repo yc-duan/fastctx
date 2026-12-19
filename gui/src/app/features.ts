@@ -1,14 +1,4 @@
-// What the workbench brings that has settings of its own (`world-layers.md`):
-// history and model collaboration, tabs of the conversations' settings, and
-// the sentinels, reached from Settings. Each is a page: off, the film that tells
-// what it does, playing on a loop, and the button that turns it on under
-// it; turned on, a page over the window says it is on and what the
-// interface gained. On, its page shows a still of the film, to be watched
-// again over the page, beside what it gave; the settings below; and, last
-// and light, the way to turn it off, asked once more before it is.
-//
-// Model collaboration is drawn from its own file (`collab-feature.ts`), as
-// history is.
+// Workbench conversation settings, with an introduction for each feature.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -26,11 +16,12 @@ import { effect } from "./signals";
 import type { Store } from "./store";
 import { leave } from "./leave";
 import { collaboration } from "../film/collaboration";
-import { sentinelFeature } from "./sentinel-feature";
-import type { SentinelSeam } from "../world/sentinels";
 import { Film } from "../film/film";
 import type { Built, Shape } from "../film/reel";
 import { HistoryFeature, type FeatureFrame } from "./history-feature";
+import { historyFilm } from "../film/history";
+import type { MemoryNavigation } from "../memories/visit";
+import { memoryPage, type Endpoint as MemoryEndpoint } from "../memories/page";
 import { watchFilm } from "../film/theater";
 
 /** Whether model collaboration can be turned on; a node offers a colleague
@@ -38,17 +29,17 @@ import { watchFilm } from "../film/theater";
 const COLLABORATION_READY = true;
 
 export interface FeaturesOptions {
+  memory?: MemoryEndpoint | undefined;
+  visit?: MemoryNavigation;
   store: Store;
   words: FeaturesWords;
   homeWords: HomeWords;
   english: boolean;
   head(title: string, actions?: string): string;
-  feature: Exclude<Feature, "conversations">;
+  feature: Exclude<Feature, "conversations" | "tasks">;
   agents(): Promise<WorldAgents>;
   /** Asks before a feature is turned off. */
   confirm: Confirm;
-  /** The sentinels' settings, and the machines they may live on. */
-  sentinels: { seam: SentinelSeam; machines(hub: string, account: string): { name: string; form: "desktop" | "laptop" | "server" }[] };
 }
 
 
@@ -66,16 +57,15 @@ export class FeaturesPage implements Page {
 
   constructor(private readonly options: FeaturesOptions) {
     const { words, feature } = options;
-    this.title = feature === "sentinels" ? words.sentinels.name : feature === "history" ? words.history.name : words.collaboration.name;
+    this.title = feature === "history" ? (options.english ? "Memory" : "记忆") : words.collaboration.name;
     this.element = document.createElement("div");
-    this.element.className = "features-page";
-    this.element.innerHTML = `${options.head(`<h1 class="page-title">${escape(this.title)}</h1>`)}<div class="features-body scroller"></div>`;
+    this.element.className = feature === "history" ? "features-page memory-page" : "features-page";
+    this.element.innerHTML = `${options.head(`<h1 class="page-title">${escape(this.title)}</h1>${feature === "collaboration" ? '<span data-collab-account></span>' : '<span data-memory-account></span>'}`)}<div class="features-body scroller"></div>`;
     this.body = this.element.querySelector<HTMLElement>(".features-body")!;
     this.body.addEventListener("click", (event) => {
       if ((event.target as HTMLElement).closest("[data-act='replay']")) this.replay();
     });
-    if (feature === "sentinels") this.sentinels();
-    else if (feature === "history") this.history();
+    if (feature === "history") this.history();
     else this.collaboration();
   }
 
@@ -183,34 +173,34 @@ export class FeaturesPage implements Page {
 
   /** Asks before `name` is turned off, saying what folds away and what
    *  carries on; `off` turns it off, and fails as the World says. */
-  private askOff(name: string, what: string, off: () => Promise<void>, done: () => void): void {
+  private askOff(name: string, what: string, off: () => Promise<void>, done: () => void): () => void {
     const { words, confirm } = this.options;
-    confirm.ask({ title: words.offTitle(name), what, go: words.turnOff, gentle: true, act: off, done });
+    return confirm.question({ title: words.offTitle(name), what, go: words.turnOff, gentle: true, act: off, done });
   }
 
-  /** The login the account's settings are read and kept for. */
-  private login(): { hub: string; account: string } | null {
-    const [first] = loginsOf(this.options.store.world.peek()?.accounts);
-    return first ? { hub: first.hubName, account: first.account } : null;
-  }
-
-  private sentinels(): void {
-    const { store, words, english, sentinels } = this.options;
-    this.stop = sentinelFeature(this.body, store, words, english, sentinels.seam, sentinels.machines);
-  }
-
-  /** History: a switch alone (`history-feature.ts`), kept for the account,
-   *  or for this computer while it is in no network. */
   private history(): void {
-    const { store, words } = this.options;
-    let drawn = false;
-    this.stop = effect(() => {
+    const { store, words, english, confirm } = this.options;
+    let view: "alone" | "account" | "none" | null = null;
+    let close = () => {};
+    const stop = effect(() => {
       const world = store.world.get();
-      if (drawn || !world) return;
-      drawn = true;
-      const feature = new HistoryFeature(this.frame(), inNoNetwork(world) ? null : (this.login() ?? "none"));
-      this.replayFilm = () => this.watch(feature.film, words.history.name);
+      if (!world) return;
+      const next = inNoNetwork(world) ? "alone" : loginsOf(world.accounts).length ? "account" : "none";
+      if (next === view) return;
+      close();
+      view = next;
+      this.dropFilms();
+      this.body.className = "features-body scroller";
+      if (next === "account") {
+        close = memoryPage(this.body, store, confirm, english, this.options.memory, this.options.visit);
+        this.replayFilm = () => this.watch((shape) => historyFilm(words.history.film, shape), words.history.name);
+      } else {
+        const feature = new HistoryFeature(this.frame(), next === "alone" ? null : "none");
+        this.replayFilm = () => this.watch(feature.film, words.history.name);
+        close = () => feature.leave();
+      }
     });
+    this.stop = () => { stop(); close(); };
   }
 
   /** What a feature drawn from its own file borrows of this page. */
@@ -241,7 +231,8 @@ export class FeaturesPage implements Page {
       this.film(this.body.querySelector(".feature-film"), make, words.collaboration.name);
       return;
     }
-    const feature = new CollabFeature(this.frame(), { store, english, homeWords, agents, confirm });
+    const account = this.element.querySelector<HTMLElement>("[data-collab-account]")!;
+    const feature = new CollabFeature(this.frame(), { store, english, homeWords, agents, confirm, account });
     this.replayFilm = () => this.watch(feature.film, words.collaboration.name);
     this.stop = feature.stop;
   }

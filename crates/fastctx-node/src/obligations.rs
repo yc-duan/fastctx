@@ -77,7 +77,7 @@ pub(crate) fn finish_job(node: &Node, path: &Path, bytes: &[u8], outcome: Outcom
     };
     let (terminal, retry) = (job.family("done"), job.family("retry"));
     let expected = bytes.to_vec();
-    let removed = job.change(kind, expected.len() + serde_json::to_vec(&done)?.len(), move |rows, family| {
+    let removed = job.change(kind, expected.len() + fastctx_types::json_size(&done)?, move |rows, family| {
         rows.put(&terminal, "value", &done)?;
         rows.expire(&terminal, "value", done.at + jiff::SignedDuration::from_hours(30 * 24))?;
         if rows.get_raw(family, "value")?.is_some_and(|current| current != expected) {
@@ -208,22 +208,36 @@ pub(crate) fn tell_failure(
     node: &std::sync::Arc<Node>,
     owner: &fastctx_types::Address,
     path: &Path,
+    job: Option<(&str, &crate::here::Elsewhere)>,
     text: String,
 ) -> io::Result<()> {
     if node.is_me(&owner.machine) && node.residents.knows(&owner.resident) {
         let id = crate::speech::fixed_id("delivery-failed", &[&path.to_string_lossy()]);
-        crate::received::keep(
+        // The source page may have been read before the normal result
+        // arrived. Claim the exact row in the recipient's queue transaction.
+        let claim =
+            job.map(|(key, kept)| serde_json::to_vec(kept).map(|bytes| (key.to_string(), bytes))).transpose()?;
+        let extra = claim.as_ref().map_or(0, |(key, bytes)| key.len() + bytes.len() + 128);
+        crate::received::keep_if(
             node,
             &owner.resident,
             fastctx_types::residents::Delivery {
                 id: id.clone(),
                 at: Timestamp::now(),
                 notice: fastctx_types::residents::Notice::World {
-                    fact: fastctx_types::residents::WorldFact::DeliveryFailed { id },
+                    fact: fastctx_types::residents::WorldFact::DeliveryFailed {
+                        id,
+                        job: job.map(|(_, kept)| Box::new((kept.machine.name.clone(), kept.job.clone()))),
+                    },
                     text,
                 },
             },
             crate::speech::Owed::Nobody,
+            extra,
+            move |rows| match claim {
+                Some((key, bytes)) => crate::here::records::retire(rows, &key, &bytes),
+                None => Ok(true),
+            },
         )?;
     }
     Ok(())
@@ -267,14 +281,20 @@ pub(crate) fn impossible(node: &Node, acting: &Acting, destination: &Written) ->
     if node.is_here(destination) {
         return Ok(None);
     }
-    let links = match node.locate(destination) {
-        Ok(links) => links,
-        Err(_) => node.links(),
-    };
+    unavailable(node, acting, destination, |view| view.member(&destination.name).is_some())
+}
+
+fn unavailable(
+    node: &Node,
+    acting: &Acting,
+    destination: &Written,
+    mut present: impl FnMut(&std::sync::Arc<fastctx_net::directory::View>) -> bool,
+) -> io::Result<Option<String>> {
+    let links = node.links();
     let mut authoritative = false;
     for link in links {
         if destination.hub.as_ref().is_some_and(|hub| *hub != link.hub_name())
-            || node.accounts_on(&link, acting).is_empty()
+            || matches!(acting,Acting::Accounts{accounts} if !accounts.iter().any(|account| &account.hub==link.hub()))
         {
             continue;
         }
@@ -282,8 +302,13 @@ pub(crate) fn impossible(node: &Node, acting: &Acting, destination: &Written) ->
             Ok(view) => view,
             Err(_) => return Ok(None),
         };
+        // Local logins come from the current directory. A missing cache at
+        // startup cannot rule out this route through another network.
+        if matches!(acting, Acting::Here) && view.me().is_none_or(|me| me.logins.is_empty()) {
+            continue;
+        }
         authoritative = true;
-        if view.member(&destination.name).is_some() {
+        if present(&view) {
             return Ok(None);
         }
     }
@@ -394,14 +419,48 @@ const RETIRING: crate::passes::Pass = crate::passes::Pass {
 /// How long after the ways changed obligations are looked at again.
 const WAYS_SETTLE: Duration = Duration::from_secs(5);
 
+/// An old job belongs to its computer across renames. A different
+/// computer registered under the same name cannot produce that result.
+/// Reuse the set for this sweep only, and only for the exact current view.
+#[derive(Default)]
+struct Registrations(
+    std::collections::HashMap<
+        HubId,
+        (std::sync::Arc<fastctx_net::directory::View>, std::collections::HashSet<fastctx_types::NoticeId>),
+    >,
+);
+
+impl Registrations {
+    fn absent(&mut self, node: &Node, acting: &Acting, job: &crate::here::Elsewhere) -> io::Result<Option<String>> {
+        let Some(id) = &job.computer else {
+            return impossible(node, acting, &job.machine);
+        };
+        unavailable(node, acting, &job.machine, |view| {
+            if let Some((prior, ids)) = self.0.get(&view.hub)
+                && std::sync::Arc::ptr_eq(prior, view)
+            {
+                return ids.contains(id);
+            }
+            let ids: std::collections::HashSet<_> =
+                view.members.iter().map(|member| crate::letters::Identity::computer(&member.key)).collect();
+            let found = ids.contains(id);
+            self.0.insert(view.hub.clone(), (view.clone(), ids));
+            found
+        })
+    }
+}
+
 fn retire_elsewhere(node: &std::sync::Arc<Node>) -> io::Result<bool> {
     let mut pending = false;
+    let mut registrations = Registrations::default();
     for kept in node.world.kept()? {
         let fastctx_types::layout::Kind::Home(resident) = kept.kind else { continue };
         let Some((about, _)) = node.residents.about(&resident) else { continue };
         // One conversation that cannot be read now waits for the next sweep
         // without holding back the others.
-        if let Err(error) = retire_conversation(node, &kept.directory, &resident, &about.acting, &mut pending) {
+        if let Err(error) =
+            retire_conversation(node, &kept.directory, &resident, &about.acting, &mut registrations, &mut pending)
+        {
             pending = true;
             if error.kind() != io::ErrorKind::WouldBlock {
                 node.log.line(format_args!("remote completions for {resident} remain pending: {error}"));
@@ -416,6 +475,7 @@ fn retire_conversation(
     directory: &fastctx_types::layout::ConversationDir,
     resident: &fastctx_types::ResidentId,
     acting: &Acting,
+    registrations: &mut Registrations,
     pending: &mut bool,
 ) -> io::Result<()> {
     let mut after = String::new();
@@ -426,15 +486,16 @@ fn retire_conversation(
         for (key, elsewhere) in page {
             let path = directory.elsewhere().join(&key);
             let result = (|| -> io::Result<bool> {
-                let Some(reason) = impossible(node, acting, &elsewhere.machine)? else { return Ok(false) };
+                let Some(reason) = registrations.absent(node, acting, &elsewhere)? else { return Ok(false) };
                 let owner = fastctx_types::Address { machine: node.machine(), resident: resident.clone() };
                 tell_failure(
                     node,
                     &owner,
                     &path,
+                    Some((&key, &elsewhere)),
                     format!("The end of {} on {} cannot be delivered: {reason}.", elsewhere.job, elsewhere.machine),
                 )?;
-                crate::here::finish_remote(directory, &key, &elsewhere)
+                Ok(true)
             })();
             match result {
                 Ok(done) => *pending |= !done,

@@ -305,7 +305,7 @@ pub async fn ask_here(
     // colleague is kept or its login started.
     let (login, born_as) = {
         let (giving, home, working, agent) = (node.clone(), home.clone(), acting.clone(), agent.clone());
-        fastctx_platform::task::blocking(move || {
+        crate::assists::preparing(node, &acting, move || {
             let born_as = crate::assists::born_as(&giving, &working, &agent, home.as_deref())?;
             if antigravity {
                 return Ok::<_, Failure>((None, born_as));
@@ -390,12 +390,9 @@ pub async fn ask_here(
     };
     let (session, model, client, version) = match &begun {
         Begun::Codex { thread, model } => (thread.clone(), model.clone(), "codex app-server", String::new()),
-        Begun::Antigravity(begun) => (
-            begun.session.clone(),
-            begun.model.clone(),
-            "agy acp",
-            begun.conversation.version().unwrap_or_default(),
-        ),
+        Begun::Antigravity(begun) => {
+            (begun.session.clone(), begun.model.clone(), "agy acp", begun.conversation.version().unwrap_or_default())
+        }
     };
     let born_at = Timestamp::now();
     let about = About {
@@ -437,6 +434,8 @@ pub async fn ask_here(
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,
@@ -445,11 +444,12 @@ pub async fn ask_here(
         crate::town::access::check(node, &about.acting, town)?;
     }
     let (creating, born, at) = (node.clone(), about.clone(), town.clone());
-    let created = fastctx_platform::task::spawn_blocking(move || creating.residents.create(&creating.world, born, at, now))
-        .await
-        .map_err(std::io::Error::other)
-        .and_then(|result| result)
-        .map_err(|error| Failure::new(format!("recording the colleague: {error}")));
+    let created =
+        fastctx_platform::task::spawn_blocking(move || creating.residents.create(&creating.world, born, at, now))
+            .await
+            .map_err(std::io::Error::other)
+            .and_then(|result| result)
+            .map_err(|error| Failure::new(format!("recording the colleague: {error}")));
     if let Err(failure) = created {
         if let Begun::Antigravity(begun) = &begun {
             begun.conversation.kill();
@@ -613,7 +613,7 @@ pub(crate) async fn thread_spec_settled(
     // A colleague's last words go to the agent that asked it, so it answers
     // the user with message_user; a session the user opened answers in its
     // own last words, and only it asks colleagues.
-    let mut tools = vec!["run", "message_colleague"];
+    let mut tools = vec!["run", fastctx_types::media::TOOL, "message_colleague"];
     // A colleague's thread is listed under its task; a session the user
     // opens is named by whichever client shows it first, as Codex does.
     let name = match origin {
@@ -658,10 +658,11 @@ pub(crate) async fn thread_spec_settled(
     if let Some(started) = &started {
         developer_instructions.push_str(&added_rules(started));
     }
-    // What Code Mode needs before a long answer is seen whole, last, as in
-    // the guidance file: a thread started here may have no such file.
-    developer_instructions.push('\n');
-    developer_instructions.push_str(fastctx_install::briefing::CODEX_EXEC);
+    // Assisted threads use a separate home without the login's guidance file.
+    if assisting {
+        developer_instructions.push('\n');
+        developer_instructions.push_str(fastctx_install::briefing::CODEX_EXEC);
+    }
     Ok((
         ThreadSpec {
             native_resume: false,
@@ -784,29 +785,20 @@ pub(crate) fn words(
     record: bool,
     kind: fastctx_types::collab_presets::Kind,
 ) -> String {
-    let given = if record { "Its record follows" } else { "Its record comes with your context" };
     let place = match (town, origin) {
-        (Some(town), _) => format!(
-            " You work in the user's project {town}: a fastctx project, which is not a folder or a repository but a named piece of work that can span several machines. {given}: the user's instructions for all work in it, which you follow, its machines, and where its code and data are on each."
-        ),
-        (None, Origin::User) => " When the user names the project to work on, enter it with `fastctx project enter NAME` (`fastctx project list` lists them).".to_string(),
+        (Some(town), _) => {
+            let at = if record { "below" } else { "in the current context" };
+            format!(" Project {town} can span machines. Its record {at} lists locations and project instructions.")
+        }
+        (None, Origin::User) => " `fastctx project list` lists projects. Use `fastctx project enter NAME` only when the user specifies a project.".to_owned(),
         (None, Origin::Colleague { .. }) => String::new(),
     };
-    let working = match origin {
-        Origin::Colleague { asked_by, .. } => {
-            format!("{} asked you to do this work.\n\n{}", asked_by.resident, kind.rules())
-        }
-        // Who the session is to the user: an agent whose last words in a
-        // turn are its answer, whoever began the turn (`world-voice.md`,
-        // 交给模型的话).
-        Origin::User => "The user started this conversation from fastctx and gave you the work in it. Do it for them the way a capable colleague does work handed over. They read this conversation: what you write at the end of a turn is your answer to them. Some turns start without them: a job you left running ends, a sentinel you left reports, a colleague hands back its answer. Carry the work on; what you end such a turn with is what they find when they come back.".to_string(),
+    let route = match origin {
+        Origin::Colleague { asked_by, .. } => format!("{} requested this work. {}", asked_by.resident, kind.rules()),
+        Origin::User => "The user receives your final message each turn. Background job results can start a new turn without a new user message.".to_owned(),
     };
-    // Where scripts run is said by the machines `run`'s description lists,
-    // never by where the session lives (`world-run.md`, 脚本在哪台机器上跑).
-    let runs =
-        "It runs a bash script on one of the machines its description lists, the script written as one `on MACHINE`";
     format!(
-        "You are {id}, an agent session.{place}\n\n{working}\n\nWork through the `run` tool; it is your only shell, editor and image viewer. {runs}; `fastctx view` shows files, images and documents, and `edit` and `write` change files. Its description says how. Paths are absolute, each the path on its own machine, written like C:/Users/me on Windows. A script still running when its call stops waiting (15 seconds by default) goes on by itself in the background; when it ends you are told automatically, with its exit status and last lines, while you work or after you end your turn."
+        "Fastctx conversation {id}.{place}\n{route}\n\nUse Fastctx `run` for shell commands and files. Start each script with one `on MACHINE` from the tool's list. Use absolute paths on that machine with `fastctx view`, `edit` and `write`."
     )
 }
 

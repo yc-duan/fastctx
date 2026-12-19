@@ -6,7 +6,7 @@ use std::io;
 use std::net::SocketAddr;
 
 use fastctx_platform::roles::{self, Role};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::runtime::{Handle, Runtime};
 
 pub(crate) struct Network {
@@ -48,6 +48,17 @@ impl Drop for Network {
             runtime.shutdown_background();
         }
     }
+}
+
+/// A hub restart can bring an entire network back at once. Let the OS
+/// queue established connections up to its own limit while the runtime
+/// accepts the burst. Admission still bounds concurrent TLS sessions.
+pub(crate) fn listen(address: SocketAddr) -> io::Result<TcpListener> {
+    let socket = if address.is_ipv6() { TcpSocket::new_v6()? } else { TcpSocket::new_v4()? };
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    socket.listen(16_384)
 }
 
 /// Registers accepted sockets with the transport reactor, even when the

@@ -97,6 +97,23 @@ pub struct HostAgentEnd {
     pub told: bool,
 }
 
+/// The boundary belongs to one exact event. A writer may extend a record
+/// between pages, but a replacement at the boundary requires a fresh read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "direction")]
+pub enum AgentWindow {
+    #[default]
+    Latest,
+    Earlier {
+        offset: u32,
+        anchor: [u8; 32],
+    },
+    Later {
+        offset: u32,
+        anchor: [u8; 32],
+    },
+}
+
 /// What one of the host's own agents did, as its host keeps it: its own
 /// events, as a conversation of its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +122,10 @@ pub struct AgentActivity {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<HostAgentStart>,
     pub events: Vec<super::SessionEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<AgentWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub later: Option<AgentWindow>,
     /// Why its record could not be read, where it could not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,

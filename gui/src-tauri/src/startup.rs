@@ -15,6 +15,7 @@ pub struct Failure {
 #[derive(Clone, Serialize)]
 pub struct Status {
     pub phase: &'static str,
+    pub mode: Option<crate::connection::Mode>,
     pub failure: Option<Failure>,
     pub warnings: Vec<Failure>,
 }
@@ -23,7 +24,7 @@ pub struct Startup(Mutex<Status>);
 
 impl Default for Startup {
     fn default() -> Self {
-        Self(Mutex::new(Status { phase: "starting", failure: None, warnings: Vec::new() }))
+        Self(Mutex::new(Status { phase: "starting", mode: None, failure: None, warnings: Vec::new() }))
     }
 }
 
@@ -113,6 +114,7 @@ pub fn open(app: tauri::AppHandle) {
         };
         match result {
             Ok(connection) => {
+                let mode = connection.mode();
                 app.manage(crate::Shell {
                     connection,
                     watches: Default::default(),
@@ -129,6 +131,7 @@ pub fn open(app: tauri::AppHandle) {
                 {
                     let state = app.state::<Startup>();
                     let mut status = state.0.lock();
+                    status.mode = Some(mode);
                     status.phase = "ready";
                     status.failure = None;
                 }

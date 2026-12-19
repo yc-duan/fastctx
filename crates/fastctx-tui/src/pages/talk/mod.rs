@@ -13,6 +13,7 @@ mod mention;
 mod menu;
 mod model;
 mod queue;
+mod record;
 mod shared;
 mod slash;
 mod usage;
@@ -62,6 +63,7 @@ pub struct TalkPage {
     /// What its host last reported it doing, and since when.
     state: Option<(Activity, Timestamp)>,
     waiting_for_user: bool,
+    delivery_issues: Vec<fastctx_types::session::Undelivered>,
     /// The World started it, and brings its host back itself: words to it
     /// never wait for its next call of a World tool.
     held_by_world: bool,
@@ -128,6 +130,8 @@ pub struct TalkPage {
     /// What stands beside the conversation where the screen has room, and
     /// whether it had room when last drawn.
     beside: beside::Beside,
+    summary: Option<Box<crate::plan_brief::Update>>,
+    last_summary: Option<(usize, usize)>,
     wide: bool,
     /// The words looked for in it.
     find: find::Finding,
@@ -211,6 +215,7 @@ impl TalkPage {
             picked: None,
             state: None,
             waiting_for_user: false,
+            delivery_issues: Vec::new(),
             held_by_world: false,
             editor: Editor::multi(),
             top: None,
@@ -243,6 +248,8 @@ impl TalkPage {
             mention: mention::Mention::default(),
             goal: None,
             beside: beside::Beside::default(),
+            summary: None,
+            last_summary: None,
             wide: false,
             find: find::Finding::default(),
             steps: usage::Steps::default(),
@@ -348,6 +355,13 @@ impl TalkPage {
     pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
         match data {
             Data::Got(got) => {
+                let got = match got.downcast::<Vec<fastctx_types::session::Undelivered>>() {
+                    Ok(pending) => {
+                        self.delivery_issues = *pending;
+                        return Act::Stay;
+                    }
+                    Err(other) => other,
+                };
                 let got = match got.downcast::<menu::Came>() {
                     Ok(came) => return self.came(ctx, *came),
                     Err(got) => got,
@@ -383,8 +397,15 @@ impl TalkPage {
                     }
                     Err(got) => got,
                 };
-                if let Ok(told) = got.downcast::<goal::Told>() {
-                    self.goal_told(*told);
+                match got.downcast::<goal::Told>() {
+                    Ok(told) => self.goal_told(*told),
+                    Err(got) => {
+                        if self.gone.is_none()
+                            && let Ok(update) = got.downcast::<crate::plan_brief::Update>()
+                        {
+                            self.summary = Some(update);
+                        }
+                    }
                 }
                 return Act::Stay;
             }
@@ -484,12 +505,18 @@ impl TalkPage {
                         self.editor.set(&text);
                     }
                 }
-                // Its outcome not known, the words may have gone: shown as
-                // failed, not offered to be sent again.
-                (Job::Talk { local, .. }, Err(_)) => {
+                (Job::Talk { local, .. }, Err(error)) => {
                     if let Some(at) = self.pending.iter().position(|pending| *pending == local) {
                         self.pending.remove(at);
-                        self.transcript.failed(local);
+                        if error.is_unconfirmed() {
+                            self.transcript.landed(
+                                local,
+                                Landed::Uncertain { why: error.to_string() },
+                                self.address.machine.clone(),
+                            );
+                        } else {
+                            self.transcript.failed(local);
+                        }
                     }
                 }
                 (Job::Stop { .. }, Ok(Done::Stopped(false))) => {
@@ -497,13 +524,16 @@ impl TalkPage {
                     self.note = Some(quiet(ctx, ctx.words.no_turn_running()));
                 }
                 (Job::Stop { .. }, Ok(_)) => {}
-                (Job::Stop { .. }, Err(_)) => {
+                (Job::Stop { .. }, Err(error)) => {
                     self.stopping = false;
-                    self.note = Some(wrong(ctx, ctx.words.not_stopped().to_string()));
+                    let why =
+                        if error.is_unconfirmed() { ctx.words.stop_unconfirmed() } else { ctx.words.not_stopped() };
+                    self.note = Some(wrong(ctx, why.to_string()));
                 }
                 (Job::Attach { .. }, Ok(Done::Attachable(command))) => return Act::HandOver(command),
                 (Job::Attach { .. }, Err(why)) => {
-                    self.note = Some(wrong(ctx, ctx.words.attach_failed(&crate::problem::said(&ctx.words, &why))));
+                    self.note =
+                        Some(wrong(ctx, ctx.words.attach_failed(&crate::problem::said(&ctx.words, &why.to_string()))));
                 }
                 _ => {}
             },
@@ -682,12 +712,23 @@ impl TalkPage {
             }
             _ => {}
         }
+        let ready = !self.editor.is_empty() || (self.shared_on() && self.has_attachments());
         match self.editor.key(&key) {
-            Edit::Enter if !self.editor.is_empty() && self.archived => {
+            Edit::Enter if ready && self.archived => {
                 self.note = Some(quiet(ctx, ctx.words.talk_archived_note()));
                 Act::Stay
             }
-            Edit::Enter if !self.editor.is_empty() => {
+            Edit::Enter if self.shared_on() && self.sending_files() => {
+                self.note = Some(quiet(
+                    ctx,
+                    ctx.words.pick(
+                        "请等附件上传完成，或移除未上传的文件",
+                        "Wait for attachments or remove unfinished uploads.",
+                    ),
+                ));
+                Act::Stay
+            }
+            Edit::Enter if ready => {
                 let text = self.editor.text().to_string();
                 // Words that begin with a command's name are the command.
                 if let Some((name, args)) = slash::typed(text.trim()) {
@@ -726,7 +767,7 @@ impl TalkPage {
     /// Through its node's line where that is followed, so that words said
     /// while it works wait their turn there.
     fn say(&mut self, text: String) -> Act {
-        if self.sends_shared(&text) {
+        if self.shared_on() {
             return self.send_shared(text);
         }
         self.top = None;
@@ -813,12 +854,18 @@ impl TalkPage {
         // The conversation keeps two cells clear at each side and grows no
         // wider than a line is still comfortable to read. The dot of a step
         // stands on its left edge; everything read begins two cells in.
-        let pane =
+        let mut pane =
             Rect { x: area.x + 2, y: area.y, width: area.width.saturating_sub(4).min(MEASURE), height: area.height };
+        let mut sheet = beside::room(area, pane);
+        let right = sheet.map_or(pane.right(), Rect::right);
+        let inset = area.right().saturating_sub(right + 2) / 2;
+        pane.x += inset;
+        if let Some(side) = &mut sheet {
+            side.x += inset;
+        }
         let edge = pane.x + 2;
         let inner = pane.width.saturating_sub(2);
         let width = pane.width as usize;
-        let sheet = beside::room(area, pane);
         self.wide = sheet.is_some();
         if let Some(sheet) = sheet {
             self.draw_beside(ctx, frame.buffer_mut(), sheet);
@@ -842,7 +889,7 @@ impl TalkPage {
             about.push(format!("{}{}", words.asked_by(&who::address_name(ctx, asked_by)), words.quoted(label)));
         }
         let head = Line::from(vec![
-            Span::styled("‹ ", look.text(Role::Faint)),
+            Span::styled("‹ ", look.text(Role::Accent)),
             Span::styled(title, look.text(Role::Text).add_modifier(ratatui::style::Modifier::BOLD)),
             Span::styled(format!("   {}", about.join(" · ")), look.text(Role::Faint)),
         ]);
@@ -894,13 +941,18 @@ impl TalkPage {
         for (row, line) in lines.iter().skip(first_shown).take(shown).enumerate() {
             paint::line(buffer, edge, words_top + row as u16, typing_width as u16, line, &Line::default(), false, look);
         }
-        let model = quiet(ctx, self.model_said(ctx));
+        let model = Line::from(Span::styled(self.model_said(ctx), look.text(Role::Muted)));
         let context = match self.transcript.context() {
             Some((used, Some(window))) if window > 0 => {
                 let part = used as f64 / window as f64;
-                let mut spans = vec![Span::styled(format!("{}  ", words.context()), look.text(Role::Faint))];
-                spans.extend(crate::kit::bar::bar(ctx, part, 10));
-                spans.push(Span::styled(format!("  {}%", used * 100 / window), look.text(Role::Muted)));
+                let mut spans = vec![];
+                if inner >= 66 {
+                    spans.push(Span::styled(format!("{}  ", words.context()), look.text(Role::Faint)));
+                }
+                if inner >= 40 {
+                    spans.extend(crate::kit::bar::bar(ctx, part, 10));
+                }
+                spans.push(Span::styled(format!("  {}%", used.saturating_mul(100) / window), look.text(Role::Muted)));
                 Line::from(spans)
             }
             Some((used, window)) => quiet(ctx, words.context_used(used, window)),
@@ -931,6 +983,11 @@ impl TalkPage {
             self.note.clone()
         } else if let Some(asked) = self.ask_line(ctx) {
             Some(asked)
+        } else if let Some(issue) = self.delivery_issues.first() {
+            let count = self.delivery_issues.len();
+            let first = issue.job.as_ref().map(|(machine, job)| format!("{job}@{machine}")).unwrap_or_default();
+            let what = words.pick("条远端通知未送达", "pending delivery issues");
+            Some(Line::from(Span::styled(format!("{count} {what}  {first}"), look.text(Role::Caution))))
         } else if self.archived {
             Some(quiet(ctx, words.talk_archived_note()))
         } else if self.waiting_for_user {
@@ -1007,54 +1064,7 @@ impl TalkPage {
 
         // The conversation, above that, a row clear under it.
         let body = Rect { x: pane.x, y: pane.y + 2, width: pane.width, height: above.saturating_sub(pane.y + 3) };
-        let blocks = self.transcript.blocks(ctx, width);
-        let height = body.height as usize;
-        self.laid.clear();
-        let mut total = 0;
-        for block in &blocks {
-            let rows = block.lines.len() + usize::from(block.blank);
-            self.laid.push((total, rows, block.blank));
-            total += rows;
-        }
-        self.last_total = total;
-        self.last_height = height;
-        self.last_width = width;
-        let bottom_top = total.saturating_sub(height);
-        let top = self.top.map_or(bottom_top, |top| top.min(bottom_top));
-        // Only the items in view are drawn, from the first that reaches it.
-        let first = self.laid.partition_point(|(start, _, _)| *start <= top).saturating_sub(1);
-        for (index, block) in blocks.iter().enumerate().skip(first) {
-            let (start, _, blank) = self.laid[index];
-            if start >= top + height {
-                break;
-            }
-            let caret = self.cursor == Some(index);
-            for (offset, line) in block.lines.iter().enumerate() {
-                let row = start + usize::from(blank) + offset;
-                if row < top || row >= top + height {
-                    continue;
-                }
-                let y = body.y + (row - top) as u16;
-                paint::line(buffer, body.x, y, body.width, line, &Line::default(), false, look);
-                // The item the keys are on: its ground filled, the block
-                // the user's words stand on with it.
-                if caret {
-                    paint::told(buffer, Rect::new(body.x, y, body.width, 1), look, Role::Bubble);
-                }
-            }
-        }
-        if blocks.iter().all(|block| block.lines.is_empty()) {
-            let waiting = match &self.watching {
-                Watching::Starting => words.opening_session(),
-                _ => words.nothing_said_yet(),
-            };
-            paint::line(buffer, edge, body.y, inner, &quiet(ctx, waiting), &Line::default(), false, look);
-        }
-        if top < bottom_top {
-            let more = Line::from(Span::styled(words.more_below(), look.text(Role::Faint)));
-            let x = body.right().saturating_sub(text::line_width(&more) as u16);
-            paint::line(buffer, x, body.bottom().saturating_sub(1), body.width, &more, &Line::default(), false, look);
-        }
+        self.draw_record(ctx, buffer, body);
 
         // The keys.
         let keys = if self.queue_at.is_some() {

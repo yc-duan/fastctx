@@ -27,6 +27,9 @@
 //! commands there may not write its owner's records, and its files are put
 //! back as before.
 
+mod sending;
+use sending::send;
+
 use super::{
     bodies::{Text, normalized},
     files,
@@ -60,7 +63,7 @@ pub(crate) enum Answering {
 const GONE_FOR: Duration = Duration::from_secs(2);
 
 /// How long a command's end waits for what was found to reach the hub.
-const SENT_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const SENT_WITHIN: Duration = Duration::from_millis(850);
 
 /// The longest file of a document read to be taken in: a longer one is not
 /// a document, and stays as it is.
@@ -83,11 +86,10 @@ enum Found {
 }
 
 /// What a look at a document left to do with its hub.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Work {
     None,
     /// Edits wait to be sent.
-    Send,
+    Send(Option<String>),
     /// Its file is gone or emptied: retired once that stands.
     Gone,
 }
@@ -113,15 +115,13 @@ pub(crate) async fn take_in(node: &Arc<Node>, answering: Answering, thorough: bo
 
 /// As a command begins: what other programs wrote is found and kept, and
 /// sent after the command began.
-pub(crate) async fn at_start(node: &Arc<Node>) {
-    match scan(node, Answering::Command, false).await {
-        Ok(found) if !found.is_empty() => {
-            let node = node.clone();
-            fastctx_platform::task::spawn(async move { send(&node, found, Answering::Command, None).await });
-        }
-        Ok(_) => {}
-        Err(error) => node.log.line(format_args!("taking in what other programs wrote: {error}")),
+pub(super) async fn at_start(node: &Arc<Node>) -> Result<(), String> {
+    let found = scan(node, Answering::Command, false).await?;
+    if !found.is_empty() {
+        let node = node.clone();
+        fastctx_platform::task::spawn(async move { send(&node, found, Answering::Command, None).await });
     }
+    Ok(())
 }
 
 /// As a command ends or is answered: what other programs wrote is found,
@@ -131,12 +131,14 @@ pub(crate) async fn at_start(node: &Arc<Node>) {
 pub(crate) async fn at_end(node: &Arc<Node>) {
     crate::skills::folder::poke(node);
     crate::profile::files::poke(node);
-    match scan(node, Answering::Command, false).await {
-        Ok(found) if !found.is_empty() => send(node, found, Answering::Command, Some(SENT_WITHIN)).await,
-        Ok(_) => {}
-        Err(error) => node.log.line(format_args!("taking in what other programs wrote: {error}")),
-    }
-    crate::town::description_intake::take_in_all(node, Answering::Command).await;
+    let changes = async {
+        match scan(node, Answering::Command, false).await {
+            Ok(found) if !found.is_empty() => send(node, found, Answering::Command, Some(SENT_WITHIN)).await,
+            Ok(_) => {}
+            Err(error) => node.log.line(format_args!("taking in what other programs wrote: {error}")),
+        }
+    };
+    tokio::join!(changes, crate::town::description_intake::take_in_all(node, Answering::Command));
 }
 
 /// Keeps `bytes`, written as the file `file` of the document `id` and not
@@ -190,7 +192,7 @@ pub(crate) async fn take_in_paths(node: &Arc<Node>, paths: &[PathBuf]) -> Result
 /// Takes in what another program wrote into the copy's file, before this
 /// computer writes there itself: a newer version come from elsewhere, or an
 /// edit (`design-3`, 3.2.12). What cannot be taken in now is kept aside as
-/// the file is written over (`files::Published::raced`).
+/// the file is written over by the publisher.
 pub(crate) async fn before_writing(node: &Arc<Node>, copy: &mut Copy) {
     let done = match look_one(node, copy, Answering::Nobody, false).await {
         Ok(work) => send_one(node, copy, work, Answering::Nobody).await,
@@ -207,9 +209,12 @@ pub(crate) async fn before_writing(node: &Arc<Node>, copy: &mut Copy) {
 async fn scan(node: &Arc<Node>, answering: Answering, thorough: bool) -> Result<Vec<(Slot, Work)>, String> {
     state::loaded(node).await.map_err(|error| error.to_string())?;
     let mut found = Vec::new();
-    for slot in node.replicas.state.slots() {
+    for slot in candidates(node, thorough).await {
         // A document a writer holds is taken in by that writer itself.
         let Ok(mut copy) = slot.try_lock() else { continue };
+        if thorough && !copy.pending.is_empty() {
+            super::updates::defer(node, &copy);
+        }
         match look_one(node, &mut copy, answering, thorough).await {
             Ok(Work::None) => {}
             Ok(work) => found.push((slot.clone(), work)),
@@ -235,27 +240,36 @@ async fn scan(node: &Arc<Node>, answering: Answering, thorough: bool) -> Result<
     Ok(found)
 }
 
-/// Does what `found` left to do, each document under its own lock, one after
-/// another in a task of its own; waited for `within` at most, after which it
-/// goes on, and what came of the rest is told later.
-async fn send(node: &Arc<Node>, found: Vec<(Slot, Work)>, answering: Answering, within: Option<Duration>) {
-    let working = node.clone();
-    let sending = fastctx_platform::task::spawn(async move {
-        for (slot, work) in found {
-            let mut copy = slot.lock().await;
-            if let Err(error) = send_one(&working, &mut copy, work, answering).await {
-                working.log.line(format_args!("sending what was taken in from {}: {error}", copy.path.display()));
-            }
-        }
-    });
-    match within {
-        Some(within) => {
-            let _ = tokio::time::timeout(within, sending).await;
-        }
-        None => {
-            let _ = sending.await;
-        }
+/// Check unchanged files together on a blocking worker. This pass only
+/// compares file identities. Reading a changed document still goes through
+/// `look_one` and its current ownership and publication checks.
+async fn candidates(node: &Arc<Node>, thorough: bool) -> Vec<Slot> {
+    let slots = node.replicas.state.slots();
+    if thorough || slots.is_empty() {
+        return slots;
     }
+    let node = node.clone();
+    fastctx_platform::task::blocking(move || {
+        slots
+            .into_iter()
+            .filter(|slot| {
+                let Ok(copy) = slot.try_lock() else { return false };
+                if copy.head.retired && copy.pending.is_empty() {
+                    return !matches!(fastctx_platform::disk::exists(&copy.path), Ok(false));
+                }
+                let Some(stamp) = copy.projected.as_ref() else { return true };
+                if stamp.file.is_none() || stamp.text != *copy.effective() || !files::intact(&copy.path, stamp) {
+                    return true;
+                }
+                let mut gone = node.replicas.gone.lock();
+                if !gone.is_empty() {
+                    gone.remove(&copy.id());
+                }
+                false
+            })
+            .collect()
+    })
+    .await
 }
 
 /// The `.md` files in the folders of notes kept here that no document is at.
@@ -438,7 +452,7 @@ async fn keep(
     }
     // The edit kept last, found again (after a restart too): kept once.
     if copy.pending.last().is_some_and(|pending| pending.text == named) {
-        return Ok(Work::Send);
+        return Ok(Work::Send(None));
     }
     if copy.pending.len() >= WAITING_MOST {
         let why = format!("{WAITING_MOST} edits of it already wait for its hub");
@@ -457,7 +471,7 @@ async fn keep(
     let id = submission(&copy.id(), base, after.as_deref(), &text);
     let kept = sync::keep(node, copy, &text).await?;
     copy.pending.push(Pending {
-        id,
+        id: id.clone(),
         base,
         before,
         text: kept.clone(),
@@ -468,24 +482,24 @@ async fn keep(
     copy.projected = Some(Projected { text: kept, modified: read.modified, file: Some(read.file) });
     // Kept before it is sent: found again after a restart, it is the same edit.
     super::publication::save(node, copy, false, None).await?;
-    Ok(Work::Send)
+    Ok(Work::Send(Some(id)))
 }
 
 /// Does what a look left to do: retires a note gone, or sends the waiting
 /// edits and says what came of them, the latest version written into the
 /// file where it still holds what was taken in.
 async fn send_one(node: &Arc<Node>, copy: &mut Copy, work: Work, answering: Answering) -> Result<(), String> {
-    match work {
+    let fresh = match work {
         Work::None => return Ok(()),
         Work::Gone => return gone(node, copy, answering).await,
-        Work::Send => {}
-    }
+        Work::Send(fresh) => fresh,
+    };
     if copy.pending.is_empty() {
         return Ok(());
     }
     let Some(link) = node.link_of(&copy.account.hub) else { return Ok(()) };
     let sending: Vec<String> = copy.pending.iter().map(|pending| pending.id.clone()).collect();
-    let sent = writing::flush(node, &link, copy).await;
+    let sent = super::submissions::flush(node, &link, copy, fresh.as_deref()).await;
     let waiting = copy.pending.iter().any(|pending| sending.contains(&pending.id));
     let said = match sent {
         Ok(()) => {
@@ -493,20 +507,20 @@ async fn send_one(node: &Arc<Node>, copy: &mut Copy, work: Work, answering: Answ
             Some(format!("written by another program; taken in{version}"))
         }
         // What the hub did not take was kept aside and said as it was let go
-        // of (`writing::keep_dropped`); what waits went nowhere yet.
+        // of (`submissions::keep_dropped`); what waits went nowhere yet.
         Err(error) if waiting => {
             for pending in copy.pending.iter_mut().filter(|pending| sending.contains(&pending.id)) {
                 pending.offline = true;
             }
             node.log.line(format_args!("keeping an edit of {} for its hub: {error}", copy.path.display()));
-            Some(
-                "written by another program; kept here, and its hub takes it when this computer is connected"
-                    .to_string(),
-            )
+            Some(format!("written by another program; saved locally, synchronization will retry ({error})"))
         }
         Err(_) => None,
     };
     super::publication::save(node, copy, false, None).await?;
+    if waiting {
+        super::updates::defer(node, copy);
+    }
     let shown = sync::text(node, copy, &copy.effective().clone()).await?;
     write_back(node, copy, &shown).await?;
     if let Some(said) = said {
@@ -559,33 +573,36 @@ async fn refuse(node: &Arc<Node>, copy: &mut Copy, bytes: &[u8], why: &str) -> R
 /// last noted there: written since by another program, it is taken in at
 /// the next look rather than written over, and what it was made on stays
 /// noted. What a program saved just as the file was written is kept aside.
-async fn write_back(node: &Arc<Node>, copy: &mut Copy, text: &str) -> Result<(), String> {
+pub(super) async fn write_back(node: &Arc<Node>, copy: &mut Copy, text: &str) -> Result<(), String> {
     let Some(noted) = copy.projected.clone() else { return Ok(()) };
     let (path, text) = (copy.path.clone(), text.to_string());
-    let written = fastctx_platform::task::blocking(move || -> std::io::Result<Option<files::Published>> {
-        let Some(now) = files::settled(&path, READ_MOST)? else { return Ok(None) };
-        // What was taken in, as a program saved it with a byte order mark or
-        // CRLF line ends, is what was noted: written again as it is kept.
-        if !noted.text.held_in(&now) {
-            return Ok(None);
-        }
-        let held = Text::of_bytes(&now);
-        if now == text.as_bytes() {
-            return files::noted(&path, held, false).map(|projected| Some(files::Published { projected, raced: None }));
-        }
-        files::replace(&path, &text, &held).map(Some)
+    let (world, id) = (node.world.clone(), copy.id());
+    let written = fastctx_platform::task::blocking(move || {
+        let mut kept = None;
+        let updated = (|| -> std::io::Result<Option<Projected>> {
+            let Some(now) = files::settled(&path, READ_MOST)? else { return Ok(None) };
+            // What was taken in, as a program saved it with a byte order mark or
+            // CRLF line ends, is what was noted: written again as it is kept.
+            if !noted.text.held_in(&now) {
+                return Ok(None);
+            }
+            let held = Text::of_bytes(&now);
+            if now == text.as_bytes() {
+                return files::noted(&path, held, false).map(Some);
+            }
+            files::replace(&path, &text, &held, &mut |bytes| {
+                kept = Some(unsaved::keep(&world, &id, &path, bytes)?);
+                Ok(())
+            })
+            .map(Some)
+        })();
+        updated.map(|updated| (updated, kept))
     })
     .await
     .map_err(|error| error.to_string())?;
-    if let Some(written) = written {
-        copy.projected = Some(written.projected);
-        if let Some(raced) = written.raced {
-            let kept = fastctx_platform::task::blocking({
-                let (world, id, path) = (node.world.clone(), copy.id(), copy.path.clone());
-                move || unsaved::keep(&world, &id, &path, &raced)
-            })
-            .await
-            .map_err(|error| error.to_string())?;
+    if let (Some(projected), kept) = written {
+        copy.projected = Some(projected);
+        if let Some(kept) = kept {
             tell(
                 node,
                 copy,
@@ -653,10 +670,10 @@ async fn gone(node: &Arc<Node>, copy: &mut Copy, answering: Answering) -> Result
 
 /// Tells the conversations the copy's document is of, and the log, what
 /// came of its file.
-fn tell(node: &Node, copy: &Copy, said: String) {
+pub(super) fn tell(node: &Node, copy: &Copy, said: String) {
     let line = format!("{}: {said}", copy.path.display());
     node.log.line(format_args!("{line}"));
-    node.replicas.told.push(&copy.head.document, line);
+    node.replicas.told.push(copy, line);
 }
 
 /// Looks for what other programs wrote, every minute while commands run or

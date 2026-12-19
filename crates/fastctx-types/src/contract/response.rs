@@ -52,6 +52,7 @@ impl RemoteCall {
             | Self::OnReceipt { .. }
             | Self::Outline { .. }
             | Self::PreviewAgentChange { .. }
+            | Self::GivenAttachment { .. }
             | Self::ReserveAttachment { .. }
             | Self::Scratch { .. }
             | Self::SentinelKeys
@@ -86,18 +87,22 @@ impl RemoteCall {
             | Self::StopJob { .. }
             | Self::StopOn { .. }
             | Self::Talk { .. }
+            | Self::TransferFile { .. }
             | Self::UpdateWorld
             | Self::WorkingCopy { .. } => Response::Submit,
             Self::CopyFetch { .. }
             | Self::CopyReceive { .. }
             | Self::CopySend { .. }
+            | Self::CollectOutput { .. }
             | Self::Follow { .. }
             | Self::McpServe { .. }
             | Self::Assets
             | Self::On { .. }
             | Self::PipeOut { .. }
+            | Self::StoreUpload { .. }
             | Self::Place { .. }
             | Self::ReadAttachment { .. }
+            | Self::ReadMedia { .. }
             | Self::ReadFile { .. }
             | Self::ReadLineNotes { .. }
             | Self::ReadLines { .. }
@@ -108,18 +113,17 @@ impl RemoteCall {
             Self::Control { control: request, .. } => control(request),
             Self::Goal { request, .. } => goal(request),
             Self::GoalCommand { request, .. } => goal_command(request),
-            Self::SentinelControl { request } => sentinel(request, Response::Answer),
-            Self::SentinelHome { request } => sentinel_home(request),
-            Self::SentinelSettings { change } => match change {
-                None => Response::Answer,
-                Some(_) => Response::Submit,
-            },
+            Self::SentinelControl { .. } | Self::SentinelHome { .. } | Self::SentinelSettings { .. } => {
+                Response::Answer
+            }
             Self::Mcp { mcp } => machine_mcp(mcp),
             Self::TurnInterrupted { dispatch, .. } => match dispatch {
                 None => Response::Answer,
                 Some(_) => Response::Submit,
             },
             Self::Lines { request } => lines(request),
+            Self::ReviewGoal { .. } => Response::Submit,
+            Self::MemorySource { .. } => Response::Answer,
             Self::Timeline { request } => timeline(request),
             Self::FindFiles { request } => find_files(request),
             Self::Homes { change } => homes(change),
@@ -179,6 +183,9 @@ impl Call {
             | Self::MemorySettings { .. }
             | Self::Nodes
             | Self::Offers { .. }
+            | Self::ArchiveTool { .. }
+            | Self::MemoryNote { .. }
+            | Self::Recall { .. }
             | Self::PlanRead { .. }
             | Self::PeekToken { .. }
             | Self::PreviewAgentChange { .. }
@@ -248,6 +255,7 @@ impl Call {
             | Self::McpRelay { .. }
             | Self::On { .. }
             | Self::ReadAttachment { .. }
+            | Self::ReadMedia { .. }
             | Self::ReadFile { .. }
             | Self::ReadLineNotes { .. }
             | Self::ReadLines { .. }
@@ -255,6 +263,7 @@ impl Call {
             | Self::Upload { .. }
             | Self::Wait { .. }
             | Self::Watch { .. }
+            | Self::FetchAttachment { .. }
             | Self::WatchAccountRecords { .. }
             | Self::WatchFeatures
             | Self::WatchHistory { .. }
@@ -270,11 +279,7 @@ impl Call {
             Self::Control { control: request, .. } => control(request),
             Self::Goal { request, .. } => goal(request),
             Self::GoalCommand { request, .. } => goal_command(request),
-            Self::Sentinel { request, .. } => sentinel(request, Response::Submit),
-            Self::SentinelSettings { change, .. } => match change {
-                None => Response::Answer,
-                Some(_) => Response::Submit,
-            },
+            Self::Sentinel { .. } | Self::SentinelSettings { .. } => Response::Answer,
             Self::Mcp { mcp, .. } => local_mcp(mcp),
             Self::Lines { request, .. } => lines(request),
             Self::FindFiles { request, .. } => find_files(request),
@@ -309,8 +314,14 @@ impl Call {
             Self::AccountRecords { request, .. } => {
                 use crate::account_records::Request;
                 match request {
-                    Request::Read { .. } | Request::List { .. } => Response::Answer,
-                    Request::Write { .. } | Request::Delete { .. } => Response::Submit,
+                    Request::SummaryWork { .. }
+                    | Request::MemoryIntake { .. }
+                    | Request::MemoryPage { .. }
+                    | Request::ReadOnce { .. }
+                    | Request::Read { .. }
+                    | Request::List { .. }
+                    | Request::FilePage { .. } => Response::Answer,
+                    Request::Write { .. } | Request::Delete { .. } | Request::ReleaseFile { .. } => Response::Submit,
                 }
             }
             Self::History(request) => {
@@ -331,13 +342,29 @@ impl Call {
             Self::Data(request) => {
                 use crate::data::DataCall;
                 match request {
-                    DataCall::List { .. } | DataCall::OutputDays { .. } => Response::Answer,
+                    DataCall::Storage { request, .. } => match **request {
+                        crate::storage::Request::Settings
+                        | crate::storage::Request::File { .. }
+                        | crate::storage::Request::Files { .. } => Response::Answer,
+                        crate::storage::Request::Save { .. }
+                        | crate::storage::Request::Keep { .. }
+                        | crate::storage::Request::Transfer { .. }
+                        | crate::storage::Request::Delete { .. } => Response::Submit,
+                    },
+                    DataCall::LocateFile { .. }
+                    | DataCall::Histories { .. }
+                    | DataCall::List { .. }
+                    | DataCall::OutputDays { .. } => Response::Answer,
                     // A word kept in one small file, answered as it is kept.
                     DataCall::Copies
                     | DataCall::SetCopies { .. }
                     | DataCall::AppOpened { .. }
                     | DataCall::Undescribed => Response::Answer,
-                    DataCall::Delete { .. } | DataCall::ClearCache | DataCall::ClearCopies { .. } => Response::Submit,
+                    DataCall::GuestDays { .. }
+                    | DataCall::Delete { .. }
+                    | DataCall::ClearScratch { .. }
+                    | DataCall::ClearCache
+                    | DataCall::ClearCopies { .. } => Response::Submit,
                 }
             }
             Self::ProfileSubagents { operation, .. } => {
@@ -410,41 +437,6 @@ fn goal_command(request: &crate::goals::AgentRequest) -> Response {
         AgentRequest::Mark { .. } | AgentRequest::ControlColleague { .. } | AgentRequest::Open { .. } => {
             Response::Submit
         }
-    }
-}
-
-fn sentinel(request: &crate::sentinel_control::Request, create: Response) -> Response {
-    use crate::sentinel_control::Request;
-    match request {
-        Request::Create { .. } => create,
-        Request::Stop { .. } => Response::Submit,
-        Request::List { .. } | Request::Help | Request::Record { .. } | Request::Overview => Response::Answer,
-        Request::Conversation { request, .. } => match request.as_ref() {
-            Request::Stop { .. } => Response::Submit,
-            Request::List { .. }
-            | Request::Record { .. }
-            | Request::Overview
-            | Request::Create { .. }
-            | Request::Help
-            | Request::Conversation { .. } => Response::Answer,
-        },
-    }
-}
-
-fn sentinel_home(request: &crate::sentinel_control::HomeRequest) -> Response {
-    use crate::sentinel_control::HomeRequest;
-    match request {
-        HomeRequest::Begin { .. } | HomeRequest::Judge { .. } | HomeRequest::Withdraw { .. } => Response::Submit,
-        HomeRequest::Inspect { .. } | HomeRequest::Record { .. } | HomeRequest::Overview => Response::Answer,
-        HomeRequest::Conversation { request, .. } => match request.as_ref() {
-            HomeRequest::Withdraw { .. } => Response::Submit,
-            HomeRequest::Inspect { .. }
-            | HomeRequest::Record { .. }
-            | HomeRequest::Overview
-            | HomeRequest::Begin { .. }
-            | HomeRequest::Judge { .. }
-            | HomeRequest::Conversation { .. } => Response::Answer,
-        },
     }
 }
 

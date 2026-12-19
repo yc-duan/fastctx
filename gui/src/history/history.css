@@ -398,9 +398,7 @@
 }
 
 .hb-name {
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
 }
 
 /* What it covers: a sentence and the words to find it by, two lines to

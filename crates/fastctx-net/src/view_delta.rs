@@ -6,14 +6,16 @@
 //! number than the one a change starts from asks for the whole view.
 
 mod apply;
+mod entry;
 pub use apply::apply;
+use entry::Entry;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::directory::View;
+use crate::directory::{Member, View};
 
 /// The lists sent entry by entry, each with the fields that name an entry.
 const KEYED: &[(&str, &[&str])] = &[
@@ -35,13 +37,6 @@ fn name_of(entry: &Value, key: &[&str]) -> Option<String> {
         .any(|value| !value.is_null())
         .then(|| Value::from(fields.into_iter().cloned().collect::<Vec<_>>()).to_string())
 }
-
-/// What of a member the hub tells as it changes (`crate::wire::Down::Presence`):
-/// a member that changed in nothing else is not sent again for it.
-const PRESENCE: &[&str] = &["online", "since", "through", "reach", "paths", "strain", "workbench", "numbers"];
-
-/// The field that numbers a view, never itself a change.
-const REVISION: &str = "revision";
 
 /// What changed from the view numbered `base` to the one numbered `revision`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,70 +70,120 @@ pub struct ListDelta {
 /// What changed from `old`, numbered `base`, to `new`, numbered `revision`;
 /// none when nothing did.
 pub fn between(old: &View, new: &View, base: u64, revision: u64) -> Result<Option<ViewDelta>, serde_json::Error> {
-    let (Value::Object(old), Value::Object(new)) = (serde_json::to_value(old)?, serde_json::to_value(new)?) else {
-        return Err(serde::ser::Error::custom("a view is not an object"));
-    };
     let mut delta = ViewDelta { base, revision, set: Map::new(), unset: Vec::new(), lists: BTreeMap::new() };
-    for (field, value) in &new {
-        if field == REVISION || old.get(field) == Some(value) {
-            continue;
+    let a = &old.directory;
+    let b = &new.directory;
+    delta.list("accounts", &a.accounts, &b.accounts, PartialEq::eq)?;
+    delta.list("members", &a.members, &b.members, |a, b| same_member(a, b))?;
+    delta.list("shares", &a.shares, &b.shares, PartialEq::eq)?;
+    delta.list("lends", &a.assists, &b.assists, PartialEq::eq)?;
+    delta.list("acting", &a.acting, &b.acting, PartialEq::eq)?;
+    delta.list("plans", &a.plans, &b.plans, PartialEq::eq)?;
+    delta.list("projects", &a.projects, &b.projects, PartialEq::eq)?;
+    // Empty token lists are absent on the wire, unlike directory lists.
+    match (old.tokens.is_empty(), new.tokens.is_empty()) {
+        (false, true) => delta.unset.push("tokens".into()),
+        (true, false) => {
+            delta.set.insert("tokens".into(), serde_json::to_value(&new.tokens)?);
         }
-        let listed = KEYED.iter().find(|(name, _)| name == field).and_then(|(name, key)| {
-            let (Some(Value::Array(before)), Value::Array(after)) = (old.get(field), value) else { return None };
-            list(before, after, key, if *name == "members" { PRESENCE } else { &[] })
-        });
-        match listed {
-            Some(list) => {
-                delta.lists.insert(field.clone(), list);
-            }
-            None => {
-                delta.set.insert(field.clone(), value.clone());
-            }
-        }
+        _ => delta.list("tokens", &old.tokens, &new.tokens, PartialEq::eq)?,
     }
-    delta.unset = old.keys().filter(|field| *field != REVISION && !new.contains_key(*field)).cloned().collect();
+    let rest = |view: &View| {
+        let mut rest = view.clone();
+        rest.directory = Default::default();
+        rest.tokens.clear();
+        rest.revision = 0;
+        rest
+    };
+    let (before, after) = (rest(old), rest(new));
+    if before != after {
+        let (Value::Object(before), Value::Object(after)) =
+            (serde_json::to_value(&before)?, serde_json::to_value(&after)?)
+        else {
+            return Err(serde::ser::Error::custom("a view is not an object"));
+        };
+        delta.unset.extend(before.keys().filter(|field| !after.contains_key(*field)).cloned());
+        delta.set.extend(after.into_iter().filter(|(field, value)| before.get(field) != Some(value)));
+    }
     let empty = delta.set.is_empty() && delta.unset.is_empty() && delta.lists.is_empty();
     Ok((!empty).then_some(delta))
 }
 
-/// How the list `before` became `after`, entries named by `key`, an entry
-/// that changed only in what `told` names left out; none where an entry has
-/// no name or shares one, and the list goes whole.
-fn list(before: &[Value], after: &[Value], key: &[&str], told: &[&str]) -> Option<ListDelta> {
-    let named = |entries: &[Value]| -> Option<Vec<String>> {
-        let names: Vec<String> = entries.iter().map(|entry| name_of(entry, key)).collect::<Option<_>>()?;
-        let distinct: std::collections::HashSet<&String> = names.iter().collect();
-        (distinct.len() == names.len()).then_some(names)
-    };
-    let (old_names, new_names) = (named(before)?, named(after)?);
-    let old: HashMap<&String, &Value> = old_names.iter().zip(before).collect();
-    let new: std::collections::HashSet<&String> = new_names.iter().collect();
-    let removed: Vec<String> = old_names.iter().filter(|name| !new.contains(name)).cloned().collect();
-    let rest = |entry: &Value| -> Value {
-        let mut entry = entry.clone();
-        if let Value::Object(fields) = &mut entry {
-            for field in told {
-                fields.remove(*field);
-            }
+/// Presence travels on its own clock. Keep this match exhaustive so new
+/// member fields cannot silently disappear from the directory.
+fn same_member(a: &Member, b: &Member) -> bool {
+    let Member {
+        name,
+        was,
+        key,
+        kind,
+        logins,
+        home,
+        managed,
+        code,
+        group,
+        direct,
+        relay,
+        added,
+        settled,
+        online: _,
+        since: _,
+        through: _,
+        reach: _,
+        paths: _,
+        strain: _,
+        workbench: _,
+        numbers: _,
+    } = a;
+    *name == b.name
+        && *was == b.was
+        && *key == b.key
+        && *kind == b.kind
+        && *logins == b.logins
+        && *home == b.home
+        && *managed == b.managed
+        && *code == b.code
+        && *group == b.group
+        && *direct == b.direct
+        && *relay == b.relay
+        && *added == b.added
+        && *settled == b.settled
+}
+
+impl ViewDelta {
+    /// Compare typed entries before producing any JSON. Most views only
+    /// update a small scalar or one row in one list.
+    fn list<E: Entry + Serialize>(
+        &mut self,
+        field: &str,
+        before: &[E],
+        after: &[E],
+        same: impl Fn(&E, &E) -> bool,
+    ) -> serde_json::Result<()> {
+        if before.len() == after.len() && before.iter().zip(after).all(|(a, b)| same(a, b)) {
+            return Ok(());
         }
-        entry
-    };
-    let put: Vec<Value> = new_names
-        .iter()
-        .zip(after)
-        .filter(|(name, entry)| {
-            old.get(name)
-                .is_none_or(|before| if told.is_empty() { before != entry } else { rest(before) != rest(entry) })
-        })
-        .map(|(_, entry)| entry.clone())
-        .collect();
-    // What removing and putting leaves: the entries kept in their order,
-    // then those new to the list in theirs.
-    let left: Vec<&String> = old_names
-        .iter()
-        .filter(|name| new.contains(name))
-        .chain(new_names.iter().filter(|name| !old.contains_key(name)))
-        .collect();
-    let order = (!left.iter().copied().eq(new_names.iter())).then(|| new_names.clone());
-    Some(ListDelta { removed, put, order })
+        let names = |entries: &[E]| entries.iter().map(Entry::name).collect::<serde_json::Result<Vec<_>>>();
+        let (old_names, new_names) = (names(before)?, names(after)?);
+        let old: HashMap<_, _> = old_names.iter().zip(before).collect();
+        let new: HashSet<_> = new_names.iter().collect();
+        if old.len() != before.len() || new.len() != after.len() {
+            self.set.insert(field.to_owned(), serde_json::to_value(after)?);
+            return Ok(());
+        }
+        let removed = old_names.iter().filter(|name| !new.contains(name)).cloned().collect();
+        let put = new_names
+            .iter()
+            .zip(after)
+            .filter(|(name, entry)| old.get(name).is_none_or(|before| !same(before, entry)))
+            .map(|(_, entry)| serde_json::to_value(entry))
+            .collect::<serde_json::Result<_>>()?;
+        let default_order = old_names
+            .iter()
+            .filter(|name| new.contains(name))
+            .chain(new_names.iter().filter(|name| !old.contains_key(name)));
+        let order = (!default_order.eq(&new_names)).then_some(new_names);
+        self.lists.insert(field.to_owned(), ListDelta { removed, put, order });
+        Ok(())
+    }
 }

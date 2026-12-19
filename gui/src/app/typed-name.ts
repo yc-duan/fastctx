@@ -5,7 +5,7 @@ import { escape } from "../conversation/prose";
 
 /** The field the network's name is typed into, under `label`. */
 export function typedName(label: string): string {
-  return `<label class="field move-name"><span class="field-label">${escape(label)}</span><input name="network" class="mono" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>`;
+  return `<label class="field move-name"><span class="field-label">${escape(label)}</span><input name="network" autocomplete="off" spellcheck="false" autocapitalize="off" required></label>`;
 }
 
 /** Keeps the button in `form` that goes on unpressable until `name` is

@@ -119,18 +119,20 @@
 .choice-options {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px var(--space-6);
+  gap: var(--space-1);
 }
 
-/* Each word keeps room round it for its wash, and stands where its text
-   does: the row lines up with the words above and below it. */
+/* The visible wash and the hit area have the same bounds, even when
+   options wrap or a narrower form reduces the space between them. */
 .choice {
   position: relative;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   gap: 6px;
-  min-height: 30px;
-  margin-inline: -10px;
+  min-height: 34px;
+  max-width: 100%;
   padding: 4px 10px;
   border-radius: var(--radius-s);
   color: var(--text-2);
@@ -240,6 +242,7 @@
 
 .sheet-go {
   flex: none;
+  text-align: center;
   height: 34px;
   padding: 0 var(--space-5);
   border-radius: var(--radius-full);
@@ -265,18 +268,15 @@
   color: var(--text-3);
 }
 
+@media (max-width: 760px), (pointer: coarse) {
+  .choice {
+    min-height: 42px;
+    min-width: min(42px, 100%);
+    padding-inline: var(--space-2);
+  }
+}
+
 @media (max-width: 760px) {
-  /* Under a finger, each word a full target: the row a little apart. */
-  .choice-options {
-    row-gap: var(--space-3);
-  }
-
-  .choice::before {
-    content: "";
-    position: absolute;
-    inset: -8px -4px;
-  }
-
   .sheet {
     margin: auto 0 0;
     width: 100%;
@@ -311,13 +311,31 @@
 /* The command palette: a field and what it finds, near the top of the
    screen where the eye already is. */
 .palette {
-  margin-top: 14vh;
+  margin-top: 14dvh;
 }
 
 .palette-body {
+  display: flex;
+  flex-direction: column;
   width: min(600px, 100vw - 32px);
+  max-height: min(600px, 80dvh);
   padding: var(--space-2);
+  overflow: hidden;
 }
+
+.palette-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-inline: var(--space-3) 0;
+  color: var(--text-2);
+  border-radius: var(--radius-m);
+  background: var(--fill);
+}
+
+.palette-search > .glyph { flex: none; }
+.palette-search .sheet-close { margin: 0 var(--space-1) 0 0; }
+.palette-search .palette-input { flex: 1; min-width: 0; }
 
 .palette-input {
   display: block;
@@ -338,6 +356,7 @@
 
 .palette-list {
   max-height: min(52dvh, 440px);
+  min-height: min(160px, 32dvh);
   margin: 0;
   padding: var(--space-1) 0 0;
   list-style: none;
@@ -348,7 +367,7 @@
 
 .palette-group {
   padding: var(--space-3) var(--space-3) var(--space-1);
-  font-size: var(--size-text);
+  font-size: var(--size-fine);
   letter-spacing: 0.04em;
   color: var(--text-3);
 }
@@ -374,14 +393,18 @@
   }
 }
 
+.palette-item:hover {
+  color: var(--text);
+  background: var(--fill);
+}
 .palette-item.chosen {
   color: var(--text-strong);
   background: var(--hairline);
 }
 
 .palette-label {
-  flex: none;
-  max-width: 60%;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -389,6 +412,7 @@
 
 .palette-note {
   min-width: 0;
+  max-width: 44%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -410,17 +434,40 @@
 }
 
 @media (max-width: 760px) {
-  .palette {
-    margin-top: 0;
-    margin-bottom: auto;
+  .sheet.palette {
+    margin: auto 0 0;
     width: 100%;
   }
 
-  .palette-body {
+  .palette .palette-body {
     width: 100%;
-    border-radius: 0 0 var(--radius-l) var(--radius-l);
-    padding-top: calc(var(--space-2) + var(--safe-top));
+    max-height: min(82dvh, calc(100dvh - var(--safe-top) - var(--space-6)));
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+    padding: var(--space-3) var(--space-2) calc(var(--safe-bottom) + var(--space-3));
   }
+
+  .palette-list {
+    min-height: 0;
+    height: min(52dvh, 440px);
+  }
+
+  .palette-item {
+    min-height: var(--touch-target);
+    align-items: center;
+  }
+
+  .palette-item:has(.palette-note) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+
+  .palette-item .palette-note {
+    max-width: none;
+    font-size: var(--size-fine);
+  }
+
+  .palette .sheet-close { width: var(--touch-target); height: var(--touch-target); }
 
   .palette-hint {
     display: none;
@@ -492,9 +539,7 @@
   padding: 0 var(--space-3);
   border-radius: calc(var(--radius-m) - 2px);
   color: var(--text);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   text-align: left;
 }
 
@@ -558,8 +603,7 @@
 }
 
 .field input,
-.field textarea,
-.field select {
+.field textarea {
   width: 100%;
   min-width: 0;
   margin: 0;
@@ -579,28 +623,8 @@
   line-height: var(--leading-prose);
 }
 
-.field select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: var(--space-6);
-  background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
-  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%;
-  background-size: 5px 5px;
-  background-repeat: no-repeat;
-}
-
-.field select option {
-  background: var(--bg-elevated);
-  color: var(--text);
-}
-
 .field ::placeholder {
   color: var(--text-3);
-}
-
-.mono {
-  font-family: var(--font-code) !important;
-  font-variation-settings: var(--code-axes);
 }
 
 .address-rows {

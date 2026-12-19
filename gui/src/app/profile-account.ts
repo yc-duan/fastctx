@@ -9,6 +9,8 @@ import { escape } from "../conversation/prose";
 import { loginsOf, type Login } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
 import type { McpCall, McpReply, Profile, ProfileView } from "../world/profile";
+import { alignChoices } from "./profile-menu";
+import { loginIdentity } from "./account-id";
 import type { ProfileWords } from "./profile-words";
 
 /** How the account's own pages reach its node: the World's calls, or the
@@ -46,13 +48,19 @@ export class AccountChoice {
   readonly element: HTMLElement;
   private menu: { element: HTMLElement; popover: Popover } | null = null;
   private drawn = "";
+  private choices = "";
   private logins: Login[] = [];
   private key: string | null = kept();
+  private selected: Login | null = null;
+  private signature = "";
+  private identities = new Map<string, string>();
 
   constructor(
     private readonly words: ProfileWords,
     private readonly changed: (login: Login) => void,
+    initial?:{hub:string;account:string},
   ) {
+    if(initial)this.key=`${initial.hub}/${initial.account}`;
     this.element = document.createElement("span");
     this.element.className = "prof-account";
     this.element.addEventListener("click", (event) => {
@@ -72,23 +80,50 @@ export class AccountChoice {
     });
   }
 
-  /** The account shown: the one chosen, or the first. */
+  /** The same object across view refreshes, a new object on every
+   *  selection change, including switching away and immediately back. */
   chosen(): Login | null {
-    return this.logins.find((login) => loginKey(login) === this.key) ?? this.logins[0] ?? null;
+    return this.selected;
+  }
+
+  identity(): string | null {
+    return this.selected ? this.identities.get(loginKey(this.selected)) ?? null : null;
+  }
+
+  /** A receipt from a previous visit cannot update this selection. */
+  current(login: Login): boolean {
+    return this.selected === login;
+  }
+
+  /** Use the account of the card being followed, not the last card edited. */
+  follow(): void {
+    if (this.selected) keep(loginKey(this.selected));
   }
 
   /** Draws the pill as the World now stands; a pill only where there is a
    *  choice. */
   draw(world: WorldNow | null): void {
-    if (world) this.logins = loginsOf(world.accounts);
+    if (world) {
+      this.logins = loginsOf(world.accounts);
+      this.identities = new Map(this.logins.map((login) => [loginKey(login), loginIdentity(world, login)]));
+    }
+    const next = this.logins.find((login) => loginKey(login) === this.key) ?? this.logins[0] ?? null;
+    const signature = next ? JSON.stringify([this.identities.get(loginKey(next)), next.hubName]) : "";
+    if (signature !== this.signature) {
+      this.selected = next ? { ...next } : null;
+      this.signature = signature;
+    }
     const chosen = this.chosen();
     const html =
       this.logins.length > 1 && chosen
-        ? `<button class="agents-pick" type="button" data-account-open aria-haspopup="menu" aria-label="${escape(this.words.account)}">
+        ? `<button class="agents-pick" type="button" data-account-open aria-haspopup="menu" aria-label="${escape(this.words.account + "　" + chosen.account + "　" + chosen.hubName)}">
             <span class="agents-pick-icon" aria-hidden="true">${glyph("person", 15)}</span><span class="agents-pick-name">${escape(chosen.account)}</span><span class="agents-pick-sub">${escape(chosen.hubName)}</span>${glyph("chevron", 14)}</button>`
         : "";
-    if (html === this.drawn) return;
+    const choices=JSON.stringify(this.logins);
+    if (html === this.drawn && this.choices === choices) return;
+    this.choices=choices;
     const open = this.menu?.popover.open ?? false;
+    this.menu?.popover.dispose();
     this.menu?.element.remove();
     this.menu = null;
     this.element.innerHTML = html;
@@ -101,6 +136,7 @@ export class AccountChoice {
     if (!anchor) return;
     if (this.menu) {
       this.menu.popover.toggle();
+      if (this.menu.popover.open) alignChoices(this.menu.element, anchor);
       return;
     }
     const chosen = this.chosen();
@@ -118,10 +154,14 @@ export class AccountChoice {
     const popover = new Popover(element, anchor, () => {});
     this.menu = { element, popover };
     popover.show();
+    alignChoices(element, anchor, popover);
     element.querySelector<HTMLElement>(".agents-pick-item.current")?.focus({ preventScroll: true });
   }
 
   leave(): void {
+    this.selected = null;
+    this.signature = "";
+    this.menu?.popover.dispose();
     this.menu?.element.remove();
     this.menu = null;
   }

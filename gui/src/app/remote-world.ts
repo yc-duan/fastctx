@@ -15,6 +15,7 @@
 // The program this app carries for the server's architecture goes up to it;
 // each step is ticked as it is done. Nothing typed here is kept.
 
+import { hostOf, withPort } from "./address";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { LoggedIn, NameProblem } from "../world/bridge";
@@ -295,11 +296,11 @@ export class RemoteWorld {
         const password = this.typed.by === "password";
         this.body.innerHTML = `${open(this.options.adding ? "" : escape(words.remoteHub))}
           <div class="field-pair remote-address">
-            ${field("host", words.server, 'class="mono" required spellcheck="false" autocapitalize="off"', this.typed.host)}
-            ${field("sshPort", words.sshPort, 'class="mono" inputmode="numeric" pattern="[0-9]{1,5}" required', this.typed.sshPort)}
+            ${field("host", words.server, 'required spellcheck="false" autocapitalize="off"', this.typed.host)}
+            ${field("sshPort", words.sshPort, 'inputmode="numeric" pattern="[0-9]{1,5}" required', this.typed.sshPort)}
           </div>
           <div class="field-pair">
-            ${field("user", words.sshUser, 'class="mono" required spellcheck="false" autocapitalize="off"', this.typed.user)}
+            ${field("user", words.sshUser, 'required spellcheck="false" autocapitalize="off"', this.typed.user)}
             <div class="field remote-by-field"><span class="field-label">${escape(words.signInBy)}</span>
               <div class="segmented remote-by" role="radiogroup" aria-label="${escape(words.signInBy)}">
                 <button class="segment${password ? " chosen" : ""}" type="button" role="radio" aria-checked="${password}" data-by="password">${escape(words.password)}</button>
@@ -310,12 +311,12 @@ export class RemoteWorld {
           ${
             password
               ? `<label class="field"><span class="field-label">${escape(words.password)}</span><input name="login" type="password" required autocomplete="off" value="${escape(this.secret.login)}"></label>`
-              : `<div class="field-pair"><div class="field remote-key"><span class="field-label">${escape(words.keyFile)}</span><span class="remote-key-pick"><input name="keyfile" type="file" hidden><button class="pick-file" type="button" data-remote="choose-key">${glyph("file", 16)}<span>${escape(words.chooseKey)}</span></button><span class="remote-key-name mono">${escape(this.key?.name ?? "")}</span></span></div>
+              : `<div class="field-pair"><div class="field remote-key"><span class="field-label">${escape(words.keyFile)}</span><span class="remote-key-pick"><input name="keyfile" type="file" hidden><button class="pick-file" type="button" data-remote="choose-key">${glyph("file", 16)}<span>${escape(words.chooseKey)}</span></button><span class="remote-key-name">${escape(this.key?.name ?? "")}</span></span></div>
                  <label class="field"><span class="field-label">${escape(words.keyPassword)}<span class="field-optional">${escape(words.optional)}</span></span><input name="passphrase" type="password" autocomplete="off" value="${escape(this.secret.passphrase)}"></label></div>`
           }
           ${
             this.options.adding
-              ? `<label class="field" title="${escape(words.proxyWhat)}"><span class="field-label">${escape(words.proxy)}<span class="field-optional">${escape(words.optional)}</span></span><input name="proxy" class="mono" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="http://host:port" value="${escape(this.typed.proxy)}"></label>`
+              ? `<label class="field" title="${escape(words.proxyWhat)}"><span class="field-label">${escape(words.proxy)}<span class="field-optional">${escape(words.optional)}</span></span><input name="proxy" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="http://host:port" value="${escape(this.typed.proxy)}"></label>`
               : ""
           }
           ${foot(this.busy ? words.looking : words.next, back(null))}${close}`;
@@ -325,8 +326,8 @@ export class RemoteWorld {
         const shown = this.shown!;
         this.body.innerHTML = `<${form} class="welcome-form remote-form">
           <h2 class="welcome-form-title">${escape(words.firstTime)}</h2>
-          <p class="remote-fingerprint mono" title="${escape(words.fingerprintWhat)}">${escape(shown.fingerprint)}</p>
-          <p class="field-hint mono">${escape(shown.address)}</p>
+          <p class="remote-fingerprint" title="${escape(words.fingerprintWhat)}">${escape(shown.fingerprint)}</p>
+          <p class="field-hint">${escape(shown.address)}</p>
           ${foot(this.busy ? words.looking : words.trust, back("server"))}${close}`;
         break;
       }
@@ -337,7 +338,7 @@ export class RemoteWorld {
         this.body.innerHTML = `${open()}
           <div class="remote-found">
             <p class="remote-found-title">${escape(hub.name ? words.found(hub.name) : words.foundHalf)}</p>
-            ${at ? `<p class="remote-found-at mono">${escape(at)}</p>` : ""}
+            ${at ? `<p class="remote-found-at">${escape(at)}</p>` : ""}
           </div>
           <p class="sheet-note" role="alert" hidden></p>
           <footer class="welcome-foot"><span class="login-ways">${back("server")}<button class="text-button login-way danger-text" type="button" data-remote-to="withdraw">${escape(words.withdrawGo)}</button></span>${go ? `<button class="sheet-go" type="submit">${escape(go)}</button>` : "<span></span>"}</footer>${close}`;
@@ -347,7 +348,7 @@ export class RemoteWorld {
         const name = this.held();
         this.body.innerHTML = `${open()}
           <div class="welcome-slip remote-withdraw" role="alert"><span><b>${escape(words.withdrawTitle(name))}</b>${escape(words.withdrawWhat)}</span></div>
-          ${name ? field("confirm", words.withdrawType(name), 'class="mono" required spellcheck="false" autocapitalize="off" autocomplete="off"', this.typed.confirm) : ""}
+          ${name ? field("confirm", words.withdrawType(name), 'required spellcheck="false" autocapitalize="off" autocomplete="off"', this.typed.confirm) : ""}
           ${sudo}
           ${steps}
           ${foot(this.busy ? words.withdrawing : words.withdrawConfirm, this.busy ? "" : back(this.made || this.failed ? "making" : "found"), " danger")}${close}`;
@@ -357,14 +358,14 @@ export class RemoteWorld {
       case "network":
         this.body.innerHTML = `${open(`<span class="remote-at">${escape(words.networkAt(this.reachedAt(this.typed.hubPort.trim() || HUB_PORT)))}</span>`)}
           <div class="field-pair remote-network">
-            ${field("world", words.worldName, 'class="mono" required spellcheck="false" autocapitalize="off" placeholder="home"', this.typed.world)}
-            ${field("hubPort", words.port, 'class="mono" inputmode="numeric" pattern="[0-9]{1,5}" required', this.typed.hubPort)}
+            ${field("world", words.worldName, 'required spellcheck="false" autocapitalize="off" placeholder="home"', this.typed.world)}
+            ${field("hubPort", words.port, 'inputmode="numeric" pattern="[0-9]{1,5}" required', this.typed.hubPort)}
           </div>
           ${foot(words.next, back("server"))}${close}`;
         break;
       case "admin":
         this.body.innerHTML = `${open(escape(this.resume ? words.adminAgain : words.adminWhat))}
-          ${field("admin", words.admin, `class="mono" required spellcheck="false" autocapitalize="off" pattern="${accountRule}" placeholder="me"`, this.typed.admin)}
+          ${field("admin", words.admin, `required spellcheck="false" autocapitalize="off" pattern="${accountRule}" placeholder="me"`, this.typed.admin)}
           ${
             this.resume
               ? `<label class="field"><span class="field-label">${escape(words.password)}</span><input name="password" type="password" required autocomplete="current-password" value="${escape(this.secret.password)}"></label>`
@@ -378,7 +379,7 @@ export class RemoteWorld {
           // A World there is: nothing to name but the server, and sudo's
           // password where the server wants one.
           this.body.innerHTML = `<${form} class="welcome-form remote-form" autocomplete="off">
-            <p class="remote-host mono">${escape(this.typed.user)}@${escape(this.typed.host)}</p>
+            <p class="remote-host">${escape(this.typed.user)}@${escape(this.typed.host)}</p>
             ${this.nameField()}
             ${sudo}
             ${steps}
@@ -392,7 +393,7 @@ export class RemoteWorld {
             ${this.serverJoins() ? this.nameField() : ""}
             ${
               here && !here.fixed
-                ? `<label class="field"><span class="field-label">${glyph("desktop", 14)}<span>${escape(words.hereName)}</span></span><input name="here" class="mono" required spellcheck="false" autocapitalize="off" autocomplete="off" value="${escape(this.typed.here || here.name)}"></label>`
+                ? `<label class="field"><span class="field-label">${glyph("desktop", 14)}<span>${escape(words.hereName)}</span></span><input name="here" required spellcheck="false" autocapitalize="off" autocomplete="off" value="${escape(this.typed.here || here.name)}"></label>`
                 : ""
             }
           </div>
@@ -402,7 +403,7 @@ export class RemoteWorld {
       case "making": {
         if (this.options.adding) {
           this.body.innerHTML = `<${form} class="welcome-form remote-form" autocomplete="off">
-            <p class="remote-host mono">${escape(this.typed.user)}@${escape(this.typed.host)}</p>
+            <p class="remote-host">${escape(this.typed.user)}@${escape(this.typed.host)}</p>
             ${this.nameField()}
             ${steps}
             ${foot(words.adding, "")}${close}`;
@@ -429,7 +430,7 @@ export class RemoteWorld {
     if (this.options.adding) return "";
     const { words } = this.options;
     const host = this.stage === "server" ? "" : this.typed.host.trim();
-    return `<h2 class="welcome-form-title">${escape(words.remote)}${host ? ` <span class="mono">${escape(host)}</span>` : ""}</h2>
+    return `<h2 class="welcome-form-title">${escape(words.remote)}${host ? ` <span>${escape(host)}</span>` : ""}</h2>
       ${progressSteps(words.remoteStages, STAGE_OF[this.stage], words.remote)}`;
   }
 
@@ -444,7 +445,7 @@ export class RemoteWorld {
     ];
     if (this.serverJoins()) rows.push([words.remoteStages[0], this.typed.name.trim()]);
     if (here) rows.push([words.thisComputer, here.fixed ? here.name : this.typed.here.trim() || here.name]);
-    return `<dl class="facts remote-facts">${rows.map(([what, value]) => `<dt>${escape(what)}</dt><dd class="mono">${escape(value)}</dd>`).join("")}</dl>`;
+    return `<dl class="facts remote-facts">${rows.map(([what, value]) => `<dt>${escape(what)}</dt><dd>${escape(value)}</dd>`).join("")}</dl>`;
   }
 
   /** The name the server takes in the World: its host name to begin with,
@@ -452,15 +453,14 @@ export class RemoteWorld {
   private nameField(): string {
     const { words } = this.options;
     const icon = this.options.adding ? "" : glyph("server", 14);
-    return `<label class="field"><span class="field-label">${icon}<span>${escape(words.serverName)}</span></span><input name="name" class="mono" required spellcheck="false" autocapitalize="off" autocomplete="off" value="${escape(this.typed.name)}"></label>`;
+    return `<label class="field"><span class="field-label">${icon}<span>${escape(words.serverName)}</span></span><input name="name" required spellcheck="false" autocapitalize="off" autocomplete="off" value="${escape(this.typed.name)}"></label>`;
   }
 
   /** Where machines reach the network on `port`: the address the server was
    *  reached at over SSH. */
   private reachedAt(port: string): string {
     const address = this.shown?.address ?? this.typed.host.trim();
-    const host = address.includes(":") && !address.startsWith("[") && address.split(":").length > 2 ? `[${address}]` : address.replace(/:\d+$/, "");
-    return `${host}:${port}`;
+    return withPort(hostOf(address), port);
   }
 
   /** The name of the World the server keeps, or made here. */

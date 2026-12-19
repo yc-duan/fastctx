@@ -25,6 +25,11 @@ pub async fn agent_activity(
     shell: tauri::State<'_, crate::Shell>,
     address: Destination,
     agent: String,
+    window: Option<fastctx_types::session::AgentWindow>,
 ) -> Result<fastctx_types::session::AgentActivity, String> {
-    shell.world().agent_activity(address.resident, address.machine, agent).await.map_err(|error| error.to_string())
+    shell
+        .world()
+        .agent_page(address.resident, address.machine, agent, window.unwrap_or_default())
+        .await
+        .map_err(|error| error.to_string())
 }

@@ -151,8 +151,8 @@ pub fn context(index: &Index) -> String {
 }
 
 pub mod words {
-    pub const INTRO: &str = "SKILLS\nInstructions the user keeps for kinds of work. Before work one of them applies to, read it with `fastctx skill NAME` and follow it. A message from the user beginning with `$NAME` asks you to do it with that skill.";
-    pub const MORE: &str = "`fastctx skill --list` lists every skill with what it is for, and `fastctx skill --find WORD` finds them by a word.";
+    pub const INTRO: &str = "SKILLS\nFor a matching task or an explicit `$NAME` request, read `fastctx skill NAME` and follow its instructions. Resolve relative file references from the skill folder.";
+    pub const MORE: &str = "Browse with `fastctx skill --list` or search with `fastctx skill --find WORD`.";
     pub const NAME: &str =
         "a skill's name is lowercase letters, digits and hyphens, starting with a letter, at most 64 characters";
     pub const DESCRIPTION: &str = "a skill needs a sentence on when it applies, on one line, at most 300 characters";
@@ -167,13 +167,9 @@ pub mod words {
     /// The skills block `text` with where the skills are folders on this
     /// computer; a block of its own where there are no skills yet.
     pub fn kept_at(text: &str, folder: &str) -> String {
-        if text.is_empty() {
-            return format!(
-                "SKILLS\nInstructions the user keeps for kinds of work are folders under `{folder}` on this computer, each with a SKILL.md saying when it applies and what to do; there are none yet. Make one there with any program, and it reaches the user's other computers."
-            );
-        }
+        let heading = if text.is_empty() { "SKILLS" } else { text };
         format!(
-            "{text}\nOn this computer they are the folders under `{folder}`: make, change or remove one there with any program, and it reaches the user's other computers."
+            "{heading}\nAccount skills sync from `{folder}` on this computer. Each NAME/SKILL.md starts with YAML front matter (`name` and a one-line `description` of when to use it), followed by instructions. Keep supporting files in the same folder."
         )
     }
 }

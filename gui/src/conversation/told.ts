@@ -69,8 +69,11 @@ const GOAL_FACTS: readonly (readonly [string, GoalFact])[] = [
   ["The standing goal stopped twice in a row with nothing left to wake it.", "standing_unwoken"],
   ["The colleague's current goal changed what this conversation is waiting for.", "waiting_changed"],
   ["Two consecutive sentinel suggestions were delivered; this stop is accepted.", "review_exhausted"],
+  ["The reviewer has already made two consecutive suggestions. This stop stands.", "review_exhausted"],
   ["The goal's sentinel could not judge this stop after three attempts.", "review_failed"],
+  ["Codex could not review this stop after three attempts.", "review_failed"],
   ["No sentinel checks this goal, so the stop stands for the user to look at.", "unreviewed"],
+  ["This stop stands without an independent review.", "unreviewed"],
   ["The goal has failed for six hours while this machine was online.", "retry_limit"],
   ["The goal's usage pause has ended.", "quota_recovered"],
   ["The host has not confirmed that ordinary usage is allowed.", "quota_unknown"],
@@ -80,7 +83,7 @@ function goalSaid(body: string): WorldSaid | null {
   const text = body.replace(/\r\n/g, "\n").trim();
   const stopped = /^The previous turn stopped with an error \((.+?)\)\.(?: The host said:\n([\s\S]*))?$/.exec(text);
   if (stopped) return { kind: "goal", fact: "stopped", category: stopped[1]!, detail: (stopped[2] ?? "").trim() };
-  if (text.startsWith("The goal's sentinel, a smaller model that checks this goal")) return { kind: "goal", fact: "advice", category: "", detail: text };
+  if (text.startsWith("The user's Codex reviewer checked the stop") || text.startsWith("The goal's sentinel, a smaller model that checks this goal")) return { kind: "goal", fact: "advice", category: "", detail: text };
   for (const [words, fact] of GOAL_FACTS) {
     if (text.startsWith(words)) return { kind: "goal", fact, category: "", detail: text.slice(words.length).trim() };
   }

@@ -48,7 +48,17 @@ async function devices(): Promise<Language | null> {
 
 /** Settles the language before the interface starts: asks for it once,
  *  where nothing chose one yet. */
+export function displayLanguage(): Language {
+  const asked = new URLSearchParams(location.search).get("lang");
+  return asked === "en" || asked === "zh" ? asked : kept() ?? "zh";
+}
+
 export async function settleLanguage(): Promise<void> {
+  await chooseLanguage();
+  document.documentElement.lang = displayLanguage() === "en" ? "en" : "zh-CN";
+}
+
+async function chooseLanguage(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const asked = params.get("lang");
   if (asked === "zh" || asked === "en") return;

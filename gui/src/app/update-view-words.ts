@@ -42,6 +42,7 @@ export interface UpdateViewWords {
   /** The network's update policy, the super administrator's, and its
    *  folded line on a phone. */
   policy: string;
+  connectionMinimum: string;
   minimum: string;
   noMinimum: string;
   managedAuto: string;
@@ -123,12 +124,13 @@ export const zhUpdateView: UpdateViewWords = {
   group: (newest, going, behind, failed) => [newest ? `已是最新 ${newest} 台` : "", going ? `更新中 ${going} 台` : "", behind ? `可更新 ${behind} 台` : "", failed ? `更新失败 ${failed} 台` : ""].filter(Boolean).join("，"),
   runs: (version) => `运行 ${version}`,
   hubMark: "中枢",
-  minimumMark: "最低",
+  minimumMark: "提醒",
   older: "更早",
   machinesOn: (count, version) => `${count} 台运行 ${version}`,
   policy: "网络的更新",
-  minimum: "网络要求至少",
-  noMinimum: "不要求",
+  connectionMinimum: "连接所需版本",
+  minimum: "更新提醒版本",
+  noMinimum: "未设置",
   managedAuto: "受管机器自动更新",
   rollout: "分批推广",
   noRollout: "不分批",
@@ -211,11 +213,12 @@ export const enUpdateView: UpdateViewWords = {
   group: (newest, going, behind, failed) => [newest ? `${newest} up to date` : "", going ? `${going} on the way` : "", behind ? `${behind} can update` : "", failed ? `${failed} did not update` : ""].filter(Boolean).join(", "),
   runs: (version) => `Runs ${version}`,
   hubMark: "Hub",
-  minimumMark: "Minimum",
+  minimumMark: "Reminder",
   older: "Older",
   machinesOn: (count, version) => `${count} on ${version}`,
   policy: "Network updates",
-  minimum: "Network requires at least",
+  connectionMinimum: "Connection minimum",
+  minimum: "Update reminder",
   noMinimum: "None",
   managedAuto: "Managed machines update by themselves",
   rollout: "Staged rollout",

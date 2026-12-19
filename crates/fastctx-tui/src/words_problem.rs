@@ -24,6 +24,10 @@ impl Words {
             Problem::ClaudeVersionUnknown => {
                 self.pick("无法识别该机器的 Claude Code 版本", "Can't tell which Claude Code this machine has")
             }
+            Problem::AgentLogin => self.pick(
+                "请在「智能体」里重新登录，再发送这条消息。",
+                "Sign in again under Agents, then resend this message.",
+            ),
             Problem::ClaudeMissing => {
                 self.pick("该机器未安装 Claude Code", "This machine doesn't have Claude Code installed")
             }

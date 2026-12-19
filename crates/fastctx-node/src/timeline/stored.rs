@@ -2,11 +2,11 @@
 //! message, which the event carries for the machine it lives on, often
 //! repeats the bytes of a picture the event already holds once (a tool's
 //! output, a message's own blocks); the timeline keeps that raw record
-//! without the bytes of each picture it repeats, and with those of any it
+//! without the bytes of each image or sound it repeats, and with those of any it
 //! alone holds. An event so kept is always written with the likeness of the
 //! event as the host told it, so that a later writing of the same event is
 //! known to be the same, whichever form an earlier release kept it in: a
-//! kept event is never written again only for the way it keeps its pictures.
+//! kept event is never written again only for the way it keeps its media.
 
 use std::collections::HashSet;
 
@@ -15,7 +15,7 @@ use fastctx_types::session::{Happened, SessionEvent};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-/// `event` without the pictures' bytes its raw record repeats; `None` when
+/// `event` without the media bytes its raw record repeats; `None` when
 /// it repeats none.
 pub(super) fn form(event: &SessionEvent) -> Option<SessionEvent> {
     let detail = match &event.happened {
@@ -28,7 +28,7 @@ pub(super) fn form(event: &SessionEvent) -> Option<SessionEvent> {
     if !carries(detail) {
         return None;
     }
-    // The pictures the event holds outside its raw record, by their bytes.
+    // The payloads the event holds outside its raw record, by their bytes.
     let mut kept = event.clone();
     let raw = match &mut kept.happened {
         Happened::Heard { message: Some(message), .. } => std::mem::take(&mut message.detail),
@@ -38,7 +38,7 @@ pub(super) fn form(event: &SessionEvent) -> Option<SessionEvent> {
         _ => return None,
     };
     let mut elsewhere = HashSet::new();
-    pictures(&serde_json::to_value(&kept).ok()?, &mut elsewhere);
+    payloads(&serde_json::to_value(&kept).ok()?, &mut elsewhere);
     let mut raw = raw;
     if !strip(&mut raw, &elsewhere) {
         return None;
@@ -53,12 +53,23 @@ pub(super) fn form(event: &SessionEvent) -> Option<SessionEvent> {
     Some(kept)
 }
 
-/// Whether `value` holds a picture's bytes anywhere.
-fn carries(value: &Value) -> bool {
+/// Whether `value` holds media bytes anywhere.
+pub(super) fn carries(value: &Value) -> bool {
     match value {
-        Value::Object(map) => image_data(map).is_some_and(|data| !data.is_empty()) || map.values().any(carries),
+        Value::Object(map) => {
+            media_data(map).is_some_and(|data| !data.is_empty())
+                || matches!(
+                    map.get("type").and_then(Value::as_str),
+                    Some("audio" | "input_audio" | "input_image" | "image")
+                ) && ["data", "base64", "audio", "image_url"]
+                    .iter()
+                    .any(|key| map.get(*key).is_some_and(|v| v.is_string() || v.is_object()))
+                || map.values().any(carries)
+        }
         Value::Array(items) => items.iter().any(carries),
-        Value::String(text) => inline_payload(text).is_some_and(|payload| !payload.is_empty()),
+        Value::String(text) => {
+            text.starts_with("data:audio/") || inline_payload(text).is_some_and(|payload| !payload.is_empty())
+        }
         _ => false,
     }
 }
@@ -71,10 +82,10 @@ fn digest(payload: &str) -> [u8; 32] {
 /// Adds to `found` the digest of every picture's bytes in `value`: in a raw
 /// record's forms (`image_data`), inline, or as the World holds a tool's
 /// picture (`Content::Image`, `{"type": "image", "mime": …, "base64": …}`).
-fn pictures(value: &Value, found: &mut HashSet<[u8; 32]>) {
+fn payloads(value: &Value, found: &mut HashSet<[u8; 32]>) {
     match value {
         Value::Object(map) => {
-            let held = image_data(map).or_else(|| {
+            let held = media_data(map).or_else(|| {
                 (map.get("type").and_then(Value::as_str) == Some("image"))
                     .then(|| map.get("base64")?.as_str())
                     .flatten()
@@ -82,9 +93,9 @@ fn pictures(value: &Value, found: &mut HashSet<[u8; 32]>) {
             if let Some(payload) = held.filter(|payload| !payload.is_empty()) {
                 found.insert(digest(payload));
             }
-            map.values().for_each(|value| pictures(value, found));
+            map.values().for_each(|value| payloads(value, found));
         }
-        Value::Array(items) => items.iter().for_each(|value| pictures(value, found)),
+        Value::Array(items) => items.iter().for_each(|value| payloads(value, found)),
         Value::String(text) => {
             if let Some(payload) = inline_payload(text).filter(|payload| !payload.is_empty()) {
                 found.insert(digest(payload));
@@ -94,12 +105,12 @@ fn pictures(value: &Value, found: &mut HashSet<[u8; 32]>) {
     }
 }
 
-/// Leaves out of `value` the bytes of every picture in it that `elsewhere`
+/// Leaves out of `value` the bytes of each media payload in it that `elsewhere`
 /// holds, keeping its shape; says whether it left out any.
 fn strip(value: &mut Value, elsewhere: &HashSet<[u8; 32]>) -> bool {
     match value {
         Value::Object(map) => {
-            let repeated = image_data(map).is_some_and(|data| !data.is_empty() && elsewhere.contains(&digest(data)));
+            let repeated = media_data(map).is_some_and(|data| !data.is_empty() && elsewhere.contains(&digest(data)));
             if repeated {
                 if let Some(Value::Object(source)) = map.get_mut("source")
                     && let Some(Value::String(data)) = source.get_mut("data")
@@ -127,12 +138,13 @@ fn strip(value: &mut Value, elsewhere: &HashSet<[u8; 32]>) -> bool {
     }
 }
 
-/// The base64 bytes of a picture in a raw record: Claude's image block
-/// `{"type": "image", "source": {"type": "base64", "data": …}}`, an MCP image
+/// The base64 bytes of media in a raw record: Claude's image block
+/// `{"type": "image", "source": {"type": "base64", "data": …}}`, an MCP image or audio block
 /// as Codex keeps it `{"type": "image", "mimeType": …, "data": …}`, or a
 /// Codex image generation's `{"type": "imageGeneration", "result": …}`.
-fn image_data(map: &serde_json::Map<String, Value>) -> Option<&str> {
+fn media_data(map: &serde_json::Map<String, Value>) -> Option<&str> {
     match map.get("type").and_then(Value::as_str)? {
+        "audio" => map.get("data")?.as_str(),
         "image" => match map.get("source") {
             Some(source) => {
                 let source = source.as_object()?;
@@ -148,20 +160,55 @@ fn image_data(map: &serde_json::Map<String, Value>) -> Option<&str> {
     }
 }
 
-/// The payload of a picture written inline as `data:image/…;base64,…`.
+/// The payload of media written inline as `data:image/…;base64,…`.
 fn inline_payload(text: &str) -> Option<&str> {
-    let rest = text.strip_prefix("data:image/")?;
+    let rest = text.strip_prefix("data:image/").or_else(|| text.strip_prefix("data:audio/"))?;
     rest.split_once(";base64,").map(|(_, payload)| payload)
 }
 
-/// The bytes of the object the record of `event` would be kept with, as
-/// `assets::body` makes it: offered before the record is written.
+/// Detect native media even when the host supplies no duplicate raw detail.
+/// Plain text containing a filename or a MIME type is still text.
+pub(super) fn media(event: &SessionEvent) -> bool {
+    use fastctx_types::session::{Content, What};
+    let content = |part: &Content| match part {
+        Content::Image { .. } => true,
+        Content::ImageUrl { url } | Content::AudioUrl { url } => url.starts_with("data:"),
+        Content::Other { block } => carries(block),
+        _ => false,
+    };
+    match &event.happened {
+        Happened::Heard { message: Some(message), .. } => {
+            carries(&message.detail)
+                || message.content.iter().chain(&message.hook_fragments).any(carries)
+                || carries(&message.presentation)
+        }
+        Happened::Began { item, .. } | Happened::Updated { item, .. } | Happened::Finished { item, .. } => {
+            item.detail.as_ref().is_some_and(carries)
+                || matches!(&item.what, What::Tool(tool) if tool.output.iter().any(content) || carries(&tool.input))
+        }
+        _ => false,
+    }
+}
+
+/// Large authored messages remain readable offline. Full tool results and
+/// host records are fetched when the reader asks to expand them.
+pub(super) fn reading(event: &SessionEvent) -> bool {
+    use fastctx_types::session::What;
+    match &event.happened {
+        Happened::Heard { .. } => true,
+        Happened::Began { item, .. } | Happened::Updated { item, .. } | Happened::Finished { item, .. } => {
+            matches!(item.what, What::Message { .. } | What::Thinking { .. } | What::Plan { .. })
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn object_of(event: &SessionEvent) -> Result<Option<Vec<u8>>, serde_json::Error> {
     match form(event) {
         Some(stored) => serde_json::to_vec(&stored).map(Some),
         None => {
             let encoded = serde_json::to_vec(event)?;
-            Ok((encoded.len() >= fastctx_content::RECORD_BYTES).then_some(encoded))
+            Ok((encoded.len() >= fastctx_content::RECORD_BYTES || media(event)).then_some(encoded))
         }
     }
 }

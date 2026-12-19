@@ -4,15 +4,16 @@
 //! and `]` change. A file is read as it is now; a conversation is opened;
 //! a Codex session the World did not start is brought in to be held.
 
-use std::collections::BTreeMap;
-use std::time::Duration;
+mod books;
+
+use books::Came;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use fastctx_client::World;
 use fastctx_types::access::Written;
-use fastctx_types::activity_book::{BookAnswer, BookQuery, Deed, TouchHow};
+use fastctx_types::activity_book::{Deed, TouchHow};
 use fastctx_types::town::MachineWho;
-use fastctx_types::{Address, MachineName, ResidentId};
+use fastctx_types::{Address, ResidentId};
 use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -24,6 +25,7 @@ use crate::design::Role;
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::file_row::{self, Columns, FileLine, Mark};
 use crate::kit::find;
+use crate::kit::folders::{FolderPick, Picked};
 use crate::kit::narrow::Narrow;
 use crate::kit::panel::{Chose, Item, Menu};
 use crate::pages::{List, Page, Sheet, field, quiet, talk, wrong};
@@ -34,21 +36,12 @@ use crate::{text, who};
 /// How far back the deeds are asked for, in days.
 const SPANS: [u64; 4] = [1, 7, 30, 90];
 
-/// The most deeds a machine tells at once.
-const DEEDS: u32 = 2_000;
-
-/// What the machines told: each one's deeds, or why it told none.
-struct Came {
-    days: u64,
-    told: Vec<(MachineName, Result<Vec<Deed>, String>)>,
-}
-
 /// A conversation was brought in, or not.
 struct Brought(Result<(), String>);
 
 /// One file some deeds touched.
 struct File {
-    machine: MachineName,
+    machine: Written,
     path: String,
     how: TouchHow,
     added: u64,
@@ -109,18 +102,22 @@ enum Under<'a> {
 
 /// A file of any machine asked for by its path: the machine, then the path.
 enum Over {
-    Machine(Menu<Written>),
+    Machine(Menu<Written>, bool),
     Path(Written, Form),
+    Files(Written, Box<FolderPick>),
 }
 
 pub struct ActivityPage {
     /// The place in `SPANS` of how far back is asked.
     span: usize,
     by_machine: bool,
-    deeds: Vec<(MachineName, Deed)>,
-    /// The machines that told nothing, and why.
-    untold: Vec<(MachineName, String)>,
-    read: bool,
+    deeds: Vec<(Written, Deed)>,
+    untold: BTreeSet<Written>,
+    answered: BTreeSet<Written>,
+    limited: BTreeSet<Written>,
+    more: BTreeSet<Written>,
+    pages: usize,
+    revision: u64,
     narrow: Narrow,
     list: List,
     over: Option<Over>,
@@ -133,34 +130,18 @@ impl Default for ActivityPage {
             span: 1,
             by_machine: false,
             deeds: Vec::new(),
-            untold: Vec::new(),
-            read: false,
+            untold: BTreeSet::new(),
+            answered: BTreeSet::new(),
+            limited: BTreeSet::new(),
+            more: BTreeSet::new(),
+            pages: 1,
+            revision: 0,
             narrow: Narrow::default(),
             list: List::default(),
             over: None,
             said: None,
         }
     }
-}
-
-/// Asks every machine that answers for its deeds of the last `days` days.
-async fn deeds(world: &World, machines: Vec<Written>, days: u64) -> Came {
-    let to = Timestamp::now() + jiff::SignedDuration::from_secs(60);
-    let from = to - jiff::SignedDuration::from_hours(days as i64 * 24);
-    let mut told = Vec::new();
-    for machine in machines {
-        let name = machine.name.clone();
-        let query = BookQuery::Deeds { from, to, limit: DEEDS };
-        told.push((
-            name,
-            match world.book(Some(machine), query).await {
-                Ok(BookAnswer::Deeds { deeds, .. }) => Ok(deeds),
-                Ok(_) => Ok(Vec::new()),
-                Err(error) => Err(error.to_string()),
-            },
-        ));
-    }
-    Came { days, told }
 }
 
 impl ActivityPage {
@@ -177,9 +158,9 @@ impl ActivityPage {
             .collect()
     }
 
-    fn ask(&self, ctx: &Ctx) -> Ask {
-        let (machines, days) = (Self::machines(ctx), SPANS[self.span]);
-        Ask::new(move |world| async move { deeds(&world, machines, days).await })
+    fn refresh(&mut self) {
+        self.revision += 1;
+        self.answered.clear();
     }
 
     /// The files touched, in groups: by conversation, the one that touched
@@ -189,6 +170,7 @@ impl ActivityPage {
         let here = ctx.world.as_ref().map(|world| world.here.clone());
         let query = self.narrow.query();
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        let mut positions = BTreeMap::new();
         for (index, (machine, deed)) in self.deeds.iter().enumerate() {
             let at = deed.ended.unwrap_or(deed.began);
             let Doer { address, named, agent } = doer(ctx, deed);
@@ -197,6 +179,7 @@ impl ActivityPage {
                     continue;
                 }
                 let key = if self.by_machine { machine.to_string() } else { format!("{named}\u{0}{:?}", deed.session) };
+                let position = positions.entry((key.clone(), machine, &touched.path));
                 let group = groups.entry(key).or_insert_with(|| {
                     if self.by_machine {
                         Group {
@@ -231,24 +214,22 @@ impl ActivityPage {
                         }
                     }
                 });
-                let file =
-                    match group.files.iter_mut().find(|file| file.machine == *machine && file.path == touched.path) {
-                        Some(file) => file,
-                        None => {
-                            group.files.push(File {
-                                machine: machine.clone(),
-                                path: touched.path.clone(),
-                                how: touched.how,
-                                added: 0,
-                                removed: 0,
-                                times: 0,
-                                at,
-                                by: named.clone(),
-                                deeds: Vec::new(),
-                            });
-                            group.files.last_mut().expect("just pushed")
-                        }
-                    };
+                let index_in_group = position.or_insert_with(|| {
+                    let next = group.files.len();
+                    group.files.push(File {
+                        machine: machine.clone(),
+                        path: touched.path.clone(),
+                        how: touched.how,
+                        added: 0,
+                        removed: 0,
+                        times: 0,
+                        at,
+                        by: named.clone(),
+                        deeds: Vec::new(),
+                    });
+                    next
+                });
+                let file = &mut group.files[*index_in_group];
                 file.added += u64::from(touched.added.unwrap_or(0));
                 file.removed += u64::from(touched.removed.unwrap_or(0));
                 file.times += 1;
@@ -325,8 +306,7 @@ impl ActivityPage {
                 let mut files = plain(format!("{}   ", words.files_count(group.files.len())));
                 files.extend(counted(ctx, added, removed));
                 rows.push(field(ctx, words.activity_side_files(), files));
-                let machines: std::collections::BTreeSet<&str> =
-                    group.files.iter().map(|file| file.machine.as_str()).collect();
+                let machines: BTreeSet<String> = group.files.iter().map(|file| file.machine.to_string()).collect();
                 rows.push(field(ctx, words.machines(), plain(machines.into_iter().collect::<Vec<_>>().join(" · "))));
                 &group.deeds
             }
@@ -376,24 +356,11 @@ fn counted(ctx: &Ctx, added: u64, removed: u64) -> Vec<Span<'static>> {
 }
 
 impl View for ActivityPage {
-    fn start(&mut self, ctx: &Ctx) -> Vec<Ask> {
-        vec![self.ask(ctx)]
-    }
-
     fn subs(&self, ctx: &Ctx, top: bool) -> Vec<Sub> {
         if !top {
             return Vec::new();
         }
-        let (machines, days) = (Self::machines(ctx), SPANS[self.span]);
-        // Asked again as time passes, and of the machines that answer then.
-        vec![Sub::new(format!("deeds:{days}:{}", machines.len()), move |world, tell| async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(30)).await;
-                if !tell.tell(deeds(&world, machines.clone(), days).await) {
-                    return;
-                }
-            }
-        })]
+        vec![books::follow(Self::machines(ctx), SPANS[self.span], self.pages, self.revision)]
     }
 
     fn typing(&self) -> bool {
@@ -402,7 +369,8 @@ impl View for ActivityPage {
 
     fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
         match &mut self.over {
-            Some(Over::Machine(menu)) => menu.paste(&pasted),
+            Some(Over::Machine(menu, _)) => menu.paste(&pasted),
+            Some(Over::Files(_, pick)) => return pick.paste(&pasted).map_or(Act::Stay, Act::Ask),
             Some(Over::Path(_, form)) => form.paste(&pasted),
             None => {
                 if self.narrow.paste(&pasted) {
@@ -417,27 +385,46 @@ impl View for ActivityPage {
         let words = &ctx.words;
         let got = match got.downcast::<Came>() {
             Ok(came) => {
-                // An answer for a span no longer shown is dropped.
-                if came.days == SPANS[self.span] {
-                    self.read = true;
-                    self.deeds.clear();
-                    self.untold.clear();
-                    for (machine, told) in came.told {
-                        match told {
-                            Ok(deeds) => self.deeds.extend(deeds.into_iter().map(|deed| (machine.clone(), deed))),
-                            Err(why) => self.untold.push((machine, why)),
+                let Came { revision, machine, read } = *came;
+                if revision != self.revision || !Self::machines(ctx).contains(&machine) {
+                    return Act::Stay;
+                }
+                self.deeds.retain(|(source, _)| source != &machine);
+                self.answered.insert(machine.clone());
+                self.untold.remove(&machine);
+                self.more.remove(&machine);
+                self.limited.remove(&machine);
+                match read {
+                    Ok(page) => {
+                        if page.more {
+                            self.more.insert(machine.clone());
                         }
+                        if page.limited {
+                            self.limited.insert(machine.clone());
+                        }
+                        self.deeds.extend(page.deeds.into_iter().map(|deed| (machine.clone(), deed)));
+                    }
+                    Err(_) => {
+                        self.untold.insert(machine);
                     }
                 }
                 return Act::Stay;
             }
             Err(got) => got,
         };
+        let got = if let Some(Over::Files(_, pick)) = &mut self.over {
+            match pick.got(got) {
+                Ok(()) => return Act::Stay,
+                Err(got) => got,
+            }
+        } else {
+            got
+        };
         if let Ok(brought) = got.downcast::<Brought>() {
             match brought.0 {
                 Ok(()) => {
                     self.said = Some((words.activity_brought().to_string(), false));
-                    return Act::Ask(self.ask(ctx));
+                    self.refresh();
                 }
                 Err(why) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             }
@@ -448,10 +435,27 @@ impl View for ActivityPage {
     fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
         let words = &ctx.words;
         match &mut self.over {
-            Some(Over::Machine(menu)) => {
+            Some(Over::Files(machine, pick)) => {
+                match pick.key(ctx, &key) {
+                    Picked::Left => self.over = None,
+                    Picked::Nothing | Picked::Took(None) => {}
+                    Picked::Ask(ask) => return Act::Ask(ask),
+                    Picked::Took(Some(path)) => {
+                        let crumbs = vec![words.activity().to_owned(), super::file::leaf(&path).to_owned()];
+                        return Act::Push(super::file::page(crumbs, machine.clone(), path));
+                    }
+                }
+                return Act::Stay;
+            }
+            Some(Over::Machine(menu, browse)) => {
                 match menu.key(&key) {
                     Chose::Nothing => {}
                     Chose::Left => self.over = None,
+                    Chose::Took(machine) if *browse => {
+                        let (pick, ask) = FolderPick::files(words.activity_browse(), machine.clone());
+                        self.over = Some(Over::Files(machine, Box::new(pick)));
+                        return Act::Ask(ask);
+                    }
                     Chose::Took(machine) => {
                         let fields = vec![
                             Field::text("path", words.attach_path(), "").hint(words.activity_path_hint()).needed(),
@@ -500,10 +504,13 @@ impl View for ActivityPage {
                 Act::Stay
             }
             // Any file of a machine that answers, by its path.
-            KeyCode::Char('o') => {
+            KeyCode::Char('o' | 'f') => {
                 let machines: Vec<Item<Written>> =
                     Self::machines(ctx).into_iter().map(|machine| Item::new(machine.to_string(), machine)).collect();
-                self.over = Some(Over::Machine(Menu::new(words.where_pick_machine(), machines).finding()));
+                self.over = Some(Over::Machine(
+                    Menu::new(words.where_pick_machine(), machines).finding(),
+                    key.code == KeyCode::Char('f'),
+                ));
                 Act::Stay
             }
             KeyCode::Char('[') | KeyCode::Char(']') => {
@@ -516,15 +523,29 @@ impl View for ActivityPage {
                     return Act::Stay;
                 }
                 self.span = span;
-                self.read = false;
+                self.pages = 1;
+                self.deeds.clear();
+                self.untold.clear();
+                self.more.clear();
+                self.limited.clear();
+                self.refresh();
                 self.list.selected = 0;
-                Act::Ask(self.ask(ctx))
+                Act::Stay
+            }
+            KeyCode::Char('m') if !self.more.is_empty() && self.answered.len() >= Self::machines(ctx).len() => {
+                self.pages += 1;
+                self.refresh();
+                Act::Stay
+            }
+            KeyCode::Char('r') => {
+                self.refresh();
+                Act::Stay
             }
             KeyCode::Enter => match Self::under(&groups, self.list.selected) {
                 Some(Under::File(file)) if file.how != TouchHow::Removed => {
                     let name = file.path.rsplit(['/', '\\']).next().unwrap_or(&file.path).to_string();
                     let crumbs = vec![words.activity().to_string(), name];
-                    Act::Push(crate::places::file::page(crumbs, Written::from(&file.machine), file.path.clone()))
+                    Act::Push(crate::places::file::page(crumbs, file.machine.clone(), file.path.clone()))
                 }
                 Some(Under::Group(Group { talk: Some(address), .. })) if ctx.conversations => {
                     let here = ctx.world.as_ref().map(|world| world.here.clone());
@@ -554,6 +575,12 @@ impl View for ActivityPage {
     fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
         let look = &ctx.look;
         let words = &ctx.words;
+        let active: BTreeSet<_> = Self::machines(ctx).into_iter().collect();
+        self.deeds.retain(|(source, _)| active.contains(source));
+        for sources in [&mut self.more, &mut self.limited, &mut self.answered, &mut self.untold] {
+            sources.retain(|source| active.contains(source));
+        }
+        let pending = active.len().saturating_sub(self.answered.len());
         let groups = self.groups(ctx);
         let room = crate::pages::sheet_width(area);
         let width = crate::pages::width_beside(area);
@@ -586,12 +613,14 @@ impl View for ActivityPage {
             .collect();
         let columns = Columns::of(ctx, lines.iter().flatten(), 2, width);
         let mut rows = self.narrow.rows(ctx);
-        if groups.is_empty() {
-            rows.push(Row::new(match self.read {
-                false => quiet(ctx, words.lines_reading()),
-                true if self.narrow.is_on() => quiet(ctx, words.kit_none_found()),
-                true => quiet(ctx, words.activity_quiet()),
-            }));
+        if pending > 0 {
+            rows.push(Row::new(quiet(ctx, format!("{} · {pending}", words.lines_reading()))));
+        }
+        if !self.limited.is_empty() || !self.more.is_empty() || !self.untold.is_empty() {
+            rows.push(Row::new(quiet(ctx, words.activity_partial())));
+        } else if groups.is_empty() && pending == 0 {
+            let note = if self.narrow.is_on() { words.kit_none_found() } else { words.activity_quiet() };
+            rows.push(Row::new(quiet(ctx, note)));
         }
         let mut item = 0;
         for (group, files) in groups.iter().zip(&lines) {
@@ -615,7 +644,7 @@ impl View for ActivityPage {
             }
         }
         if !self.untold.is_empty() {
-            let machines: Vec<String> = self.untold.iter().map(|(machine, _)| machine.to_string()).collect();
+            let machines: Vec<String> = self.untold.iter().map(ToString::to_string).collect();
             rows.push(Row::blank());
             rows.push(Row::new(quiet(ctx, words.now_untold(&machines.join("、")))));
         }
@@ -639,7 +668,14 @@ impl View for ActivityPage {
                 Some(Under::Group(Group { outside: Some(_), .. })) => keys.push(("i", words.activity_bring_in())),
                 _ => {}
             }
+            if !self.more.is_empty() && pending == 0 {
+                keys.push(("m", words.activity_more()));
+            }
+            if !self.untold.is_empty() {
+                keys.push(("r", words.activity_retry()));
+            }
             keys.push(("g", if self.by_machine { words.activity_by_talk() } else { words.activity_by_machine() }));
+            keys.push(("f", words.activity_browse()));
             keys.push(("o", words.activity_open_file()));
             keys.push(("[ ]", words.activity_key_span()));
             keys.push(("/", words.key_narrow()));
@@ -658,7 +694,8 @@ impl View for ActivityPage {
         crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         self.narrow.caret(ctx, frame, area);
         match &mut self.over {
-            Some(Over::Machine(menu)) => menu.draw(ctx, frame, area),
+            Some(Over::Machine(menu, _)) => menu.draw(ctx, frame, area),
+            Some(Over::Files(_, pick)) => pick.draw(ctx, frame, area),
             Some(Over::Path(_, form)) => form.draw_panel(ctx, frame, area, None),
             None => {}
         }

@@ -23,6 +23,15 @@ pub enum ProjectCommand {
         #[arg(value_name = "NAME")]
         town: Option<String>,
     },
+    /// Export a readable ZIP of the visible project record and active notes.
+    /// Conversation text, user memories and the files at listed paths stay separate.
+    Export {
+        #[arg(value_name = "NAME")]
+        town: Option<String>,
+        /// A new ZIP file.
+        #[arg(long, value_parser = crate::paths::parser())]
+        out: std::path::PathBuf,
+    },
     /// Work in a project from now on, and get its record. Only when the user
     /// says which project to work on; do not change projects on your own.
     Enter {
@@ -138,6 +147,10 @@ pub fn run(command: ProjectCommand) -> anyhow::Result<()> {
     };
     use fastctx_types::accounts::AccountChange;
     let call = match command {
+        ProjectCommand::Export { town: given, out } => {
+            let project = town(given)?.ok_or_else(|| anyhow::anyhow!("name the project to export"))?;
+            return crate::history::export(fastctx_client::archive::Source::Project { project }, out);
+        }
         ProjectCommand::Share { town, with, off, owner } => {
             let town = TownName::try_from(town)?;
             let said = if off {
@@ -220,7 +233,15 @@ impl Fields {
                 .collect();
             Some(places?)
         };
-        Ok(RecordFields { name: self.name, what: self.what, description: None, machines, places, canon: None })
+        Ok(RecordFields {
+            base: None,
+            name: self.name,
+            what: self.what,
+            description: None,
+            machines,
+            places,
+            canon: None,
+        })
     }
 }
 

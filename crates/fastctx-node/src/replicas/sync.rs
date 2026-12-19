@@ -297,7 +297,8 @@ pub(crate) async fn apply(node: &Arc<Node>, link: &Arc<Link>, account: &HubAccou
     }
     // What went to the hub, and an edit it refused, are kept even when the
     // rest could not go.
-    let flushed = if copy.pending.is_empty() { Ok(()) } else { super::writing::flush(node, link, &mut copy).await };
+    let flushed =
+        if copy.pending.is_empty() { Ok(()) } else { super::submissions::flush(node, link, &mut copy, None).await };
     if copy.head.retired && copy.pending.is_empty() {
         copy.body = Text::default();
     }
@@ -401,28 +402,9 @@ pub(crate) async fn fetch(node: &Arc<Node>, link: &Link, copy: &mut Copy) -> Res
     Ok(())
 }
 
-/// Takes in what other programs wrote into the documents' files as a command
-/// ends or is answered, waited for a while (`super::intake::at_end`); a
-/// machine shared whole puts them back instead. What this computer may no
-/// longer keep is withdrawn as its views change (`directory_changes`), not
-/// here. Nothing of it keeps a command from being answered.
-pub(crate) async fn repair(node: &Arc<Node>) -> Result<(), String> {
-    standalone(node).await;
-    super::intake::at_end(node).await;
-    Ok(())
-}
-
-/// As a command begins: what other programs wrote is found and kept, and
-/// sent after it began (`super::intake::at_start`). Nothing of it keeps a
-/// command from beginning.
-pub(crate) async fn repair_started(node: &Arc<Node>) {
-    standalone(node).await;
-    super::intake::at_start(node).await;
-}
-
 /// Puts back what other programs changed in the notes of a world with no hub,
 /// as before; an ask a run begun after it covered is not run again.
-async fn standalone(node: &Arc<Node>) {
+pub(super) async fn standalone(node: &Arc<Node>) {
     let repaired = node
         .replicas
         .repairs
@@ -441,26 +423,13 @@ pub(crate) async fn project(
         return Ok(());
     }
     super::state::loaded(node).await.map_err(failure)?;
-    let folders: Vec<_> = node
-        .replicas
-        .state
-        .folders
-        .lock()
-        .values()
-        .filter(|folder| {
-            folder.account.hub == link.membership().id
-                && matches!(&folder.scope, Scope::Project { town: id, .. } if id == town)
-        })
-        .cloned()
-        .collect();
-    if folders.is_empty() {
-        return all(node, link).await;
-    }
-    for folder in folders {
+    let folder = node.replicas.state.folders.lock().project(link.hub(), town).cloned();
+    let Some(folder) = folder else { return all(node, link).await };
+    {
         if !crate::history::switch::enabled(node, &folder.account)
             || crate::history::import::settling(node, &folder.scope)
         {
-            continue;
+            return Ok(());
         }
         let view = crate::authorization::current_view(link).map_err(failure)?;
         if !view.member_keeps_project(&view.me, town) {
@@ -493,17 +462,17 @@ pub(crate) async fn record(
         return Ok(());
     }
     super::state::loaded(node).await.map_err(failure)?;
+    if change.metadata.kind == fastctx_types::owned_records::KIND {
+        return super::discovery::registration(node, link, change).await;
+    }
     let resident = if change.metadata.kind == fastctx_types::plan::KIND {
         change.metadata.key.as_str()
     } else {
         change.metadata.key.split_once('/').map(|(resident, _)| resident).ok_or("invalid history record key")?
     };
-    let folders: Vec<_> = node.replicas.state.folders.lock().values()
-        .filter(|folder| folder.account.hub == link.membership().id && matches!(&folder.scope, Scope::Conversation { conversation } if conversation.account == change.account && conversation.address.resident.as_str() == resident)).cloned().collect();
-    if folders.is_empty() {
-        return all(node, link).await;
-    }
-    for folder in folders {
+    let folder = node.replicas.state.folders.lock().conversation(link.hub(), &change.account, resident).cloned();
+    let Some(folder) = folder else { return all(node, link).await };
+    {
         let Scope::Conversation { conversation } = &folder.scope else { unreachable!() };
         let view = crate::authorization::current_view(link).map_err(failure)?;
         let Some(owner) = view.account(&conversation.account) else { return all(node, link).await };
@@ -543,61 +512,9 @@ pub(crate) async fn repair_paths(node: &Arc<Node>, paths: &[PathBuf]) -> Result<
     Ok(())
 }
 
-/// Preparing one newly opened conversation does not enumerate every other conversation.
-pub(crate) async fn conversation(
-    node: &Arc<Node>,
-    link: &Arc<Link>,
-    conversation: fastctx_types::owned_records::Conversation,
-) -> Result<(), String> {
-    super::state::loaded(node).await.map_err(failure)?;
-    if super::deleted::here(node, &conversation.address).await? {
-        return Ok(());
-    }
-    let view = crate::authorization::current_view(link).map_err(failure)?;
-    let account = HubAccount {
-        hub: link.membership().id,
-        account: view.me().and_then(|member| member.home.clone()).ok_or("this computer has no registered account")?,
-    };
-    let opened = view.account(&conversation.account).ok_or("the conversation account is unavailable")?.opened;
-    let scope = Scope::Conversation { conversation: conversation.clone() };
-    let path = folder(node, link, &scope)?;
-    crate::placement::ownership::bind_registered(
-        node,
-        path.parent().ok_or("history has no conversation directory")?,
-        &HubAccount { hub: account.hub.clone(), account: conversation.account.clone() },
-        &conversation,
-    )
-    .map_err(failure)?;
-    super::publication::folder(node, Folder { account: account.clone(), scope: scope.clone(), path }).await?;
-    let page = link.owned_plan_read(&account.account, &conversation.address).await?;
-    apply(
-        node,
-        link,
-        &account,
-        Head {
-            owner: conversation.account.clone(),
-            opened,
-            document: Document::Plan { owner: conversation.address.clone() },
-            version: page.version(),
-            retired: page.deleted(),
-            deleted: false,
-            history: None,
-        },
-    )
-    .await?;
-    if !crate::history::switch::enabled(node, &account) || crate::history::import::settling(node, &scope) {
-        return Ok(());
-    }
-    let catalog = link.conversation_history_catalog(&account.account, &conversation.address).await?;
-    for head in heads(&conversation.account, opened, &scope, catalog) {
-        apply(node, link, &account, head).await?;
-    }
-    Ok(())
-}
-
 /// The heads of a history catalog's documents in `scope`, those deleted for
 /// good among them.
-fn heads(
+pub(super) fn heads(
     owner: &fastctx_types::AccountName,
     opened: jiff::Timestamp,
     scope: &Scope,

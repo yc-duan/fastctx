@@ -82,6 +82,15 @@ pub async fn save(world: &World, held: &Held, to: &Path) -> Result<PathBuf, Unke
     if tokio::fs::try_exists(to).await.map_err(failed)? {
         return Err(Unkept::Exists);
     }
+    if let Held::Attachment(AttachmentSource::Upload(receipt)) = held {
+        return match fastctx_client::storage::save_as(world, receipt.clone(), to).await {
+            Ok(()) => Ok(to.to_owned()),
+            Err(fastctx_client::Error::Io(why)) if why.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(Unkept::Exists)
+            }
+            Err(why) => Err(Unkept::Failed(why.to_string())),
+        };
+    }
     let name = to.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
     let part = to.with_file_name(format!(".{name}.part"));
     let mut file = tokio::fs::File::create(&part).await.map_err(failed)?;

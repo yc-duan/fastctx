@@ -329,9 +329,10 @@ impl Words {
                 format!("网络的更新改为{line}{least}")
             }
             Action::Updates { minimum, managed_auto: Some(auto), .. } => {
-                let least =
-                    minimum.as_ref().map_or_else(|| "不要求最低版本".to_string(), |minimum| format!("至少 {minimum}"));
-                format!("网络的更新改为{least}，受管机器{}", if *auto { "自动更新" } else { "不自动更新" })
+                let least = minimum
+                    .as_ref()
+                    .map_or_else(|| "已关闭版本提醒".to_string(), |minimum| format!("提醒低于 {minimum} 的设备更新"));
+                format!("{least}，受管机器{}", if *auto { "自动更新" } else { "不自动更新" })
             }
             _ => return None,
         })
@@ -468,10 +469,12 @@ impl Words {
                 format!("Network updates set to {line}{least}")
             }
             Action::Updates { minimum, managed_auto: Some(auto), .. } => {
-                let least =
-                    minimum.as_ref().map_or_else(|| "no minimum".to_string(), |minimum| format!("at least {minimum}"));
+                let least = minimum.as_ref().map_or_else(
+                    || "Update reminder cleared".to_string(),
+                    |minimum| format!("Update reminder set for devices below {minimum}"),
+                );
                 let managed = if *auto { "update by themselves" } else { "do not update by themselves" };
-                format!("Network updates set to {least}; managed machines {managed}")
+                format!("{least}. Managed machines {managed}")
             }
             _ => return None,
         })

@@ -1,7 +1,156 @@
-/* The agents page: its head over the machine's logins (`agent-logins.css`),
-   the body scrolling on its own. */
+/* Host preferences and the model menu. */
 .agents-page {
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+/* The account is reachable in the head and in either model card. */
+.prof-account {
+  position: relative;
+  min-width: 0;
+  max-width: min(38%, 17em);
+  display: inline-flex;
+  align-self: center;
+  vertical-align: middle;
+}
+
+.prof-account:empty { display: none; }
+
+.prof-account .agents-pick {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  padding-inline: var(--space-2);
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--body-size);
+  border-radius: var(--radius-m);
+}
+
+.prof-account .agents-pick:hover,
+.prof-account .agents-pick[aria-expanded="true"] {
+  background: var(--fill);
+}
+
+.agents-pick-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-2);
+}
+
+.agents-pick .glyph { flex: none; }
+.agents-pick .agents-pick-sub {
+  min-width: 0;
+  flex: 0 2 auto;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.prof-account .agents-pick-menu {
+  min-width: min(17.5em, calc(100vw - 28px));
+  max-width: min(24em, calc(100vw - 28px));
+}
+.prof-account .agents-pick-item {
+  padding-block: 6px;
+}
+.prof-account .agents-pick-item :is(.agents-pick-name, .agents-pick-sub) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.prof-account .agents-pick-item .agents-pick-sub { max-width: 45%; }
+@media (pointer: coarse) {
+  .prof-account .agents-pick,
+  .prof-account .agents-pick-item {
+    min-height: 42px;
+  }
+}
+
+.agents-pick-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents-pick-sub {
+  flex: none;
+  font-size: var(--size-text);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.agents-pick-menu {
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  min-width: max(100%, 280px);
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.agents-pick-group + .agents-pick-group {
+  margin-top: var(--space-1);
+}
+
+.agents-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-s);
+  color: var(--text-2);
+  font-size: var(--size-text);
+  text-align: left;
+}
+
+.agents-pick-item .agents-pick-name {
+  flex: 1;
+}
+
+.agents-pick-item:hover,
+.agents-pick-item:focus-visible {
+  outline: 0;
+  color: var(--text-strong);
+  background: var(--fill);
+}
+
+.agents-pick-item.current {
+  color: var(--text-strong);
+  background: var(--accent-wash);
+}
+
+/* The person whose settings are being edited must remain identifiable. */
+@media (max-width: 520px) {
+  .prof-account {
+    margin-left: auto;
+    max-width: min(46%, 10em);
+    flex-shrink: 0;
+  }
+  .prof-account .agents-pick {
+    min-height: var(--touch-target);
+    padding-inline: var(--space-1);
+    gap: 4px;
+  }
+  .prof-account .agents-pick-name { text-align: start; }
+}
+
+@media (max-width: 400px) {
+  .prof-account .agents-pick-icon { display: none; }
+}
+
+@media (max-width: 640px) {
+  .prompt-page .page-head-title .page-title {
+    white-space: normal;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 1024px) {
+  .prof-account .agents-pick .agents-pick-sub { display: none; }
 }

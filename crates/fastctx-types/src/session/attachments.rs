@@ -1,12 +1,9 @@
 //! The World envelope is also a durable contract in host-owned history.
 //!
-//! What the model reads of a file the user attached is what it is and where
-//! a script finds it: `attachments/<id>/<name>` in the conversation's scratch
-//! on whichever machine the script runs, where the World brings it first
-//! (`world-run.md`, 用户附的文件). It names no machine and no path of one:
-//! where a file is kept is the World's to know. The receipts by which the
-//! World finds and shows each file stay with the conversation's home, kept
-//! by the delivery that brought them (`Receipts`). Envelopes written before
+//! An envelope gives the model a file ID and a portable relative name.
+//! An explicit request materializes a working copy in that conversation's
+//! scratch. The conversation keeps the receipts under the delivery that
+//! brought the files to it (`Receipts`). Envelopes written before
 //! carried those receipts in themselves and are still read.
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +19,7 @@ const HEAD_V2: &str = "=== from fastctx (user attachments, v2) ===\n";
 /// The head written before 2026-10-09 (UTC); histories still hold it.
 const HEAD_V1: &str = "=== from the World (user attachments, v1) ===\n";
 const WORDS: &str = "\n=== user's words (verbatim) ===\n";
-const EXPLANATION: &str = "The user attached these files; sizes are in bytes. A script finds each at $FASTCTX_SCRATCH/<path> on whichever machine it runs; `fastctx view` on an image shows it to you.";
+const EXPLANATION: &str = "The user attached files (sizes in bytes). In a script use `fastctx view --attachment ID` to read one, or `fastctx attachment fetch ID` for its working path on that machine. Files are fetched only when requested.";
 
 /// The words of one delivery and the files that came with them, as the
 /// World keeps them: each file's receipt. Text after the delimiter is the

@@ -88,11 +88,6 @@ impl Fold {
             kept.observed = Some(at);
         }
     }
-    pub(super) fn events(&mut self, events: &[SessionEvent], parent: Option<&str>) {
-        for event in events {
-            self.event(&event.happened, event.at, parent, false);
-        }
-    }
     pub(super) fn event(&mut self, event: &Happened, at: Timestamp, parent: Option<&str>, live: bool) {
         match event {
             Happened::Began { item, .. } | Happened::Finished { item, .. } | Happened::Updated { item, .. } => {
@@ -369,7 +364,7 @@ pub(super) async fn open(
             deadline,
             in_turn(node, waiting.clone(), {
                 let (node, id, agent) = (node.clone(), id.clone(), agent.clone());
-                async move { crate::agent_activity::here(&node, &id, &agent).await }
+                async move { crate::agent_activity::record(&node, &id, &agent, Vec::new()).await }
             }),
         );
         tokio::pin!(activity);
@@ -389,19 +384,8 @@ pub(super) async fn open(
         read.waited += waiting.waited();
         match result {
             Ok(Ok((Ok(activity), turn))) => {
-                read.folded += activity.events.len();
-                if let Some(start) = activity.agent {
-                    let parent = read.fold.agents.get(&agent).and_then(|kept| kept.parent.clone());
-                    read.fold.start(
-                        &start,
-                        parent.as_deref(),
-                        activity.events.first().map_or_else(Timestamp::now, |event| event.at),
-                    );
-                }
-                read.fold = folded(read.fold, activity.events, Some(agent.clone()), turn).await;
-                let kept = read.fold.entry(&agent);
-                kept.agent.unavailable = activity.unavailable;
-                kept.agent.reading = false;
+                read.folded += activity.count as usize;
+                read.fold = folded(read.fold, activity, agent.clone(), turn).await;
             }
             Ok(Ok((Err(error), _turn))) => {
                 let kept = read.fold.entry(&agent);
@@ -477,26 +461,30 @@ async fn in_turn<T: Send + 'static>(
 /// block, its turn let go once it is.
 async fn folded_facts(mut fold: Fold, facts: Vec<paged::Fact>, turn: crate::colleagues::live::Turn) -> Fold {
     fastctx_platform::task::blocking(move || {
-        fold.facts(&facts);
-        drop(facts);
+        fold.facts(facts, None);
         drop(turn);
         fold
     })
     .await
 }
 
-/// A whole history is folded on a thread that may block; its turn among the
-/// histories read at once goes with it there, and ends as it is let go,
-/// whether or not the one that asked still waits.
+/// The admission covers both the projection and the final fold.
 async fn folded(
     mut fold: Fold,
-    events: Vec<SessionEvent>,
-    parent: Option<String>,
+    mut activity: crate::agent_activity::Record<Vec<paged::Fact>>,
+    agent: String,
     turn: crate::colleagues::live::Turn,
 ) -> Fold {
     fastctx_platform::task::blocking(move || {
-        fold.events(&events, parent.as_deref());
-        drop(events);
+        if let Some(start) = &activity.agent {
+            let parent = fold.agents.get(&agent).and_then(|kept| kept.parent.clone());
+            fold.start(start, parent.as_deref(), activity.first.unwrap_or_else(Timestamp::now));
+        }
+        fold.facts(std::mem::take(&mut activity.output), Some(&agent));
+        let kept = fold.entry(&agent);
+        kept.agent.unavailable = activity.unavailable.take();
+        kept.agent.reading = false;
+        drop(activity);
         drop(turn);
         fold
     })

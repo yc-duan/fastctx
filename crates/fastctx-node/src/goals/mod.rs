@@ -1,5 +1,6 @@
 //! Durable goals: account authority, local effects, and lifecycle reconciliation.
 
+mod accepted;
 mod archive;
 pub(crate) mod calls;
 pub(crate) mod colleagues;
@@ -23,6 +24,7 @@ mod recovery;
 pub(crate) mod replies;
 pub(crate) mod report_store;
 pub(crate) mod reports;
+pub(crate) mod review;
 pub(crate) mod reviewer;
 mod wiring;
 pub(crate) use wiring::connected;
@@ -33,6 +35,7 @@ pub(crate) mod submission;
 pub(crate) mod waiting;
 pub(crate) mod watch;
 mod watching;
+pub(crate) use watching::watch_account;
 mod words;
 pub(crate) use words::older_goal_waits;
 
@@ -56,7 +59,6 @@ pub(crate) struct Services {
     lifecycle: Mutex<HashSet<ResidentId>>,
     projecting: crate::leases::Registry<ResidentId, Arc<tokio::sync::Mutex<()>>>,
     projection_changed: tokio::sync::Notify,
-    watching: Mutex<HashSet<HubAccount>>,
     /// Goals whose reading failed, read again apart until it succeeds
     /// (`watching::refresh_one`).
     retrying: Mutex<HashSet<(HubAccount, String)>>,
@@ -75,7 +77,6 @@ impl Default for Services {
             lifecycle: Default::default(),
             projecting: Default::default(),
             projection_changed: Default::default(),
-            watching: Default::default(),
             retrying: Default::default(),
         }
     }
@@ -98,7 +99,6 @@ pub(crate) fn start(node: &Arc<Node>) {
         return;
     }
     recovery::start(node);
-    watching::start(node);
     lifecycle::start(node);
     engine::start(node);
 }

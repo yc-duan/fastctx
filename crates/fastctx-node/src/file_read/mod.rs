@@ -51,12 +51,7 @@ fn start(node: Arc<Node>, acting: Acting, machine: Option<Written>, request: Rea
     receiver
 }
 
-struct Cancel(std::sync::Arc<std::sync::atomic::AtomicBool>);
-impl Drop for Cancel {
-    fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
+use crate::attachment_files::Cancel;
 
 fn start_attachment(
     node: Arc<Node>,
@@ -80,7 +75,7 @@ pub(crate) fn attachment_for(
         tokio::select! {
             () = sender.closed() => {},
             result = async {
-                let (attachment, acting) = match &attachment {
+                let (mut attachment, mut acting) = match &attachment {
                     fastctx_types::attachments::AttachmentSource::Upload(receipt) =>
                         match { let (finding, receipt) = (node.clone(), receipt.clone()); fastctx_platform::task::blocking(move || crate::attachments::forwarded::original(&finding, &receipt)).await }? {
                             Some((original, acting)) => (original.into(), acting),
@@ -88,6 +83,19 @@ pub(crate) fn attachment_for(
                         },
                     _ => (attachment, acting.clone().unwrap_or(Acting::Here)),
                 };
+                crate::attachments::compatibility::recover(&node,&acting,&mut attachment).await?;
+                let mut via = None;
+                if let fastctx_types::attachments::AttachmentSource::Upload(receipt) = &mut attachment
+                    && let Some(key) = receipt.original.as_deref() {
+                    let account = key.account.clone();
+                    if !node.serves(&acting, &account.hub, &account.account) {
+                        return Err(Failure::refused("the file belongs to another account"));
+                    }
+                    let link = crate::attachments::originals::link(&node,key)?;
+                    fastctx_net::storage::files::locate(&link,receipt).await?;
+                    acting = Acting::one(account.hub, account.account);
+                    via = Some(link.hub_name());
+                }
                 let machine = attachment.owner().machine.clone();
                 // Kept elsewhere, its original in the asset library here:
                 // read from it, that machine offline or not (§28.27).
@@ -98,8 +106,9 @@ pub(crate) fn attachment_for(
                     return Ok(read);
                 }
                 if !node.is_here(&machine.clone().into()) {
-                    node.settled(&machine.clone().into()).await;
-                    let speakers = node.speakers(&acting, &machine.clone().into(), fastctx_types::remote::RemoteCall::ReadAttachment {
+                    let destination = fastctx_types::access::Written { name: machine.clone(),hub:via };
+                    node.settled(&destination).await;
+                    let speakers = node.speakers(&acting, &destination, fastctx_types::remote::RemoteCall::ReadAttachment {
                         attachment: attachment.clone(), range: range.clone(), read: 0,
                     }.purpose()).map_err(|error| Failure::new(error.to_string()))?;
                     let mut refused = None;

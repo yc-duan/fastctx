@@ -6,12 +6,12 @@ export type GoalStatus = "active" | "paused" | "blocked" | "complete";
 
 /** Who put a goal on pause: the user, the agent at the user's word, the
  *  World when the login's quota ran out, or the World stopping it for the
- *  user to decide: the goal's sentinel found a stop sound, no sentinel could
+ *  user to decide: the goal's review found a stop sound, no review could
  *  look, or the assistance it ran under ended; `unwoken`, a standing goal
  *  that twice in a row stopped with nothing left to wake it. */
-export type PausedBy = "user" | "agent" | "quota" | "world" | "unwoken";
+export type PausedBy = "pending" | "user" | "agent" | "quota" | "world" | "unwoken";
 
-export interface SentinelLook {
+export interface GoalReview {
   /** When it looked, in milliseconds since the epoch. */
   at: number;
   /** Whether it found the stop it looked at sound. */
@@ -35,7 +35,7 @@ export interface GoalShown {
   paused?: { by: PausedBy; until: number | null; reason?: string | null } | null;
   /** The agent's account of it done or blocked, as Markdown. */
   statement?: string | null;
-  sentinel?: SentinelLook | null;
+  review?: GoalReview | null;
   id?: string;
   /** Never done: kept going, waking on what it leaves to wake it. */
   standing?: boolean;

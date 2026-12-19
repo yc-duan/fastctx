@@ -23,6 +23,8 @@
 mod conversation;
 mod last_page;
 pub(crate) mod lines;
+#[cfg(feature = "replica")]
+mod page_access;
 pub(crate) mod pictures;
 
 use fastctx_platform::sync::Mutex;

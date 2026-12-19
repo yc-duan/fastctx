@@ -17,6 +17,8 @@ pub(crate) use publishing::start;
 mod history;
 mod repair;
 mod repair_batch;
+mod reporter;
+use reporter::Reporter;
 mod rollout;
 pub(crate) use rollout::watch as watch_rollouts;
 pub(crate) mod submission;
@@ -95,6 +97,9 @@ pub(crate) async fn held_digest(hub: &Arc<Hub>, version: &str, archive: &str, br
 pub(crate) struct Updates {
     /// Each machine's latest report, with the session it came on.
     reports: HashMap<MachineName, (u64, Report)>,
+    /// Replacing a session must not let an older target write land
+    /// after the replacement has already reported its platform.
+    reporting: HashMap<fastctx_net::sign::PublicKey, Arc<fastctx_platform::sync::Mutex<()>>>,
     /// What each machine ran when it last reported, online or away.
     last: history::History,
     hub_hosts: std::collections::BTreeSet<fastctx_net::sign::PublicKey>,
@@ -173,6 +178,7 @@ impl Updates {
             .collect();
         Ok(Self {
             reports: HashMap::new(),
+            reporting: HashMap::new(),
             last,
             hub_hosts,
             history_writer,
@@ -359,6 +365,7 @@ pub(crate) fn directory_changed(hub: &Hub) {
         keys
     };
     let mut updates = hub.updates.lock();
+    updates.reporting.retain(|key, _| keys.contains(key));
     let gone: Vec<_> = updates.last.keys().filter(|key| !keys.contains(key)).copied().collect();
     for key in gone {
         updates.last.remove(&key);
@@ -368,17 +375,35 @@ pub(crate) fn directory_changed(hub: &Hub) {
 }
 
 /// `name` told the hub its versions on its session `generation`.
-pub(crate) fn heard(hub: &Arc<Hub>, name: &MachineName, generation: u64, mut report: Report) {
+pub(crate) fn heard(
+    hub: &Arc<Hub>,
+    name: &MachineName,
+    key: fastctx_net::sign::PublicKey,
+    generation: u64,
+    mut report: Report,
+) {
+    let source = Reporter { name, key, generation };
+    let gate = hub.updates.lock().reporting.entry(key).or_default().clone();
+    let _reporting = gate.lock();
+    if !source.current(hub) {
+        return;
+    }
     repair::merge_legacy_report(hub, name, &mut report);
     if let Some(result) = &report.repair {
-        repair::settle(hub, name, result);
+        repair::settle(hub, &source, result);
     }
-    inventory::targets(hub, name, &report);
+    inventory::targets(hub, &source, &report);
     let (kernel, app, asked) =
         (report.kernel.clone(), report.app.as_ref().map(|a| a.version.clone()), report.asked.clone());
-    let Some(key) = hub.store().book.directory.member(name).map(|m| m.key) else { return };
-    let planning_changed = {
+    let (planning_changed, hosts_changed) = {
+        // Close and registration change the session table first. Pin
+        // the generation until this report owns its place in that order.
+        let sessions = hub.sessions();
+        if !source.matches(sessions.get(name)) || !source.registered(hub) {
+            return;
+        }
         let mut updates = hub.updates.lock();
+        drop(sessions);
         let changed = updates.reports.get(name).is_none_or(|(_, previous)| {
             let mut previous = previous.clone();
             previous.stage = report.stage.clone();
@@ -390,29 +415,33 @@ pub(crate) fn heard(hub: &Arc<Hub>, name: &MachineName, generation: u64, mut rep
                 updates.catalog.insert(manifest.version.clone(), manifest.clone());
             }
         }
-        if report.hub_here {
-            updates.hub_hosts.insert(key);
-        } else {
-            updates.hub_hosts.remove(&key);
-        }
+        let hosts_changed =
+            if report.hub_here { updates.hub_hosts.insert(key) } else { updates.hub_hosts.remove(&key) };
         let last = Arc::new(history::LastReport { at: jiff::Timestamp::now(), report: report.clone() });
         updates.last.insert(key, last.clone());
         updates.history_writer.put(key, Some(last));
         updates.reports.insert(name.clone(), (generation, report));
-        changed
+        (changed, hosts_changed)
     };
-    if let Err(error) = crate::hub_machine::settle(hub) {
+    if (hosts_changed || crate::hub_machine::has_shares(hub))
+        && let Err(error) = crate::hub_machine::settle(hub)
+    {
         hub.log.line(format_args!("revoking shares of the hub machine: {error}"));
     }
     if planning_changed {
         hub.directory_moved_all();
         hub.directory_changed.notify_one();
-        settle(hub, name, &kernel, app.as_deref(), asked);
+        settle(hub, &source, &kernel, app.as_deref(), asked);
     }
     let mut due_changed = false;
     let stage = hub.updates.lock().last.get(&key).map(|last| last.report.stage.clone());
-    if let Some(fastctx_types::update::Stage::Failed { version, problem }) = stage {
+    if let Some(fastctx_types::update::Stage::Failed { version, problem }) = stage
+        && hub.store().hub.due.iter().any(|due| due.key == key)
+    {
         let mut store = hub.edit_store();
+        if !source.current(hub) {
+            return;
+        }
         // A machine brought to a newer release than it was asked for fails
         // the arrangement all the same.
         let reached = fastctx_types::update::release(&version);
@@ -437,12 +466,27 @@ pub(crate) fn heard(hub: &Arc<Hub>, name: &MachineName, generation: u64, mut rep
 /// `name` runs `kernel` now: an update kept for it that this release is or
 /// passes was made, and one it made as someone asked goes into the machine
 /// log, once.
-fn settle(hub: &Hub, name: &MachineName, kernel: &str, app: Option<&str>, asked: Option<Asked>) {
-    let mut store = hub.edit_store();
-    let Some(key) = store.book.directory.member(name).map(|member| member.key) else { return };
+fn settle(hub: &Hub, source: &Reporter<'_>, kernel: &str, app: Option<&str>, asked: Option<Asked>) {
+    let (name, key) = (source.name, source.key);
+    let snapshot = hub.store();
     let mut runs = fastctx_types::update::release(kernel);
     if let Some(app) = app {
         runs = runs.min(fastctx_types::update::release(app));
+    }
+    let asked = asked.filter(|asked| asked.from != kernel);
+    if asked.is_none()
+        && !snapshot
+            .hub
+            .due
+            .iter()
+            .any(|kept| kept.key == key && fastctx_types::update::release(&kept.due.version) <= runs)
+    {
+        return;
+    }
+    drop(snapshot);
+    let mut store = hub.edit_store();
+    if !source.current(hub) {
+        return;
     }
     let before = store.hub.due.len();
     store.hub.due.retain(|kept| kept.key != key || fastctx_types::update::release(&kept.due.version) > runs);
@@ -453,8 +497,11 @@ fn settle(hub: &Hub, name: &MachineName, kernel: &str, app: Option<&str>, asked:
         drop(store);
         prune(hub);
         store = hub.edit_store();
+        if !source.current(hub) {
+            return;
+        }
     }
-    let Some(asked) = asked.filter(|asked| asked.from != kernel) else { return };
+    let Some(asked) = asked else { return };
     match store.book.machine_log.updated(&key, &asked.from, kernel) {
         Ok(true) => return,
         Ok(false) => {}

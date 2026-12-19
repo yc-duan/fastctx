@@ -1,0 +1,50 @@
+/* Controls stay within the same sheet at every step, including the
+   calendar opened in an expiry editor. */
+.lg-assist .as-form { column-gap: var(--space-3); grid-template-columns: 5em minmax(0, 1fr); }
+.lg-assist .as-modes button { align-content:start; text-align:start; gap:var(--space-1); }
+.lg-assist .as-warn { margin-top: var(--space-4); line-height:1.5; color:var(--text-2); }
+.lg-assist .as-mode small { line-height:1.4; color: var(--text-2); }
+.lg-assist .as-until { flex-wrap:wrap; gap: var(--space-2); }
+.lg-assist .as-until .choice-options { flex:none; }
+.lg-assist .as-until .as-date.off { display:none; }
+.lg-assist .as-form .as-limit { gap: var(--space-2); }
+.lg-assist .as-of { overflow-wrap:anywhere; }
+.lg-assist .as-swap { grid-template-columns: minmax(0, 1fr); }
+.lg-assist .as-names { max-height:8em; overflow:auto; }
+.lg-assist .as-names button { overflow-wrap:anywhere; }
+.lg-assist .as-of { color: var(--text-2); }
+@media (max-width: 760px) {
+  .sheet[open]:is(.lg-assist, .lg-end-assist, .lg-reset, .lg-plate, .lg-change, .lg-models) .sheet-body {
+    width: 100%;
+    max-height: calc(100dvh - var(--safe-top) - 12px);
+  }
+  .sheet.lg-assist .as-form { grid-template-columns: 4.45em minmax(0,1fr); gap: var(--space-3) var(--space-2); }
+  .sheet.lg-assist .as-label { font-size: var(--size-fine); color:var(--text-2); padding-top: 10px; }
+  .sheet.lg-assist .as-mode { padding:var(--space-2); }
+  .sheet.lg-assist .as-form .choice { padding-inline:var(--space-2); }
+  .sheet.lg-assist .as-form .choice-options { gap:3px; flex-wrap: wrap; max-width:100%; }
+  .sheet.lg-assist .as-input, .sheet.lg-assist .as-form .choice, .sheet.lg-assist .as-date, .sheet.lg-assist .as-custom { min-height:40px; }
+  .sheet.lg-assist .as-limit .as-custom { padding-inline:6px; }
+  .sheet.lg-assist .as-limit .as-custom input { width:2.7em; }
+  .sheet.lg-assist .as-swap { padding-top: var(--space-2); }
+  .sheet.lg-assist .as-until { gap:var(--space-1) var(--space-2); }
+  .sheet.lg-assist .as-comes, .sheet.lg-assist .as-warn { font-size:var(--size-fine); color:var(--text-2); }
+  .sheet.lg-assist .cs-foot { margin-top:var(--space-3); }
+  .sheet:is(.lg-assist,.lg-reset,.lg-plate,.lg-end-assist) .cs-foot .sheet-go { min-height:42px; }
+  .sheet.lg-plate .choice-row,.sheet.lg-reset .choice-row { grid-template-columns: minmax(0, 1fr); gap:var(--space-2); }
+  .sheet .grant-time {
+    width: min(360px,100vw - 16px);
+    flex-direction:column;
+    gap:var(--space-2);
+  }
+  .sheet .grant-time .lg-cal { width:100%; }
+  .sheet .grant-time .lg-cal-grid { grid-template-columns:repeat(7,minmax(0,1fr)); }
+  .sheet .grant-time .lg-pop-list { grid-template-columns:repeat(4,minmax(0,1fr)); min-width:0; }
+  .sheet .grant-time button { padding-inline:0; text-align:center; min-height:39px; }
+}
+@media (max-width: 380px) {
+  .sheet.lg-assist .as-form { grid-template-columns:minmax(0,1fr); gap:var(--space-1); }
+  .sheet.lg-assist .as-label { padding-top:var(--space-2); }
+  .sheet.lg-assist .as-form .as-mode small { font-size:var(--size-fine); }
+  .sheet.lg-assist .as-of { margin-bottom:var(--space-1); }
+}

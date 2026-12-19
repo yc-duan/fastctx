@@ -11,6 +11,7 @@
 //! before the next key is put in use: a backup without it could not sign
 //! for the devices that pinned it (§17).
 
+mod verified;
 use super::witness::Witness;
 use fastctx_content::v2::HubSigner;
 use fastctx_net::sign::{Domain, PublicKey, SecretKey, heard_word, hub_word};
@@ -52,6 +53,7 @@ pub(crate) struct Keys {
     /// may have pinned it from an export (§17).
     next: Option<PublicKey>,
     rotations: Vec<Rotation>,
+    verified: verified::Verified,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -117,7 +119,7 @@ impl Keys {
         } else {
             None
         };
-        Ok(Self { current, retired, next, rotations })
+        Ok(Self { current, retired, next, rotations, verified: Default::default() })
     }
 
     pub(crate) fn public(&self) -> PublicKey {
@@ -146,7 +148,8 @@ impl Keys {
 
     /// Whether `word` says `statement` under the key in use now.
     pub(crate) fn heard_now(&self, statement: &[u8], word: &[u8]) -> bool {
-        heard_word(&self.current.public(), statement, word).is_some()
+        self.verified
+            .contains_or_verify(statement, word, || heard_word(&self.current.public(), statement, word).is_some())
     }
 
     /// Whether `key` is the next key a rotation prepared, not yet in use.

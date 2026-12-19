@@ -1,4 +1,4 @@
-//! User attachments retain their original location on the sending computer.
+//! User attachments refer to verified originals on the account’s storage computers.
 
 use serde::{Deserialize, Serialize};
 
@@ -9,8 +9,8 @@ use crate::{Address, AgentName, NoticeId, ResidentId, TownName};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UploadTarget {
-    /// Keep bytes on the sending computer, or on `machine` for a node-less device.
-    /// The operation is stable across retries; the inner target names the conversation.
+    /// Apply the account storage policy before transferring any bytes. The
+    /// operation is stable across retries and the inner target names the conversation.
     Sent {
         machine: crate::access::Written,
         target: Box<UploadTarget>,
@@ -56,6 +56,8 @@ pub struct UploadFile {
 /// Town is where the upload happened, even after the resident moves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attachment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<Box<crate::storage::Original>>,
     pub id: NoticeId,
     pub owner: Address,
     /// The original conversation's home. Absent in historical receipts, where
@@ -133,7 +135,7 @@ impl AttachmentSource {
     /// Remote originals have one small history image at their conversation's home.
     pub fn thumbnail_owner(&self) -> &Address {
         match self {
-            Self::Upload(attachment) => attachment.conversation(),
+            Self::Upload(attachment) if attachment.original.is_none() => attachment.conversation(),
             _ => self.owner(),
         }
     }

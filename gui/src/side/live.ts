@@ -2,8 +2,6 @@
 // specimen. Its colleagues are the residents the World lists as asked by
 // it; its plan and goal come from the conversation's own records.
 
-import { SENTINELS } from "../world/topics";
-import { followAll } from "../app/numbers";
 import { effect } from "../app/signals";
 import { bareName, jobsOf, residentsOf } from "../app/store";
 import { agentName, titleOf } from "../world/names";
@@ -12,9 +10,11 @@ import type { Store } from "../app/store";
 import { modelName } from "../conversation/view";
 import type { PlanShown, PageSeams } from "../plan/panel";
 import type { PlanWords } from "../plan/words";
-import { unwatch, type WorldNow } from "../world/bridge";
-import { planRead, planWrite, watchPlan, type PlanAccount, type PlanPage } from "../world/plan";
-import { goalPast, goalRead, goalShown, goalUpdate, watchGoal, type GoalChange, type GoalView } from "../world/goal";
+import type { WorldNow } from "../world/bridge";
+import { planWrite, type PlanAccount, type PlanPage } from "../world/plan";
+import { liveGoal } from "./goal-live";
+import { liveTasks, type SourceOf } from "./task-source";
+import { followPlan } from "./plan-live";
 import type { Branch, Tree } from "../world/collab-tree";
 import { collaborationKey, followCollaboration, type CollaborationState } from "./collaboration-follow";
 import type { Address } from "../world/wire";
@@ -24,8 +24,7 @@ import type { SideSeams } from "./seams";
 import type { CollabNode, GoalShown, NodeState, PastGoal, WhereShown } from "./types";
 import { whereOf } from "./where-live";
 import type { SideWords } from "./words";
-import { sentinelList, type SentinelSummary } from "../world/sentinels";
-import { accountFeatures, featureAccount } from "../app/account-features";
+import { featureAccount } from "../app/conversation-account";
 
 /** The colleagues the conversation asked, as the World reports them, each
  *  with its goal. The agents a colleague sent of its own come with the tree
@@ -80,20 +79,14 @@ function treeGoal(goal: Branch["goal"]): GoalStatus | null {
   return "Ok" in goal && goal.Ok ? goal.Ok.state : null;
 }
 
-/** How a conversation, a job or a sentinel a plan names stands now. */
+/** How a conversation or job a plan names stands now. */
 export function planFact(
   world: WorldNow | null,
   id: string,
   words: PlanWords,
   took: (ms: number) => string,
   now: number,
-  sentinels: SentinelSummary[] = [],
 ): LiveFact | null {
-  const sentinel = sentinels.find((one) => one.definition.id === id);
-  if (sentinel) {
-    const label = sentinel.definition.condition || sentinel.plan;
-    return { kind: "sense", label, state: words.live.sense(sentinel.phase), lit: sentinel.phase === "satisfied" || sentinel.phase === "unable" };
-  }
   const resident = residentsOf(world).find((r) => r.about.id === id);
   if (resident) {
     const origin = resident.about.origin.kind === "colleague" ? resident.about.origin.label : null;
@@ -198,34 +191,6 @@ function sideNodes(store: Store, address: Address, words: SideWords, now: number
     });
 }
 
-/** Applies a change to a goal against the version the user saw, with a
- *  fresh operation id; false when it changed elsewhere first. The watch
- *  brings the result. */
-async function changeGoal(owner: string, seen: number | null, change: GoalChange): Promise<boolean> {
-  const updated = await goalUpdate(owner, crypto.randomUUID(), seen, change);
-  return updated.result === "goal";
-}
-
-/** How many times the user's change is made over a newer version of the
- *  goal before it is handed back. */
-const GOAL_TRIES = 3;
-
-/** Makes the user's change over whatever version of the goal stands now:
- *  met with a newer one, the goal is read again and the change, made from
- *  what the goal is now, applied over it (the user, 2026-11-18: "「已在别处
- *  修改」的规矩，推到计划、笔记、目标、哨兵设置"). False only where it still
- *  could not be made. */
-async function changeGoalOver(owner: string, seen: GoalView | null, version: number | null, change: (view: GoalView | null) => GoalChange): Promise<boolean> {
-  let view = seen;
-  let at = version;
-  for (let tries = 1; ; tries += 1) {
-    if (await changeGoal(owner, at, change(view))) return true;
-    if (tries >= GOAL_TRIES) return false;
-    view = await goalRead(owner);
-    at = view.version;
-  }
-}
-
 /** The account a conversation works for, where it is one, by its hub's name. */
 function accountOf(store: Store, address: Address): PlanAccount | null {
   const account = featureAccount(store.whole.peek(), address);
@@ -242,23 +207,19 @@ function planShownOf(page: PlanPage, words: SideWords, now: number): PlanShown |
 export function liveSide(options: LiveSide): SideSeams {
   const owner = options.address.resident;
   const at = () => accountOf(options.store, options.address);
-  // The sentinels it left, which their homes are asked about, not followed.
-  let sentinels: SentinelSummary[] = [];
   const plan: Omit<PageSeams, "answer"> = {
-    facts: (id) => planFact(options.store.world.peek(), id, options.planWords, options.took, Date.now(), sentinels),
+    facts: (id) => planFact(options.store.world.peek(), id, options.planWords, options.took, Date.now()),
     open: (id) => options.openId(id),
     save: async (source, expected) => {
       const result = await planWrite(owner, expected, source, at(), bareName(options.address.machine));
       return result.result === "page" ? { ok: true } : { ok: false, current: result.current?.version ?? null };
     },
   };
-  // The goal as last seen, for what a change is to: its version even when
-  // there is no goal, since a cleared one keeps it.
-  let current: GoalView | null = null;
-  const seen = (version: number | undefined) => version ?? current?.version ?? null;
+  const actor = featureAccount(options.store.whole.peek(), options.address);
   return {
     words: options.words,
     self: options.address,
+    tasks: liveTasks(options.store, options.address),
     ...(options.noGoal ? { noGoal: true } : {}),
     ...(options.history ? { history: options.history } : {}),
     where: (show) => effect(() => show(whereOf(options.store.world.get(), options.address, options.machineLink))),
@@ -277,108 +238,15 @@ export function liveSide(options: LiveSide): SideSeams {
     plan: {
       words: options.planWords,
       seams: plan,
-      watch: (show: (plan: PlanShown | null) => void) => {
-        let alive = true;
-        let watching: number | null = null;
-        let shown: PlanShown | null = null;
-        const naming = () => accountFeatures.talk(options.store.whole.peek(), options.address).sentinels
-          && /\bs-[0-9a-z]{6,16}\b/.test(shown?.source ?? "");
-        const refresh = () => {
-          planRead(owner, at(), bareName(options.address.machine))
-            .then((page) => {
-              if (!alive) return;
-              show((shown = planShownOf(page, options.words, Date.now())));
-              stopAsking.refresh();
-              if (naming()) void ask().catch(() => {});
-            })
-            .catch((error) => console.error("the plan could not be read", error));
-        };
-        // One question at a time: one asked for while a reading is on its
-        // way, which may have read before what moved it, is asked once that
-        // one answers, and the later answers both.
-        let reading: Promise<void> | null = null;
-        let again = false;
-        const ask = (): Promise<void> => {
-          if (reading) {
-            again = true;
-            return reading;
-          }
-          // Begun after it is kept, so even one that fails at once lets go.
-          reading = Promise.resolve().then(async () => {
-            try {
-              do {
-                again = false;
-                const listed = await sentinelList(options.address, at() ?? undefined);
-                const changed = JSON.stringify(listed.map((one) => [one.definition.id, one.phase])) !== JSON.stringify(sentinels.map((one) => [one.definition.id, one.phase]));
-                sentinels = listed;
-                if (alive && changed && shown && /\bs-[0-9a-z]{6,16}\b/.test(shown.source ?? "")) show(shown);
-              } while (again && alive);
-            } finally {
-              // Let go as the last look at `again` is taken, so a question
-              // after it begins a reading of its own.
-              reading = null;
-            }
-          });
-          return reading;
-        };
-        // Their homes are asked as the plan names them, and again as they
-        // change (`app/numbers.ts`); a home that tells nothing, every half minute.
-        const stopAsking = followAll(options.store.world, "sentinels", SENTINELS, () => naming() ? ask() : undefined, () => naming() ? 30_000 : false);
-        refresh();
-        watchPlan(
-          owner,
-          (piece) => {
-            if (piece.kind === "changed") refresh();
-          },
-          at(),
-        )
-          .then((id) => {
-            if (alive) watching = id;
-            else void unwatch(id);
-          })
-          .catch((error) => console.error("the plan could not be watched", error));
-        return () => {
-          alive = false;
-          stopAsking();
-          if (watching != null) void unwatch(watching);
-        };
-      },
+      watch: (show, report) => followPlan(options.address, at(), (page) => {
+        show(planShownOf(page, options.words, Date.now()));
+      }, report),
     },
-    goal: {
-      watch: (show: (goal: GoalShown | null) => void) => {
-        let alive = true;
-        let watching: number | null = null;
-        watchGoal(owner, (piece) => {
-          if (piece.kind !== "snapshot" || !alive) return;
-          current = piece.view;
-          show(goalShown(piece.view));
-        })
-          .then(({ id, view }) => {
-            if (!alive) {
-              void unwatch(id);
-              return;
-            }
-            watching = id;
-            current = view;
-            show(goalShown(view));
-          })
-          .catch((error) => console.error("the goal could not be watched", error));
-        return () => {
-          alive = false;
-          if (watching != null) void unwatch(watching);
-        };
-      },
-      // Words for a goal done set a new one; for any other, they replace its words.
-      set: (objective, version, standing) =>
-        changeGoalOver(owner, current, seen(version), (view) => {
-          const goal = view?.goal;
-          return goal && goal.status !== "complete" ? { change: "edit", objective } : { change: "open", objective, ...(standing ? { standing: true } : {}) };
-        }),
-      past: () => goalPast(owner),
-      pause: (version) => changeGoalOver(owner, current, seen(version), () => ({ change: "pause" })),
-      resume: (version) => changeGoalOver(owner, current, seen(version), () => ({ change: "resume" })),
-      clear: (version) => changeGoalOver(owner, current, seen(version), () => ({ change: "clear" })),
-    },
+    goal: liveGoal({
+      residentId: owner,
+      machineName: options.address.machine,
+      account: actor ? { hub: actor.hub, account: actor.account } : null,
+    }),
     colleagues: (show) => {
       let detail = false;
       let key: string | null = null;
@@ -436,10 +304,10 @@ export function specimenSide(
   planWords: PlanWords,
   plan: PlanShown & { facts: PageSeams["facts"] },
   english: boolean,
-  side: { self: Address; goal?: string | null; history?: SideSeams["history"]; where: () => WhereShown | null },
+  side: { self: Address; solo?: boolean; tasks?: SourceOf; goal?: string | null; history?: SideSeams["history"]; where: () => WhereShown | null },
 ): SideSeams {
   let goal: GoalShown | null = side.goal === "none" ? null : (goalSamples(english, Date.now())[side.goal ?? "active"] ?? null);
-  const past: PastGoal[] = pastSamples(english, Date.now());
+  const past: PastGoal[] = side.solo ? [] : pastSamples(english, Date.now());
   // A goal done or cleared joins the earlier ones, as the World keeps it.
   const retire = () => {
     if (goal) past.push({ id: goal.id ?? `goal-${past.length}`, objective: goal.objective, done: goal.status === "complete", standing: goal.standing === true, created: goal.since - goal.worked, closed: Date.now(), statement: goal.statement ?? null });
@@ -453,6 +321,7 @@ export function specimenSide(
   return {
     words,
     self: side.self,
+    ...(side.tasks ? { tasks: side.tasks } : {}),
     ...(side.history ? { history: side.history } : {}),
     where: (show) => {
       show(side.where());
@@ -500,7 +369,7 @@ export function specimenSide(
       },
     },
     colleagues: (show) => {
-      show(teamSample(english));
+      show(side.solo ? [] : teamSample(english));
       return { stop: () => {}, detail: () => {} };
     },
   };

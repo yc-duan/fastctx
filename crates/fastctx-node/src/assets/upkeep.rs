@@ -82,6 +82,17 @@ async fn once(node: &Arc<Node>) -> Result<(), String> {
         blocking(library, |library| library.purge()).await?;
         tokio::time::sleep(PACE).await;
     }
+    let checking = node.clone();
+    fastctx_platform::task::blocking(move || super::copies::expire(&checking)).await?;
+    let device = assets.device();
+    loop {
+        let freed = blocking(library, move |library| library.release_legacy_files(device)).await?;
+        if freed.objects == 0 {
+            break;
+        }
+        fastctx_platform::readings::counter("sync.released_attachment_bytes").add(freed.bytes);
+        tokio::time::sleep(PACE).await;
+    }
     while blocking(library, |library| library.collect()).await?.objects > 0 {
         tokio::time::sleep(PACE).await;
     }

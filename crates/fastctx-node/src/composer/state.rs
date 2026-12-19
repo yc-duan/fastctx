@@ -24,6 +24,9 @@ pub struct Entry {
     /// moved among the words but never sent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub command: bool,
+    /// An interrupted steer may only be resent by an explicit user action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<fastctx_types::composer::Returned>,
 }
 
 impl Entry {
@@ -36,6 +39,7 @@ impl Entry {
             error: None,
             submitted: None,
             command: true,
+            returned: None,
         }
     }
 }
@@ -107,6 +111,12 @@ pub struct Stored {
     pub persisted: bool,
     #[serde(skip)]
     pub metadata_bytes: usize,
+    /// Explicit discards to publish atomically with this edit.
+    #[serde(skip)]
+    pub discarded: HashSet<NoticeId>,
+    /// Consumed in the same commit that publishes the returned drafts.
+    #[serde(skip)]
+    pub returned: Vec<NoticeId>,
     #[serde(skip)]
     pub document_names: HashSet<String>,
     #[serde(skip)]
@@ -263,6 +273,7 @@ impl Stored {
                     draft: entry.document.view(),
                     editing: !entry.editors.is_empty(),
                     sending: self.on_their_way(&entry.id),
+                    returned: entry.returned,
                     error: entry.error.clone(),
                 })
                 .collect(),
@@ -276,6 +287,7 @@ impl Stored {
                     draft: entry.document.view(),
                     editing: false,
                     sending: false,
+                    returned: entry.returned,
                     error: entry.error.clone(),
                 })
                 .collect(),
@@ -342,6 +354,7 @@ impl Stored {
             document: entry.document.metadata(),
             editing: observed && !entry.editors.is_empty(),
             sending: observed && self.on_their_way(&entry.id),
+            returned: entry.returned,
             error: entry.error.clone(),
         };
         State {
@@ -419,8 +432,12 @@ impl Stored {
             }
             Change::Detach { target, epoch, attachment } => {
                 let document = self.document(target, *epoch)?;
+                let old = document.attachments.len();
                 document.attachments.retain(|a| &a.id != attachment);
                 document.uploads.retain(|upload| &upload.id != attachment);
+                if old != document.attachments.len() {
+                    self.discarded.insert(attachment.clone());
+                }
                 Ok(())
             }
             Change::FilesOn { target, epoch, files_on } => {
@@ -428,6 +445,9 @@ impl Stored {
                 Ok(())
             }
             Change::Delete { id } => {
+                if let Some(entry) = self.queue.iter().chain(&self.unobserved).find(|e| &e.id == id) {
+                    self.discarded.extend(entry.document.attachments.iter().map(|a| a.id.clone()));
+                }
                 if self.unobserved.iter().any(|entry| &entry.id == id) {
                     self.unobserved.retain(|entry| &entry.id != id);
                     return Ok(());
@@ -515,6 +535,7 @@ mod tests {
                     error: None,
                     submitted: None,
                     command: false,
+                    returned: None,
                 });
                 id
             })

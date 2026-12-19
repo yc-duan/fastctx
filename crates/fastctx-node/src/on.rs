@@ -462,16 +462,10 @@ async fn there(
     // Its output goes straight to the `on` the script pipes it into when
     // that machine may take it from there (`world-run.md`, 数据跟着命令走).
     let piped = request.pipe_to.as_ref().is_some_and(|to| straight(node, &link, &account, &machine, to));
-    let attachments = {
-        let (reading, whose) = (node.clone(), origin.resident.clone());
-        fastctx_platform::task::blocking(move || crate::attachments::follow::known(&reading, &whose)).await
-    };
-    // A machine from before attachments went with a script runs it and
-    // leaves them behind, saying nothing: one the script reaches for them
-    // on is asked to upgrade instead.
-    if !attachments.is_empty()
-        && tokio::fs::read_to_string(&request.package.script).await.is_ok_and(|script| script.contains("attachments"))
-    {
+    let script =
+        tokio::fs::read_to_string(&request.package.script).await.map_err(|e| Failure::not_run(e.to_string()))?;
+    let attachments = crate::attachments::requested::for_script(node, origin.resident.clone(), &script).await;
+    if !attachments.is_empty() {
         match link
             .call(&machine, &account, Purpose::Look, RemoteCall::Facts)
             .await
@@ -886,7 +880,8 @@ pub async fn serve_on(
             take_piped(node, &origin, source, &path, &mut stream).await?;
             staged.input = Some(path);
         }
-        bring_files(node, &origin, how.attachments, &mut stream).await?;
+        let requested = crate::attachments::requested::paths(&staged.script, how.attachments);
+        bring_files(node, &origin, requested, &mut stream).await?;
         start(node, &origin, staged, how.writes_off, how.piped).await
     }
     .await;

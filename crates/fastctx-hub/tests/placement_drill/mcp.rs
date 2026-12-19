@@ -342,7 +342,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let (root, child) = node(base, MACHINE, "owner", listen).await?;
     let home = base.join("codex");
     let agent: AgentName = "codex".parse()?;
-    world.add_agent_login(MACHINE.parse()?, agent.clone(), home.clone()).await.context("adding the mock login")?;
+    registration::add_login(&world, MACHINE, &agent, &home).await?;
     world
         .change_agent_login(MACHINE.parse()?, agent.clone(), home.clone(), true, true, true, None, Some(true))
         .await
@@ -399,10 +399,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     if let Ok(login) = std::env::var("FASTCTX_DRILL_CLAUDE_HOME") {
         let claude: AgentName = "claude".parse()?;
         let login = PathBuf::from(login);
-        world
-            .add_agent_login(MACHINE.parse()?, claude.clone(), login.clone())
-            .await
-            .context("adding the Claude login")?;
+        registration::add_login(&world, MACHINE, &claude, &login).await?;
         world
             .change_agent_login(MACHINE.parse()?, claude.clone(), login.clone(), true, true, true, None, Some(true))
             .await

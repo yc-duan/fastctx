@@ -40,6 +40,7 @@ pub mod dissolve;
 mod egress;
 mod expiry;
 mod forget;
+pub mod founding;
 mod health;
 mod history_author;
 mod history_limits;
@@ -73,7 +74,6 @@ mod record_subscriptions;
 mod records;
 mod releases;
 mod renewal;
-mod sentinel_home;
 mod shares;
 mod skill_files;
 mod skill_storage;
@@ -300,6 +300,7 @@ pub(crate) struct Hub {
     /// The network's versions and the packages kept here, taken after
     /// `sessions` and `store`.
     updates: Mutex<updates::Updates>,
+    packages: fastctx_platform::hub_packages::Transfers,
     /// Told when the network is dissolved, and as each machine on it is
     /// told so (`dissolve`).
     dissolution: tokio::sync::Notify,
@@ -317,11 +318,8 @@ pub(crate) struct Hub {
     presence_changed: Arc<tokio::sync::Notify>,
     /// How many times who is online changed (`Hub::present`).
     presence: AtomicU64,
-    /// Held while a change in who is online is counted, looked at and
-    /// queued, so that of two at once the later counted is queued later.
-    /// The machines whose presence changed and is to be told, at the latest
-    /// count, and whether what changed is any but their numbers (`present`).
-    pending_presence: Mutex<HashMap<MachineName, (u64, bool)>>,
+    /// Coalesced by source, including all kinds that moved during the interval.
+    pending_presence: Mutex<HashMap<MachineName, presence::Change>>,
     presence_pending: Arc<tokio::sync::Notify>,
     /// What the hub counts for its health (`health`).
     health: health::Health,
@@ -334,9 +332,6 @@ pub(crate) struct Hub {
     /// Whether one of each machine's logins has the workbench open, as it
     /// last told (`workbench`).
     workbench: Mutex<HashMap<MachineName, bool>>,
-    /// The number each machine's agents and logins stand at, as its session
-    /// (by generation) last told (`workbench::numbers_heard`).
-    logins: Mutex<HashMap<MachineName, (u64, fastctx_types::numbers::Numbers)>>,
 }
 
 /// Full views built at once when many sessions are told of a change.
@@ -349,7 +344,9 @@ pub(crate) const VIEW_CHANGE_AT_MOST: usize = 192 * 1024;
 /// A member's open control connection.
 pub(crate) struct Session {
     replicated_records: bool,
+    replica_births: bool,
     key: PublicKey,
+    separate_notes: bool,
     account_records: bool,
     record_keys: Option<record_subscriptions::Records>,
     skill_files: bool,
@@ -388,6 +385,8 @@ pub(crate) struct Session {
     cancels: bool,
     /// Whether it reads who is online as it changes (`Down::Presence`).
     presence: bool,
+    number_updates: bool,
+    numbers: Option<fastctx_types::numbers::Numbers>,
     project_entry: bool,
     /// Whether it reads what changed in its view (`Down::View`).
     view_deltas: bool,
@@ -480,7 +479,7 @@ impl Hub {
         // past the view, and told again if the view holds it already.
         let rev = self.presence.load(Ordering::SeqCst);
         let trial = self.trial_of(name);
-        let (mut view, read) = {
+        let (mut projection, read) = {
             let store = self.store();
             let read = (store.sequence, store.view_reads.fetch_add(1, Ordering::SeqCst) + 1);
             if store.indexed().member(name).is_none_or(|member| member.key != key) {
@@ -488,16 +487,15 @@ impl Hub {
             }
             (views::view_for(self, &store, self, name, trial)?, read)
         };
-        view.presence = rev;
-        self.give(name, generation, &mut view, read);
-        Ok(view)
+        projection.view.presence = rev;
+        Ok(self.give(name, generation, projection, read))
     }
 
     /// Numbers `view`, given whole to `name`, and keeps it as what the next
     /// change to it is made against, when `name`'s session reads changes.
     /// One read before what the session was last given is given that
     /// instead: a view made earlier is never numbered past a later one.
-    fn give(&self, name: &MachineName, generation: u64, view: &mut View, read: (u64, u64)) {
+    fn give(&self, name: &MachineName, generation: u64, view: views::Projection, read: (u64, u64)) -> View {
         let out = self
             .sessions()
             .get(name)
@@ -505,8 +503,9 @@ impl Hub {
             .map(|session| session.out.clone());
         // Kept by the session's own queue, which every change to the view
         // passes through (`Outq::view_given`); it ends with the session.
-        if let Some(out) = out {
-            out.view_given(view, read);
+        match out {
+            Some(out) => out.view_given(view, read),
+            None => view.view,
         }
     }
 
@@ -547,7 +546,8 @@ impl Hub {
 
     fn push_view_batch(&self, sessions: Vec<(MachineName, PublicKey, u64, outq::Outq)>) {
         let trials: Vec<_> = sessions.iter().map(|(name, _, _, _)| self.trial_of(name)).collect();
-        let (views, read): (Vec<Result<View, String>>, (u64, u64)) = {
+        let presence = self.presence.load(Ordering::SeqCst);
+        let (views, read): (Vec<Result<views::Projection, String>>, (u64, u64)) = {
             let store = self.store();
             let read = (store.sequence, store.view_reads.fetch_add(1, Ordering::SeqCst) + 1);
             let indexed = store.indexed();
@@ -564,7 +564,7 @@ impl Hub {
             (views, read)
         };
         for ((name, _, _generation, out), view) in sessions.into_iter().zip(views) {
-            let view = match view {
+            let mut projection = match view {
                 Ok(view) => view,
                 Err(error) => {
                     self.log.line(format_args!("reading {name}'s machine notices: {error}"));
@@ -578,7 +578,8 @@ impl Hub {
             // that reads slowly is told one change to the newest view, and no
             // pusher numbers one past another's. One never given a view whole
             // is told to ask for it.
-            if out.view_changed(view, read) == Ok(false) {
+            projection.view.presence = presence;
+            if out.view_changed(projection, read) == Ok(false) {
                 let _ = out.send(Out::Frame(Down::DirectoryChanged));
             }
         }
@@ -593,63 +594,6 @@ impl Hub {
         let out = self.sessions().get(name).map(|session| session.out.clone());
         if let Some(out) = out {
             out.closed().await;
-        }
-    }
-
-    /// Whether `name` is connected, or how, changed: a member whose session
-    /// reads that is told how it is now, as it may see it; the others look
-    /// at the whole directory again. Nothing of who may do what changed, so
-    /// no call or transfer is cut; a session just come is told what is
-    /// afoot.
-    fn present(&self, name: &MachineName) {
-        self.present_as(name, true);
-    }
-
-    /// The numbers `name`'s answers stand at moved, nothing else of how it
-    /// is connected (`workbench::numbers_heard`): told to the members whose
-    /// sessions read presence, who alone read numbers. A member that reads
-    /// neither is not told to look at its whole directory again for them,
-    /// as it is for a machine coming or going: on a busy machine they move
-    /// every heartbeat or so.
-    pub(crate) fn present_numbers(&self, name: &MachineName) {
-        self.present_as(name, false);
-    }
-
-    fn present_as(&self, name: &MachineName, more_than_numbers: bool) {
-        let _timing = self.health.presence_queue.time();
-        let rev = self.presence.fetch_add(1, Ordering::SeqCst) + 1;
-        self.pending_presence
-            .lock()
-            .entry(name.clone())
-            .and_modify(|pending| *pending = (pending.0.max(rev), pending.1 || more_than_numbers))
-            .or_insert((rev, more_than_numbers));
-        self.presence_pending.notify_one();
-    }
-
-    fn publish_presence(&self, name: &MachineName, rev: u64, more_than_numbers: bool) {
-        let _timing = self.health.presence.time();
-        let store = self.store();
-        let indexed = store.indexed();
-        for reader in store.audience.readers(&indexed, name) {
-            if reader == *name {
-                continue;
-            }
-            let Some(member) = indexed.member(&reader) else { continue };
-            let session = self
-                .sessions()
-                .get(&reader)
-                .filter(|session| session.key == member.key)
-                .map(|session| (session.out.clone(), session.presence));
-            let Some((out, reads)) = session else { continue };
-            if !reads {
-                if more_than_numbers {
-                    self.presence_changed.notify_one();
-                }
-                continue;
-            }
-            if let Some(presence) = views::presence_for(&store, &indexed, self, &reader, name) {
-                let _ = out.send(Out::Frame(Down::Presence { machine: name.clone(), presence, rev }));
-            }
         }
     }
 
@@ -743,12 +687,12 @@ pub(crate) struct Kept {
 }
 
 /// The listener on `listen`: the one kept, when it listens there.
-pub(crate) async fn bind(kept: Option<Kept>, listen: SocketAddr) -> anyhow::Result<Kept> {
+pub(crate) fn bind(kept: Option<Kept>, listen: SocketAddr) -> anyhow::Result<Kept> {
     match kept {
         Some(kept) if kept.at == listen => Ok(kept),
         _ => {
             let listener =
-                TcpListener::bind(listen).await.map_err(|error| anyhow::anyhow!("listening on {listen}: {error}"))?;
+                network::listen(listen).map_err(|error| anyhow::anyhow!("listening on {listen}: {error}"))?;
             Ok(Kept { listener, at: listen })
         }
     }
@@ -930,19 +874,13 @@ fn open(dir: &Path, log: Arc<log::Log>) -> anyhow::Result<Opened> {
     })
 }
 
-async fn serving(
+fn assemble(
     dir: &Path,
-    kept: Option<Kept>,
+    opened: Opened,
     log: Arc<log::Log>,
     network: tokio::runtime::Handle,
-    // How far the work runtime and the network runtime ran (`watchdog`).
-    watched: (fastctx_platform::task::Watched, fastctx_platform::task::Watched),
-) -> anyhow::Result<Next> {
-    let opened = {
-        let dir = dir.to_path_buf();
-        let opening_log = log.clone();
-        fastctx_platform::task::spawn_blocking(move || open(&dir, opening_log)).await??
-    };
+    switched: tokio::sync::oneshot::Sender<()>,
+) -> Arc<Hub> {
     let Opened {
         durable_jobs,
         workers,
@@ -955,19 +893,9 @@ async fn serving(
         assets,
         ledgers,
         secrets,
-        tls,
         pin,
-        hub,
-        listen,
-        said,
-        driven,
+        ..
     } = opened;
-    let kept = bind(kept, listen).await?;
-    log.line(format_args!("{hub} listening on {listen}; certificate {pin}"));
-    for line in said {
-        log.line(format_args!("{line}"));
-    }
-    let (switched, mut switch) = tokio::sync::oneshot::channel();
     let hub = Arc::new(Hub {
         durable_jobs,
         workers,
@@ -1003,13 +931,42 @@ async fn serving(
         presence_pending: Arc::new(tokio::sync::Notify::new()),
         health: health::Health::default(),
         diagnostic_dir: dir.to_path_buf(),
+        packages: fastctx_platform::hub_packages::Transfers::new(dir),
         account_records,
         assets,
         troubles,
         workbench: Mutex::new("hub workbench", Rank::HUB_WORKBENCH, HashMap::new()),
-        logins: Mutex::new("hub logins told", Rank::HUB_WORKBENCH, HashMap::new()),
     });
+    // Establish the coordination file under the hub service identity.
+    if let Err(error) = hub.packages.begin() {
+        hub.log.line(format_args!("opening the package transfer lock: {error}"));
+    }
     let _ = hub.this.set(Arc::downgrade(&hub));
+    hub
+}
+
+async fn serving(
+    dir: &Path,
+    kept: Option<Kept>,
+    log: Arc<log::Log>,
+    network: tokio::runtime::Handle,
+    // How far the work runtime and the network runtime ran (`watchdog`).
+    watched: (fastctx_platform::task::Watched, fastctx_platform::task::Watched),
+) -> anyhow::Result<Next> {
+    let opened = {
+        let dir = dir.to_path_buf();
+        let opening_log = log.clone();
+        fastctx_platform::task::spawn_blocking(move || open(&dir, opening_log)).await??
+    };
+    let kept = bind(kept, opened.listen)?;
+    log.line(format_args!("{} listening on {}; certificate {}", opened.hub, opened.listen, opened.pin));
+    for line in &opened.said {
+        log.line(format_args!("{line}"));
+    }
+    let (switched, mut switch) = tokio::sync::oneshot::channel();
+    let tls = opened.tls.clone();
+    let driven = opened.driven;
+    let hub = assemble(dir, opened, log, network, switched);
     // Sealed while it runs, every machine is sent a view that says so, what
     // is afoot elsewhere is told no more, and every call and stream between
     // machines but an answer to work ends (design §28.41).
@@ -1107,7 +1064,34 @@ async fn serving(
     }
     let settled = dissolve::settled(&hub);
     tokio::pin!(settled);
-    let replaced = renewal::replaced();
+    let mut restarting = fastctx_platform::hub_packages::Restart::new(dir);
+    let replaced = async {
+        let version = renewal::replaced().await;
+        restarting = fastctx_platform::hub_packages::Restart::new(dir);
+        let mut waiting = false;
+        loop {
+            match restarting.ready() {
+                Ok(true) => {
+                    if restarting.expired() {
+                        hub.log.line(format_args!("package transfers are still active after the restart grace period"));
+                    }
+                    break;
+                }
+                Ok(false) => {
+                    if !waiting {
+                        hub.log.line(format_args!("waiting for package transfers before restarting on {version}"));
+                        waiting = true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+                Err(error) => {
+                    hub.log.line(format_args!("checking the transfer lock before restarting: {error}"));
+                    break;
+                }
+            }
+        }
+        version
+    };
     tokio::pin!(replaced);
     // These workers enqueue durable work before awaiting it. Recreating them
     // on every accept would abandon their waits and duplicate that work.
@@ -1216,6 +1200,17 @@ pub(crate) async fn connected(
         refuse(&mut socket, Refusal::Protocol { hub: PROTOCOL, version: env!("CARGO_PKG_VERSION").to_string() }).await;
         return;
     }
+    // A handover is a transfer between hubs, with its own format checks.
+    // Decline clients before registration, a session, or any asset work.
+    if !matches!(intent, Intent::Handover { .. }) && !fastctx_types::update::supports_client(&version) {
+        fastctx_platform::readings::counter("hub.control.client_too_old").add(1);
+        let reason = format!(
+            "This hub requires Fastctx {} or later. Install an update on this device and reconnect. Your membership is unchanged.",
+            fastctx_types::update::MINIMUM_CLIENT
+        );
+        refuse(&mut socket, Refusal::Broken { reason }).await;
+        return;
+    }
     let stopped = hub.clone();
     tokio::select! {
         () = intended(hub, socket, path, binding, intent, peer) => {}
@@ -1267,6 +1262,7 @@ async fn intended(
             wire::CONTROL_PATH,
             Intent::Session {
                 replicated_records,
+                replica_births,
                 key,
                 proof,
                 letters,
@@ -1290,6 +1286,7 @@ async fn intended(
                 profiles,
                 machine_updates,
                 history_switch,
+                separate_notes,
                 account_records,
                 record_keys,
                 skill_files,
@@ -1298,6 +1295,8 @@ async fn intended(
                 left,
                 cancels,
                 presence,
+                number_updates,
+                packed_control,
                 parts,
                 call_details,
                 view_deltas,
@@ -1306,6 +1305,7 @@ async fn intended(
         ) => {
             let said = control::Said {
                 replicated_records,
+                replica_births,
                 through,
                 direct,
                 interfaces,
@@ -1326,6 +1326,7 @@ async fn intended(
                 profiles,
                 machine_updates,
                 history_switch,
+                separate_notes,
                 account_records,
                 record_keys,
                 skill_files,
@@ -1334,6 +1335,8 @@ async fn intended(
                 left,
                 cancels,
                 presence,
+                number_updates,
+                packed_control,
                 parts,
                 call_details,
                 view_deltas,
@@ -1434,5 +1437,6 @@ fn presence_of(session: &Session) -> views::Presence {
         reach: fastctx_net::directory::Reach { seen, interfaces: session.interfaces.clone() },
         paths: session.paths.clone(),
         strain: session.strain,
+        numbers: session.numbers,
     }
 }

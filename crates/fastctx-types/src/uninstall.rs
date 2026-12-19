@@ -64,6 +64,15 @@ pub struct Plan {
     pub managed: Option<Managed>,
 }
 
+impl Plan {
+    /// Identifies exactly what was displayed for confirmation, including the
+    /// local hub and the numbering used for subsequent progress reports.
+    pub fn fingerprint(&self) -> serde_json::Result<String> {
+        use sha2::{Digest as _, Sha256};
+        Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Left {
     pub kind: String,

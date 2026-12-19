@@ -1,0 +1,41 @@
+.retained-jobs .sheet-body {
+  display: flex;
+  flex-direction: column;
+  width: min(46rem, 100vw - 32px);
+  height: min(44rem, 88dvh - 20px);
+}
+.retained-jobs [hidden] { display: none; }
+.old-jobs-index {
+  flex: 1;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.old-jobs-index button {
+  text-align: left;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  border-radius: var(--radius-m);
+  padding: var(--space-3);
+}
+.old-jobs-index button:hover,
+.old-jobs-index button[aria-current] { background: var(--fill); }
+.old-jobs-index code {
+  width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.old-jobs-index small, .old-jobs-status { color: var(--text-2); }
+.old-jobs-status {
+  padding-top: var(--space-3);
+  max-height: 7em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.retained-jobs .sheet-foot { margin-top: 0; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .retained-jobs .sheet-body { width: 100%; height: 92dvh; }
+}

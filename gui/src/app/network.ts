@@ -7,8 +7,8 @@
 
 import type { HubAccounts } from "../world/accounts";
 import type { WorldNow } from "../world/bridge";
-import type { MachineWho, ResidentNow } from "../world/world";
-import { indexOf } from "./world-index";
+import type { MachineWho, ResidentNow, WhoReply } from "../world/world";
+import { indexOf, pair } from "./world-index";
 
 const KEPT = "network";
 
@@ -69,9 +69,10 @@ export function viewOf(world: WorldNow, hub: string | null): WorldNow {
   if (hubs.length < 2 || hub === null) return world;
   const shown = hubs.find((one) => one.hub === hub);
   if (!shown) return world;
-  const others = hubs.filter((one) => one.hub !== hub);
+  const otherNetworks = hubs.filter((one) => one.hub !== hub);
   const nodes = world.nodes.hubs.find((one) => one.hub === hub);
-  const presence = indexOf(world).presence;
+  const local = indexOf(world);
+  const presence = local.presence;
   // Only an explicit Look decision can place a machine exclusively in another network.
   const keepsMachine = (name: string) => {
     if (name === world.here) return true;
@@ -81,22 +82,50 @@ export function viewOf(world: WorldNow, hub: string | null): WorldNow {
   };
   // A project belongs to the network whose server keeps its ledger; one no
   // server knows is this computer's own and shows in every network.
-  const elsewhere = new Set(others.flatMap((one) => one.projects.map((project) => project.name)));
+  const elsewhere = new Set(otherNetworks.flatMap((one) => one.projects.map((project) => project.name)));
   const own = new Set(shown.projects.map((project) => project.name));
   const keepsTown = (town: string | null) => !town || own.has(town) || !elsewhere.has(town);
   const keepsResident = (resident: ResidentNow) =>
     keepsTown(resident.town) && (resident.about.acting.kind === "here" || resident.about.acting.accounts.some((account) => account.hub === hub));
+  const towns = world.towns.filter((town) => keepsTown(town.town));
+  const scope = world.who.scope.kind === "world" ? { ...world.who.scope, towns } : world.who.scope;
+  const visible = new Set<string>();
+  const members = new Set(shown.members.map((one) => one.name));
+  const elsewhereMachines = new Set(otherNetworks.flatMap((one) => one.members.map((member) => member.name)));
+  const select = (reply: WhoReply): WhoReply => {
+    const residents = reply.residents.filter(keepsResident);
+    const jobs = reply.jobs.filter((job) => {
+      if (!keepsTown(job.town ?? null) || (job.account && job.account.hub !== hub)) return false;
+      const owner = "resident" in job.owner ? local.residents.get(pair(job.owner.machine, job.owner.resident)) : null;
+      if (owner) return keepsResident(owner);
+      if (job.account || job.town || job.machine === world.here) return true;
+      const [bare, written] = job.machine.split(".");
+      if (written) return written === shown.name;
+      return members.has(bare!) || !elsewhereMachines.has(bare!);
+    });
+    for (const one of residents) visible.add(one.about.id);
+    for (const job of jobs) visible.add(job.job);
+    if (residents.length === reply.residents.length && jobs.length === reply.jobs.length) return reply;
+    return { ...reply, residents, jobs };
+  };
   const who = (machine: MachineWho): MachineWho | null => {
     const name = machine.kind === "answered" ? machine.reply.machine : machine.machine;
     if (!keepsMachine(name)) return null;
-    const residents = machine.kind === "answered" ? machine.reply.residents.filter(keepsResident) : null;
-    return machine.kind !== "answered" || residents!.length === machine.reply.residents.length ? machine : { ...machine, reply: { ...machine.reply, residents: residents! } };
+    if (machine.kind === "answered") {
+      const reply = select(machine.reply);
+      return reply === machine.reply ? machine : { ...machine, reply };
+    }
+    if (machine.kind !== "offline" || !machine.last) return machine;
+    const last = select(machine.last);
+    return last === machine.last ? machine : { ...machine, last };
   };
+  const machines = world.who.machines.map(who).filter((one): one is MachineWho => one !== null);
+  const others = world.who.others?.filter((entry) => visible.has(entry.id));
   return {
     ...world,
-    who: { ...world.who, machines: world.who.machines.map(who).filter((one): one is MachineWho => one !== null) },
+    who: { ...world.who, scope, machines, ...(others ? { others } : {}) },
     nodes: { ...world.nodes, hubs: nodes ? [nodes] : [] },
-    towns: world.towns.filter((town) => keepsTown(town.town)),
+    towns,
     accounts: { ...world.accounts, hubs: [shown as HubAccounts] },
   };
 }

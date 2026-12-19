@@ -10,9 +10,8 @@
 // its ring stands: in ink while it is online, faint while it is away, in
 // clay while something works on it; the lines are the hub's alone. Nearer,
 // the drops open into the machines' rings, drawn along the very line the
-// pen draws them nearer still, with the lines down to them, but no names
-// yet: the box's and its groups' are on the blocks, and a machine's is said
-// over it when the pointer rests there. Near, it is the paper: the rings in
+// pen draws them nearer still. Names appear beside the rings as soon as
+// each row has room for text and a tap. Near, it is the paper: the rings in
 // the pen's ink, the lines, the names and, nearer still, what each machine
 // is. The names are never written smaller than the page writes, and grow
 // with the paper only as it is brought nearer than its own size; one with
@@ -38,6 +37,7 @@ import { boxParts, groupMoreKey, nameInGroup } from "./machine-groups";
 import { BAND, KNOT, MapLayout, RING, ROW, ROWS, TITLE, TRUNK, type GroupNode, type Placement, type Prepared } from "./map-layout";
 import type { MapHub, MapLink, MapNode, MapPerson } from "./map-nodes";
 import type { PeopleWords } from "./people-words";
+import { namedRings, ringNames } from "./map-ring-names";
 
 export interface MachineMapOptions {
   words: MachinesWords;
@@ -206,6 +206,7 @@ export class MachineMap {
    *  is the first two, as its boxes. */
   private band = 2;
   private far = false;
+  private namedRings = false;
   /** The scale the paper is drawn from, a phone's or a computer's. */
   private paper = PAPER;
   /** Whether the drawing is laid for a narrow screen, as of the last
@@ -337,7 +338,8 @@ export class MachineMap {
   /** How wide the name written beside a machine or a hub is on the screen
    *  now, or nothing where none is written. */
   nameWidth(key: string): number {
-    const named = this.words.querySelector<HTMLElement>(`[data-name="${CSS.escape(key)}"]`);
+    const layer = this.namedRings && !key.startsWith("hub:") ? this.blocks : this.words;
+    const named = layer.querySelector<HTMLElement>(`[data-name="${CSS.escape(key)}"]`);
     const name = named?.classList.contains("mw-hub") ? named : named?.firstElementChild;
     return name ? name.getBoundingClientRect().width : 0;
   }
@@ -345,7 +347,7 @@ export class MachineMap {
   /** Whether the drawing is seen from afar now: its boxes, not its
    *  machines. */
   get distant(): boolean {
-    return this.far;
+    return this.far && !this.namedRings;
   }
 
   fit(): void {
@@ -793,7 +795,10 @@ export class MachineMap {
     const band = Math.min(2, this.surface.camera.view.level);
     const far = band < 2;
     const turned = far !== this.far;
-    const ringed = band !== this.band;
+    const names = band === 1 && !!this.placement &&
+      namedRings(this.placement.room - 5 - NAME_AIR, this.surface.camera.view.scale, this.textSize("--size-fine"));
+    const ringed = band !== this.band || this.namedRings !== names;
+    this.namedRings = names;
     this.far = far;
     this.band = band;
     if (turned) this.element.classList.toggle("map-far", far);
@@ -828,6 +833,10 @@ export class MachineMap {
       return [{ key: more.key, kind: "group", point: [x + width - MORE / 2, y + group.strip / 2], radius: group.strip / 2, box: { x: x + width - MORE, y, width: MORE, height: group.strip, corners: [0, corners[1], corners[2], 0] }, label: more.label }];
     });
     const label = (group: Placement["groups"][number]) => (group.kind === "adding" ? (this.options.people?.addPerson ?? "") : group.label);
+    const target = (point: Point, named: boolean) => ({
+      x: point[0] - RING - 10, y: point[1] - ROW / 2, height: ROW,
+      width: 2 * RING + 20 + (named ? placement.room - NAME_AIR : 0),
+    });
     let items: CanvasItem[];
     if (far) {
       // Seen from afar a group is pressed anywhere over its machines, before
@@ -836,14 +845,14 @@ export class MachineMap {
       const pressed = (group: GroupNode): CanvasItem => ({ key: group.key, kind: "group", point: group.point, radius: 0, box: { ...group.box }, label: group.label, sub: this.countOf(group) });
       const groups = placement.groups.filter((group) => group.within).map(pressed);
       const boxes = placement.groups.filter((group) => !group.within && group.kind !== "adding").map(pressed);
-      // Under a finger the rings are too small to tell apart: they are
-      // pressed only nearer, the group or box flown to meanwhile.
+      // Where the name fits it enlarges the target along the row.
+      // With only small rings to aim at, a finger brings the group closer.
       const rings =
-        this.band === 1 && matchMedia("(pointer: fine)").matches
+        this.band === 1 && (this.namedRings || matchMedia("(pointer: fine)").matches)
           ? scene.nodes.flatMap((node): CanvasItem[] => {
               const point = placement.machines.get(node.key);
               if (!point || node.hold === "visitor") return [];
-              return [{ key: node.key, kind: "machine", point, radius: RING, box: { x: point[0] - RING - 10, y: point[1] - ROW / 2, width: 2 * RING + 20, height: ROW }, label: node.name, sub: node.sub, quiet: true }];
+              return [{ key: node.key, kind: "machine", point, radius: RING, box: target(point, this.namedRings), label: node.name, sub: node.sub, quiet: !this.namedRings }];
             })
           : [];
       items = [...hubs, ...rings, ...groups, ...boxes];
@@ -864,12 +873,12 @@ export class MachineMap {
         })),
         ...scene.adds.flatMap((hub): CanvasItem[] => {
           const point = this.pointOf(addKey(hub));
-          return point ? [{ key: addKey(hub), kind: "machine", point, radius: RING, label: scene.waiting.has(hub) ? words.waitingJoin : words.addMachine }] : [];
+          return point ? [{ key: addKey(hub), kind: "machine", point, radius: RING, box: target(point, true), label: scene.waiting.has(hub) ? words.waitingJoin : words.addMachine }] : [];
         }),
         // A visitor's machine is only seen: nothing to press.
         ...scene.nodes.flatMap((node): CanvasItem[] => {
           const point = placement.machines.get(node.key);
-          return point && node.hold !== "visitor" ? [{ key: node.key, kind: "machine", point, radius: RING, label: node.name, sub: node.sub }] : [];
+          return point && node.hold !== "visitor" ? [{ key: node.key, kind: "machine", point, radius: RING, box: target(point, true), label: node.name, sub: node.sub }] : [];
         }),
       ];
     }
@@ -1166,7 +1175,7 @@ export class MachineMap {
     }
     const seen = this.inView();
     const away = !this.blocksRegion || !holds(this.blocksRegion, seen);
-    const key = `${this.markings}:${this.compositions}:${this.band}:${this.pointed}`;
+    const key = `${this.markings}:${this.compositions}:${this.band}:${this.namedRings}:${this.pointed}`;
     const rescaled = !this.blocksScale || Math.abs(Math.log2(scale / this.blocksScale)) > 0.25;
     if (key === this.blocksDrawn && !away && !rescaled) return;
     if (away || rescaled) this.blocksRegion = { x: seen.x - seen.width * HEADS_AHEAD, y: seen.y - seen.height * HEADS_AHEAD, width: seen.width * (1 + 2 * HEADS_AHEAD), height: seen.height * (1 + 2 * HEADS_AHEAD) };
@@ -1224,6 +1233,7 @@ export class MachineMap {
         if (said) html.push(`<div class="mb-head group ${state}${this.pointed === group.key ? " within" : ""}" style="${ringed ? spot(group.box.x, group.box.y + BAND, group.box.width, -groupLine) : spot(group.box.x, y, group.box.width, HEAD_TOP)}">${said.html}</div>`);
       }
     }
+    if (this.namedRings) html.push(...ringNames(scene, placement, region, placement.room - 5 - NAME_AIR));
     this.blocks.innerHTML = html.join("");
   }
 

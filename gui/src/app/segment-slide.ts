@@ -20,7 +20,7 @@ import { reducedMotion } from "../motion";
 /** The switches whose chosen side slides: two or a few choices side by
  *  side, the chosen one washed. */
 const TRACKS =
-  ".segmented, .model-speeds, .picker-kinds, .ml-views, .map-roles, .mp-ranges, .logins-tabs, .data-tabs, .mp-tabs, .ledger-switch";
+  ".segmented, .model-speeds, .ml-views, .map-roles, .mp-ranges, .mp-tabs, .ledger-switch";
 
 /** How many frames a switch drawn anew is waited for: a place's page,
  *  tabs and all, comes once its address has changed. */

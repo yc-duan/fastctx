@@ -135,68 +135,50 @@ pub(crate) async fn open(
     path: String,
     decoding: Decoding,
 ) -> std::result::Result<(Reply, Lease), Failure> {
-    if let Some(machine) = machine.filter(|machine| !node.is_here(machine)) {
-        // A job's output the copy here has whole, or what came of it while
-        // its machine is away, is read here (plan 3-5); as history read it
-        // (`Immutable`), only whole.
-        if let Some((job, immutable)) = output_job(&decoding)
-            && let Some((copy, whole)) = copied::output(node, &machine, job, &path).await
-            && (whole || !immutable)
-        {
-            let local = copy.path().to_string_lossy().into_owned();
-            return opened_here(node, from, Some((machine.name.clone(), path)), local, decoding, Some((copy, whole)))
-                .await;
+    let immutable = matches!(decoding, Decoding::Immutable { .. });
+    let remote = machine.filter(|machine| !node.is_here(machine));
+    if let Some((job, archive)) = decoding.output() {
+        if let Some(archive) = archive {
+            // The caller asked the conversation for an archive. Its path
+            // belongs to the executor and is never opened on this machine.
+            if remote.is_none() {
+                let owner = &archive.owner;
+                if !node.is_me(&owner.machine)
+                    || node.residents.is_deleting(&owner.resident)
+                    || (node.is_me(&from)
+                        && !crate::admission::seen::resident(
+                            node,
+                            crate::admission::seen::Looker::Here(&Acting::Here),
+                            &owner.resident,
+                        ))
+                {
+                    return Err(Failure::refused("this conversation is not available here"));
+                }
+                let executor = Written::from(archive.executor.clone());
+                let copy = copied::output(node, &executor, job, &path, Some(owner.resident.clone()))
+                    .await
+                    .filter(|copy| copy.whole)
+                    .ok_or_else(|| Failure::output_not_retained("the conversation has no complete copy of this job"))?;
+                let local = copy.file.path().to_string_lossy().into_owned();
+                return opened_here(node, from, Some((node.machine(), path)), local, decoding, Some(copy)).await;
+            }
+        } else if remote.is_some() || gone(&path) {
+            let executor = remote.clone().unwrap_or_else(|| node.machine().into());
+            if let Some(copy) = copied::output(node, &executor, job, &path, None).await
+                && (copy.whole || !immutable)
+                && projection::matches(&decoding, &copy.notes)
+            {
+                let local = copy.file.path().to_string_lossy().into_owned();
+                return opened_here(node, from, Some((executor.name, path)), local, decoding, Some(copy)).await;
+            }
         }
+    }
+    if let Some(machine) = remote {
         let (link, account) = node.speaking(&Acting::Here, &machine, Purpose::Hands).await.map_err(failed)?;
         let (reply, lease) = fastctx_net::lines::open(link, machine.name, account, path, decoding).await?;
         return Ok((reply, Lease::Remote(lease)));
     }
-    // A job run here whose files went as their retention says, its output
-    // whole in its conversation's scope here (`job_assets::whole_here`), is
-    // read from there as a copy of another machine's job is. Its notes went
-    // with its files: history that read some of them is told they changed.
-    if let Some((job, immutable)) = kept_output_job(&decoding)
-        && gone(&path)
-    {
-        let here = Written { name: node.machine(), hub: None };
-        if let Some((copy, whole)) = copied::output(node, &here, job, &path).await
-            && (whole || !immutable)
-        {
-            let local = copy.path().to_string_lossy().into_owned();
-            return opened_here(node, from, Some((here.name, path)), local, decoding, Some((copy, whole))).await;
-        }
-    }
     opened_here(node, from, None, path, decoding, None).await
-}
-
-/// The job whose output `decoding` reads, and whether history read it so
-/// (`Immutable`), which takes it only whole. History's notes on it are kept
-/// beside its files alone: one read with them is read there (codex-847f57fd
-/// #6).
-fn output_job(decoding: &Decoding) -> Option<(&fastctx_types::JobId, bool)> {
-    match decoding {
-        Decoding::Output { job } => Some((job, false)),
-        Decoding::Immutable { decoding: inner, annotation, .. } if annotation.as_deref().is_none_or(str::is_empty) => {
-            match inner.as_ref() {
-                Decoding::Output { job } => Some((job, true)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// The job whose output `decoding` reads, and whether history read it so
-/// (`Immutable`), which takes it only whole, whatever notes it read with it.
-fn kept_output_job(decoding: &Decoding) -> Option<(&fastctx_types::JobId, bool)> {
-    match decoding {
-        Decoding::Output { job } => Some((job, false)),
-        Decoding::Immutable { decoding: inner, .. } => match inner.as_ref() {
-            Decoding::Output { job } => Some((job, true)),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 /// Whether nothing is at `path` on this machine any more.
@@ -222,11 +204,11 @@ async fn opened_here(
     standing_for: Option<(MachineName, String)>,
     path: String,
     decoding: Decoding,
-    copy: Option<(crate::attachments::kept_here::Passing, bool)>,
+    copy: Option<copied::Copy>,
 ) -> std::result::Result<(Reply, Lease), Failure> {
-    let (copy, copy_whole) = match copy {
-        Some((copy, whole)) => (Some(copy), Some(whole)),
-        None => (None, None),
+    let (copy, copy_whole, archived) = match copy {
+        Some(copy) => (Some(copy.file), Some(copy.whole), copy.notes),
+        None => (None, None, Vec::new()),
     };
     let initializing = crate::initializing::take().await?;
     let (decoding, expected, policy, annotation) = match decoding {
@@ -253,7 +235,7 @@ async fn opened_here(
         // Written out from the copy here: no record of the job on this
         // machine, and the file grows no more.
         Decoding::Output { .. } if copy.is_some() => (None, None),
-        Decoding::Output { job } => {
+        Decoding::Output { job, .. } => {
             let found = crate::look::look_here(node, job.as_str()).await?.0;
             let Some(fastctx_types::town::Looked::Job { record, .. }) = found else {
                 return Err(Failure::output_not_retained("the output job is no longer retained"));
@@ -327,8 +309,13 @@ async fn opened_here(
                 None => complete(record_path.as_deref()).map_err(failed)?,
             };
             let extent = Extent { length: index.length, complete, version: 0 };
-            let (projection, writes, writes_revision) =
-                projection::open(&read_path, snapshot.size, note_path.as_deref(), &cancel).map_err(failed)?;
+            let (projection, writes, writes_revision) = if archived.is_empty() {
+                projection::open(&read_path, snapshot.size, note_path.as_deref(), &cancel).map_err(failed)?
+            } else {
+                let notes =
+                    fastctx_hands::run::projection::CapturedNotes::archived(snapshot.size, archived).map_err(failed)?;
+                (Some(notes), Vec::new(), None)
+            };
             projection::verify(projection.as_ref(), expected_annotation.as_deref()).map_err(failed)?;
             Ok::<_, Failure>(State {
                 index: Some(index),

@@ -34,6 +34,8 @@ struct Asked {
 #[derive(Clone, Serialize, Deserialize)]
 struct Ownership {
     actor: AccountName,
+    #[serde(default)]
+    actor_opened: Option<Timestamp>,
     account: AccountName,
     address: Address,
     shared_on: Option<MachineName>,
@@ -42,12 +44,13 @@ struct Ownership {
 
 impl From<Access> for Ownership {
     fn from(access: Access) -> Self {
-        let Access { actor, conversation } = access;
+        let Access { actor, actor_opened, conversation } = access;
         // The owning account needs no shared-machine grant. For another
         // actor, check already verified the bounded seal of the birth machine.
         let shared = actor != conversation.account;
         Self {
             actor,
+            actor_opened: Some(actor_opened),
             account: conversation.account,
             address: conversation.address,
             shared_on: shared.then_some(conversation.shared_on).flatten(),
@@ -57,9 +60,16 @@ impl From<Access> for Ownership {
 }
 
 impl Ownership {
-    fn access(&self) -> Access {
-        Access {
+    fn access(&self, owner_opened: Timestamp) -> Result<Access, String> {
+        // A legacy record names the owner's incarnation. It cannot
+        // establish the identity of a different editor after a restart.
+        let actor_opened = self
+            .actor_opened
+            .or_else(|| (self.actor == self.account).then_some(owner_opened))
+            .ok_or("the earlier deletion does not identify this editor; check the record again")?;
+        Ok(Access {
             actor: self.actor.clone(),
+            actor_opened,
             conversation: Conversation {
                 account: self.account.clone(),
                 address: self.address.clone(),
@@ -69,7 +79,7 @@ impl Ownership {
                 identity: None,
                 birth: Default::default(),
             },
-        }
+        })
     }
 }
 
@@ -99,7 +109,7 @@ pub(crate) fn register(hub: &Arc<Hub>) {
         let Recorded { asked, opened, access } = recorded;
         let Asked { from, key, account, conversation: _, request } = asked;
         let owner = access.as_ref().map_or(&account, |access| &access.account).clone();
-        let gate = access.as_ref().map(Ownership::access);
+        let gate = access.as_ref().map(|a| a.access(opened)).transpose().map_err(Failure::new)?;
         if let Some(access) = &gate {
             super::acts_for(&hub, &from, &key, &account).map_err(Failure::new)?;
             super::check(&hub, &hub.store(), &from, &key, &owner, opened, access).map_err(Failure::new)?;
@@ -184,7 +194,7 @@ async fn submit(
         Err(failure) => return crate::submitted::told(Err(failure)),
     };
     if let Some(access) = access {
-        let access = access.access();
+        let access = access.access(opened)?;
         super::check(hub, &hub.store(), &from, &member_key, &access.conversation.account, opened, &access)?;
         let Told::AccountRecords { response } = told else {
             return Err("the record deletion received an unexpected reply".into());

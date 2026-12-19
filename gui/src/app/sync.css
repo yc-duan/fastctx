@@ -13,6 +13,7 @@
 /* The agents' pages' frame fills its window; here it is a column in the
    page's own scroller. */
 .sy.lg-app {
+  container: sync / inline-size;
   display: block;
   height: auto;
   overflow: visible;
@@ -426,6 +427,9 @@
     padding: 0 var(--gutter);
   }
 
+}
+
+@container sync (max-width: 46em) {
   .sy-link {
     column-gap: 10px;
     padding-inline: 0;
@@ -464,7 +468,32 @@
   }
 
   .sy-list {
-    --cols: minmax(0, 1fr) auto 14px;
+    --cols: minmax(0, 1.1fr) minmax(0, 1fr) 14px;
+  }
+
+  .sy-list .lg-family-head.lg-cols {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .sy-list .lg-family h2 { white-space: normal; }
+  .sy-list .lg-row.lg-cols {
+    gap: var(--space-2);
+    padding: 9px 6px;
+  }
+  .sy-list .sy-name {
+    display: grid;
+    grid-template-columns: auto minmax(0,1fr);
+    gap: 2px var(--space-2);
+  }
+  .sy-list .sy-name small {
+    grid-column: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--size-fine);
+  }
+  .sy-list .sy-first {
+    white-space: normal;
+    text-align: right;
+    overflow-wrap: anywhere;
   }
 
   .sy-list .lg-family-head > span,

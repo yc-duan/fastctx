@@ -2,23 +2,27 @@
 //! Larger snapshots retain bounded staging before the head makes them visible.
 use super::*;
 
-pub(crate) fn put(
-    directory: &ConversationDir,
-    handover: Handover,
-    imported: Option<Timestamp>,
-) -> io::Result<Handover> {
+#[derive(Clone, Copy)]
+pub(crate) enum Publication {
+    Import(Option<Timestamp>),
+    Record,
+    Sending,
+}
+
+pub(crate) fn put(directory: &ConversationDir, handover: Handover, purpose: Publication) -> io::Result<Handover> {
     // Import already owns the family's migration gate; normal publication
     // owns only this handover's gate, never two gates at the same rank.
-    let gate = imported.is_none().then(|| GATES.get(&directory.path().join(format!("handover-{}", handover.id))));
+    let gate = (!matches!(purpose, Publication::Import(_)))
+        .then(|| GATES.get(&directory.path().join(format!("handover-{}", handover.id))));
     let _gate = gate.as_ref().map(|gate| gate.lock());
-    collect_inputs(directory, handover.id.as_str())?;
-    let prior = records::read(directory, |rows| header(rows, handover.id.as_str()))?;
+    let prior = before_publication(directory, handover.id.as_str())?;
     if prior.as_ref().is_some_and(|prior| prior.turn.is_some() || prior.unresolved.is_some()) {
         return records::read(directory, |rows| {
             get(rows, &handover.id)?.ok_or_else(|| Error::new("handover disappeared"))
         });
     }
-    if handover.inputs.len() > INPUTS || serde_json::to_vec(&handover)?.len() > BYTES {
+    let size = fastctx_types::json_size(&handover)?;
+    if handover.inputs.len() > INPUTS || size > BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "handover exceeds its 16,384 input / 64 MiB admission budget",
@@ -51,10 +55,24 @@ pub(crate) fn put(
     let (id, turn, attempting, count) =
         (handover.id.clone(), handover.turn.clone(), handover.attempting, handover.inputs.len());
     let published = revision.clone();
-    let modified = imported.unwrap_or_else(Timestamp::now);
-    let installed = records::write_at(directory, Priority::Interactive, 16 * 1024 + small.len() * 8192, move |rows| {
+    let modified = match purpose {
+        Publication::Import(Some(at)) => at,
+        _ => Timestamp::now(),
+    };
+    // For an ordinary submission the sending mark and the recoverable
+    // snapshot reach disk together. Keep large inbox rewrites bounded.
+    let sending = matches!(purpose, Publication::Sending);
+    let inline = sending && count <= 4 && size <= sending::BATCH_BYTES;
+    let staged = sending && !inline;
+    let attempting = attempting && !staged;
+    let mark = if inline { handover.inputs.iter().map(|p| p.delivery.id.clone()).collect() } else { Vec::new() };
+    let bytes = 16 * 1024 + small.len() * 8192 + if inline { size } else { 0 };
+    let installed = records::write_at(directory, Priority::Interactive, bytes, move |rows| {
         if header(rows, id.as_str())?.is_some_and(|head| head.turn.is_some() || head.unresolved.is_some()) {
             return Ok(false);
+        }
+        for input in mark {
+            crate::inbox::sending_in(rows, &input)?;
         }
         install_inputs(rows, id.as_str(), &published, small)?;
         let actual: i64 = rows.connection().query_row(
@@ -73,7 +91,11 @@ pub(crate) fn put(
         Ok(true)
     })?;
     if installed {
-        Ok(Handover { revision, ..handover })
+        let mut handover = Handover { revision, ..handover };
+        if staged {
+            sending::stage(directory, &mut handover)?;
+        }
+        Ok(handover)
     } else {
         records::read(directory, |rows| get(rows, &handover.id)?.ok_or_else(|| Error::new("handover disappeared")))
     }

@@ -11,6 +11,8 @@
 //! make for it, as a resident working there opens one.
 
 mod admission;
+mod limits;
+pub(crate) use limits::same_grant;
 pub(crate) mod submission;
 
 use std::sync::Arc;
@@ -62,7 +64,7 @@ pub(super) fn change_checked(
     let deleting_account = matches!(change, Change::DeleteAccount { .. });
     let pacing = matches!(change, Change::BackgroundRate { .. });
     let purges = hub.store().book.purges.last;
-    let (told, reconcile) = match made(hub, asker, account, change, &mut ended, renaming, check) {
+    let (told, reconcile, limited) = match made(hub, asker, account, change, &mut ended, renaming, check) {
         Ok(told) => told,
         Err(reason) => return (Err(reason), Vec::new()),
     };
@@ -85,7 +87,12 @@ pub(super) fn change_checked(
     if deleting_account {
         crate::forget::accounts::tell(hub, None);
     }
-    if configuration && !reconcile {
+    if relation
+        && !reconcile
+        && let Some(audience) = limited
+    {
+        limits::changed(hub, asker, audience);
+    } else if configuration && !reconcile {
         match touches {
             Some((accounts, machines)) => hub.configuration_changed_for(accounts, machines),
             None => hub.configuration_changed(),
@@ -124,7 +131,7 @@ fn made(
     ended: &mut Vec<(MachineName, Refusal)>,
     renaming: bool,
     check: impl FnOnce(&Store, &Change) -> Result<(), String>,
-) -> Result<(Told, bool), String> {
+) -> Result<(Told, bool, Option<limits::Audience>), String> {
     {
         // A hub put back keeps every asset sealed, and grants no access
         // until it is reopened (design §17); the seal is held while a grant
@@ -144,8 +151,11 @@ fn made(
         // it whole to every machine logged in to the account, a login taken
         // back after the copy among them (design §28.41).
         let configures = matches!(&change, Change::Profile { .. } | Change::Collab { .. } | Change::Subagents { .. });
-        let mut seal = (grants || opening || configures).then(|| hub.assets.seal_held());
-        if (grants || configures) && seal.as_ref().is_some_and(|seal| seal.is_some()) {
+        let mut seal = opening.then(|| hub.assets.opening());
+        let limits_only = grants && limits::numeric(&hub.store().book.directory, account, &change);
+        let grant =
+            (grants || configures).then(|| if limits_only { hub.assets.limit_edit() } else { hub.assets.seal_held() });
+        if grant.as_ref().is_some_and(|held| held.is_some()) {
             return Err(
                 "every asset is sealed until the hub is reopened: no access is granted and no account's configuration is written meanwhile"
                     .into(),
@@ -162,8 +172,18 @@ fn made(
             .map_err(|error| format!("the hub could not end an assistance past its deadline: {error}"))?;
         let reconcile = expired || !store.acting_clean || store.moves.iter().any(crate::moving::Incoming::forwarding);
         let held = seal.as_deref().cloned();
+        let before = limits::existing(&store.book.directory, &change).map(|row| {
+            (
+                row,
+                store.book.directory.acting.clone(),
+                matches!(&change, Change::Assist { edit: Some(fastctx_net::wire::AssistEdit::Limits(_)), .. }),
+            )
+        });
         let result = commit(&mut store, asker, account, change, |store, super_, change| {
             let told = apply(hub, store, asker, account, super_, change, ended)?;
+            if limits_only && store.changes_authority(&store.book_edit) {
+                return Err("the assistance changed before the limits were saved; read the login again".into());
+            }
             if opening {
                 crate::assets::Assets::openable(held.as_ref().unwrap_or(&None))?;
             }
@@ -201,7 +221,12 @@ fn made(
                         ));
                     }
                 }
-                Ok((told, reconcile))
+                let limited = before.and_then(|(row, acting, common)| {
+                    let now = &store.book.directory;
+                    (acting == now.acting && limits::same_audience(now, &row))
+                        .then_some(limits::Audience { row, common })
+                });
+                Ok((told, reconcile, limited))
             }
             Err(reason) => {
                 hub.machine_log_changed.notify_one();
@@ -243,7 +268,11 @@ pub(crate) fn commit(
             return Err(format!("{asker} is not logged in to the account {account}"));
         }
         let super_ = found.level == Level::Super;
+        let common_limits = limits::check(&store.book.directory, &change)?;
         let told = apply(store, super_, change)?;
+        if common_limits {
+            limits::log_others(store, &before.directory, &actor, &action)?;
+        }
         if settle {
             store.book.directory.settle_acting(&before.directory);
             crate::machine_log::effects(store, &before.directory, &actor, &action)?;
@@ -284,7 +313,10 @@ fn apply(
     let need_super =
         || if super_ { Ok(()) } else { Err(format!("the account {account} is not the hub's super administrator")) };
     match change {
-        Change::History { on } => history(store, account, on),
+        Change::History { on } => {
+            let _classic = crate::account_records::transition::editing(hub, account)?;
+            history(store, account, on)
+        }
         Change::Collab { mut collab } => {
             collab.validate()?;
             let found = store
@@ -512,14 +544,16 @@ fn apply(
             direct,
             purge,
             replaces,
+            edit,
         } => {
             let directory = &mut store.book.directory;
+            let common_limits = matches!(edit, Some(fastctx_net::wire::AssistEdit::Limits(_)));
             let owner = match held_machine(directory, account, &machine) {
                 Ok(owner) => owner,
                 // Not its machine: one who manages the login with its owner
                 // sets a share, and anyone else is told what a holder is.
                 Err(denied) => {
-                    if !purge.is_empty() || !replaces.is_empty() {
+                    if common_limits || !purge.is_empty() || !replaces.is_empty() {
                         return Err(denied);
                     }
                     let login = (&machine, &agent, home.as_deref());
@@ -586,6 +620,16 @@ fn apply(
             }
             if assisting && !purge.is_empty() {
                 return Err("an assistance is ended for good, not given so".to_string());
+            }
+            if common_limits {
+                for row in &mut directory.assists {
+                    if row.machine == machine && row.is(&agent, home.as_deref()) {
+                        let row = Arc::make_mut(row);
+                        row.five_hour = five_hour;
+                        row.turns = turns;
+                    }
+                }
+                return Ok(Told::Done);
             }
             // The other spellings of the login this one takes the place of:
             // each must assist the account now, as its giver was shown.
@@ -689,11 +733,15 @@ fn apply(
                 grant,
                 also,
             };
-            directory
-                .assists
-                .retain(|existing| !existing.same(&assist) && !replaced.iter().any(|replaced| existing.same(replaced)));
+            directory.assists.retain(|existing| {
+                (assisting || !existing.same(&assist)) && !replaced.iter().any(|other| existing.same(other))
+            });
             if assisting {
-                directory.assists.push(Arc::new(assist));
+                if let Some(existing) = directory.assists.iter_mut().find(|existing| existing.same(&assist)) {
+                    *existing = Arc::new(assist);
+                } else {
+                    directory.assists.push(Arc::new(assist));
+                }
                 if said {
                     for existing in &mut directory.assists {
                         if existing.machine == of_machine && existing.account == of_account && existing.direct != direct

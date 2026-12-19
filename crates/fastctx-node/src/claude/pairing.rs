@@ -186,7 +186,10 @@ pub(crate) async fn directory(
             .get(&registration.session)
             .is_none_or(|prior| prior.registration.process != registration.process)
         {
-            state.sessions.insert(registration.session.clone(), super::Session { registration, resident: Some(id) });
+            state.sessions.insert(
+                registration.session.clone(),
+                super::Session { registration, resident: Some(id), files: Default::default() },
+            );
         }
         drop(state);
         let directory = crate::world::native(&fastctx_platform::disk::canonicalize(&source)?);

@@ -8,7 +8,7 @@
 // branch's flag. Seeded, so each is the same every time.
 
 import "./drawings.css";
-import { glyph, type GlyphName } from "../glyphs";
+import { glyphPaths, type GlyphName } from "../glyphs";
 import { blot, circlePoints, dot, outline, quadratic, ruledPoints, seeded, swatch, type Point } from "../../pen/shapes";
 import type { ChecksDeed, CommitDeed, PushDeed, TestsDeed } from "../deeds/types";
 
@@ -93,7 +93,7 @@ export class Pen {
 
   /** One of the interface's own marks, drawn as the interface draws it. */
   mark(name: GlyphName, at: Point, size: number, ink: Ink): this {
-    const inner = /<svg[^>]*>([\s\S]*)<\/svg>/.exec(glyph(name, 20))?.[1] ?? "";
+    const inner = glyphPaths(name);
     this.parts.push(`<g class="wsk-mark wsk-${ink}" transform="translate(${f(at[0])} ${f(at[1])}) scale(${f(size / 20)})">${inner}</g>`);
     return this;
   }
@@ -408,16 +408,6 @@ export function pennant(seed: string, state: "complete" | "blocked" | "pause"): 
   if (state === "blocked") pen.blot([42, 38], 3.4, "wrong");
   pen.rule([3, 51], [20, 51], 1.6, "graphite");
   return pen.figure(52, 54, 1.1);
-}
-
-/** A sentinel: an eye open, watching. */
-export function watching(seed: string): Figure {
-  const pen = new Pen(`eye ${seed}`);
-  pen.stroke([[4, 26], [16, 14], [34, 10], [52, 14], [64, 26]], 2, "graphite", 0.1);
-  pen.stroke([[4, 26], [16, 36], [34, 40], [52, 36], [64, 26]], 2, "graphite", 0.1);
-  pen.disc([34, 25], 8.5, "thing");
-  pen.disc([34, 25], 4, "graphite");
-  return pen.figure(68, 50, 1.2);
 }
 
 /** Tests as a card draws them: a small square each, as many to a row as

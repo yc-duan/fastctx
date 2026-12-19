@@ -10,6 +10,8 @@
 //! ledger in a passing folder and read as the machine reads its own. What
 //! the copies do not hold — other accounts' lines — is not in it.
 
+mod access;
+
 use crate::Node;
 use fastctx_content::v2::{AccountUsage, Kind as _};
 use fastctx_platform::sync::Mutex;
@@ -26,7 +28,7 @@ type Days = BTreeMap<String, BTreeMap<(u64, String), Vec<u8>>>;
 
 /// What a report from the copies was asked for: the node's root, the
 /// machine, its network, the login, and whose use is shown.
-type Asked = (PathBuf, String, String, String, PathBuf, Option<HubAccount>, bool, Vec<fastctx_types::AccountName>);
+type Asked = (PathBuf, String, PathBuf, access::Access);
 
 /// Each copy the report was read from, by its scope, at the revision read.
 type Read = Vec<(String, u64)>;
@@ -62,49 +64,21 @@ struct Pieces {
 /// whole here (§28.58); none otherwise, or when its name could be two
 /// machines, the accounts here are several and none may work on it, the
 /// login's path could name two of its logins, or a piece is not all here.
-fn pieces(node: &Node, acting: &Acting, written: &Written, agent: &str, dir: &Path) -> Option<Pieces> {
+fn pieces(
+    node: &Node,
+    acting: &Acting,
+    written: &Written,
+    agent: &str,
+    dir: &Path,
+    permit: &access::Access,
+) -> Option<Pieces> {
     let machine = &written.name;
     let away = crate::timeline::copy::away(node, machine);
     let library = &node.assets.as_ref()?.library;
-    // The one network it is on as asked: its stream there by its key, who
-    // is logged in here, whether one of them owns it, and may work on it.
-    let mut found = None;
-    for link in node.links() {
-        if written.hub.as_ref().is_some_and(|hub| link.hub_name() != *hub) {
-            continue;
-        }
-        let view = link.view();
-        let Some(member) = view.member(machine) else { continue };
-        let named: String = member.key.as_bytes()[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-        // The accounts asking, as the machine would take them: never another
-        // logged in here.
-        let accounts = node.accounts_on(&link, acting);
-        let owner = member.home.as_ref().is_some_and(|home| accounts.contains(home));
-        let hands = accounts.iter().any(|account| view.rights(account, machine).hands);
-        let hub = link.membership().id.clone();
-        // Each account's records' scope, by its key.
-        let scopes: BTreeMap<String, fastctx_types::AccountName> = accounts
-            .iter()
-            .filter_map(|account| {
-                let opened = view.directory.account(account)?.opened;
-                Some((
-                    fastctx_types::assets::records_key(hub.as_str(), account, opened.as_millisecond()),
-                    account.clone(),
-                ))
-            })
-            .collect();
-        if found.replace((hub, format!("{}/{named}", AccountUsage::STREAM), accounts, owner, hands, scopes)).is_some() {
-            return None;
-        }
-    }
-    let (hub, stream, accounts, owner, hands, of_account) = found?;
-    // Everyone's, or the one account's own, as the machine answers one that
-    // may not work on it (`logins::remote`, `only`).
-    let only = match (hands, accounts.as_slice()) {
-        (true, _) => None,
-        (false, [account]) => Some(HubAccount { hub: hub.clone(), account: account.clone() }),
-        (false, _) => return None,
-    };
+    let named: String = permit.source.as_bytes()[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let stream = format!("{}/{named}", AccountUsage::STREAM);
+    let hub = &permit.hub;
+    let of_account = &permit.records;
     let mut waiting = false;
     let mut scopes = Vec::new();
     for scope in library.held_scopes().ok()? {
@@ -140,16 +114,7 @@ fn pieces(node: &Node, acting: &Acting, written: &Written, agent: &str, dir: &Pa
         .iter()
         .map(|scope| Some((scope.key.clone(), library.view_revision(&scope.key, &stream).ok()?.unwrap_or(0))))
         .collect();
-    let asked: Asked = (
-        node.root.clone(),
-        machine.to_string(),
-        hub.to_string(),
-        agent.to_string(),
-        dir.to_path_buf(),
-        only.clone(),
-        owner,
-        accounts.clone(),
-    );
+    let asked = (node.root.clone(), agent.to_string(), dir.to_path_buf(), permit.clone());
     // The accounts whose own records are read here: a line one shares with
     // another is in both, the other's copy naming no conversation, and is
     // read once, from the first's (§28.58).
@@ -182,7 +147,7 @@ fn pieces(node: &Node, acting: &Acting, written: &Written, agent: &str, dir: &Pa
                 // A piece not all here: no whole answer.
                 let mut lines = crate::timeline::copy::object_bytes(library, object)?;
                 if let Some(own) = own {
-                    lines = shared_once(&lines, own, &hub, &read_accounts);
+                    lines = shared_once(&lines, own, hub, &read_accounts);
                 }
                 by_key
                     .entry(key.clone())
@@ -206,7 +171,7 @@ fn pieces(node: &Node, acting: &Acting, written: &Written, agent: &str, dir: &Pa
     if days.is_empty() {
         return None;
     }
-    Some(Pieces { days, only, owner, read, asked })
+    Some(Pieces { days, only: permit.only.clone(), owner: permit.owner, read, asked })
 }
 
 /// The lines of a piece of `own`'s records but those another account read
@@ -258,7 +223,13 @@ fn in_folder<T>(node: &Node, pieces: &Pieces, make: impl FnOnce(&Path) -> std::i
 /// `agent`'s login `dir` on `written` as the copies here hold it (`pieces`):
 /// its report.
 pub(crate) fn report(node: &Node, acting: &Acting, written: &Written, agent: &str, dir: &Path) -> Option<UsageReport> {
-    let pieces = pieces(node, acting, written, agent, dir)?;
+    let permit = access::check(node, acting, written, agent, dir)?;
+    let pieces = pieces(node, acting, written, agent, dir, &permit)?;
+    let made = report_from(node, agent, pieces)?;
+    (access::check(node, acting, written, agent, dir).as_ref() == Some(&permit)).then_some(made)
+}
+
+fn report_from(node: &Node, agent: &str, pieces: Pieces) -> Option<UsageReport> {
     // Made a moment ago of the copies as they stand: as made then.
     if let Some(read) = &pieces.read
         && let Some((kept, at, report)) = MADE.lock().get(&pieces.asked)
@@ -290,8 +261,9 @@ pub(crate) fn calls(
     dir: &Path,
     query: &fastctx_types::usage_calls::UsageCallsQuery,
 ) -> Option<fastctx_types::usage_calls::UsageCallsPage> {
-    let pieces = pieces(node, acting, written, agent, dir)?;
-    in_folder(node, &pieces, |folder| {
+    let permit = access::check(node, acting, written, agent, dir)?;
+    let pieces = pieces(node, acting, written, agent, dir, &permit)?;
+    let page = in_folder(node, &pieces, |folder| {
         let mut book = super::ledger::Book::default();
         book.load_at(folder, jiff::Timestamp::now())?;
         super::calls::calls_in(
@@ -302,7 +274,8 @@ pub(crate) fn calls(
             crate::admission::seen::Looker::Here(acting),
             query,
         )
-    })
+    })?;
+    (access::check(node, acting, written, agent, dir).as_ref() == Some(&permit)).then_some(page)
 }
 
 /// The keys the login `dir` may go by on the machine it is on, which keys

@@ -9,6 +9,17 @@ use serde::Serialize;
 
 use crate::Shell;
 
+/// The desktop runs its own installed MCP program. The UI supplies only a
+/// typed machine name. There is no command field or arbitrary executable.
+#[fastctx_gui_command::command]
+pub(crate) async fn check_run(
+    shell: tauri::State<'_, Shell>,
+    target: fastctx_types::MachineName,
+) -> Result<fastctx_install::check_run::Report, String> {
+    let program = shell.connection.local_program()?;
+    Ok(fastctx_install::check_run::check(&program, Some(target)).await)
+}
+
 #[derive(Serialize)]
 pub(crate) struct DoctorReadings {
     readings: Readings,

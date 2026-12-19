@@ -49,6 +49,8 @@ export interface DeskTalk extends KeepablePage {
 export interface DeskSeams {
   words: DeskWords;
   side: SideWords;
+  network(): string | null;
+  mayRestore(address: Address, legacy: boolean): boolean;
   /** The page of a conversation, kept alive or made (`kept.ts`). */
   take(address: Address): DeskTalk;
   /** A page no longer shown: kept a while, then let go. */
@@ -80,10 +82,14 @@ interface Spot {
 const keyOf = (address: Address) => `${address.resident}@${address.machine}`;
 
 /** What this device kept of the desk, as it was written. */
-function keptDesk(): { panes?: unknown; focused?: unknown } | null {
+function keptDesk(network: string | null): { panes: string[]; focused: string | null; legacy: boolean } | null {
+  if (!network) return null;
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(KEPT) ?? "null");
-    return kept && typeof kept === "object" ? (kept as { panes?: unknown; focused?: unknown }) : null;
+    const raw = localStorage.getItem(`${KEPT}:${network}`);
+    const stored = JSON.parse(raw ?? localStorage.getItem(KEPT) ?? "null");
+    if (!Array.isArray(stored?.panes)) return null;
+    const panes = stored.panes.filter((key: unknown): key is string => typeof key === "string").slice(0, MOST);
+    return { panes, focused: typeof stored.focused === "string" ? stored.focused : null, legacy: raw === null };
   } catch {
     return null;
   }
@@ -106,12 +112,14 @@ export class Desk implements Page {
    *  show yet (`note`). */
   private noteAsked: { key: string; chosen: Chosen } | null = null;
   private focusKey: string | null = null;
+  private returnLink: { key: string; button: HTMLButtonElement } | null = null;
   /** Keys in the order they were last in focus, the latest at the end. */
   private used: string[] = [];
   /** Another page is shown meanwhile. */
   private away = false;
   /** What this device kept is put back the first time the desk is shown. */
   private restored = false;
+  private network: string | null = null;
   private forks = 0;
   /** How the conversations stood when last laid out (`shapeAt`). */
   private shape = "";
@@ -164,6 +172,23 @@ export class Desk implements Page {
 
   get title(): string {
     return this.current()?.talk?.title ?? "";
+  }
+
+  /** The source may already be a retained pane. The way back belongs to
+   * this visit, never to the retained conversation itself. */
+  returnTo(label: string | null, short = ""): void {
+    this.returnLink?.button.remove();
+    this.returnLink = null;
+    const pane = this.current();
+    if (!label || !pane) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "text-button page-back memory-return";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    button.innerHTML = `${glyph("back", 18)}<span>${escape(label)}</span><span>${escape(short)}</span>`;
+    this.returnLink = { key: pane.key, button };
+    pane.element.querySelector(".page-head-title")?.before(button);
   }
 
   /** Shows `address`: in focus where it is on the desk, else in the place
@@ -316,7 +341,29 @@ export class Desk implements Page {
 
   /** Lets go of every conversation on it, as when an account is logged out
    *  of this device: none is put back next time. */
+  belongsTo(hub: string): boolean {
+    return this.network === hub;
+  }
+
   forget(): void {
+    this.clear();
+    this.restored = false;
+  }
+
+  /** A switch preserves the layout of the network being left. */
+  changeNetwork(): Address | null {
+    this.clear();
+    this.restored = false;
+    this.network = this.seams.network();
+    const kept = keptDesk(this.network);
+    const focus = kept?.focused ? addressOf(kept.focused) : null;
+    return focus && kept && !kept.legacy && this.seams.mayRestore(focus, false) ? focus : null;
+  }
+
+  private clear(): void {
+    this.returnTo(null);
+    this.noteAsked = null;
+    this.hideDrop();
     this.morph.finish();
     for (const pane of this.panes.splice(0)) {
       pane.element.remove();
@@ -326,11 +373,11 @@ export class Desk implements Page {
     this.focusKey = null;
     this.frame.use(null);
     this.lay();
-    this.keep();
   }
 
   /** Another page is shown: those on the desk wait, still alive. */
   leave(): void {
+    this.returnTo(null);
     this.away = true;
     for (const pane of this.panes) pane.talk?.suspend();
   }
@@ -338,8 +385,9 @@ export class Desk implements Page {
   /** The desk is shown again, and the first time with what was kept. */
   private wake(): void {
     if (!this.restored) {
-      this.restored = true;
-      this.restore();
+      this.network = this.seams.network();
+      this.restored = !!this.network;
+      if (this.restored) this.restore();
     }
     if (!this.away) return;
     this.away = false;
@@ -397,6 +445,7 @@ export class Desk implements Page {
     pane.element.classList.remove("dk-forking");
     pane.element.dataset.key = pane.key;
     pane.element.replaceChildren(talk.element);
+    if (this.returnLink?.key === pane.key) talk.element.querySelector(".page-head-title")?.before(this.returnLink.button);
     talk.page.paneTools(this.closer());
     if (this.away) talk.suspend();
     if (this.noteAsked?.key === pane.key) this.readNote();
@@ -620,9 +669,12 @@ export class Desk implements Page {
   }
 
   private keep(): void {
+    const network = this.network;
+    if (!network || network !== this.seams.network()) return;
     const panes = this.panes.filter((one) => one.address).map((one) => one.key);
     try {
-      localStorage.setItem(KEPT, JSON.stringify({ panes, focused: this.focusKey }));
+      localStorage.setItem(`${KEPT}:${network}`, JSON.stringify({ panes, focused: this.focusKey }));
+      localStorage.removeItem(KEPT);
     } catch {
       // Not kept: the desk opens with one conversation next time.
     }
@@ -630,11 +682,11 @@ export class Desk implements Page {
 
   /** The conversations this device last had side by side, put back. */
   private restore(): void {
-    const kept = keptDesk();
-    const keys = Array.isArray(kept?.panes) ? kept.panes.filter((key): key is string => typeof key === "string").slice(0, MOST) : [];
-    for (const key of keys) {
+    const kept = keptDesk(this.network);
+    if (!kept) return;
+    for (const key of kept.panes) {
       const address = addressOf(key);
-      if (address && !this.find(key)) this.insert(address, this.panes.length, false);
+      if (address && !this.find(key) && this.seams.mayRestore(address, kept.legacy)) this.insert(address, this.panes.length, false);
     }
     const focused = typeof kept?.focused === "string" ? this.find(kept.focused) : null;
     if (focused) this.focus(focused, false);

@@ -7,12 +7,7 @@ use std::path::Path;
 pub(crate) fn run(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let world = WorldDir::under(root);
     let source = Database::open_initialized(&world.path().join("node.sqlite3"), super::SCHEMA, |_| Ok(()))?;
-    let target = Database::open_initialized(
-        &world.path().join("book.sqlite3"),
-        // The book's schema as its migrations leave it (`super::open`).
-        &[super::SCHEMA, super::SEALS, super::SEALED_ACCOUNTS, super::SHARING, super::FORGOTTEN].concat(),
-        |_| Ok(()),
-    )?;
+    let target = super::open(&world);
     let service = crate::record_database::register(&world, &source)?;
     service.start()?;
     source.write_now(4096, |db| {

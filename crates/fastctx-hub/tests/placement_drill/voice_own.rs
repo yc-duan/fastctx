@@ -8,20 +8,8 @@ use super::voice::said;
 use super::*;
 use fastctx_types::Address;
 use fastctx_types::goals::{Goal, Request as GoalRequest, Status, Updated, UserChange};
-use fastctx_types::sentinel_settings::{Settings, SettingsReply, WriteSettings};
 
 pub(super) async fn goal(root: &Path, owner: &World, at: &Address) -> Result<()> {
-    let SettingsReply::View { view } = owner.sentinel_settings(None, Some(name("owner")), None).await? else {
-        anyhow::bail!("the account's settings read conflicted")
-    };
-    owner
-        .sentinel_settings(
-            None,
-            Some(name("owner")),
-            Some(WriteSettings { expected: view.version, settings: Settings { goals: true, ..view.settings } }),
-        )
-        .await?;
-
     let (ok, text) = said(root, Some(at), &["goal", "set", "VOICE_OWN_GOAL"], None).await;
     let set = current(owner, at).await;
     record(

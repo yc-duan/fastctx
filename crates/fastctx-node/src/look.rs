@@ -4,7 +4,7 @@ use std::io;
 use std::sync::Arc;
 
 use fastctx_hands::run::record;
-use fastctx_types::access::{Acting, Purpose};
+use fastctx_types::access::{Acting, Purpose, Written};
 use fastctx_types::ipc::Failure;
 use fastctx_types::layout::WorldDir;
 use fastctx_types::remote::RemoteCall;
@@ -22,8 +22,14 @@ const ACTIONS: usize = 20;
 
 /// Each of `ids`, on this machine and on each machine whoever asks
 /// (`acting`) may look at: all of them at once, each answered in its place.
-pub async fn look(node: &Arc<Node>, acting: &Acting, works_here: bool, ids: Vec<String>) -> Vec<LookedUp> {
-    futures_util::future::join_all(ids.into_iter().map(|id| look_one(node, acting, works_here, id))).await
+pub async fn look(
+    node: &Arc<Node>,
+    acting: &Acting,
+    works_here: bool,
+    ids: Vec<String>,
+    machine: Option<&Written>,
+) -> Vec<LookedUp> {
+    futures_util::future::join_all(ids.into_iter().map(|id| look_one(node, acting, works_here, id, machine))).await
 }
 
 /// The machines that may hold `id` of those `acting` may look at: where a
@@ -68,7 +74,13 @@ fn holders(node: &Node, acting: &Acting, id: &str) -> Vec<crate::around::Reachab
 }
 
 /// `id`, as `look` finds it.
-async fn look_one(node: &Arc<Node>, acting: &Acting, works_here: bool, id: String) -> LookedUp {
+async fn look_one(
+    node: &Arc<Node>,
+    acting: &Acting,
+    works_here: bool,
+    id: String,
+    machine: Option<&Written>,
+) -> LookedUp {
     let mut found = Vec::new();
     let mut unasked = Vec::new();
     let mut jobs = Vec::new();
@@ -76,7 +88,8 @@ async fn look_one(node: &Arc<Node>, acting: &Acting, works_here: bool, id: Strin
     // (`around::works_here`); to an account only assisted here, of its own
     // conversations alone; and to no one at all when it is a managed
     // machine (`world-network.md`, 一个居民替谁干活).
-    if !crate::managed::is_managed(node) {
+    let local = machine.is_some_and(|at| node.is_here(at));
+    if (machine.is_none() || local) && !crate::managed::is_managed(node) {
         match look_here(node, &id).await {
             Ok((here, work)) if works_here => {
                 found.extend(crate::admission::seen::looked_here(node, acting, here));
@@ -94,11 +107,21 @@ async fn look_one(node: &Arc<Node>, acting: &Acting, works_here: bool, id: Strin
     // A conversation's commands may have run on others, which are.
     let here_alone = found.iter().any(|looked| matches!(looked, Looked::Job { .. }));
     let mut one = LookedUp { id: id.clone(), found, unasked, jobs };
-    if !here_alone {
+    if !here_alone && !local {
         // Asked as each account whoever asks works for, which a machine
         // shows its own conversations apart; of the machines that may hold
         // it, where the hubs tell what is afoot (`holders`).
-        let machines = holders(node, acting, &id);
+        let machines = if let Some(at) = machine {
+            crate::around::reachable_each(node, acting, Purpose::Look)
+                .into_iter()
+                .filter(|one| {
+                    at.hub.as_ref().is_none_or(|hub| one.link.hub_name() == *hub)
+                        && one.link.view().same(&one.name, &at.name)
+                })
+                .collect()
+        } else {
+            holders(node, acting, &id)
+        };
         let heard =
             crate::around::ask_known(machines, |_| RemoteCall::Look { id: id.clone() }, crate::around::SEARCHED).await;
         for answers in fastctx_net::around::answers::collect(heard) {
@@ -111,11 +134,13 @@ async fn look_one(node: &Arc<Node>, acting: &Acting, works_here: bool, id: Strin
     // accounts reads no copy kept for another's (QQ02).
     if matches!(acting, Acting::Here)
         && works_here
+        && machine.is_none_or(|at| at.hub.is_none())
         && !one.found.iter().any(|looked| matches!(looked, Looked::Job { .. }))
         && let Ok(job) = JobId::try_from(id.as_str())
         && let Some(record) = fastctx_platform::roles::in_place("looking a job up in the copies here", || {
             crate::timeline::copy::job(node, &job)
         })
+        && machine.is_none_or(|at| at.name == record.machine)
     {
         one.found.push(Looked::Job { record: Box::new(record), source: None });
     }
@@ -184,6 +209,7 @@ pub(crate) fn read_here(
                 source: None,
                 last_action: actions.last().cloned(),
                 about: record.about.clone(),
+                entered_at: record.entered_at,
                 town: record.town.clone(),
                 here: record.here,
                 now: record.now.clone(),

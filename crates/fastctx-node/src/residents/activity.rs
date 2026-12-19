@@ -99,7 +99,7 @@ pub(crate) fn prepare(directory: &ConversationDir, family: &'static str) -> io::
 pub(crate) fn action(directory: &ConversationDir, action: &Action) -> io::Result<()> {
     prepare(directory, "actions")?;
     let (action, key) = (action.clone(), crate::speech::new_id("action").to_string());
-    let bytes = serde_json::to_vec(&action)?.len();
+    let bytes = fastctx_types::json_size(&action)?;
     records::write_at(directory, Priority::Normal, bytes, move |rows| {
         rows.put_ordered("actions", &key, &action, action.at)
     })
@@ -107,7 +107,7 @@ pub(crate) fn action(directory: &ConversationDir, action: &Action) -> io::Result
 
 pub(crate) fn message(directory: &ConversationDir, message: &MessageLine) -> io::Result<()> {
     prepare(directory, "messages")?;
-    let (message, bytes) = (message.clone(), serde_json::to_vec(message)?.len());
+    let (message, bytes) = (message.clone(), fastctx_types::json_size(message)?);
     records::write_at(directory, Priority::Normal, bytes, move |rows| message_in(rows, &message))
 }
 pub(crate) fn message_in(rows: &records::Rows<'_>, message: &MessageLine) -> fastctx_storage::Result<()> {
@@ -135,7 +135,7 @@ pub(crate) fn seen(directory: &ConversationDir, seen: &[Seen]) -> io::Result<()>
             row.path = key.clone();
             prepared.push((key, row));
         }
-        let bytes = serde_json::to_vec(&prepared)?.len();
+        let bytes = fastctx_types::json_size(&prepared)?;
         records::write_at(directory, Priority::Normal, bytes, move |rows| {
             for (key, row) in prepared {
                 rows.put_ordered("seen", &key, &row, row.at)?;

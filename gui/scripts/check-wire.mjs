@@ -135,7 +135,7 @@ export const fixture = ${json.trimEnd()} satisfies {
   };
   // Walking a machine's folders to point a conversation at some.
   focus: {
-    calls: { call: "folders"; machine: string | null; path: string | null }[];
+    calls: { call: "folders"; machine: string | null; path: string | null; cursor?: string; include_files?: boolean }[];
     replies: ({ reply: "folders" } & Folders)[];
     remote_calls: unknown;
     remote_results: unknown;

@@ -133,10 +133,16 @@ impl Library {
             )?;
             let mut found = Vec::new();
             for scope in scopes {
-                let rows = statement.query_map([&scope], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+                let rows =
+                    statement.query_map([&scope], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
                 for row in rows {
                     let (stream, bytes) = row?;
-                    found.push(StreamBytes { scope: scope.clone(), class: class_of(&stream), stream, bytes: bytes.max(0) as u64 });
+                    found.push(StreamBytes {
+                        scope: scope.clone(),
+                        class: class_of(&stream),
+                        stream,
+                        bytes: bytes.max(0) as u64,
+                    });
                 }
             }
             Ok(found)
@@ -155,8 +161,9 @@ impl Library {
                      AND EXISTS (SELECT 1 FROM object_refs r WHERE r.hash = o.hash AND r.count > 0)",
                 )?
                 .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            let record_bytes: i64 =
-                db.prepare_cached("SELECT COALESCE(SUM(bytes), 0) FROM stream_changes")?.query_row([], |row| row.get(0))?;
+            let record_bytes: i64 = db
+                .prepare_cached("SELECT COALESCE(SUM(bytes), 0) FROM stream_changes")?
+                .query_row([], |row| row.get(0))?;
             Ok(Totals {
                 conversations: conversations.max(0) as u64,
                 files: files.max(0) as u64,
@@ -187,20 +194,7 @@ impl Library {
     /// The objects this device is to hold of `hub`'s scopes and lacks: how
     /// many, and their bytes.
     pub fn lacking_of(&self, hub: &str) -> Result<(u64, u64)> {
-        let hub = hub.to_string();
-        Ok(self.database().read_now(move |db| {
-            let (count, bytes): (i64, i64) = db
-                .prepare_cached(
-                    // Each one wanted is looked for among the objects by its
-                    // hash (`+state`): asked which were not among those
-                    // present, every object present was listed at each asking.
-                    "SELECT COUNT(*), COALESCE(SUM(size), 0) FROM wanted WHERE hash IN
-                     (SELECT i.hash FROM scopes s JOIN wanted_in i ON i.scope = s.id WHERE s.hub = ?1)
-                     AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.hash = wanted.hash AND +o.state = 1)",
-                )?
-                .query_row([&hub], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            Ok((count.max(0) as u64, bytes.max(0) as u64))
-        })?)
+        self.lacking_within(hub, u64::MAX)
     }
 
     /// The frames this device, `device`, made in `hub`'s scopes that are not

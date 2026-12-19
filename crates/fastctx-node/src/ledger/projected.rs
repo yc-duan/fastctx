@@ -23,7 +23,7 @@ use fastctx_net::ledger::Projection;
 use fastctx_net::link::Link;
 use fastctx_net::sign::{Domain, SecretKey, Signed};
 use fastctx_platform::ensure_private_dir;
-use fastctx_types::access::{Acting, TownId};
+use fastctx_types::access::TownId;
 use fastctx_types::layout::TownDir;
 use fastctx_types::{MachineName, TownName};
 
@@ -36,7 +36,7 @@ use crate::Node;
 pub(crate) struct Source {
     scope: String,
     stream: String,
-    machines: BTreeSet<MachineName>,
+    machines: Arc<BTreeSet<MachineName>>,
 }
 
 impl Source {
@@ -90,7 +90,7 @@ pub(crate) enum Seen {
     /// The projection for the first account logged in here, by name, that
     /// reads the project, in its records pulled here whole: the stream of
     /// the machines that account may work on now, as the directory here
-    /// tells them — what the hub writes too (`for_reader::usable`).
+    /// tells them — what the hub writes too (`Indexed::ledger_reader`).
     At(Source),
     /// The hub writes projections and that stream is not here yet: the
     /// account's records not here whole yet, or the asset library not open,
@@ -99,7 +99,7 @@ pub(crate) enum Seen {
     /// entries replicated beside: they tell what this account may not know
     /// (codex-357de52a #2, third round #1, fourth round #4). Named are the
     /// scope and machines it is waited for.
-    Waiting { scope: String, machines: BTreeSet<MachineName> },
+    Waiting { scope: String, machines: Arc<BTreeSet<MachineName>> },
     /// No account here reads the project, or the hub is of a release before
     /// projections.
     Not,
@@ -116,36 +116,27 @@ pub(crate) enum Seen {
 pub(crate) fn source(node: &Node, link: &Link, town: &TownId) -> Seen {
     let view = link.view();
     let hub = link.membership().id.to_string();
-    let me = view.directory.canonical(&link.name()).clone();
-    if view.asset_sync > 0 && view.directory.shares.iter().any(|share| share.machine == me) {
+    let index = link.view_index(&view);
+    let directory = fastctx_net::directory_index::Indexed::new(&view, &index);
+    let Some(me) = directory.member(&view.me) else { return Seen::Not };
+    if view.asset_sync > 0 && !directory.shares_by_machine(&me.name).is_empty() {
         return Seen::Whole;
     }
-    let mut accounts = node.accounts_on(link, &Acting::Here);
-    accounts.sort();
-    let Some(account) =
-        accounts.into_iter().find(|account| view.directory.authorize(account, Action::Project(town)).is_ok())
+    let Some(account) = me.logins.iter().find(|account| directory.authorize(account, Action::Project(town)).is_ok())
     else {
         return Seen::Not;
     };
-    let Some(opened) = view.directory.account(&account).map(|found| found.opened) else { return Seen::Not };
-    let scope = fastctx_types::assets::records_key(&hub, &account, opened.as_millisecond());
-    let machines = fastctx_net::ledger::reader_machines(&view.directory, &account, None);
-    // A hub that speaks the asset sync writes projections: what is not here
-    // of one is waited for.
-    let otherwise = |scope, machines| if view.asset_sync > 0 { Seen::Waiting { scope, machines } } else { Seen::Not };
-    let Some(assets) = node.assets.as_ref() else { return otherwise(scope, machines) };
-    let library = &assets.library;
-    let Some(held) = library.held_scopes().ok().and_then(|held| held.into_iter().find(|held| held.key == scope)) else {
-        return otherwise(scope, machines);
-    };
-    if held.pulled != Some(held.holding) {
-        return otherwise(scope, machines);
-    }
-    let stream = fastctx_net::ledger::reader_stream(town, &fastctx_net::ledger::reader_digest(&machines));
-    match library.streams(&scope) {
-        Ok(streams) if streams.iter().any(|(name, _)| *name == stream) => Seen::At(Source { scope, stream, machines }),
-        Ok(_) => Seen::Waiting { scope, machines },
-        Err(_) => otherwise(scope, machines),
+    let Some(opened) = directory.account(account).map(|found| found.opened) else { return Seen::Not };
+    let Some(reader) = directory.ledger_reader(account) else { return Seen::Not };
+    let scope = fastctx_types::assets::records_key(&hub, account, opened.as_millisecond());
+    let machines = reader.machines.clone();
+    let stream = fastctx_net::ledger::reader_stream(town, &reader.digest);
+    if node.assets.as_ref().is_some_and(|assets| assets.library.has_pulled_stream(&scope, &stream).unwrap_or(false)) {
+        Seen::At(Source { scope, stream, machines })
+    } else if view.asset_sync > 0 {
+        Seen::Waiting { scope, machines }
+    } else {
+        Seen::Not
     }
 }
 
@@ -474,7 +465,7 @@ fn again(
     }
     fastctx_net::link::state::write(
         &root.join(FOR),
-        &Some(KeptFor { scope: source.scope.clone(), machines: source.machines.clone() }),
+        &Some(KeptFor { scope: source.scope.clone(), machines: (*source.machines).clone() }),
     )?;
     fastctx_net::link::state::write(&root.join(FROM), &source.named())
 }

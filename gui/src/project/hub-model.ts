@@ -1,17 +1,15 @@
 // What a project's page draws of the work in it (`world-gui.md`, 项目主页):
 // each conversation the user began there as a route of its plan's stops,
-// with the colleagues it asked, the senses it keeps and what it waits on the
+// with the colleagues it asked, and what it waits on the
 // user for; the machines the work stands on as the ground beneath.
 
-import { stops } from "../plan/flow";
-import { readFlow } from "../plan/source";
-import type { SentinelSummary } from "../world/sentinels";
+import { planShape } from "../plan/shape";
 import { ownerResident, type ResidentNow, type RunningJob } from "../world/world";
 
 /** A stop on a conversation's way, as its plan's first flow walks it. */
 export interface Station {
   label: string;
-  where: "walked" | "here" | "ahead";
+  where: "walked" | "here" | "ahead" | "path";
   /** Every way into it is dashed: only maybe. */
   maybe: boolean;
 }
@@ -21,14 +19,11 @@ export interface HubSession {
   key: string;
   /** The colleagues it asked, in the order they came. */
   colleagues: ResidentNow[];
-  /** The senses it keeps. */
-  senses: SentinelSummary[];
-  /** Its plan's way, or none where it wrote no flow. */
+  /** Checklist progress or the route drawn in the plan. */
   route: Station[] | null;
   /** What it asks the user, while it waits on them. */
   asked: string | null;
-  /** Every machine its work stands on: its own, its colleagues', where its
-   *  senses watch and its jobs run. */
+  /** Every machine its work stands on: its own, its colleagues', and those running its jobs. */
   machines: string[];
 }
 
@@ -36,8 +31,6 @@ export interface HubPlace {
   machine: string;
   /** Conversations and colleagues that live on it. */
   agents: ResidentNow[];
-  /** Senses that watch it. */
-  senses: SentinelSummary[];
   jobs: RunningJob[];
 }
 
@@ -48,53 +41,69 @@ export interface Hub {
 
 export const keyOf = (r: ResidentNow): string => `${r.about.id}@${r.about.machine}`;
 
-/** The plan's first flow, in the order it is walked, or none. */
+/** A check is evidence of progress. A flow by itself describes a route,
+ *  never a claim that its first unfinished step is being worked on. */
 export function routeOf(markdown: string | null): Station[] | null {
   if (!markdown) return null;
-  const fence = /^```flow[^\n]*\n([\s\S]*?)^```/m.exec(markdown);
-  if (!fence) return null;
-  const walked = stops(readFlow(fence[1]!));
-  if (!walked.length) return null;
-  // A flow with no step marked is drawn as all ahead: nothing is walked yet.
-  return walked.map((stop) => ({ label: stop.label, where: stop.where || "ahead", maybe: stop.maybe }));
+  const { checks, stops } = planShape(markdown);
+  if (checks.length) return checks.map(({ text, done }) => ({
+    label: text.replace(/\*\*|`/g, "").slice(0, 124),
+    where: done ? "walked" : "ahead",
+    maybe:false,
+  }));
+  if (!stops.length) return null;
+  return stops.map((stop) => ({ label: stop.label, where: stop.where || "path", maybe: stop.maybe }));
 }
 
-const sameAddress = (a: { resident: string; machine: string }, r: ResidentNow) => a.resident === r.about.id && a.machine === r.about.machine;
+const addressKey = (address: {resident:string;machine:string}) => `${address.resident}@${address.machine}`;
+
+function group<T>(items: T[], by: (item:T) => string): Map<string,T[]> {
+  const groups = new Map<string,T[]>();
+  for (const item of items) {
+    const key = by(item);
+    const entries = groups.get(key);
+    if (entries) entries.push(item);
+    else groups.set(key,[item]);
+  }
+  return groups;
+}
 
 /** The hub of a project from what its machines answered, the plans read
- *  for its conversations (keyed by `keyOf`), and the senses of the accounts
- *  here. */
+ *  for its conversations (keyed by `keyOf`). */
 export function hubOf(
   residents: ResidentNow[],
   jobs: RunningJob[],
   machines: string[],
-  plans: ReadonlyMap<string, string | null>,
-  senses: SentinelSummary[],
+  plans: ReadonlyMap<string, Station[] | null>,
 ): Hub {
   const present = residents.filter((r) => !r.removed);
-  // The conversations begun here, and any colleague whose asker is not here
-  // to be drawn beside.
-  const own = present.filter((r) => {
-    const origin = r.about.origin;
-    return origin.kind === "user" || !present.some((one) => sameAddress(origin.asked_by, one));
+  const keys = new Set(present.map(keyOf));
+  const byParent = group(present, (r) => r.about.origin.kind === "colleague" ? addressKey(r.about.origin.asked_by) : "");
+  const running = group(jobs, (job) => {
+    const owner = ownerResident(job.owner);
+    return owner ? addressKey(owner) : "";
   });
+  const own = present.filter((r) => r.about.origin.kind === "user" || !keys.has(addressKey(r.about.origin.asked_by)));
   const sessions: HubSession[] = own.map((r) => {
-    const colleagues = present.filter((one) => one.about.origin.kind === "colleague" && sameAddress(one.about.origin.asked_by, r));
-    const kept = senses.filter((one) => one.phase !== "withdrawn" && sameAddress(one.definition.owner, r));
+    const colleagues = [...(byParent.get(keyOf(r)) ?? [])];
+    const included = new Set([keyOf(r)]);
+    for (const child of colleagues) {
+      if (included.has(keyOf(child))) continue;
+      included.add(keyOf(child));
+      for (const other of byParent.get(keyOf(child)) ?? []) {
+        if (!included.has(keyOf(other))) colleagues.push(other);
+      }
+    }
     const workers = [r, ...colleagues];
-    const theirs = jobs.filter((job) => {
-      const owner = ownerResident(job.owner);
-      return !!owner && workers.some((one) => sameAddress(owner, one));
-    });
+    const theirs = workers.flatMap((one) => running.get(keyOf(one)) ?? []);
     const asked = r.now?.asked?.text ?? (r.now?.waiting_for_user ? "" : null);
     return {
       r,
       key: keyOf(r),
       colleagues,
-      senses: kept,
-      route: routeOf(plans.get(keyOf(r)) ?? null),
+      route: plans.get(keyOf(r)) ?? null,
       asked,
-      machines: [...new Set([...workers.map((one) => one.about.machine), ...kept.map((one) => one.definition.home), ...theirs.map((job) => job.machine)])],
+      machines: [...new Set([...workers.map((one) => one.about.machine), ...theirs.map((job) => job.machine)])],
     };
   });
   // Those that wait for the user first, then those at work, then the rest by
@@ -104,16 +113,15 @@ export function hubOf(
   sessions.sort((a, b) => rank(a) - rank(b) || lately(b) - lately(a));
 
   // The project's own machines first, then any other its work stands on.
-  const names: string[] = [...machines];
-  for (const session of sessions) for (const machine of session.machines) if (!names.includes(machine)) names.push(machine);
-  for (const job of jobs) if (!names.includes(job.machine)) names.push(job.machine);
-  const agents = [...sessions.map((one) => one.r), ...sessions.flatMap((one) => one.colleagues)];
-  const watching = sessions.flatMap((one) => one.senses);
-  const ground = names.map((machine) => ({
+  const names = new Set(machines);
+  for (const session of sessions) for (const machine of session.machines) names.add(machine);
+  for (const job of jobs) names.add(job.machine);
+  const agents = group(present, (r) => r.about.machine);
+  const work = group(jobs,(job) => job.machine);
+  const ground = [...names].map((machine) => ({
     machine,
-    agents: agents.filter((r) => r.about.machine === machine),
-    senses: watching.filter((one) => one.definition.home === machine),
-    jobs: jobs.filter((job) => job.machine === machine),
+    agents: agents.get(machine) ?? [],
+    jobs: work.get(machine) ?? [],
   }));
   return { sessions, ground };
 }

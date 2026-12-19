@@ -60,10 +60,9 @@ struct Seen {
 enum Scope<'a> {
     /// Every session's, of every machine: who sees what may have changed.
     All,
-    /// Every session's, of the machines that told something new.
-    Machines(&'a HashSet<MachineName>),
-    /// The sessions just come, of every machine.
-    Come(&'a HashSet<MachineName>),
+    /// New readers need every visible machine; returning readers only the
+    /// changed ones. Both use the same projections in a single pass.
+    Changes { sessions: &'a HashSet<MachineName>, machines: &'a HashSet<MachineName> },
 }
 
 /// `machine` told how what is afoot on it changed.
@@ -132,10 +131,16 @@ pub(crate) fn settle(hub: &Hub) {
     hub.afoots.publishing.all();
 }
 
-/// Tells a session just come what is afoot on every machine it sees; the
-/// others were told already.
-pub(crate) fn came(hub: &Hub, name: &MachineName) {
-    hub.afoots.publishing.came(name);
+/// A new reader needs a baseline. A departing one releases its baseline
+/// even when no directory changes follow.
+pub(crate) fn session_changed(hub: &Hub, name: &MachineName) {
+    hub.afoots.publishing.session_changed(name);
+}
+
+/// Only the projection from this source can change when a conversation is
+/// hidden or restored. Resolve a rename before selecting its audience.
+pub(crate) fn source_changed(hub: &Hub, machine: &MachineName) {
+    hub.afoots.publishing.request(hub.store().indexed().canonical(machine));
 }
 
 /// The accounts the conversation at `conversation` works for, as its
@@ -166,36 +171,41 @@ fn tell(hub: &Hub, shown: &mut HashMap<MachineName, Shown>, scope: Scope<'_>) {
             hub.afoots.retain(&directory, store.sequence);
             hub.sessions().keys().cloned().collect()
         }
-        Scope::Come(names) => names.iter().cloned().collect(),
-        Scope::Machines(machines) => machines
-            .iter()
-            .flat_map(|name| store.audience.readers(&directory, name))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect(),
+        Scope::Changes { sessions, machines } => {
+            let mut names =
+                if machines.is_empty() { BTreeSet::new() } else { store.audience.readers_of(&directory, machines) };
+            names.extend(sessions.iter().cloned());
+            names.into_iter().collect()
+        }
     };
     let readers: Vec<_> = names
         .into_iter()
         .filter_map(|name| {
-            hub.sessions()
+            let reader = hub
+                .sessions()
                 .get(&name)
                 .filter(|session| {
                     session.afoot && directory.member(&name).is_some_and(|member| member.key == session.key)
                 })
-                .map(|session| (name.clone(), session.generation, session.out.clone(), session.replicated_records))
+                .map(|session| (name.clone(), session.generation, session.out.clone(), session.replicated_records));
+            if reader.is_none() {
+                shown.remove(&name);
+            }
+            reader
         })
         .collect();
-    let hidden = crate::forget::hidden(&store);
-    // Its assets sealed, the hub tells no one what is afoot on another
-    // machine, words and questions in it (design §28.41): told again once
-    // they are opened.
-    let sealed = hub.assets.sealed().is_some();
     if matches!(scope, Scope::All) {
-        shown
-            .retain(|name, kept| hub.sessions().get(name).is_some_and(|session| session.generation == kept.generation));
+        let live: HashSet<_> = readers.iter().map(|(name, ..)| name).collect();
+        shown.retain(|name, _| live.contains(name));
     }
+    if readers.is_empty() {
+        return;
+    }
+    let hidden = crate::forget::hidden(&store);
+    // While sealed, no machine receives another machine's activity.
+    let sealed = hub.assets.sealed().is_some();
     let mut groups = HashMap::new();
-    let mut projected: HashMap<(usize, MachineName), Option<Arc<Seen>>> = HashMap::new();
+    let mut projected = HashMap::new();
     let mut sources: HashMap<MachineName, Option<Arc<Afoot>>> = HashMap::new();
     for (reader, generation, out, replicated_records) in readers {
         let current = shown.entry(reader.clone()).or_insert_with(|| Shown {
@@ -207,9 +217,6 @@ fn tell(hub: &Hub, shown: &mut HashMap<MachineName, Shown>, scope: Scope<'_>) {
         if current.generation != generation {
             *current = Shown { generation, fresh: true, machines: HashMap::new(), rejected: HashMap::new() };
         }
-        if matches!(scope, Scope::Come(_)) && !current.fresh {
-            continue;
-        }
         let logins = directory.member(&reader).map(|member| member.logins.clone()).unwrap_or_default();
         let next = groups.len();
         let group = *groups.entry((logins.clone(), replicated_records)).or_insert(next);
@@ -218,7 +225,7 @@ fn tell(hub: &Hub, shown: &mut HashMap<MachineName, Shown>, scope: Scope<'_>) {
             // whichever side is smaller: each reader walking every change made
             // a pass quadratic when thousands of machines told anew at once,
             // as they do coming back after the hub starts again.
-            Scope::Machines(changed) if !current.fresh => {
+            Scope::Changes { machines: changed, .. } if !current.fresh => {
                 if changed.len() <= visibility::reach(&directory, &logins) {
                     changed
                         .iter()
@@ -242,31 +249,36 @@ fn tell(hub: &Hub, shown: &mut HashMap<MachineName, Shown>, scope: Scope<'_>) {
             if machine == reader {
                 continue;
             }
-            let mut now = projected
-                .entry((group, machine.clone()))
-                .or_insert_with(|| {
-                    if sealed || !sees(&directory, &logins, &machine) {
-                        return None;
-                    }
-                    let source = sources
-                        .entry(machine.clone())
-                        .or_insert_with(|| directory.member(&machine).and_then(|member| hub.afoots.get(&member.key)));
-                    source.as_ref().map(|source| {
-                        Arc::new(seen(&directory, &logins, &machine, source, hidden.get(&machine), replicated_records))
-                    })
-                })
-                .clone();
-            let before = current.machines.get(&machine);
-            if let Some(candidate) = &now {
-                let mut after = candidate.afoot.clone();
-                let rejected = isolation::snapshot(&mut after, before.map(|before| &*before.afoot));
-                isolation::report(current.rejected.entry(machine.clone()).or_default(), rejected, |reason| {
-                    hub.log.line(format_args!("from {machine} to {reader}: {reason}"))
-                });
-                if !Arc::ptr_eq(&after, &candidate.afoot) {
-                    now = Some(Arc::new(Seen { afoot: after, busy: candidate.busy }));
+            let projection = projected.entry((group, machine.clone())).or_insert_with(|| {
+                if sealed || !sees(&directory, &logins, &machine) {
+                    return None;
                 }
-            }
+                let source = sources
+                    .entry(machine.clone())
+                    .or_insert_with(|| directory.member(&machine).and_then(|member| hub.afoots.get(&member.key)));
+                source.as_ref().map(|source| {
+                    let candidate =
+                        seen(&directory, &logins, &machine, source, hidden.get(&machine), replicated_records);
+                    let fits = isolation::fits(&candidate.afoot);
+                    (Arc::new(candidate), fits)
+                })
+            });
+            let before = current.machines.get(&machine);
+            let now = match projection {
+                Some((candidate, false)) => {
+                    let mut after = candidate.afoot.clone();
+                    let rejected = isolation::state(Arc::make_mut(&mut after), before.map(|before| &*before.afoot));
+                    isolation::report(current.rejected.entry(machine.clone()).or_default(), rejected, |reason| {
+                        hub.log.line(format_args!("from {machine} to {reader}: {reason}"))
+                    });
+                    Some(Arc::new(Seen { afoot: after, busy: candidate.busy }))
+                }
+                Some((candidate, true)) => {
+                    current.rejected.remove(&machine);
+                    Some(candidate.clone())
+                }
+                None => None,
+            };
             match (before, &now) {
                 (None, None) => continue,
                 (Some(was), Some(now)) if Arc::ptr_eq(was, now) || was == now => continue,

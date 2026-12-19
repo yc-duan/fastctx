@@ -138,6 +138,7 @@ fn settle_now(node: &Arc<Node>, pending: &PendingStop, path: &Path, impossible: 
             node,
             &pending.origin.resident,
             path,
+            None,
             format!("The stop on {} could not be delivered: {reason}.", pending.machine),
         )?;
     }

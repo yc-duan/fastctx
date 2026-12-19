@@ -118,15 +118,12 @@ pub fn fill(buffer: &mut Buffer, area: Rect, style: Style) {
     }
 }
 
-/// Lets what is drawn in `area` step back a shade, as a page does under
-/// what rose over it: its colours half way to the ground, the grounds laid
-/// on it too (the row the keys were on, a sheet), or dimmed where there are
-/// no colours to mix.
+/// Fade the page behind a dialog, keeping even faint labels legible on light paper.
 pub fn dim(buffer: &mut Buffer, area: Rect, look: &Look) {
     use crate::design::{Depth, token};
     use ratatui::style::Color;
     let ground = token(look.theme, Role::Ground);
-    let mix = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) / 2) as u8;
+    let mix = |a: u8, b: u8| ((3 * u16::from(a) + 2 * u16::from(b)) / 5) as u8;
     let area = area.intersection(buffer.area);
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
@@ -152,7 +149,7 @@ pub fn rows(buffer: &mut Buffer, area: Rect, rows: &[Row], top: usize, selected:
         let on = row.item.is_some() && row.item == selected;
         // The ground reaches a little past the text on both sides.
         let band = Rect { x: area.x.saturating_sub(2), y, width: area.width + 3, height: 1 }.intersection(buffer.area);
-        if on && look.color(Role::Cursor).is_some() {
+        if on {
             buffer.set_style(band, look.cursor(Role::Text));
         }
         line(buffer, area.x, y, area.width, &row.left, &row.right, on, look);
@@ -206,7 +203,7 @@ pub fn hung(rows: &[Row], room: usize, look: &Look) -> Vec<Row> {
     }
     let said = |line: &Line<'static>| -> Line<'static> {
         let title: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
-        Line::from(Span::styled(text::spread(&title, 8), look.text(Role::Muted)))
+        Line::from(Span::styled(text::spread(&title, 8), look.text(Role::Muted).add_modifier(Modifier::BOLD)))
     };
     let mut out: Vec<Row> = Vec::with_capacity(rows.len());
     // A heading waiting for the row it hangs beside.
@@ -298,7 +295,7 @@ pub fn line_with_layout(
 fn on_cursor(style: Style, look: &Look) -> Style {
     match look.color(Role::Cursor) {
         Some(ground) => style.bg(ground),
-        None => style.add_modifier(Modifier::BOLD),
+        None => style.add_modifier(Modifier::REVERSED),
     }
 }
 
@@ -343,21 +340,26 @@ pub fn header(buffer: &mut Buffer, area: Rect, look: &Look, crumbs: &[String], r
 /// The keys of a page at its bottom: each key a little brighter than what
 /// it does.
 pub fn footer(buffer: &mut Buffer, area: Rect, look: &Look, keys: &[(&str, &str)]) {
+    let size = |(key, label): &(&str, &str)| text::width(key) + 1 + text::width(label);
+    let room = area.width as usize;
     let mut keys = keys.to_vec();
-    let width = |keys: &[(&str, &str)]| -> usize {
-        keys.iter().map(|(key, does)| text::width(key) + 1 + text::width(does)).sum::<usize>()
-            + 3 * keys.len().saturating_sub(1)
-    };
-    while keys.len() > 2 && width(&keys) > area.width as usize {
-        keys.remove(keys.len() - 2);
+    let mut used: usize = keys.iter().map(size).sum();
+    while keys.len() > 2 && used + 2 * keys.len().saturating_sub(1) > room {
+        used -= size(&keys.remove(keys.len() - 2));
     }
+    let chips = used + keys.len() * 2 + keys.len().saturating_sub(1) <= room && look.color(Role::Raised).is_some();
     let mut spans = Vec::new();
-    for (index, (key, does)) in keys.iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::styled("   ", look.text(Role::Faint)));
+    for (i, (key, does)) in keys.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::raw(if chips { " " } else { "  " }));
         }
-        spans.push(Span::styled(key.to_string(), look.text(Role::Muted).add_modifier(Modifier::BOLD)));
-        spans.push(Span::styled(format!(" {does}"), look.text(Role::Faint)));
+        let (key, ink) = if chips {
+            (format!(" {key} "), look.raised(Role::Text))
+        } else {
+            (key.to_string(), look.text(Role::Text))
+        };
+        spans.push(Span::styled(key, ink.add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(format!(" {does}"), look.text(Role::Muted)));
     }
     line(buffer, area.x, area.y, area.width, &Line::from(spans), &Line::default(), false, look);
 }

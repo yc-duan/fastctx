@@ -43,6 +43,11 @@
   white-space: nowrap;
 }
 
+.tv-day.today {
+  color: var(--accent-bright);
+  font-family: var(--font-emphasis);
+}
+
 .tv-short {
   display: none;
 }
@@ -142,7 +147,7 @@ a.tv-row:focus-visible {
 
 /* A phone: the name's column narrower, the week what is left, its days
    named by their first letter. */
-@container ml (max-width: 520px) {
+@container ml (max-width: 43em) {
   .tv-head,
   .tv-row {
     grid-template-columns: minmax(84px, 32%) minmax(0, 1fr);

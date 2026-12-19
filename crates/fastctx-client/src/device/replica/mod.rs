@@ -9,9 +9,13 @@
 //! changed in each owner library since it stood there, telling the hub
 //! where it stands (`standing`).
 
+mod cache;
 mod objects;
 mod pass;
 mod pins;
+mod revocations;
+mod selection;
+mod sources;
 mod standing;
 mod tiers;
 
@@ -66,6 +70,9 @@ struct Called {
 }
 
 pub struct Replica {
+    pub(super) previews: Weak<crate::cache::Cache>,
+    sources: sources::Sources,
+    selections: Mutex<BTreeMap<HubId, selection::Selected>>,
     library: Library,
     device: [u8; 32],
     /// The tier it holds as now: switched while it runs (`set_tier`).
@@ -73,7 +80,7 @@ pub struct Replica {
     pins: pins::Pins,
     /// The scopes a hub said the device reads no more since it started:
     /// a reader is not sent to ask their machines instead (§28.39).
-    revoked: Mutex<BTreeSet<String>>,
+    revoked: Arc<revocations::Revocations>,
     /// Each object a hub did not give, when it last did not and how often.
     unreached: Mutex<Unreached>,
     /// The link followed for each hub: a follower of any other goes.
@@ -134,11 +141,14 @@ impl Replica {
         library.resume_installs().map_err(|error| io::Error::other(error.to_string()))?;
         let pins = pins::Pins::open(dir.join("hubs.json"))?;
         Ok(Self {
+            previews: Weak::new(),
+            sources: Default::default(),
+            selections: Default::default(),
             library,
             device,
             tier: std::sync::atomic::AtomicU8::new(tier.code()),
             pins,
-            revoked: Mutex::default(),
+            revoked: Default::default(),
             unreached: Mutex::default(),
             links: Mutex::default(),
             called: Mutex::default(),
@@ -182,12 +192,22 @@ impl Replica {
 
     /// Whether a hub said the device reads `scope` no more since it started.
     pub fn revoked(&self, scope: &str) -> bool {
-        self.revoked.lock().contains(scope)
+        self.revoked.contains(scope)
     }
 
     /// Keeps that a hub said the device reads `scope` no more.
-    pub(super) fn note_revoked(&self, scope: &str) {
-        self.revoked.lock().insert(scope.to_string());
+    pub(super) fn close(&self, scope: String) -> impl FnOnce(&Library) -> fastctx_content::Result<()> + Send + 'static {
+        let ticket = self.revoked.close(&scope);
+        let (pending, device) = (self.revoked.clone(), self.device());
+        let previews = self.previews.clone();
+        move |library| {
+            if let Some(cache) = previews.upgrade()
+                && let Err(error) = cache.forget_last_page_scope(&scope)
+            {
+                eprintln!("discarding a revoked preview: {error}");
+            }
+            pending.finish(library, &device, &scope, ticket)
+        }
     }
 
     /// The library the copy is in, for reading.
@@ -258,6 +278,7 @@ impl Replica {
             if !up.online_within(Duration::from_secs(30)).await {
                 continue;
             }
+            self.sources.begin(&hub);
             let called = std::mem::take(self.called.lock().entry(hub.clone()).or_default());
             let whole = called.whole || looked.is_none_or(|at| at.elapsed() >= LOOK_WHOLE);
             let ended =
@@ -321,6 +342,7 @@ impl Replica {
         };
         let theirs = hub.as_str().to_string();
         let held = blocking(library, move |library| library.live_scopes_of(&theirs)).await?;
+        self.select(link, false).await?;
         let mut short = BTreeSet::new();
         let mut more = false;
         for (scope, descriptor, holding) in held {
@@ -350,6 +372,10 @@ impl Replica {
         if let Some(why) = fetched.into_iter().next() {
             failed.get_or_insert(why);
         }
+        if self.select(link, true).await? {
+            more = true;
+        }
+        self.expire(link).await?;
         self.upkeep().await?;
         // Told as it stands now; a hub that does not keep it is told again.
         let _ = standing::report(self, hub, link).await;
@@ -368,11 +394,12 @@ impl Replica {
     ) -> Result<bool, String> {
         let library = &self.library;
         let theirs = hub.as_str().to_string();
-        let stood = blocking(library, move |library| library.feed_owners(&theirs)).await?;
+        let stood = blocking(library, move |library| library.feeds_of(&theirs)).await?;
         if moved.is_empty() && stood.is_empty() {
             return Ok(false);
         }
         let key = pass::open(self, hub, link).await?;
+        let changed = moved.keys().any(|(_, stream)| matches!(stream.as_str(), "settings" | "meta"));
         let mut more = false;
         let scopes: BTreeSet<String> = moved.keys().map(|(scope, _)| scope.clone()).collect();
         for scope in scopes {
@@ -386,6 +413,9 @@ impl Replica {
             let here: BTreeMap<String, u64> =
                 blocking(library, move |library| library.streams(&key_text)).await?.into_iter().collect();
             for ((_, stream), next) in moved.iter().filter(|((of, _), _)| *of == scope) {
+                if self.skips(hub, &scope, stream) {
+                    continue;
+                }
                 // A stream first heard of may stand for another the hub
                 // gives this device no more (§29, 2.4): a whole look lists
                 // what it withholds.
@@ -403,13 +433,26 @@ impl Replica {
         // What changed in each library the device stands in, by its change
         // numbers, a push lost on the way among it: where it stands moves
         // once all of it is taken (design §28.1).
-        for owner in stood {
-            match standing::feed(self, hub, link, &key, &owner).await {
+        let current = if link.asset_version() >= fastctx_types::assets::TOPS && stood.len() > 1 {
+            fastctx_net::asset_progress::compare(
+                stood.iter().map(|mark| (mark.owner.as_str(), mark.generation.as_str(), mark.change)),
+                |request| pass::ask(self, link, request),
+            )
+            .await
+            .current
+        } else {
+            BTreeSet::new()
+        };
+        for mark in stood.into_iter().filter(|one| !current.contains(&one.owner)) {
+            match standing::feed(self, hub, link, &key, &mark.owner).await {
                 Ok(went_on) => more |= went_on,
                 Err(_) => self.call_whole(hub),
             }
         }
         let (_, left) = objects::fetch(self, hub, link).await;
+        if changed && self.select(link, true).await? {
+            more = true
+        }
         let _ = standing::report(self, hub, link).await;
         Ok(more || left || self.called.lock().get(hub).is_some_and(|called| called.whole))
     }
@@ -425,6 +468,8 @@ impl Replica {
         while blocking(library, |library| library.purging()).await? {
             blocking(library, |library| library.purge()).await?;
         }
+        let device = self.device();
+        while blocking(library, move |library| library.release_legacy_files(device)).await?.objects > 0 {}
         while blocking(library, |library| library.collect()).await?.objects > 0 {}
         Ok(())
     }
@@ -442,9 +487,9 @@ impl Replica {
                 }
                 Push::Revoked { scope } => {
                     called.whole = true;
-                    self.note_revoked(&scope);
-                    let (library, device) = (self.library.clone(), self.device());
-                    tokio::task::spawn_blocking(move || library.revoke_keeping(&scope, &device));
+                    let close = self.close(scope);
+                    let library = self.library.clone();
+                    tokio::task::spawn_blocking(move || close(&library));
                 }
                 Push::Fact { .. } => called.whole = true,
                 Push::Checkpointed { .. } => return,
@@ -466,12 +511,20 @@ impl Replica {
     /// and its follower with it.
     pub(crate) async fn left(&self, hub: &HubId) -> Result<(), String> {
         self.links.lock().remove(hub);
+        self.sources.left(hub);
+        self.selections.lock().remove(hub);
         self.unreached.lock().retain(|(of, _), _| of != hub);
         self.reported.lock().remove(hub);
         if let Some(wake) = self.wakes.lock().remove(hub) {
             wake.notify_one();
         }
         let (theirs, device) = (hub.as_str().to_string(), self.device());
+        if let Some(cache) = self.previews.upgrade() {
+            let hub = hub.clone();
+            fastctx_platform::task::blocking(move || cache.withdraw_last_pages(&hub, |_| false))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         blocking(&self.library, move |library| library.leave(&theirs, &device)).await?;
         self.upkeep().await
     }

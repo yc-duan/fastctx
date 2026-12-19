@@ -102,7 +102,7 @@ export function connect(words: ConnectFilmWords, mark: GlyphName, shape: Shape):
 
   // Connected: one more tool, run, and a line from it to each machine.
   reel.mark("plug", L.plug, 56, "clay", 3100);
-  reel.text(L.run, "run", 40, "ink", 3250, { anchor: L.runAnchor, mono: true });
+  reel.text(L.run, "run", 40, "ink", 3250, { anchor: L.runAnchor });
   L.machines.forEach((machine, index) => drawMachine(reel, machine, 3500 + index * 200));
   const lines = L.machines.map((machine) => quadratic(L.out, machine.bend, machine.reach, 6));
   lines.forEach((line, index) => reel.pen(line, 2.4, "ink", 4500 + index * 300, 650));

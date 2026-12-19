@@ -12,7 +12,7 @@ pub(crate) struct Body {
     pub text: String,
 }
 #[derive(Default)]
-pub(crate) struct Bodies(Mutex<BTreeMap<(ResidentId, String), Body>>);
+pub(crate) struct Bodies(Mutex<BTreeMap<(ResidentId, String), Body>>, super::directories::Delivered);
 
 impl Bodies {
     pub(crate) fn has_text(&self, id: &ResidentId, name: &str) -> bool {
@@ -21,6 +21,17 @@ impl Bodies {
 
     pub(crate) fn remove(&self, id: &ResidentId) {
         self.0.lock().retain(|(resident, _), _| resident != id);
+        self.1.remove(id);
+    }
+
+    pub(crate) fn confirm_directory(&self, id: &ResidentId, name: &str, revision: u64, hash: &str) {
+        if let Some((text, _)) = self.with_fact(id, name, hash) {
+            self.1.confirm(id, name, revision, &text);
+        }
+    }
+
+    pub(super) fn directory_changes(&self, id: &ResidentId, name: &str, revision: u64, text: &str) -> Option<String> {
+        self.1.changes(id, name, revision, text)
     }
     /// Keeps a block's body and what it says changed together: who reads them
     /// (`with_fact`) finds both or neither of a revision.
@@ -50,16 +61,26 @@ pub(crate) async fn for_session(
         .residents
         .resident_of_thread(session)
         .ok_or_else(|| Failure::new("the Claude session has not been paired"))?;
+    // A host snapshot and its background refresh publish the same blocks.
+    // Serialize those two writers for this conversation alone.
+    let refreshing = node.contexts.refreshing(&id);
+    let _refreshing = refreshing.lock().await;
     node.residents.active(&id)?;
     let (about, town) = node.residents.about(&id).ok_or_else(|| Failure::new("unknown conversation"))?;
     if about.host.agent.as_str() != "claude" {
         return Err(Failure::refused("this is not a Claude session"));
     }
+    let memory = crate::memories::prepare(node, &id, town.as_ref(), &about.acting);
+    super::blocking::with(node, &id, super::refresh_local_now).await.map_err(crate::record_migration::failure)?;
     crate::plan::context(node, &id, &about.acting).await?;
     crate::context::sources::skills(node, &id, &about.acting).await?;
     if let Err(error) = crate::history::context::refresh(node, &id, town.as_ref(), &about.origin, &about.acting).await {
         node.log.line(format_args!("refreshing the history context of {id}: {error}"));
     }
+    memory.await;
+    super::blocking::with(node, &id, move |node, id| crate::memories::project(node, id, town.as_ref(), &about.acting))
+        .await
+        .map_err(crate::record_migration::failure)?;
     let bodies: BTreeMap<_, _> = node
         .context_bodies
         .0

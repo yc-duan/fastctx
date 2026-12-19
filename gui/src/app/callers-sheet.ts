@@ -75,6 +75,12 @@ export class CallersSheet {
     };
   }
 
+  dismiss(): void {
+    this.opening = null;
+    this.listed = [];
+    this.sheet.dismiss();
+  }
+
   open(opening: CallersOpening): void {
     this.opening = opening;
     const away = opening.chosen
@@ -145,9 +151,11 @@ export class CallersSheet {
     if (go) go.disabled = true;
     try {
       await opening.save(callers);
+      if (this.opening !== opening) return;
       this.sheet.busy = false;
       this.sheet.close();
     } catch (error) {
+      if (this.opening !== opening) return;
       this.sheet.busy = false;
       if (go) go.disabled = false;
       const note = this.sheet.body.querySelector<HTMLElement>(".sheet-note");

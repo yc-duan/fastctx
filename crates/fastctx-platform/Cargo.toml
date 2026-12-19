@@ -15,6 +15,7 @@ tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "rt-multi-
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+tokio = { workspace = true, features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
 async-io = "2"

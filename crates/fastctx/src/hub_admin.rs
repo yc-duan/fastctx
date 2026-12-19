@@ -93,10 +93,10 @@ pub struct RegistrationArgs {
 
 #[derive(Args)]
 pub struct UpdatesArgs {
-    /// The version every machine is asked to run at least.
+    /// Remind machines below this version to update. Does not change the hub's connection minimum.
     #[arg(long, conflicts_with = "no_minimum")]
     minimum: Option<String>,
-    /// No version is asked for at least.
+    /// Clear the update reminder.
     #[arg(long)]
     no_minimum: bool,
     /// Whether managed machines update by themselves.
@@ -230,8 +230,11 @@ pub fn updates(args: UpdatesArgs) -> anyhow::Result<()> {
     let managed_auto = args.managed_auto.map_or(policy.managed_auto, |state| state == "on");
     ask(ViewCall::Policy { minimum: minimum.clone(), managed_auto })?;
     println!(
-        "machines are asked to run {}; managed machines {}",
-        minimum.map_or_else(|| "any version".to_string(), |minimum| format!("{minimum} at least")),
+        "{}. Managed machines {}",
+        minimum.map_or_else(
+            || "Update reminder cleared".to_string(),
+            |v| format!("Update reminder set for devices below {v}")
+        ),
         if managed_auto { "update by themselves" } else { "update when told" }
     );
     Ok(())

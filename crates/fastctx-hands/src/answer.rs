@@ -66,8 +66,8 @@ fn mapped_edge(content: &[Content], mut budget: usize, back: bool, image: usize)
                 break;
             }
             Content::Text(text) => Some(0..text.len()),
-            Content::Image { .. } if size > budget => break,
-            Content::Image { .. } => None,
+            Content::Image { .. } | Content::Sample { .. } if size > budget => break,
+            Content::Image { .. } | Content::Sample { .. } => None,
         };
         kept.push(block.clone());
         regions.push(Kept { source: index, output: 0, bytes });
@@ -97,7 +97,7 @@ pub fn cost_in(content: &[Content], image: usize) -> usize {
 fn block_cost(block: &Content, image: usize) -> usize {
     match block {
         Content::Text(text) => units(text),
-        Content::Image { .. } => image,
+        Content::Image { .. } | Content::Sample { .. } => image,
     }
 }
 

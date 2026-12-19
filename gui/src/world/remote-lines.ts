@@ -13,11 +13,11 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { LineChange, LineCursor, LineExtent, LineInterruption, LineMatch, LineSource } from "../longview";
 import { after, whyOf } from "./again";
-import type { MachineName } from "./events";
+import type { Address, MachineName } from "./events";
 
 /** How the lines are read: a file, in the encoding given or the one its
  *  bytes show; or the output of a job, as its terminal drew it. */
-export type Decoding = { kind: "file"; encoding?: string | null } | { kind: "output"; job: string };
+export type Decoding = { kind: "file"; encoding?: string | null } | { kind: "output"; job: string; archive?: { owner: Address; executor: MachineName } };
 
 interface Extent {
   length: number;
@@ -26,6 +26,27 @@ interface Extent {
 }
 
 type Change = { kind: "changed"; extent: Extent; first_changed_line: number } | { kind: "error"; message: string };
+
+/** The shell can publish changes before it returns the open receipt. No
+ * rows have been read yet, so the latest extent subsumes earlier ones. */
+class Opening {
+  private pending: Change | null = null;
+  readonly channel = new Channel<Change>((change) => {
+    const prior = this.pending;
+    if (prior?.kind === "error") return;
+    if (change.kind === "error" || !prior || change.extent.version >= prior.extent.version) this.pending = change;
+  });
+
+  attach(take: (change: Change) => void): void {
+    this.channel.onmessage = take;
+    if (this.pending) take(this.pending);
+    this.pending = null;
+  }
+
+  get failed(): string | null {
+    return this.pending?.kind === "error" ? this.pending.message : null;
+  }
+}
 
 interface Opened {
   machine: MachineName;
@@ -45,7 +66,7 @@ interface Asked {
 /** Whether opening failed because the machine says the lines are gone: the
  *  file is not there, or the job's output was not kept. */
 const gone = (error: unknown): boolean =>
-  typeof error === "object" && error !== null && ["source_missing", "output_not_retained"].includes(String((error as { code?: unknown }).code));
+  typeof error === "object" && error !== null && ["source_missing", "output_not_retained", "original_gone"].includes(String((error as { code?: unknown }).code));
 
 /** `promise`, unless `signal` gives up waiting for it first. */
 function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -76,18 +97,18 @@ export class RemoteLines implements LineSource {
   private constructor(
     private readonly asked: Asked,
     private opened: Opened,
-    channel: Channel<Change>,
+    feed: Opening,
     private readonly troubled: (message: string) => void,
   ) {
     this.known = opened.extent;
-    this.hear(opened, channel);
+    this.hear(opened, feed);
   }
 
   /** Opens the lines of `path` on `machine` (null: this computer). */
   static async open(machine: MachineName | null, path: string, decoding: Decoding, troubled: (message: string) => void = () => {}): Promise<RemoteLines> {
-    const channel = new Channel<Change>();
-    const opened = await invoke<Opened>("lines_open", { machineName: machine, path, decoding, channel });
-    return new RemoteLines({ machine, path, decoding }, opened, channel, troubled);
+    const feed = new Opening();
+    const opened = await invoke<Opened>("lines_open", { machineName: machine, path, decoding, channel: feed.channel });
+    return new RemoteLines({ machine, path, decoding }, opened, feed, troubled);
   }
 
   /** Where the lines are, as the machine holding them names it. */
@@ -100,7 +121,7 @@ export class RemoteLines implements LineSource {
   }
 
   get extent(): LineExtent {
-    return { length: this.known.length, complete: this.known.complete };
+    return { length: this.known.length, complete: this.known.complete, ...(this.lost ? { missing: true } : {}) };
   }
 
   read(start: number, count: number, signal: AbortSignal): Promise<readonly string[]> {
@@ -140,7 +161,7 @@ export class RemoteLines implements LineSource {
     this.waiting?.();
     this.listeners.clear();
     this.breaks.clear();
-    return this.letGo(this.opened);
+    return this.reopening || this.lost ? Promise.resolve() : this.letGo(this.opened);
   }
 
   private letGo(opened: Opened): Promise<void> {
@@ -149,9 +170,9 @@ export class RemoteLines implements LineSource {
 
   /** What the machine says of the lines `opened`, while they are the ones
    *  read: a change, or that they broke. */
-  private hear(opened: Opened, channel: Channel<Change>): void {
-    channel.onmessage = (change) => {
-      if (opened !== this.opened) return;
+  private hear(opened: Opened, feed: Opening): void {
+    feed.attach((change) => {
+      if (this.closed || opened !== this.opened || this.lost) return;
       if (change.kind === "error") {
         this.trouble = change.message;
         this.troubled(change.message);
@@ -161,7 +182,7 @@ export class RemoteLines implements LineSource {
       if (change.extent.version < this.known.version) return;
       this.known = change.extent;
       for (const listener of this.listeners) listener({ from: change.first_changed_line });
-    };
+    });
   }
 
   /** Asks `call` of the lines as they are opened now. One the break cut
@@ -172,6 +193,8 @@ export class RemoteLines implements LineSource {
     for (;;) {
       signal.throwIfAborted();
       if (this.reopening) await until(this.reopening, signal);
+      signal.throwIfAborted();
+      if (this.closed) throw new DOMException("Line reader closed", "AbortError");
       if (this.lost) throw this.lost;
       const opened = this.opened;
       try {
@@ -199,18 +222,21 @@ export class RemoteLines implements LineSource {
     void this.letGo(broken).catch(() => undefined);
     for (let tries = 1; !this.closed; tries++) {
       await new Promise<void>((resolve) => {
-        this.waiting = after(tries, resolve, broken.machine);
+        const stop = after(tries, resolve, broken.machine);
+        this.waiting = () => { stop(); resolve(); };
       });
       this.waiting = null;
       if (this.closed) return;
-      const channel = new Channel<Change>();
+      const feed = new Opening();
       let opened: Opened;
       try {
-        opened = await invoke<Opened>("lines_open", { machineName: this.asked.machine, path: this.asked.path, decoding: this.asked.decoding, channel });
+        opened = await invoke<Opened>("lines_open", { machineName: this.asked.machine, path: this.asked.path, decoding: this.asked.decoding, channel: feed.channel });
       } catch (error) {
         if (gone(error)) {
           this.lost = error;
+          this.known = { ...this.known, length: 0, complete: true };
           this.interrupt(null);
+          for (const listener of this.listeners) listener({ from: 0 });
           return;
         }
         this.interrupt({ why: whyOf(error), since: this.interrupted?.since ?? Date.now() });
@@ -220,10 +246,15 @@ export class RemoteLines implements LineSource {
         void this.letGo(opened).catch(() => undefined);
         return;
       }
+      if (feed.failed !== null) {
+        void this.letGo(opened).catch(() => undefined);
+        this.interrupt({ why: feed.failed, since: this.interrupted?.since ?? Date.now() });
+        continue;
+      }
       this.opened = opened;
       this.known = opened.extent;
       this.trouble = null;
-      this.hear(opened, channel);
+      this.hear(opened, feed);
       this.interrupt(null);
       // Lines read before may have changed meanwhile: all are read anew.
       for (const listener of this.listeners) listener({ from: 0 });

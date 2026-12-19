@@ -16,6 +16,7 @@ use super::answering::answer;
 use super::objects;
 use super::pace;
 use super::serve::{Room, Whole};
+use super::work::Kind as WorkKind;
 use crate::origin::Origin;
 use crate::updates::transfer::put as write;
 use crate::{Hub, Socket, WsMessage, refuse, send};
@@ -52,7 +53,13 @@ const ASK_BYTES: u64 = 4 << 20;
 /// their way in wait here for room, so however many lines send at once the
 /// hub holds this much of them and no more.
 const TAKEN_UNIT: u64 = 1 << 20;
-const TAKEN_UNITS: usize = 256;
+fn taking_units() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        let bytes = fastctx_platform::memory::physical().unwrap_or(2 << 30);
+        (bytes / (16 * TAKEN_UNIT)).clamp(32, 256) as usize
+    })
+}
 
 /// The asset lines open, by member.
 pub(crate) struct Lines {
@@ -64,7 +71,7 @@ pub(crate) struct Lines {
 
 impl Default for Lines {
     fn default() -> Self {
-        Self { open: Mutex::new(HashMap::new()), taking: Arc::new(tokio::sync::Semaphore::new(TAKEN_UNITS)) }
+        Self { open: Mutex::new(HashMap::new()), taking: Arc::new(tokio::sync::Semaphore::new(taking_units())) }
     }
 }
 
@@ -79,7 +86,7 @@ impl Lines {
     /// may, or the hub has.
     /// Room for `bytes` a member is about to send, held until it is dropped.
     async fn room(&self, bytes: u64) -> tokio::sync::OwnedSemaphorePermit {
-        let units = bytes.div_ceil(TAKEN_UNIT).clamp(1, TAKEN_UNITS as u64) as u32;
+        let units = bytes.div_ceil(TAKEN_UNIT).clamp(1, taking_units() as u64) as u32;
         self.taking.clone().acquire_many_owned(units).await.expect("never closed")
     }
 
@@ -341,11 +348,13 @@ async fn blocked<T: Send + 'static>(
     io: &mut Io,
     origin: &Origin,
     room: Option<tokio::sync::OwnedSemaphorePermit>,
+    kind: WorkKind,
     work: impl FnOnce(Arc<Hub>) -> T + Send + 'static,
 ) -> Result<T, String> {
     let Some(held) = crate::moving::Moving::enter(hub) else { return Err(MOVING.into()) };
-    let turn = io.working(hub.assets.work.wait(&origin.name)).await?;
+    let turn = io.working(hub.assets.work.wait(&origin.name, kind)).await?;
     io.working(hub.blocking(move |hub| {
+        turn.began();
         let _kept = (turn, held, room);
         work(hub)
     }))
@@ -368,8 +377,10 @@ async fn answered(
     let succession = pace::succession(&request);
     let again = succession.is_some().then(|| request.clone());
     let asker = origin.clone();
-    let (reply, pushes) =
-        blocked(hub, io, origin, taken, move |hub| answer(&hub, &asker, request, room, Whole::Waits, None)).await?;
+    let (reply, pushes) = blocked(hub, io, origin, taken, WorkKind::of(&request), move |hub| {
+        answer(&hub, &asker, request, room, Whole::Waits, None)
+    })
+    .await?;
     tell_pushes(hub, pushes);
     let (Some(request), Some(asked_after)) = (again, succession) else { return Ok((reply, None)) };
     if !matches!(&reply, Err(why) if why == pace::WHOLE) {
@@ -382,13 +393,14 @@ async fn answered(
     // Its turn at the work is waited for no later than its time, as on the
     // control connection: the device's turn is held meanwhile.
     let Some(held) = crate::moving::Moving::enter(hub) else { return Err(MOVING.into()) };
-    let work = match io.working(hub.assets.work.turn_by(&origin.name, by)).await? {
+    let work = match io.working(hub.assets.work.turn_by(&origin.name, WorkKind::of(&request), by)).await? {
         Ok(work) => work,
         Err(why) => return Ok((Err(why), None)),
     };
     let asker = origin.clone();
     let (reply, pushes) = io
         .working(hub.blocking(move |hub| {
+            work.began();
             let _kept = (work, held);
             answer(&hub, &asker, request, room, Whole::Turned, None)
         }))
@@ -410,7 +422,7 @@ fn mark_overflows(reply: &Reply) -> bool {
     let Reply::Succession { epochs, gaps, mark: Some(_), .. } = reply else { return false };
     let rough: u64 =
         epochs.iter().chain(gaps).map(|fact| (fact.fact.0.len() + fact.word.0.len()) as u64 * 2 + 32).sum();
-    rough > runs::LONGEST / 2 && serde_json::to_vec(reply).map_or(true, |json| json.len() as u64 + 64 > runs::LONGEST)
+    rough > runs::LONGEST / 2 && fastctx_types::json_size(reply).map_or(true, |bytes| bytes as u64 + 64 > runs::LONGEST)
 }
 
 /// Says what a request was answered, and in how many bytes. A stream's
@@ -450,7 +462,7 @@ async fn take(
         let sent = some.len();
         let asker = origin.clone();
         let (within, kept) = (scope.clone(), taken.clone());
-        let (reply, pushes) = blocked(hub, io, origin, None, move |hub| {
+        let (reply, pushes) = blocked(hub, io, origin, None, WorkKind::Transfer, move |hub| {
             let _room = kept;
             answer(&hub, &asker, Request::TakeMany { scope: within, frames: some }, Room::Line, Whole::Turned, None)
         })
@@ -509,9 +521,10 @@ async fn run(hub: &Arc<Hub>, io: &mut Io, origin: &Origin) -> Result<(), String>
                         // each body sent apart is.
                         if bodies.len() as u64 > RUN_BYTES {
                             let (asker, key) = (origin.clone(), scope);
-                            let still =
-                                blocked(hub, io, origin, None, move |hub| objects::line_scope(&hub, &asker, &key))
-                                    .await?;
+                            let still = blocked(hub, io, origin, None, WorkKind::Transfer, move |hub| {
+                                objects::line_scope(&hub, &asker, &key)
+                            })
+                            .await?;
                             if !matches!(still, Ok(Ok(_))) {
                                 return Err("the scope was withdrawn as its frames were given".into());
                             }
@@ -573,15 +586,21 @@ async fn give_objects(
         return io.tell(&Told::Failed { why: format!("objects are asked for 1 to {OBJECTS} at a time") }).await;
     }
     let (asker, key) = (origin.clone(), scope.clone());
-    let kept = match blocked(hub, io, origin, None, move |hub| objects::line_scope(&hub, &asker, &key)).await? {
-        Ok(Ok(kept)) => kept,
-        Ok(Err(reply)) => return io.tell(&Told::Reply { reply }).await,
-        Err(why) => return io.tell(&Told::Failed { why }).await,
-    };
+    let kept =
+        match blocked(hub, io, origin, None, WorkKind::Transfer, move |hub| objects::line_scope(&hub, &asker, &key))
+            .await?
+        {
+            Ok(Ok(kept)) => kept,
+            Ok(Err(reply)) => return io.tell(&Told::Reply { reply }).await,
+            Err(why) => return io.tell(&Told::Failed { why }).await,
+        };
     for (index, object) in wanted.into_iter().enumerate() {
         let index = index as u32;
         let (asker, of) = (origin.clone(), kept.clone());
-        let found = blocked(hub, io, origin, None, move |hub| objects::line_object(&hub, &asker, &of, &object)).await?;
+        let found = blocked(hub, io, origin, None, WorkKind::Transfer, move |hub| {
+            objects::line_object(&hub, &asker, &of, &object)
+        })
+        .await?;
         let (library, object) = match found {
             Ok(found) => found,
             Err(why) => {
@@ -594,9 +613,10 @@ async fn give_objects(
         while offset < object.size {
             let length = RUN_BYTES.min(object.size - offset) as u32;
             let reading = library.clone();
-            let bytes = blocked(hub, io, origin, None, move |_| reading.read(&object.hash, offset, length))
-                .await?
-                .map_err(|error| error.to_string())?;
+            let bytes =
+                blocked(hub, io, origin, None, WorkKind::Transfer, move |_| reading.read(&object.hash, offset, length))
+                    .await?
+                    .map_err(|error| error.to_string())?;
             if bytes.is_empty() {
                 return Err("an object the hub holds ended before its length".into());
             }
@@ -618,8 +638,10 @@ async fn take_object(
     prove: bool,
 ) -> Result<(), String> {
     let asker = origin.clone();
-    let asked =
-        blocked(hub, io, origin, None, move |hub| objects::line_put(&hub, &asker, &scope, &object, prove)).await?;
+    let asked = blocked(hub, io, origin, None, WorkKind::Transfer, move |hub| {
+        objects::line_put(&hub, &asker, &scope, &object, prove)
+    })
+    .await?;
     let (library, object) = match asked {
         Ok(Ok(Some(wanted))) => wanted,
         Ok(Ok(None)) => return io.tell(&Told::Held).await,
@@ -640,7 +662,7 @@ async fn take_object(
         bytes.extend_from_slice(&run);
     }
     let holder = format!("upload:{}", origin.name);
-    let kept = blocked(hub, io, origin, Some(taken), move |_| -> Result<(), String> {
+    let kept = blocked(hub, io, origin, Some(taken), WorkKind::Transfer, move |_| -> Result<(), String> {
         if prove {
             // Every byte, hashed: nothing is kept again.
             if <[u8; 32]>::from(Sha256::digest(&bytes)) != object.hash {

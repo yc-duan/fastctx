@@ -15,6 +15,9 @@ import { PlanPage, type PlanShown } from "../plan/panel";
 import { planShape } from "../plan/shape";
 import type { Address } from "../world/wire";
 import { CollabPage } from "./collab-page";
+import { glyph } from "../conversation/glyphs";
+import { taskSettings } from "./task-settings";
+import type { Publication } from "../world/background";
 import { GoalBar } from "./goal-bar";
 import { GoalPage } from "./goal-page";
 import { HistoryBrowser } from "../history/browser";
@@ -39,6 +42,8 @@ export const PART = { home: "part:home", goal: "part:goal", files: "part:files",
 export interface PartsContext {
   host: "claude" | "codex";
   seams: SideSeams;
+  brief?(item: Publication | null): void;
+  english?: boolean;
   /** Says a line beside the input, as the page does. */
   say(text: string, detail?: string): void;
   /** Sends the user's words into the conversation at once, as an answer. */
@@ -130,12 +135,16 @@ export class SideParts implements PartSet {
    *  without a history. */
   history: { part: string; label: string } | null = null;
   private readonly bar: GoalBar;
+  private stopGoal: (() => void) | null = null;
   private readonly home: SideHome;
   /** The colleagues it asked, and the host's agents it sent, each a page
    *  set into its own card of the overview. */
   private readonly colleaguesPage: CollabPage;
   private readonly agentsPage: CollabPage;
   private readonly goalPage: GoalPage;
+  private readonly goalButton = document.createElement("button");
+  private publication: Publication | null = null;
+  private goalAvailable = false;
   private readonly filesPage: SideFiles | null = null;
   private readonly planPage: PlanPage;
   /** Its histories' page, where it has any. */
@@ -185,7 +194,7 @@ export class SideParts implements PartSet {
     this.bar = new GoalBar(words.goal, {
       pause: () => void this.act(seams.goal.pause(version())),
       resume: () => void this.act(seams.goal.resume(version())),
-      clear: () => void this.act(seams.goal.clear(version())),
+      clear: () => this.act(seams.goal.clear(version())),
       expand: () => this.frame?.show(PART.goal),
     });
     // The files it changed and the folders it works in: what their card of
@@ -203,7 +212,15 @@ export class SideParts implements PartSet {
       });
     this.colleaguesPage = new CollabPage(words.collab, words.goal, (node) => this.openNode(node), ["colleague", "side"]);
     this.agentsPage = new CollabPage(words.collab, words.goal, (node) => this.openNode(node), ["subagent"]);
-    page.querySelector(".composer-dock > form.composer")?.before(this.bar.element);
+    page.querySelector(".composer-extras")?.append(this.bar.element);
+    this.goalButton.type = "button";
+    this.goalButton.className = "icon-button composer-goal";
+    this.goalButton.hidden = true;
+    this.goalButton.title = words.pages.goal;
+    this.goalButton.setAttribute("aria-label", words.pages.goal);
+    this.goalButton.innerHTML = glyph("goal", 20);
+    this.goalButton.onclick = () => this.frame?.show(PART.goal);
+    page.querySelector(".composer-attach")?.after(this.goalButton);
     this.home = new SideHome(
       words,
       {
@@ -221,7 +238,6 @@ export class SideParts implements PartSet {
             }
           : undefined,
       },
-      !seams.noGoal,
       this.planPage.element,
       seams.files?.words ?? null,
       // The pages set into their cards. The files in a window of their own
@@ -231,7 +247,7 @@ export class SideParts implements PartSet {
     this.parts =
       ONLY === "files" && this.filesPage && seams.files
         ? [{ id: PART.files, name: seams.files.words.side.name, page: this.filesPage }]
-        : [{ id: PART.home, name: words.home.name, page: this.home }, ...(seams.noGoal ? [] : [{ id: PART.goal, name: words.pages.goal, page: this.goalPage }])];
+        : [{ id: PART.home, name: words.home.name, page: this.home }];
     // The histories its model works with, a page of its own that the mark
     // in the desk's corner opens: its project's, else its own.
     if (seams.history && !ONLY) {
@@ -257,10 +273,17 @@ export class SideParts implements PartSet {
         this.filesPage?.place(where);
         this.tell("where");
       }),
-      seams.plan.watch((plan) => this.plan(plan)),
-      ...(seams.noGoal ? [] : [seams.goal.watch((goal) => this.goal(goal))]),
+      seams.plan.watch((plan) => this.plan(plan), (issue) => this.home.issue("plan", issue)),
+      () => this.stopGoal?.(),
       () => following.stop(),
     );
+    this.goalsEnabled(!seams.noGoal);
+    if (seams.tasks && !ONLY) {
+      this.stops.push(taskSettings(seams.tasks, !!context.english, this.planPage.element, this.goalPage.element, (item) => {
+        this.publication = item;
+        this.showBrief();
+      }));
+    }
     this.drawTeam();
     // The cards of this side that stand in windows of their own are shown
     // and worked from here.
@@ -332,7 +355,35 @@ export class SideParts implements PartSet {
 
   /** Whether a goal may be set here, from the input among others. */
   get goals(): boolean {
-    return !this.context.seams.noGoal;
+    return this.stopGoal !== null;
+  }
+
+  /** A fresh host report may change which controls this conversation supports. */
+  goalsEnabled(enabled: boolean): void {
+    if (enabled === this.goals || ONLY) return;
+    this.goalAvailable = enabled;
+    this.goalButton.hidden = !enabled || this.hasGoalBar();
+    const { seams } = this.context;
+    if (enabled) {
+      this.parts.push({ id: PART.goal, name: seams.words.pages.goal, page: this.goalPage });
+      this.stopGoal = seams.goal.watch((goal, revoked) => this.goal(goal, revoked), (issue) => {
+        this.home.issue("goal", issue);
+        this.bar.element.toggleAttribute("data-stale", !!issue);
+      });
+    } else {
+      this.stopGoal?.();
+      this.stopGoal = null;
+      this.goal(null, true);
+      this.home.issue("goal", null);
+      this.bar.element.removeAttribute("data-stale");
+      this.goalPage.element.remove();
+      for (const tabs of [this.parts, this.tabs]) {
+        const at = tabs.findIndex((tab) => tab.id === PART.goal);
+        if (at >= 0) tabs.splice(at, 1);
+      }
+      if (this.part === PART.goal) this.part = PART.home;
+    }
+    this.frame?.restate();
   }
 
   /** The goal set from the input (`/goal`): it opens at once. */
@@ -385,18 +436,29 @@ export class SideParts implements PartSet {
    *  what it asks. */
   private plan(plan: PlanShown | null): void {
     this.shownPlan = plan;
+    this.showBrief();
     this.tell("plan");
     this.planPage.show(plan ?? { source: null, version: 0, when: "" });
     this.home.plan(plan?.source ?? null, plan?.source ? planShape(plan.source) : null);
   }
 
+  private showBrief(): void {
+    const item = this.publication;
+    this.context.brief?.(item?.brief && item.version === this.shownPlan?.version ? item : null);
+  }
+
+  private hasGoalBar(): boolean {
+    return !!this.shownGoal && this.shownGoal.status !== "complete";
+  }
+
   /** The goal: on its bar while it is worked toward, one done leaving it
    *  for its page; its card on the overview while the bar does not say it. */
-  private goal(goal: GoalShown | null): void {
+  private goal(goal: GoalShown | null, revoked = false): void {
     this.shownGoal = goal;
     this.tell("goal");
-    this.goalPage.show(goal);
-    const barred = !this.context.seams.noGoal && goal && goal.status !== "complete" ? goal : null;
+    this.goalPage.show(goal, revoked);
+    const barred = this.hasGoalBar() ? goal : null;
+    this.goalButton.hidden = !!barred || !this.goalAvailable;
     this.bar.show(barred);
     this.home.goal(goal, barred !== null);
   }

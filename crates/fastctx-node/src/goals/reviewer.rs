@@ -1,4 +1,4 @@
-//! Goal-review seam. The provider supplies the read-only internal agent at the account's sentinel home.
+//! Goal-review seam. A reviewer can advise but never change a goal.
 
 use super::records::Reply;
 use fastctx_types::access::HubAccount;
@@ -61,15 +61,15 @@ pub(crate) struct OwnerWords {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "result", content = "value", rename_all = "snake_case")]
 pub(crate) enum Answer {
-    Judged(Verdict),
-    /// No provider attempt has been spent while the sentinel's home is offline.
+    Judged(Verdict, u64),
+    /// No provider attempt has been spent while the selected computer is offline.
     Offline {
         reason: String,
     },
     Failed {
         reason: String,
     },
-    /// The account has no sentinel to look: the stop stands as the agent
+    /// The account has no reviewer: the stop stands as the agent
     /// left it, and the user is told.
     Absent {
         reason: String,
@@ -79,11 +79,11 @@ pub(crate) enum Answer {
 impl Answer {
     pub(crate) fn validated(self) -> Self {
         match self {
-            Self::Judged(Verdict::Failed { reason }) => Self::Failed { reason },
-            Self::Judged(Verdict::Sound { ref reason }) if reason.trim().is_empty() => {
+            Self::Judged(Verdict::Failed { reason }, _) => Self::Failed { reason },
+            Self::Judged(Verdict::Sound { ref reason }, _) if reason.trim().is_empty() => {
                 Self::Failed { reason: "The goal reviewer returned no reason.".into() }
             }
-            Self::Judged(Verdict::Advice { ref looked, ref saw, ref thinks })
+            Self::Judged(Verdict::Advice { ref looked, ref saw, ref thinks }, _)
                 if [looked, saw, thinks].iter().any(|text| text.trim().is_empty()) =>
             {
                 Self::Failed { reason: "The goal reviewer returned an incomplete suggestion.".into() }
@@ -98,7 +98,7 @@ pub(crate) enum Readiness {
     Offline {
         reason: String,
     },
-    /// No sentinel is set up for the account, or its home cannot be used.
+    /// No reviewer is configured or its computer is unavailable.
     Absent {
         reason: String,
     },

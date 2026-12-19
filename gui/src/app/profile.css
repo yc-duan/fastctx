@@ -21,7 +21,6 @@
 }
 
 .prof-body > .home-section:first-child,
-.prof-body > .mcp-group:first-child,
 .prof-body > .prof-quiet:first-child {
   margin-top: var(--space-6);
 }
@@ -171,9 +170,7 @@
   gap: var(--space-2);
 }
 
-/* MCP: a group for each place servers run, its name over a ruled line,
-   away ones in a quieter ink; a solid line for each server, its kind, its
-   name, what it is, and what its machine says. */
+/* MCP actions and fields shared with the editor and importer. */
 .mcp-head-act {
   display: inline-flex;
   align-items: center;
@@ -184,86 +181,6 @@
   display: none;
 }
 
-.mcp-group + .mcp-group {
-  margin-top: var(--space-6);
-}
-
-.mcp-group-name {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-2);
-}
-
-.mcp-group-name .glyph {
-  color: var(--text-3);
-}
-
-.mcp-group-note {
-  color: var(--text-3);
-}
-
-.mcp-group-title.away .mcp-group-name {
-  color: var(--text-3);
-}
-
-/* Adding one on a group's machine: at the end of its ruled line, there
-   while the pointer is on the group, always under a finger. */
-.mcp-group-title::after {
-  order: 1;
-}
-
-.mcp-group-add {
-  order: 2;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-s);
-  color: var(--text-3);
-  --shown: 0;
-  opacity: var(--shown);
-  transition: --shown var(--hover) var(--ease), color var(--hover) var(--ease), background-color var(--hover) var(--ease);
-}
-
-.mcp-group:hover .mcp-group-add,
-.mcp-group-add:focus-visible {
-  --shown: 1;
-}
-
-.mcp-group-add:hover {
-  color: var(--text);
-  background: var(--fill-strong);
-}
-
-@media (hover: none) {
-  .mcp-group-add {
-    width: 44px;
-    height: 44px;
-    margin: -10px -10px -10px 0;
-    --shown: 1;
-  }
-}
-
-.mcp-rows {
-  display: grid;
-  gap: 6px;
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mcp-row {
-  display: grid;
-  grid-template-columns: 18px auto minmax(0, 1fr) auto 30px;
-  align-items: center;
-  column-gap: var(--space-3);
-  min-height: 46px;
-  padding: 4px var(--space-2) 4px var(--space-4);
-  border-radius: var(--radius-m);
-  background: var(--fill);
-}
-
 .mcp-kind {
   display: grid;
   place-items: center;
@@ -271,6 +188,9 @@
 }
 
 .mcp-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-emphasis);
   color: var(--text-strong);
   white-space: nowrap;
@@ -285,21 +205,21 @@
   color: var(--text-3);
 }
 
-.mcp-row.away .mcp-name,
-.mcp-row.away .mcp-detail {
-  color: var(--text-3);
-}
-
 .mcp-tag {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  background: var(--fill-strong);
+  gap: var(--space-1);
+  min-width: 0;
   color: var(--text-2);
-  font-size: var(--size-fine);
-  white-space: nowrap;
+  font-size: var(--size-text);
+  line-height: var(--leading-ui);
+  overflow-wrap: anywhere;
+}
+
+button.mcp-tag {
+  min-height: 32px;
+  color: var(--accent);
+  text-align: left;
 }
 
 .mcp-tag.caution {
@@ -308,38 +228,6 @@
 
 .mcp-tag.wrong {
   color: var(--wrong);
-}
-
-/* Without a tag, the "⋯" still keeps the last column. */
-.mcp-row > .mcp-detail + .mcp-more {
-  grid-column: 5;
-}
-
-.mcp-more {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-s);
-  color: var(--text-3);
-  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
-}
-
-.mcp-more:hover,
-.mcp-more[aria-expanded="true"] {
-  color: var(--text);
-  background: var(--fill-strong);
-}
-
-/* A server tried: what it found, in its own card under its name. The
-   tools stand in the columns the name and its line take, as small solid
-   chips in a program's type; or why it did not start, and the end of what
-   it wrote, opened. The line with the name keeps the height an untried
-   server's has. */
-.mcp-row.tried {
-  grid-template-rows: minmax(38px, auto) auto;
-  row-gap: var(--space-1);
-  padding-bottom: var(--space-3);
 }
 
 .mcp-trial {
@@ -371,18 +259,10 @@
   border-radius: var(--radius-s);
   background: var(--fill-strong);
   color: var(--text-2);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
   font-size: var(--size-fine);
   line-height: 24px;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-.mcp-tool.more {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--hairline);
-  color: var(--text-3);
 }
 
 .mcp-trial-problem {
@@ -452,9 +332,7 @@
   outline: 0;
   background: var(--field);
   color: var(--text);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
   line-height: var(--leading-code);
   resize: none;
 }
@@ -558,7 +436,7 @@ button.mcp-auth-tag {
 }
 
 button.mcp-auth-tag:hover {
-  color: var(--text-1);
+  color: var(--text);
 }
 
 .mcp-auth {
@@ -581,7 +459,6 @@ button.mcp-auth-tag:hover {
 }
 
 .mcp-auth-url {
-  font-family: var(--font-code);
   font-size: var(--size-fine);
   color: var(--text-2);
   overflow-wrap: anywhere;
@@ -610,7 +487,7 @@ button.mcp-auth-tag:hover {
 }
 
 .mcp-auth-line.done {
-  color: var(--text-1);
+  color: var(--text);
 }
 
 .mcp-auth-line.wrong {
@@ -689,66 +566,7 @@ button.mcp-auth-tag:hover {
   background: transparent;
 }
 
-/* On a phone a server's line folds: its name and what its machine says
-   above, what it is below, the "⋯" a finger's width. */
 @media (max-width: 560px) {
-  .mcp-row {
-    grid-template-columns: 18px minmax(0, 1fr) auto 44px;
-    grid-template-areas: "kind name tag more" ". detail detail more";
-    row-gap: 2px;
-    padding: var(--space-2) 0 var(--space-2) var(--space-3);
-  }
-
-  .mcp-row > .mcp-kind {
-    grid-area: kind;
-  }
-
-  .mcp-row > .mcp-name {
-    grid-area: name;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .mcp-row > .mcp-detail {
-    grid-area: detail;
-  }
-
-  .mcp-row > .mcp-detail:empty {
-    display: none;
-  }
-
-  /* A server with nothing to say of what it is: one line, the "⋯" level
-     with its name. */
-  .mcp-row.bare {
-    grid-template-areas: "kind name tag more";
-  }
-
-  /* What trying it found, under both, across to the card's edge. */
-  .mcp-row.tried {
-    grid-template-rows: auto;
-    grid-template-areas: "kind name tag more" ". detail detail more" ". trial trial trial";
-  }
-
-  .mcp-row.tried.bare {
-    grid-template-areas: "kind name tag more" ". trial trial trial";
-  }
-
-  .mcp-row > .mcp-trial {
-    grid-area: trial;
-    padding-right: var(--space-3);
-  }
-
-  .mcp-row > .mcp-tag {
-    grid-area: tag;
-  }
-
-  .mcp-row > .mcp-more,
-  .mcp-row > .mcp-detail + .mcp-more {
-    grid-area: more;
-    width: 44px;
-    height: 44px;
-  }
-
   .mcp-head-act span {
     display: none;
   }
@@ -776,17 +594,5 @@ button.mcp-auth-tag:hover {
 @media (max-width: 760px) {
   .mcp-sheet .sheet-body {
     width: 100%;
-  }
-}
-
-/* A family's prompt names the family in its head where its way back keeps
-   its arrow alone (`shell.css`, .page-back). */
-.pp-of {
-  display: none;
-}
-
-@media (max-width: 640px) {
-  .pp-of {
-    display: inline;
   }
 }

@@ -1,19 +1,19 @@
 // The world's own ids in a plan come alive: a colleague or conversation, a
-// sentinel or a job the agent wrote by name is drawn as a small chip that
+// job the agent wrote by name is drawn as a small chip that
 // says how it stands now, read from the world rather than from the agent's
 // words, which would go stale; pressed, it opens what it names.
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 
-export type LiveKind = "resident" | "sense" | "job";
+export type LiveKind = "resident" | "job";
 
 /** How a thing in the world stands now, in the interface's words. */
 export interface LiveFact {
   kind: LiveKind;
   /** The resident's host, for its mark. */
   agent?: "claude" | "codex";
-  /** What it is called: a colleague's task, a sentinel's sentence. */
+  /** What it is called: a task or job description. */
   label: string;
   /** Its state, short: 「在干活，2 小时」. */
   state: string;
@@ -24,8 +24,8 @@ export interface LiveFact {
 export type LiveFacts = (id: string) => LiveFact | null;
 
 // The World's ids as it writes them: a conversation's four or more hex
-// digits, a job's six letters and digits, a sentinel's up to sixteen.
-const pattern = /\b(?:(?:codex|claude)-[0-9a-z]{4,}|j-[0-9a-z]{6}|s-[0-9a-z]{6,16})\b/g;
+// digits, or a job's six letters and digits.
+const pattern = /\b(?:(?:codex|claude)-[0-9a-z]{4,}|j-[0-9a-z]{6})\b/g;
 
 /** The ids a text names, each once: what is known of them is sent with a
  *  plan shown in another window (`side/parts.ts`). */

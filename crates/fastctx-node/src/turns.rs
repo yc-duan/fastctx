@@ -14,6 +14,7 @@
 //! goes into the resident's `now` and to everyone watching; what must be
 //! heard at once also goes to everyone owed the running turn's end.
 
+mod admission;
 pub(crate) mod answers;
 mod settlement;
 pub(crate) use settlement::settle_terminal_locked;
@@ -21,7 +22,7 @@ pub(crate) use settlement::settle_terminal_locked;
 use std::sync::Arc;
 
 use fastctx_types::layout::ConversationDir;
-use fastctx_types::residents::{Delivery, LAST_SAID_CHARS, Notice, Origin, Owing, Pending, Trouble};
+use fastctx_types::residents::{Delivery, Notice, Origin, Owing, Pending, Trouble};
 use fastctx_types::session::{Happened, Health, SessionChange, SessionEvent, TurnEnd, TurnHow};
 use fastctx_types::{Address, ResidentId};
 use jiff::Timestamp;
@@ -42,25 +43,48 @@ fn deleted(id: &ResidentId) -> std::io::Error {
 /// Something a host reported about a resident's session.
 /// Applies a report before the source acknowledges or deletes it.
 pub async fn apply(node: &Arc<Node>, id: &ResidentId, event: SessionEvent) -> std::io::Result<()> {
-    static WORKERS: std::sync::LazyLock<Arc<tokio::sync::Semaphore>> = std::sync::LazyLock::new(|| {
-        Arc::new(tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(2, usize::from).clamp(2, 8)))
-    });
-    let permit = WORKERS.clone().acquire_owned().await.map_err(std::io::Error::other)?;
+    apply_report(node, id, event, None).await.map(drop)
+}
+
+/// Returns whether the report was retired in the same transaction as
+/// the event. Other outcomes, such as a turn's multi-step settlement,
+/// leave the report in its original queue until processing completes.
+pub(crate) async fn apply_report(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    event: SessionEvent,
+    mut receipt: Option<crate::codex::report_store::Receipt>,
+) -> std::io::Result<bool> {
+    let permit = admission::report().await?;
     let (node, id) = (node.clone(), id.clone());
     crate::to_end::run(async move {
-        let _permit = permit;
-        apply_inner(&node, &id, event).await
+        let retained = receipt.is_some();
+        apply_inner(&node, &id, event, &mut receipt, permit).await?;
+        Ok(retained && receipt.is_none())
     })
     .await
 }
 
-async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent) -> std::io::Result<()> {
+async fn apply_inner(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    mut event: SessionEvent,
+    receipt: &mut Option<crate::codex::report_store::Receipt>,
+    permit: admission::Slot,
+) -> std::io::Result<()> {
     let Some((about, _)) = node.residents.about(id) else { return Err(deleted(id)) };
     crate::idle_compaction::heard(id, &event.happened, event.at);
     if let Happened::Heard { message: Some(message), .. } = &event.happened
         && (about.host.agent.as_str() == "codex" && about.world_managed() && message.detail["type"] == "userMessage"
             || about.host.agent.as_str() == "claude" && message.detail["uuid"].is_string())
     {
+        if about.host.agent.as_str() == "codex"
+            && let Some(key) =
+                message.client_id.as_deref().and_then(|client| client.strip_prefix(fastctx_hosts::codex::WORLD_CLIENT))
+            && let Happened::Heard { turn: Some(turn), .. } = &event.happened
+        {
+            crate::codex::steering::observed(node, id, turn, key).await?;
+        }
         return crate::user_images::live(node, id, event).await;
     }
     if matches!(&event.happened, Happened::Heard { text, message: Some(message), .. } if fastctx_hands::told::is_told(text) && message.images.is_empty())
@@ -213,27 +237,12 @@ async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent)
         && let Some(report) = presentation_health(change)
     {
         let turn = turn.clone();
-        let speaking = node.residents.speaking(id).ok_or_else(|| deleted(id))?;
-        let _speaking = speaking.lock().await;
+        let _settling = admission::settle(node, id, permit).await?;
         return health_event(node, id, turn, report, event);
     }
     match event.happened {
         Happened::TurnEnded { turn, end } => {
-            // What a notification of this turn says: its last words, or
-            // none, never an earlier turn's.
-            let said =
-                end.last_message.as_deref().map(|said| opening(said, LAST_SAID_CHARS)).filter(|said| !said.is_empty());
-            node.residents.change_now(&node.world, id, |now| {
-                if now.asked.as_ref().is_some_and(|asked| asked.waits) {
-                    now.asked = None;
-                }
-                if said.is_some() {
-                    now.last_compacted = false;
-                }
-                now.last_said = said;
-            })?;
-            let speaking = node.residents.speaking(id).ok_or_else(|| deleted(id))?;
-            let _speaking = speaking.lock().await;
+            let _settling = admission::settle(node, id, permit).await?;
             // What went into the turn under way went in with it, words that
             // went in as it ended among them, under the lock they go in under;
             // the end of an earlier turn, told late, takes nothing of a later one's.
@@ -243,8 +252,7 @@ async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent)
             finish_at(node, id, &turn, end, &[], Some(event.at)).await
         }
         Happened::Health { turn, health: report } => {
-            let speaking = node.residents.speaking(id).ok_or_else(|| deleted(id))?;
-            let _speaking = speaking.lock().await;
+            let _settling = admission::settle(node, id, permit).await?;
             health_at(node, id, turn, report, event.at)
         }
         _ if !recorded(about.host.agent.as_str(), &event.happened) => {
@@ -269,8 +277,12 @@ async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent)
                 Happened::Finished { .. } if question_key.is_some() => question_key.expect("known question"),
                 _ => serde_json::to_string(&event).map_err(std::io::Error::other)?,
             };
+            let receipt = receipt.take();
             let (recorded, kept) = crate::delivery::local(&directory, move |directory| {
-                let recorded = crate::delivery::event(directory, &key, &event)?;
+                let recorded = match receipt {
+                    Some(receipt) => receipt.record(directory, &key, &event)?,
+                    None => crate::delivery::event(directory, &key, &event)?,
+                };
                 Ok((recorded, event))
             })
             .await?;
@@ -282,23 +294,34 @@ async fn apply_inner(node: &Arc<Node>, id: &ResidentId, mut event: SessionEvent)
     }
 }
 
-/// Whether the World keeps an event in a resident's record of its session
-/// (`crate::talk::history`). What grows an item is only for those watching
-/// live. What the agent did is kept by the World only where the host keeps
-/// no record of it the World may read: Codex keeps it in the thread it reads
-/// back, Claude Code in its own session file (`crate::claude::history`).
-/// What the World itself saw, such as who said words and how a turn ended,
-/// is always kept.
 /// The start of `text` on one line, at most `chars` characters: what a list
 /// or a notification shows of it.
 pub fn opening(text: &str, chars: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.char_indices().nth(chars) {
-        Some((cut, _)) => format!("{}…", &line[..cut]),
-        None => line,
+    let mut out = String::new();
+    let mut left = chars;
+    let mut gap = false;
+    for letter in text.chars() {
+        if letter.is_whitespace() {
+            gap = !out.is_empty();
+            continue;
+        }
+        if gap && left > 0 {
+            out.push(' ');
+            left -= 1;
+            gap = false;
+        }
+        if left == 0 {
+            out.push('…');
+            break;
+        }
+        out.push(letter);
+        left -= 1;
     }
+    out
 }
 
+/// Growing items need only live delivery. Keep completed host items
+/// when their own history cannot reproduce them.
 fn recorded(agent: &str, happened: &Happened) -> bool {
     match happened {
         happened if !happened.kept() => false,
@@ -397,7 +420,13 @@ async fn finish_at(
             || (turn.is_empty() && now.turn.is_none() && now.activity == fastctx_types::residents::Activity::Busy)
     });
     let settles_queue = current || crate::composer::awaits_turn(node, id, turn).await.map_err(std::io::Error::other)?;
+    let idle_compaction = current
+        && about.host.agent.as_str() == "codex"
+        && end.how != TurnHow::Completed
+        && accepted.is_empty()
+        && crate::control_queue::idle_turn(node, id, turn).await?;
     if end.how == TurnHow::Interrupted
+        && !idle_compaction
         && settles_queue
         && {
             // Its end and its stop are read from its records.
@@ -430,7 +459,14 @@ async fn finish_at(
     let published = crate::delivery::terminals::publish(
         directory.clone(),
         turn.to_string(),
-        Some(crate::delivery::terminals::Initial { end, ended_at, settles_queue, imported: None, usage }),
+        Some(crate::delivery::terminals::Initial {
+            end,
+            ended_at,
+            settles_queue,
+            idle_compaction,
+            imported: None,
+            usage,
+        }),
         readers,
         crate::delivery::work::notification(node, id)?,
     )

@@ -81,6 +81,7 @@ fn residents() -> Vec<ResidentNow> {
         .into_iter()
         .enumerate()
         .map(|(i, activity)| ResidentNow {
+            entered_at: Some(at()),
             opened_by: None,
             source: None,
             tools: vec![CurrentTool {
@@ -140,7 +141,19 @@ fn residents() -> Vec<ResidentNow> {
                 activity,
                 since: at(),
                 turn: (i == 0).then(|| "turn-1".into()),
-                last_turn: None,
+                last_turn: (i != 0).then(|| "turn-finished".into()),
+                last_end: (i != 0).then(|| {
+                    Box::new(fastctx_types::residents::LastEnd {
+                        at: at(),
+                        how: if i == 2 {
+                            fastctx_types::session::TurnHow::Interrupted
+                        } else {
+                            fastctx_types::session::TurnHow::Completed
+                        },
+                        reason: (i == 2).then(|| "host disconnected".into()),
+                        compacted: i == 2,
+                    })
+                }),
                 owed: if i == 0 { BTreeMap::from([("turn-1".into(), vec![address()])]) } else { BTreeMap::new() },
                 answering: if i == 0 { vec![address()] } else { vec![] },
                 trouble: (i == 2).then(|| Trouble { at: at(), text: "host disconnected".into() }),
@@ -153,6 +166,7 @@ fn residents() -> Vec<ResidentNow> {
                 first_words: (i == 1).then(|| "把端口对拍一遍".to_string()),
                 last_said: (i == 1).then(|| "两边一致，共 12 个端口。".to_string()),
                 last_compacted: i == 2,
+                latest_input: None,
                 last_heard_user: (i == 1).then_some(true),
                 asked: match i {
                     0 => Some(fastctx_types::residents::Asked {
@@ -359,6 +373,9 @@ fn nodes() -> Vec<NodesReply> {
         mcp_import: true,
         mcp_bridge: true,
         attachment_places: true,
+        managed_files: true,
+        device_history: true,
+        read_media: true,
         attachment_runs: true,
         memory_folders: false,
         plan_copies: false,
@@ -375,6 +392,7 @@ fn nodes() -> Vec<NodesReply> {
         source_stops: lifetime,
         run_stops: lifetime,
         job_fact_deltas: false,
+        collect_output: true,
         upload_resumes: false,
         attachment_references: false,
         stats: lifetime,

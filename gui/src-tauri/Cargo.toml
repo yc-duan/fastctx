@@ -45,7 +45,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
-fastctx-client = { path = "../../crates/fastctx-client" }
+fastctx-client = { path = "../../crates/fastctx-client", features = ["replica"] }
 # Async commands with their bodies on the heap: see the crate.
 fastctx-gui-command = { path = "command" }
 fastctx-net = { path = "../../crates/fastctx-net" }
@@ -67,7 +67,6 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The copy this phone keeps of each hub's assets (`android/copy.rs`).
-fastctx-client = { path = "../../crates/fastctx-client", features = ["replica"] }
 jni = "0.21"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 

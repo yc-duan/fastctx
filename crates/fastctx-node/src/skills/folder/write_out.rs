@@ -49,7 +49,10 @@ pub(super) fn bring(
     fastctx_platform::disk::create_dir_all(&folder)?;
     let here = disk::scan(&folder, &before)?;
     let mut noted: BTreeMap<String, Noted> = BTreeMap::new();
-    let mut whole = here.moving.is_empty();
+    if !here.moving.is_empty() {
+        return Err(io::Error::other("a skill file changed while it was read"));
+    }
+    let mut whole = true;
     // `SKILL.md` last: a folder read meanwhile never names files not there yet.
     let mut order: Vec<&String> = target.keys().filter(|path| path.as_str() != "SKILL.md").collect();
     order.extend(target.keys().filter(|path| path.as_str() == "SKILL.md"));
@@ -75,10 +78,10 @@ pub(super) fn bring(
         // Neither what was written before nor this version: another
         // program's, kept before it is written over.
         if let Some(standing) = standing
+            && standing.digest.is_some()
             && standing.digest != was
-            && let Ok(bytes) = disk::read(&folder.join(path), u64::MAX)
         {
-            kept(path, bytes)?;
+            kept(path, disk::read(&folder.join(path), u64::MAX)?)?;
         }
         // Standing under another case of the name, the same file where cases
         // are not told apart: written over too, so kept first where it is not
@@ -87,17 +90,13 @@ pub(super) fn bring(
             && let Some(other) = recased(&here.found, path)
             && disk::same_file(&folder.join(other), &folder.join(path))
             && here.found.get(other).map(|noted| &noted.digest) != before.get(other).map(|noted| &noted.digest)
-            && let Ok(bytes) = disk::read(&folder.join(other), u64::MAX)
         {
-            kept(other, bytes)?;
+            kept(other, disk::read(&folder.join(other), u64::MAX)?)?;
         }
         let bytes = replica.bytes(&version.files[path].1).map_err(io::Error::other)?;
         let expected = standing.and_then(|standing| standing.digest.clone());
-        match disk::write(&folder.join(path), &bytes, entry.executable, expected.as_deref()) {
-            Ok((written, raced)) => {
-                if let Some(raced) = raced {
-                    kept(path, raced)?;
-                }
+        match disk::write(&folder, path, &bytes, entry.executable, expected.as_deref(), aside) {
+            Ok(written) => {
                 noted.insert(path.clone(), written);
             }
             Err(error) if busy(&error) => {
@@ -120,16 +119,10 @@ pub(super) fn bring(
         if let Some(recased) = recased(&target, path)
             && disk::same_file(&file, &folder.join(recased))
         {
-            let _ = fastctx_platform::disk::rename(&file, folder.join(recased));
+            fastctx_platform::disk::rename(&file, folder.join(recased))?;
             continue;
         }
-        if let Some(standing) = here.found.get(path.as_str())
-            && standing.digest != was.digest
-            && let Ok(bytes) = disk::read(&file, u64::MAX)
-        {
-            kept(path, bytes)?;
-        }
-        match disk::remove_left(&file) {
+        match disk::remove_left(&file, was.digest.as_deref(), &mut |moved| kept(path, disk::read(moved, u64::MAX)?)) {
             Ok(()) => {}
             Err(error) if busy(&error) => {
                 whole = false;
@@ -166,20 +159,20 @@ pub(super) fn take_away(
     kept: &mut dyn FnMut(&str, Vec<u8>) -> io::Result<()>,
 ) -> io::Result<()> {
     let folder = root.folder(&written.name);
-    if fastctx_platform::disk::symlink_metadata(&folder).is_err() {
+    if !fastctx_platform::disk::exists(&folder)? {
         return root.forget(&written.name);
     }
     let here = disk::scan(&folder, &written.files)?;
+    if !here.moving.is_empty() {
+        return Err(io::Error::other("a skill file changed while it was read"));
+    }
     for (path, standing) in &here.found {
         if standing.digest.is_none() {
             continue;
         }
         let file = folder.join(path);
-        let changed = written.files.get(path).is_none_or(|was| was.digest != standing.digest);
-        if changed && let Ok(bytes) = disk::read(&file, u64::MAX) {
-            kept(path, bytes)?;
-        }
-        disk::remove(&file)?;
+        let expected = written.files.get(path).and_then(|was| was.digest.as_deref());
+        disk::remove_left(&file, expected, &mut |moved| kept(path, disk::read(moved, u64::MAX)?))?;
     }
     disk::prune(&folder, &BTreeSet::new())?;
     let _ = fastctx_platform::disk::remove_dir(&folder);

@@ -33,6 +33,7 @@ pub(super) enum Waiting {
         /// On its way to the host.
         sending: bool,
         error: Option<String>,
+        returned: Option<fastctx_types::composer::Returned>,
         /// Handed over with no outcome learnt: kept apart, never sent again.
         unobserved: bool,
     },
@@ -108,6 +109,7 @@ impl TalkPage {
             editing: queued.editing,
             sending: queued.sending,
             error: queued.error.clone(),
+            returned: queued.returned,
             unobserved,
         };
         for queued in &composer.queue {
@@ -126,12 +128,15 @@ impl TalkPage {
         let mut rows = Vec::new();
         for (item, waiting) in self.waiting().iter().enumerate() {
             let (left, right) = match waiting {
-                Waiting::Words { text, attachments, editing, sending, error, unobserved, .. } => {
+                Waiting::Words { text, attachments, editing, sending, error, returned, unobserved, .. } => {
                     let mut said = text::first_line(text);
                     if *attachments > 0 {
                         said = format!("{said}  {}", words.queue_attached(*attachments));
                     }
                     let state = match (error, unobserved, sending, editing) {
+                        _ if returned.is_some() => {
+                            Span::styled(words.queue_returned(*returned), look.text(Role::Caution))
+                        }
                         (Some(error), ..) => Span::styled(text::first_line(error), look.text(Role::Wrong)),
                         (None, true, ..) => Span::styled(words.queue_unobserved(), look.text(Role::Caution)),
                         (None, false, true, _) => Span::styled(words.queue_going(), look.text(Role::Faint)),
@@ -159,7 +164,12 @@ impl TalkPage {
         if let Some(held) = self.shared.latest.as_ref().and_then(|composer| composer.held.as_ref())
             && !rows.is_empty()
         {
-            let said = format!("{}  {}", words.queue_held(), text::first_line(held));
+            let reason = self.shared.latest.as_ref().and_then(|c| c.queue.iter().find_map(|q| q.returned));
+            let said = if reason.is_some() {
+                words.queue_review().to_owned()
+            } else {
+                format!("{}  {}", words.queue_held(), text::first_line(held))
+            };
             rows.push(Row::new(Line::from(Span::styled(said, look.text(Role::Caution)))));
         }
         rows

@@ -20,6 +20,9 @@ pub(crate) fn key(identity: &Identity, anonymous_generation: &impl serde::Serial
 
 pub(crate) fn select(node: &Node, agent: &str, dir: &Path, account: String, at: Timestamp) -> std::io::Result<()> {
     let path = super::ledger(node, agent, dir);
+    if super::open::ledger(node, &path).selected(&account, at) {
+        return Ok(());
+    }
     super::with_book(node, &path, |book| {
         if book.accounts.last().is_some_and(|(since, old)| *since > at || *old == account) {
             return Ok(());
@@ -33,7 +36,9 @@ pub(crate) fn at(node: &Node, agent: &str, dir: &Path, at: Timestamp) -> std::io
 }
 
 pub(crate) fn first(node: &Node, agent: &str, dir: &Path) -> std::io::Result<Option<String>> {
-    super::with_book(node, &super::ledger(node, agent, dir), |book| {
-        Ok(book.accounts.first().map(|(_, key)| key.clone()))
-    })
+    let path = super::ledger(node, agent, dir);
+    if let Some(first) = super::open::ledger(node, &path).first() {
+        return Ok(first);
+    }
+    super::with_book(node, &path, |book| Ok(book.accounts.first().map(|(_, key)| key.clone())))
 }

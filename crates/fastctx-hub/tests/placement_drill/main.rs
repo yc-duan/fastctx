@@ -23,6 +23,7 @@ mod intake;
 mod lifecycle;
 mod matrix;
 mod read_scale;
+mod registration;
 mod release_colleague;
 mod resume;
 mod skill_folders;
@@ -500,7 +501,7 @@ async fn main() -> Result<()> {
     }
     let home = base.join("codex");
     let agent: AgentName = "codex".parse()?;
-    wo.add_agent_login("host".parse()?, agent.clone(), home.clone()).await.context("adding the mock Codex login")?;
+    registration::add_login(&wo, "host", &agent, &home).await?;
     wo.change_agent_login("host".parse()?, agent.clone(), home.clone(), true, true, true, None, Some(true))
         .await
         .context("enabling the mock Codex login")?;
@@ -523,6 +524,7 @@ async fn main() -> Result<()> {
                 manages: None,
                 direct: None,
                 purge: false,
+                all_assists: false,
                 shown: Vec::new(),
             },
         )
@@ -720,7 +722,7 @@ async fn main() -> Result<()> {
     let local_home = base.join("alice-codex");
     std::fs::create_dir_all(&local_home)?;
     std::fs::write(local_home.join("config.toml"), &mock_configuration)?;
-    wa.add_agent_login("alice-pc".parse()?, agent.clone(), local_home.clone()).await?;
+    registration::add_login(&wa, "alice-pc", &agent, &local_home).await?;
     let installed = wa
         .change_agent_login("alice-pc".parse()?, agent.clone(), local_home.clone(), true, true, true, None, Some(true))
         .await?;
@@ -745,7 +747,7 @@ async fn main() -> Result<()> {
             Some("alice-pc".parse()?),
             "ALICE_LOCAL_WRITER".into(),
             Default::default(),
-            fastctx_types::agents::Choices { home: Some(local_home), ..Default::default() },
+            fastctx_types::agents::Choices { home: Some(local_home.clone()), ..Default::default() },
         )
         .await?;
     anyhow::ensure!(
@@ -906,7 +908,7 @@ async fn main() -> Result<()> {
         file_is(&moved, "# Plan\nALICE_UI_CANARY\nOFFLINE_EDIT\n").await,
         "the restored plan did not reach every copy"
     );
-    attachments::exercise(&wa, &host, &moved, &sa.to.resident).await?;
+    attachments::exercise(&wa, &host, &alice_pc, &moved, &sa.to.resident).await?;
     controls::exercise(&wa, &host, &alice_two, &sa.to.resident, &moved).await?;
     resume::exercise(&wa, &host, &sa.to.resident).await?;
     let colleague = colleagues::exercise(&wa, &host, &alice_two, &sa.to.resident, &home).await?;
@@ -925,8 +927,7 @@ async fn main() -> Result<()> {
         )
         .await?;
     }
-    let endpoint = std::env::args().nth(3).context("goal mock endpoint")?;
-    goals::exercise(&wa, &host, &moved, &sa.to.resident, &endpoint).await?;
+    goals::exercise(&wa, &host, &moved, &sa.to.resident, &local_home).await?;
     history::exercise(&wa, &host, &alice_two, &sa.to.resident, &writer.to).await?;
     submissions::exercise(&base, &wo, &host, &home).await?;
     sharing::exercise(&base, &host, &owner_pc, &wo, &wb, &so.to.resident, &sb.to, &home).await?;

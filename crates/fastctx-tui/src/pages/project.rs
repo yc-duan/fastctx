@@ -10,7 +10,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use super::{List, Page, Sheet, quiet, sheet, wrong};
+use super::{List, Page, Sheet, quiet, sheet_beside, wrong};
 use crate::app::{Act, Ctx, Data, Feed};
 use crate::design::Role;
 use crate::pages::{form, talk};
@@ -25,6 +25,7 @@ pub struct ProjectPage {
     had_at: Option<Timestamp>,
     all: bool,
     list: List,
+    summary: Option<Box<crate::plan_brief::Update>>,
     /// What lies over the page: what its owner does to the project.
     pub(super) over: Option<super::project_acts::Over>,
     /// Said at the foot: what was done, or what went wrong.
@@ -43,8 +44,9 @@ impl ProjectPage {
             map: None,
             failed: None,
             had_at: None,
-            all: false,
+            all: true,
             list: List::default(),
+            summary: None,
             over: None,
             said: None,
         }
@@ -61,6 +63,20 @@ impl ProjectPage {
 
     pub fn animating(&self) -> bool {
         self.view.as_ref().is_some_and(|view| view.residents.iter().any(fastctx_client::town::busy))
+    }
+
+    fn selected(&self) -> Option<&fastctx_types::town::ResidentNow> {
+        self.view.as_ref()?.residents.get(self.list.selected)
+    }
+
+    pub fn subs(&self, ctx: &Ctx, top: bool) -> Vec<crate::view::Sub> {
+        if !top {
+            return Vec::new();
+        }
+        self.selected()
+            .and_then(|row| crate::plan_brief::subscribe(ctx, &fastctx_client::town::address(row)))
+            .into_iter()
+            .collect()
     }
 
     fn items(&self) -> Vec<Item> {
@@ -81,6 +97,13 @@ impl ProjectPage {
     pub fn data(&mut self, ctx: &Ctx, data: Data) -> Act {
         let data = match data {
             Data::Got(got) => {
+                let got = match got.downcast::<crate::plan_brief::Update>() {
+                    Ok(brief) => {
+                        self.summary = Some(brief);
+                        return Act::Stay;
+                    }
+                    Err(got) => got,
+                };
                 return match got.downcast::<super::project_acts::Came>() {
                     Ok(came) => self.acts_came(ctx, *came),
                     Err(_) => Act::Stay,
@@ -91,7 +114,18 @@ impl ProjectPage {
         if let Data::Town { view, map } = data {
             let mut failures = Vec::new();
             match view {
-                Ok(view) => self.view = Some(view),
+                Ok(view) => {
+                    let selected = self.selected().map(fastctx_client::town::address);
+                    if let Some(address) = selected
+                        && let Some(index) = view
+                            .residents
+                            .iter()
+                            .position(|resident| fastctx_client::town::address(resident) == address)
+                    {
+                        self.list.selected = index;
+                    }
+                    self.view = Some(view);
+                }
                 Err(error) => failures.push(error),
             }
             match map {
@@ -115,7 +149,11 @@ impl ProjectPage {
             return self.acts_key(ctx, &key);
         }
         let items = self.items();
+        let prior = self.list.selected;
         if self.list.key(&key, items.len()) {
+            if self.list.selected != prior {
+                self.summary = None;
+            }
             return Act::Stay;
         }
         self.said = None;
@@ -136,6 +174,15 @@ impl ProjectPage {
                 }
                 None => Act::Stay,
             },
+            KeyCode::Char('p') => {
+                let Some(row) = self.selected() else {
+                    return Act::Stay;
+                };
+                let address = fastctx_client::town::address(row);
+                let crumbs = vec![self.name(), who::address_name(ctx, &address)];
+                let of = crate::places::side::Of { address, crumbs };
+                Act::Push(Page::View(Box::new(crate::places::side::plan::PlanPage::new(of))))
+            }
             KeyCode::Char('n') => {
                 Act::Push(Page::View(Box::new(crate::places::new_talk::NewTalkPage::new(Some(self.town.clone())))))
             }
@@ -159,6 +206,10 @@ impl ProjectPage {
                 }
                 None => Act::Stay,
             },
+            KeyCode::Char('z') if self.map.is_some() => {
+                let source = fastctx_client::archive::Source::Project { project: self.town.clone() };
+                crate::places::archive::open(ctx, vec![self.name()], source)
+            }
             // The project's notes, where this release keeps them.
             KeyCode::Char('b') if crate::places::notes::offered(ctx) => {
                 let shelf = crate::places::notes::Shelf {
@@ -178,7 +229,8 @@ impl ProjectPage {
     pub fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
         let words = &ctx.words;
         let look = &ctx.look;
-        let width = paint::column(area).width as usize;
+        let width = crate::pages::width_beside(area);
+        let mut side = Vec::new();
         let mut rows = Vec::new();
         let mut item = 0;
 
@@ -202,7 +254,8 @@ impl ProjectPage {
         }
 
         if let Some(view) = &self.view {
-            let (here, busy) = view.counts();
+            let (_, busy) = view.counts();
+            let here = view.residents.len();
             let count = if busy > 0 {
                 Span::styled(words.here_busy(here, busy), look.text(Role::Alive))
             } else {
@@ -214,8 +267,32 @@ impl ProjectPage {
                 rows.push(Row::blank());
             }
             for resident in &view.residents {
-                let (left, right) = who::first_line(ctx, resident);
-                rows.push(Row::new(left).right(right).item(item));
+                if item == self.list.selected
+                    && let Some(room) = crate::pages::sheet_width(area)
+                {
+                    let address = fastctx_client::town::address(resident);
+                    side.push(Row::new(crate::pages::title(ctx, who::address_name(ctx, &address))));
+                    side.push(Row::new(quiet(ctx, address.to_string())));
+                    side.push(Row::blank());
+                    side.push(Row::new(who::second_line(ctx, resident, view.jobs_of(resident).last().copied())));
+                    side.push(Row::blank());
+                    if let Some(card) = self.summary.as_ref().and_then(|v| v.visible(ctx, &address)) {
+                        side.extend(crate::plan_brief::lines(ctx, card, room).into_iter().map(Row::new));
+                        side.push(Row::blank());
+                    }
+                    side.push(Row::new(quiet(ctx, words.pick("p  查看或修改计划", "p  Read or edit plan"))));
+                }
+                let (mut agent, right) = who::first_line(ctx, resident);
+                let title = Line::from(vec![
+                    who::mark(ctx, resident),
+                    Span::raw("  "),
+                    super::title(ctx, who::talk_name(resident)),
+                ]);
+                rows.push(Row::new(title).right(right).item(item));
+                if let Some(mark) = agent.spans.first_mut() {
+                    *mark = Span::raw(" ");
+                }
+                rows.push(Row::new(agent).item(item));
                 let jobs = view.jobs_of(resident);
                 rows.push(Row::new(who::second_line(ctx, resident, jobs.last().copied())).item(item));
                 rows.push(Row::blank());
@@ -303,10 +380,12 @@ impl ProjectPage {
             rows,
             keys: vec![
                 ("Enter", words.key_talk()),
+                ("p", if self.selected().is_some() { words.plan_title() } else { "" }),
                 ("n", words.key_new_agent_here()),
                 ("e", words.key_edit_project()),
                 ("d", if self.described() { words.project_description() } else { "" }),
                 ("b", if crate::places::notes::offered(ctx) { words.notes() } else { "" }),
+                ("z", if self.map.is_some() { words.pick("导出项目", "Export ZIP") } else { "" }),
                 ("a", if self.all { words.key_present_only() } else { words.key_all() }),
                 (".", if self.acts(ctx).is_empty() { "" } else { words.key_menu() }),
                 ("Esc", words.key_back()),
@@ -316,7 +395,11 @@ impl ProjectPage {
             .collect(),
             note,
         };
-        sheet(ctx, frame, area, &page, &mut self.list);
+        if side.is_empty() {
+            super::sheet(ctx, frame, area, &page, &mut self.list);
+        } else {
+            sheet_beside(ctx, frame, area, &page, &mut self.list, &side);
+        }
         self.acts_draw(ctx, frame, area);
     }
 }

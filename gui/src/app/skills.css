@@ -495,7 +495,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  margin-right: calc(-1 * var(--space-3));
+  margin-right: 0;
 }
 
 .sks-title {
@@ -666,9 +666,7 @@
   outline: 0;
   background: var(--field);
   color: var(--text);
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
-  font-size: var(--size-code);
+  font-size: var(--size-text);
 }
 
 .ske-file {

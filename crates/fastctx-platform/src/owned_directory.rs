@@ -14,6 +14,14 @@ pub fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+/// A Windows Unix-domain listener leaves a reparse point, not a regular
+/// file. An unrelated entry at a former socket address must survive cleanup.
+#[cfg(windows)]
+pub fn is_unix_socket(path: &Path) -> bool {
+    use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_AF_UNIX;
+    crate::disk_usage::reparse_tag(path).is_ok_and(|tag| tag == IO_REPARSE_TAG_AF_UNIX)
+}
+
 /// Moves `source`, a file or a directory, to `target` as `rename` does, and
 /// says from where to where when it cannot. On Windows a program holding
 /// something inside a directory for a moment, a scanner or an indexer,

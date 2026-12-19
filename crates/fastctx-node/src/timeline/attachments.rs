@@ -1,21 +1,15 @@
-//! The files the user attached to a conversation in the asset library
-//! (design §28.16, plan 3-4 group 2): each attachment kept in the
-//! conversation's directory, described, with its original as an object when
-//! the original is kept here — then on every device that holds the
-//! conversation, and on the hub for good. Looked at by the timeline's job
-//! once after the node starts and again whenever an attachment is placed;
-//! only what the library lacks is written. Made by the machine the
-//! conversation lives on, as its metadata is.
+//! Conversation history carries descriptions. Only an explicit read reaches
+//! the storage computer. A legacy object stays referenced until the original
+//! has been verified independently.
 
 use super::assets::placed;
 use crate::Node;
-use fastctx_content::v2::{ConversationAttachment, Kind as _, LEASE, Write, Writer};
+use fastctx_content::v2::{ConversationAttachment, Kind as _, Write, Writer};
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::attachments::Attachment;
 use fastctx_types::ipc::Failure;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 /// How many times an attachment was placed in each conversation since this
@@ -40,27 +34,9 @@ pub(crate) fn placed_here(node: &Node, resident: &ResidentId) {
     super::tail::wanted(node, resident);
 }
 
-/// Each attachment folder of `directory` with its receipt — or the
-/// reference of one kept elsewhere (MM17) — and its original when kept
-/// here: the node keeps it as `content.<ext>`, or where its receipt says,
-/// never whatever else lies beside it (MM18).
-/// The attachments kept of `room`, and whether any could not be read now:
-/// then they are looked at again (L07). Those its index holds — referred
-/// to, or inherited from the conversation it was forked from — come in
-/// too, described, with their original where it lies here (NN10, L06).
-/// An attachment kept: its slot, its receipt and its original when here.
-type Found = (String, Attachment, Option<PathBuf>);
+type Found = (String, Attachment);
 
-/// Whether an original is at `path`: not there is no; one that cannot be
-/// looked at is an error, tried again later, never taken as none (N11).
-fn present(path: &std::path::Path) -> std::io::Result<bool> {
-    match fastctx_platform::disk::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_file()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
+/// Include inherited references and receipts predating the index.
 fn kept(room: &fastctx_types::layout::ConversationDir) -> std::io::Result<(Vec<Found>, bool)> {
     let directory = room.attachments();
     let mut found = Vec::new();
@@ -74,14 +50,14 @@ fn kept(room: &fastctx_types::layout::ConversationDir) -> std::io::Result<(Vec<F
         let entry = entry?;
         let folder = entry.path();
         let Some(slot) = folder.file_name().and_then(|name| name.to_str()).map(str::to_string) else { continue };
-        let (bytes, referenced) = match fastctx_platform::disk::read(folder.join("receipt.json")) {
-            Ok(bytes) => (bytes, false),
+        let bytes = match fastctx_platform::disk::read(folder.join("receipt.json")) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 unread = true;
                 continue;
             }
             Err(_) => match fastctx_platform::disk::read(folder.join("reference.json")) {
-                Ok(bytes) => (bytes, true),
+                Ok(bytes) => bytes,
                 Err(error) => {
                     unread |= error.kind() != std::io::ErrorKind::NotFound;
                     continue;
@@ -92,41 +68,20 @@ fn kept(room: &fastctx_types::layout::ConversationDir) -> std::io::Result<(Vec<F
             unread = true;
             continue;
         };
-        let named = Path::new(&attachment.path).file_name().map(|name| folder.join(name));
-        let original = if referenced {
-            None
-        } else {
-            fastctx_platform::disk::read_dir(&folder)?
-                .filter_map(Result::ok)
-                .map(|file| file.path())
-                .find(|path| {
-                    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("content."))
-                })
-                .or(named)
-                .map(|path| present(&path).map(|here| here.then_some(path)))
-                .transpose()?
-                .flatten()
-        };
-        found.push((slot, attachment, original));
+        found.push((slot, attachment));
     }
-    // What the index holds that no folder here keeps: by its id, the
-    // original where its receipt says it lies, if that is here.
-    let known: std::collections::HashSet<String> = found.iter().map(|(slot, _, _)| slot.clone()).collect();
+    let mut known: std::collections::HashSet<String> = found.iter().map(|(slot, _)| slot.clone()).collect();
     for attachment in crate::attachments::index::listed(room)? {
         let slot = attachment.id.to_string();
-        if known.contains(&slot) || found.iter().any(|(id, _, _)| *id == slot) {
-            continue;
+        if known.insert(slot.clone()) {
+            found.push((slot, attachment));
         }
-        let path = PathBuf::from(&attachment.path);
-        let original = present(&path)?.then_some(path);
-        found.push((slot, attachment, original));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
     Ok((found, unread))
 }
 
-/// Brings `resident`'s attachments into the asset library: those it lacks,
-/// each with its original when it is kept here; how many were written.
+/// Write only missing descriptions or verified legacy replacements.
 pub(super) async fn produce(
     node: &Arc<Node>,
     resident: &ResidentId,
@@ -168,60 +123,56 @@ pub(super) async fn produce(
         crate::assets::takeover::want(node, &placed.hub, &scope, ConversationAttachment::STREAM);
         return Ok(0);
     }
-    // A machine assisting another account keeps no original but pictures:
-    // the others are described alone here (`world-network.md`).
-    let pictures_only = crate::assists::assisting(node, &about.acting);
+    let checking = node.clone();
     let signer = assets.signer();
     let written = fastctx_platform::task::blocking(move || {
         let _held = held;
         let writer = Writer::<ConversationAttachment>::new(&library, &scope, ConversationAttachment::STREAM)
             .map_err(failure)?
             .in_holding(holding);
-        let (mut writes, mut leases, mut written) = (Vec::new(), Vec::new(), 0);
-        let (found, unread) = kept(&room).map_err(failure)?;
-        for (slot, attachment, original) in found {
+        let (mut writes, mut written) = (Vec::new(), 0);
+        let (found, mut unread) = kept(&room).map_err(failure)?;
+        for (slot, attachment) in found {
             let item = slot.into_bytes();
-            let image = attachment.file.media_type.starts_with("image/");
-            // One described alone before, its original not here then, is
-            // described again with it once it is: a missing original was
-            // missing for a while, not for good.
-            if let Some(entry) = library.item(&scope, ConversationAttachment::STREAM, &item).map_err(failure)?
-                && !(entry.objects.is_empty() && original.is_some() && (image || !pictures_only))
-            {
-                continue;
-            }
-            let mut objects = Vec::new();
-            if let Some(path) = original.filter(|_| image || !pictures_only) {
-                let mut file = fastctx_platform::disk::open(&path).map_err(failure)?;
-                let lease = library.put(&mut file, "attachments", LEASE).map_err(failure)?;
-                let hash: String = lease.object.hash.iter().map(|byte| format!("{byte:02x}")).collect();
-                // Not the bytes its receipt describes: described alone.
-                if lease.object.size == attachment.file.size && hash.eq_ignore_ascii_case(&attachment.file.sha256) {
-                    objects.push(lease.object);
-                    leases.push(lease);
+            let mut verified = false;
+            if let Some(entry) = library.item(&scope, ConversationAttachment::STREAM, &item).map_err(failure)? {
+                if entry.objects.is_empty() || !checking.is_me(&attachment.owner.machine) {
+                    continue;
                 }
+                if let Err(error) = crate::attachments::verified_original(&checking, &attachment, &Default::default()) {
+                    // Keep the legacy reference. Transient failures must not
+                    // mark the entire scan complete for this holding period.
+                    unread |= error.code != Some(fastctx_types::ipc::FailureCode::OriginalGone);
+                    continue;
+                }
+                verified = true;
             }
+            let image = attachment.file.media_type.starts_with("image/");
             let body = serde_json::to_vec(&serde_json::json!({
                 "id": attachment.id,
                 "name": attachment.file.name,
                 "media_type": attachment.file.media_type,
                 "size": attachment.file.size,
                 "sha256": attachment.file.sha256,
+                "verified_original":verified,
                 "image": image,
                 "owner": attachment.owner,
             }))
             .map_err(failure)?;
-            writes.push(Write::<ConversationAttachment> { order: item.clone(), item, value: Some(body), objects });
+            writes.push(Write::<ConversationAttachment> {
+                order: item.clone(),
+                item,
+                value: Some(body),
+                objects: Vec::new(),
+            });
             if writes.len() >= AT_ONCE {
                 written += writes.len();
-                writer
-                    .write_all(std::mem::take(&mut writes), std::mem::take(&mut leases), false, signer.clone())
-                    .map_err(failure)?;
+                writer.write_all(std::mem::take(&mut writes), Vec::new(), false, signer.clone()).map_err(failure)?;
             }
         }
         if !writes.is_empty() {
             written += writes.len();
-            writer.write_all(writes, leases, false, signer).map_err(failure)?;
+            writer.write_all(writes, Vec::new(), false, signer).map_err(failure)?;
         }
         Ok::<_, Failure>((written, unread))
     })

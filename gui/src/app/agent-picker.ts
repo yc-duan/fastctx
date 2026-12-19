@@ -1,16 +1,6 @@
-// Choosing which agent a new conversation goes to (`world-gui.md`, 新对话):
-// every login of one agent the user may begin with, Codex, Claude or
-// Antigravity, as one table. The user's own machines come first, then those shared with them and
-// other members' an administrator may use, each person a row that opens onto
-// their machines, then those whose agents assist them. A machine is a row
-// that opens and closes onto its logins, as a project does in the sidebar:
-// its icon and name, grey while it is away, and an arrow at the end. Its
-// logins stand a small step in, each the agent's mark, who is logged in,
-// the plan, each usage window as a short bar with how much of it is spent,
-// and why it cannot begin where it cannot, on the same columns down the
-// whole table. The chosen row is washed in clay. Above the table, a field
-// narrows it to the machines and logins that hold what is typed
-// (`new-talk.ts`). A table of thousands is drawn as far as it is read.
+// The logins of one agent, grouped by how they are available to the
+// current account. Keep the columns aligned across collapsible groups.
+// Very long lists are materialized only as they come into view.
 
 import { agentMark, glyph, type GlyphName } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -60,6 +50,7 @@ export interface PickerRow {
 }
 
 export interface PickerWords {
+  english: boolean;
   holds: Record<PickerHold, string>;
   agent: string;
   /** Where none of the user's machines has a login of this agent. */
@@ -76,6 +67,7 @@ export interface PickerWords {
 /** What the viewer set: which agent, which machines and people are open,
  *  and what is typed to narrow the table to, lower-cased. */
 export interface PickerView {
+  now: number;
   kind: PickerKind;
   open(key: string, byDefault: boolean): boolean;
   query?: string;
@@ -150,20 +142,17 @@ export function agentPicker(machines: PickerMachine[], words: PickerWords, view:
     if (!held.length) return "";
     const people = hold === "shared" || hold === "others";
     const rows = people ? persons(held, hold === "shared", words, view, budget, inside) : held.map((machine) => machineRows(machine, 0, words, view, budget)).join("");
-    return rows ? `<div class="agent-hold"><h3 class="agent-group">${escape(words.holds[hold])}</h3>${rows}</div>` : "";
+    const metered = held.some((m) => m.rows.some((row) => !row.note && row.facts?.limits?.kind === "known" && row.facts.limits.value.windows.length));
+    const usage = metered ? `<span>${words.english ? "Usage" : "已用额度"}</span>` : "";
+    return rows ? `<div class="agent-hold"><h3 class="agent-group">${escape(words.holds[hold])}${usage}</h3>${rows}</div>` : "";
   }).join("");
-  const none = machines.length ? words.noneOf(programName(view.kind)) : words.noMachine;
+  const none = query ? (words.english ? "No matching logins" : "没有匹配的登录")
+    : machines.length ? words.noneOf(programName(view.kind)) : words.noMachine;
   const more = budget.cut ? readOn : "";
-  return { html: `<div class="agent-picker" role="radiogroup" aria-label="${escape(words.agent)}">${body || `<p class="agent-none">${escape(none)}</p>`}${more}</div>`, inside };
-}
-
-/** The choice of agent, over the table: Codex and Claude always, and each
- *  other agent where one of the machines has a login of it. */
-export function agentKinds(words: PickerWords, kind: PickerKind, present: readonly string[] = []): string {
-  const choice = (value: PickerKind) =>
-    `<button type="button" class="segment picker-kind${kind === value ? " chosen" : ""}" role="radio" aria-checked="${kind === value}" data-choice="kind" data-value="${value}">${glyph(markOf(value), 14)}<span>${programName(value)}</span></button>`;
-  const shown = pickerKinds.filter((value) => value === "codex" || value === "claude" || value === kind || present.includes(value));
-  return `<div class="segmented picker-kinds" role="radiogroup" aria-label="${escape(words.agent)}">${shown.map(choice).join("")}</div>`;
+  const help = !query && !body ? `<span>${words.english
+    ? "Check the login and turn on its Workbench."
+    : "请检查登录，并为它开启工作台。"}</span>` : "";
+  return { html: `<div class="agent-picker" role="radiogroup" aria-label="${escape(words.agent)}">${body || `<p class="agent-none">${escape(none)}${help}</p>`}${more}</div>`, inside };
 }
 
 /** A row that opens and closes what is under it, and what is under it. */
@@ -210,10 +199,9 @@ function machineRows(machine: PickerMachine, depth: number, words: PickerWords, 
     const at = depth ? ` style="--depth:${depth}"` : "";
     return host(`<div class="agent-machine${state}"${at}>${head}</div>`);
   }
-  const chosen = machine.rows.some((row) => row.chosen);
   const key = machineKey(machine.written);
-  const open = view.open(key, true) || chosen;
-  const rows = machine.rows.map((row) => (budget.take() ? rowHtml(row, depth + 1, words) : "")).join("");
+  const open = view.open(key, true);
+  const rows = machine.rows.map((row) => (budget.take() ? rowHtml(row, depth + 1, words, view.now) : "")).join("");
   return host(fold(key, open, head, rows, depth, `agent-machine${state}`));
 }
 
@@ -227,26 +215,51 @@ function planOf(row: PickerRow, words: PickerWords): string | null {
 
 /** What a login is found by: who is logged in, and the plan. */
 function rowFind(row: PickerRow, words: PickerWords): string {
-  return [row.who, planOf(row, words)].filter(Boolean).join(" ").toLowerCase();
+  const description = row.facts?.home?.found === "default" ? words.english ? "default login" : "默认登录" : "";
+  return [row.who, planOf(row, words), description].filter(Boolean).join(" ").toLowerCase();
 }
 
-function rowHtml(row: PickerRow, depth: number, words: PickerWords): string {
+function rowHtml(row: PickerRow, depth: number, words: PickerWords, now: number): string {
   const name = programName(row.agent);
   const facts = row.facts;
   const plan = planOf(row, words);
-  const now = Date.now();
-  const limits = row.note ? "" : limitsHtml(facts, words, now);
-  const credits = !row.note && onCredits(facts, now) ? words.onCredits : null;
+  const windows = row.note ? [] : windowsShort(facts?.limits, now, row.agent);
+  const credits = windows.some((win) => win.level === "spent") && facts?.limits?.kind === "known"
+    && facts.limits.value.credits ? words.onCredits : null;
   const note = row.note ?? row.caution ?? credits;
-  const windows = limits ? windowsShort(facts?.limits, now).map((window) => `${window.label} ${window.reset ? words.reset : window.percent}`) : [];
   const who = row.who ?? name;
-  const said = [name, who === name ? null : who, plan, windows.join("　"), note].filter(Boolean).join("　");
+  const provider = row.agent === "antigravity" && facts?.limits?.kind === "known"
+    ? [new Date(facts.limits.value.observed_at).toLocaleString(words.english ? "en-US" : "zh-CN"),
+      words.english ? "Account identity unavailable" : "官方未提供账号标识"].join("  ") : "";
+  const known = windows.map((win) => {
+    const value = win.reset ? words.reset : win.percent;
+    const when = win.at ? new Date(win.at) : null;
+    const next = when && !win.reset && Number.isFinite(when.getTime())
+      ? when.toLocaleString(words.english ? "en-US" : "zh-CN", {
+          day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+        }) : "";
+    const detail = next ? (words.english ? `Resets ${next}` : `${next} 重置`) : "";
+    const title = [win.label, value, detail, provider].filter(Boolean).join("  ");
+    return { title, content: `<span class="agent-limit ${win.level}" title="${escape(title)}">
+      <span class="agent-limit-name">${escape(win.label)}</span>
+      <span class="agent-limit-track"><i class="${win.width ? "" : "empty"}" style="width:${win.width}%"></i></span>
+      <span class="agent-limit-used">${escape(value)}</span></span>` };
+  });
+  const empty = !known.length && !note ? (words.english ? "No reading" : "暂无读数") : "";
+  const said = [name, who === name ? null : who, plan, ...known.map((one) => one.title), empty, note].filter(Boolean).join("　");
   const kind = row.note ? "" : row.caution ? " caution" : credits ? " credits" : "";
+  const defaultHome = row.agent === "antigravity" && facts?.home?.found === "default" && who === ".gemini";
+  const main = defaultHome ? (words.english ? "Default login" : "默认登录") : who;
+  const extra = defaultHome ? who : plan;
+  const extended = row.agent === "antigravity" || windows.length > 2 || windows.some((w) => w.label.length > 4);
   return `<button type="button" class="agent-row${row.chosen ? " chosen" : ""}" role="radio" aria-checked="${row.chosen}" aria-label="${escape(said)}" title="${escape(said)}" data-choice="pick" data-value="${escape(row.key)}" style="--depth:${depth}"${row.startable ? "" : " disabled"}>
-    <span class="agent-row-lead"><span class="agent-row-mark">${glyph(markOf(row.agent), 15)}</span><span class="agent-row-who">${escape(who)}</span></span>
-    <span class="agent-row-plan">${plan ? escape(plan) : ""}</span>
-    <span class="agent-row-limits">${limits}</span>
-    <span class="agent-row-note${kind}">${note ? escape(note) : ""}</span>
+    <span class="agent-row-lead">
+      <span class="agent-row-who" dir="auto">${escape(main)}</span>
+      ${extra ? `<span class="agent-row-plan${defaultHome ? " directory" : ""}">${escape(extra)}</span>` : ""}
+    </span>
+    ${known.length || empty ? `<span class="agent-row-limits${extended ? " grouped" : ""}">${known.map((one) => one.content).join("") || empty}</span>` : ""}
+    ${note ? `<span class="agent-row-note${kind}">${escape(note)}</span>` : ""}
+    <span class="agent-tick" aria-hidden="true">${row.chosen ? glyph("check", 16) : ""}</span>
   </button>`;
 }
 
@@ -260,21 +273,4 @@ export function foldInPicker(root: HTMLElement, key: string, open: boolean): voi
   head.classList.toggle("open", open);
   body.classList.toggle("shut", !open);
   body.inert = !open && !root.querySelector(".agent-picker.narrowing");
-}
-
-/** Each usage window a short bar with how much of it is spent; one past
- *  its reset an empty bar that says so. */
-function limitsHtml(facts: AgentFacts | null, words: PickerWords, now: number): string {
-  return windowsShort(facts?.limits, now)
-    .map((window) => {
-      const width = window.reset ? 0 : Math.min(100, parseFloat(window.percent) || 0);
-      return `<span class="agent-limit${window.level ? ` ${window.level}` : ""}"><span class="agent-limit-name">${escape(window.label)}</span><span class="agent-limit-track"><i style="width:${width}%"></i></span><span class="agent-limit-used">${escape(window.reset ? words.reset : window.percent)}</span></span>`;
-    })
-    .join("");
-}
-
-/** Whether a login goes on with credits: a window of it is spent and it
- *  has them. */
-function onCredits(facts: AgentFacts | null, now: number): boolean {
-  return windowsShort(facts?.limits, now).some((window) => window.level === "spent") && facts?.limits?.kind === "known" && !!facts.limits.value.credits;
 }

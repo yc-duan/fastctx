@@ -3,12 +3,12 @@
 // and said in a word, with how long it has been worked at or why it waits;
 // the user's words in a field that is edited where it stands, saved as the
 // goal's next version; the agent's account of it done or blocked; and what
-// the goal's sentinel last made of a stop; and the goals it had before.
+// the goal's review last made of a stop; and the goals it had before.
 // With no goal, or one done, the same field sets a new one, standing or
 // not.
 
 import { escape, render } from "../conversation/prose";
-import { checkBox } from "../plan/render";
+import { GoalEditor } from "./goal-editor";
 import { stateWord, workedNow } from "./goal-bar";
 import { drawPast, pastHtml } from "./goal-past";
 import { goalMark } from "./marks";
@@ -17,8 +17,7 @@ import type { CollabNode, GoalShown, PastGoal } from "./types";
 import type { GoalWords } from "./words";
 
 export interface GoalPageActs {
-  /** A goal set, standing or not, or its words changed, from the version
-   *  the edit began at; resolves whether it went through. */
+  /** Submit the draft against the latest version shown. */
   save(objective: string, seen: number | undefined, standing: boolean): Promise<boolean>;
   pause(): void;
   resume(): void;
@@ -32,12 +31,9 @@ export interface GoalPageActs {
 export class GoalPage implements SidePage {
   readonly element: HTMLElement;
   private goal: GoalShown | null = null;
-  /** The words as last saved or shown, to tell an edit from them. */
-  private kept = "";
-  /** The version an edit under way began at. */
-  private editFrom: number | undefined;
-  /** Whether a goal about to be set stands. */
-  private standing = false;
+  private readonly editor: GoalEditor;
+  private historyRequest = 0;
+  private revoked = false;
   private past: PastGoal[] = [];
   private team: CollabNode[] = [];
   /** The goal the earlier ones were last asked after, to ask again once
@@ -50,13 +46,14 @@ export class GoalPage implements SidePage {
   ) {
     this.element = document.createElement("section");
     this.element.className = "gp-page scroller";
+    this.editor = new GoalEditor(words, (text, seen, standing) => this.acts.save(text, seen, standing));
+    this.element.innerHTML = '<div class="gp-state" hidden></div><div class="gp-details"></div><div class="gp-past-slot"></div>';
+    this.element.querySelector(".gp-state")!.after(this.editor.element);
     this.element.addEventListener("click", (event) => {
       const act = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-act]")?.dataset.act;
       if (act === "pause") this.acts.pause();
       else if (act === "resume") this.acts.resume();
       else if (act === "clear") this.acts.clear();
-      else if (act === "save") this.save();
-      else if (act === "standing") this.toggleStanding();
       const target = event.target as HTMLElement;
       const opened = target.closest<HTMLButtonElement>("button.gh-goal");
       if (opened) {
@@ -70,37 +67,27 @@ export class GoalPage implements SidePage {
       const node = branch ? this.team.find((one) => one.id === branch) : undefined;
       if (node) this.acts.open(node);
     });
-    new ResizeObserver(() => this.drawInk()).observe(this.element);
-    this.element.addEventListener("input", (event) => {
-      const field = event.target as HTMLTextAreaElement;
-      if (!field.classList.contains("gp-field")) return;
-      this.editFrom ??= this.goal?.version;
-      this.fit(field);
-      const save = this.element.querySelector<HTMLElement>(".gp-save");
-      if (save) save.hidden = field.value.trim() === "" || field.value.trim() === this.kept.trim();
-    });
-    this.element.addEventListener("keydown", (event) => {
-      const field = event.target as HTMLElement;
-      if (field.classList.contains("gp-field") && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        this.save();
-      }
-    });
+    new ResizeObserver(() => {
+      this.editor.fit();
+      this.drawInk();
+    }).observe(this.element);
   }
 
-  show(goal: GoalShown | null): void {
-    const field = this.element.querySelector<HTMLTextAreaElement>(".gp-field");
-    // An edit under way is not swept away by news of the goal.
-    const editing = field !== null && document.activeElement === field && field.value.trim() !== this.kept.trim();
+  show(goal: GoalShown | null, revoked = false): void {
+    this.revoked = revoked;
     this.goal = goal;
-    if ((goal?.id ?? null) !== this.pastAfter) this.askPast();
-    if (editing) return this.drawState();
+    if (revoked) {
+      this.historyRequest++;
+      this.past = [];
+      this.pastAfter = undefined;
+      this.drawPast();
+    } else if ((goal?.id ?? null) !== this.pastAfter) this.askPast();
+    this.editor.show(goal, revoked);
     this.draw();
   }
 
   shown(): void {
-    const field = this.element.querySelector<HTMLTextAreaElement>(".gp-field");
-    if (field) this.fit(field);
+    this.editor.fit();
     this.drawMark();
     this.askPast();
   }
@@ -115,11 +102,13 @@ export class GoalPage implements SidePage {
   }
 
   private askPast(): void {
+    if (this.revoked) return;
+    const request = ++this.historyRequest;
     const after = this.goal?.id ?? null;
     this.pastAfter = after;
     this.acts.past().then(
       (past) => {
-        if (this.pastAfter !== after) return;
+        if (request !== this.historyRequest) return;
         this.past = past.filter((one) => one.id !== after);
         this.drawPast();
       },
@@ -140,42 +129,28 @@ export class GoalPage implements SidePage {
     if (slot?.firstElementChild) drawPast(slot);
   }
 
-  private toggleStanding(): void {
-    this.standing = !this.standing;
-    const toggle = this.element.querySelector<HTMLElement>(".gp-standing");
-    if (!toggle) return;
-    toggle.setAttribute("aria-pressed", String(this.standing));
-    toggle.querySelector(".gp-standing-box")!.innerHTML = checkBox(this.standing, "goal-standing");
-  }
-
   private draw(): void {
     const goal = this.goal;
     const words = this.words;
-    this.kept = goal?.objective ?? "";
-    this.editFrom = undefined;
     const statement =
       goal?.statement && (goal.status === "complete" || goal.status === "blocked")
         ? `<section class="gp-part"><h2 class="gp-label">${escape(goal.status === "complete" ? words.done : words.blocked)}</h2><div class="prose gp-statement">${render(goal.statement)}</div></section>`
         : "";
-    const sentinel = goal?.sentinel ? this.sentinel(goal.sentinel) : "";
-    // Words for no goal, or for one done, set a new one: it may stand.
-    const fresh = !goal || goal.status === "complete";
-    this.standing = false;
-    const standing = fresh
-      ? `<button class="gp-standing" type="button" data-act="standing" aria-pressed="false" title="${escape(words.standingTip)}"><span class="gp-standing-box" aria-hidden="true">${checkBox(false, "goal-standing")}</span><span>${escape(words.standing)}</span></button>`
-      : "";
-    this.element.innerHTML = `${goal ? '<div class="gp-state"></div>' : ""}<div class="gp-edit"><textarea class="gp-field" rows="2" spellcheck="false" placeholder="${escape(words.ask)}" aria-label="${escape(words.ask)}">${escape(this.kept)}</textarea><div class="gp-save" hidden>${standing}<button class="gp-main" type="button" data-act="save">${escape(fresh ? words.start : words.save)}</button></div></div>${statement}${sentinel}<div class="gp-past-slot"></div>`;
-    this.drawPast();
+    const review = goal?.review ? this.review(goal.review) : "";
+    this.element.querySelector(".gp-details")!.innerHTML = statement + review;
     this.drawState();
-    const field = this.element.querySelector<HTMLTextAreaElement>(".gp-field")!;
-    requestAnimationFrame(() => this.fit(field));
   }
 
   /** The line of how it stands, with its acts. */
   private drawState(): void {
     const line = this.element.querySelector<HTMLElement>(".gp-state");
     const goal = this.goal;
-    if (!line || !goal) return;
+    if (!line) return;
+    line.hidden = !goal;
+    if (!goal) {
+      line.replaceChildren();
+      return;
+    }
     const words = this.words;
     const now = Date.now();
     const when =
@@ -201,9 +176,9 @@ export class GoalPage implements SidePage {
     mark.innerHTML = goalMark(goal.status, `goal-${goal.version}-${goal.status}`);
   }
 
-  private sentinel(look: NonNullable<GoalShown["sentinel"]>): string {
+  private review(look: NonNullable<GoalShown["review"]>): string {
     const words = this.words;
-    const at = words.sentinelAt(words.at(look.at, Date.now()));
+    const at = words.reviewedAt(words.at(look.at, Date.now()));
     const said = look.sound
       ? look.reason
         ? `<p>${escape(look.reason)}</p>`
@@ -216,35 +191,7 @@ export class GoalPage implements SidePage {
           .filter(([, text]) => text)
           .map(([label, text]) => `<dt>${escape(label!)}</dt><dd>${escape(text!)}</dd>`)
           .join("")}</dl>`;
-    return `<section class="gp-part"><h2 class="gp-label">${escape(words.sentinel)}<span class="gp-label-when">${escape(at)}</span></h2>${said}</section>`;
-  }
-
-  private save(): void {
-    const field = this.element.querySelector<HTMLTextAreaElement>(".gp-field");
-    const text = field?.value.trim() ?? "";
-    if (!text || text === this.kept.trim()) return;
-    const seen = this.editFrom ?? this.goal?.version;
-    const fresh = !this.goal || this.goal.status === "complete";
-    this.kept = text;
-    this.element.querySelector<HTMLElement>(".gp-save")!.hidden = true;
-    field?.blur();
-    void this.acts.save(text, seen, fresh && this.standing).then((went) => {
-      if (went) return;
-      // Not taken: the user's words stay, to save again over what is there now.
-      const now = this.element.querySelector<HTMLTextAreaElement>(".gp-field");
-      if (!now) return;
-      this.kept = this.goal?.objective ?? "";
-      now.value = text;
-      this.fit(now);
-      this.editFrom = this.goal?.version;
-      this.element.querySelector<HTMLElement>(".gp-save")!.hidden = false;
-    });
-  }
-
-  /** The field as tall as its words, so the page, not it, scrolls. */
-  private fit(field: HTMLTextAreaElement): void {
-    field.style.height = "auto";
-    field.style.height = `${field.scrollHeight}px`;
+    return `<section class="gp-part"><h2 class="gp-label">${escape(words.review)}<span class="gp-label-when">${escape(at)}</span></h2>${said}</section>`;
   }
 
   private act(name: string, label: string): string {

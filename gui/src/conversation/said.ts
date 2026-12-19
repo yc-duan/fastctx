@@ -3,7 +3,7 @@
 // a short line beside the composer and anything longer in a panel above
 // it; Codex's list of its tool servers is laid out as a list.
 
-import type { Control, Offers } from "../world/control";
+import type { Control, Offers, PendingControl } from "../world/control";
 import type { JsonValue } from "../world/wire";
 import { escape } from "./prose";
 
@@ -65,6 +65,15 @@ function asSaid(title: string, said: string): Shown {
   const text = said.trim();
   if (text.length <= 80 && !text.includes("\n")) return { kind: "note", text };
   return { kind: "panel", title, html: saidHtml(text) };
+}
+
+/** Detail for a control in the conversation. Both pointing and touch can
+ *  reach it without relying on a title attribute. */
+export function commandDetail({ state, error, result }: PendingControl): string {
+  if (state === "failed" || state === "uncertain") return error?.trim() ?? "";
+  if (result?.kind === "fork_incomplete") return result.why.trim();
+  if (result?.kind === "reported" || result?.kind === "done") return result.said?.trim() ?? "";
+  return "";
 }
 
 /** A host's output as it is read: JSON laid out, the rest as written. */

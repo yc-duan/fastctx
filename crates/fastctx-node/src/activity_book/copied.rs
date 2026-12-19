@@ -10,7 +10,7 @@
 use crate::Node;
 use fastctx_content::v2::{AccountActivity, Entry, Kind as _, Library};
 use fastctx_types::access::{Acting, Written};
-use fastctx_types::activity_book::{BookAnswer, BookQuery, Deed, Hour, Outcome, Touched};
+use fastctx_types::activity_book::{BookAnswer, BookQuery, Deed, FilePage, Hour, Outcome, Touched};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most deeds one answer carries, as the machine's own answer.
@@ -59,6 +59,15 @@ pub(crate) fn answer(node: &Node, acting: &Acting, written: &Written, query: &Bo
     let (from, to) = match query {
         BookQuery::Deeds { from, to, .. } | BookQuery::Hours { from, to } => (*from, *to),
     };
+    let window = match query {
+        BookQuery::Deeds { files, .. } => files.as_ref(),
+        _ => None,
+    };
+    // A cursor belongs to the live book. A partial historical copy cannot
+    // provide its next page.
+    if window.is_some_and(|files| files.before.is_some()) {
+        return None;
+    }
     let mut deeds: BTreeMap<String, Deed> = BTreeMap::new();
     let mut legacy: Vec<Hour> = Vec::new();
     let mut found = false;
@@ -100,7 +109,24 @@ pub(crate) fn answer(node: &Node, acting: &Acting, written: &Written, query: &Bo
                         continue;
                     }
                     let key = value.get("deed").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
-                    if let Some(deed) = deed_of(&value).filter(|deed| deed.began >= from && deed.began < to) {
+                    if let Some(mut deed) = deed_of(&value) {
+                        let at = if let Some(files) = window {
+                            if let Some(path) = &files.path {
+                                deed.touched.retain(|touch| &touch.path == path);
+                            }
+                            if deed.touched.is_empty() {
+                                continue;
+                            }
+                            if !files.scripts {
+                                deed.script.clear();
+                            }
+                            deed.ended.unwrap_or(deed.began)
+                        } else {
+                            deed.began
+                        };
+                        if at < from || at >= to {
+                            continue;
+                        }
                         deeds.insert(key, deed);
                     }
                 }
@@ -116,11 +142,14 @@ pub(crate) fn answer(node: &Node, acting: &Acting, written: &Written, query: &Bo
     Some(match query {
         BookQuery::Deeds { limit, .. } => {
             let mut list: Vec<Deed> = deeds.into_values().collect();
-            list.sort_by(|a, b| b.began.cmp(&a.began));
+            list.sort_by_key(|deed| {
+                std::cmp::Reverse(if window.is_some() { deed.ended.unwrap_or(deed.began) } else { deed.began })
+            });
             let limit = (*limit as usize).min(MOST);
             let more = list.len() > limit;
             list.truncate(limit);
-            BookAnswer::Deeds { machine: machine.clone(), deeds: list, more }
+            let files = window.map(|_| FilePage { copied: true, next: None });
+            BookAnswer::Deeds { machine: machine.clone(), deeds: list, more, files }
         }
         BookQuery::Hours { .. } => {
             let mut hours: BTreeMap<(i64, String, String, bool), Hour> = BTreeMap::new();
@@ -185,6 +214,7 @@ fn deed_of(value: &serde_json::Value) -> Option<Deed> {
     let number = |name: &str| value.get(name).and_then(serde_json::Value::as_i64);
     let at = |millisecond: i64| jiff::Timestamp::from_millisecond(millisecond).ok();
     Some(Deed {
+        number: None,
         job: text("job")?.parse().ok()?,
         began: at(number("began")?)?,
         ended: number("ended").and_then(at),

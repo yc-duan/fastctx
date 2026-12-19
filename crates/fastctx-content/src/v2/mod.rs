@@ -18,7 +18,9 @@ mod collect;
 mod commit;
 mod copies;
 mod counted;
+mod demand;
 mod device;
+mod directory;
 mod document;
 mod draft;
 mod exchange;
@@ -28,6 +30,7 @@ mod frame;
 mod handback;
 mod handover;
 mod heads;
+pub mod history_cache;
 mod hub;
 mod hub_ordered;
 mod items;
@@ -36,6 +39,7 @@ mod judged;
 mod kind;
 mod layout;
 mod ledger_entries;
+mod legacy_files;
 mod letgo;
 mod logs;
 mod meta;
@@ -65,6 +69,7 @@ mod transfers;
 mod unaccepted;
 mod view;
 mod vouch;
+mod wanted;
 mod window;
 mod words;
 
@@ -75,9 +80,10 @@ pub use attachment::ConversationAttachment;
 pub use backfill::{Backfill, Backfilled};
 pub use changes::{Changed, Changes, Latest};
 pub use checkpoints::HeldItem;
-pub use collect::{Collected, Started};
+pub use collect::{Collected, Started, Unrooted};
 pub use commit::{Commit, Committed};
 pub use copies::{CopySize, Dropped, HeldScope};
+pub use directory::StreamInfo;
 pub use document::{
     AccountCollaboration, AccountNotice, AccountProfile, AccountSettings, AccountSkill, ConversationGoal,
     ConversationHistory, ConversationPlan, ConversationSentinel, MachineAudit, ProjectLedger,

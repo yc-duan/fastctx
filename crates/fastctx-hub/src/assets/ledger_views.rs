@@ -20,7 +20,7 @@
 use super::{Assets, scopes, told};
 use fastctx_content::v2::{Kind as _, KindRecord, LEASE, ProjectLedger};
 use fastctx_content::{Record as Item, State};
-use fastctx_net::directory::Directory;
+use fastctx_net::directory_index::Indexed;
 use fastctx_platform::sync::Mutex;
 use fastctx_types::access::TownId;
 use fastctx_types::{AccountName, MachineName};
@@ -56,14 +56,11 @@ pub(crate) fn stream(town: &TownId, machines: &[u8]) -> String {
 /// Whether `account` holds the stream `name` (after `ledger/`) of its
 /// records: of a project it reads now, made by the machines it may work on
 /// now (§29, 2.4).
-pub(crate) fn holds(directory: &Directory, account: &AccountName, name: &str) -> bool {
-    let Some((town, _)) = name.split_once('/') else { return false };
-    let Ok(town) = TownId::try_from(town.to_string()) else { return false };
-    if directory.authorize(account, fastctx_net::authorization::Action::Project(&town)).is_err() {
-        return false;
-    }
-    let usable = crate::ledger::for_reader::usable(directory, account, None);
-    stream(&town, &crate::ledger::for_reader::digest(&usable)) == format!("{}/{name}", ProjectLedger::STREAM)
+pub(crate) fn holds(directory: &Indexed<'_>, account: &AccountName, name: &str) -> bool {
+    let Some((town, suffix)) = name.split_once('/') else { return false };
+    let Ok(town) = TownId::try_from(town.to_owned()) else { return false };
+    directory.authorize(account, fastctx_net::authorization::Action::Project(&town)).is_ok()
+        && directory.ledger_reader(account).is_some_and(|reader| reader.suffix == suffix)
 }
 
 /// Entries written in one frame at most.
@@ -164,26 +161,22 @@ fn look_now(hub: &crate::Hub, only: Option<&BTreeSet<TownId>>) -> Result<(), Str
         .collect();
     let readers: BTreeMap<TownId, Vec<Reader>> = {
         let store = hub.store();
-        let directory = &store.book.directory;
-        // The machines each reader may work on, once a look whatever it
-        // reads: only accounts that read one of these projects are asked.
-        let mut usable: BTreeMap<AccountName, (Arc<BTreeSet<MachineName>>, Vec<u8>)> = BTreeMap::new();
+        let directory = store.indexed();
         let mut readers = BTreeMap::new();
         for town in towns.keys() {
             let mut of = Vec::new();
-            for account in &directory.accounts {
-                if directory.authorize(&account.name, fastctx_net::authorization::Action::Project(town)).is_err() {
+            for account in directory.project_accounts(town) {
+                if directory.authorize(&account, fastctx_net::authorization::Action::Project(town)).is_err() {
                     continue;
                 }
-                let (machines, digest) = usable
-                    .entry(account.name.clone())
-                    .or_insert_with(|| {
-                        let machines = crate::ledger::for_reader::usable(directory, &account.name, None);
-                        let digest = crate::ledger::for_reader::digest(&machines);
-                        (Arc::new(machines), digest)
-                    })
-                    .clone();
-                of.push(Reader { account: account.name.clone(), opened: account.opened, usable: machines, digest });
+                let Some(access) = directory.ledger_reader(&account) else { continue };
+                let Some(found) = directory.account(&account) else { continue };
+                of.push(Reader {
+                    account,
+                    opened: found.opened,
+                    usable: access.machines.clone(),
+                    digest: access.digest.clone(),
+                });
             }
             readers.insert(town.clone(), of);
         }

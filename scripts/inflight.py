@@ -8,14 +8,12 @@ way at once, each in a conversation of its own, ends the node at once as a power
 other release in its place on the same World, and lets it serve; then the same again with the first
 release, so each takes over what the other left. What must hold, whichever release ran before:
 
-- words sent while a turn waits on its model: once in what the conversation asks its model, or not
-  at all where the command that sent them failed as the node ended. Codex takes such words into the
-  turn under way and keeps them in memory until it next asks its model; the node's end cuts that turn
-  off, Codex with it, and every release so far loses them there though they were taken (history note
-  session-delivery): that is told as known, not as passed, and twice is still a failure;
+- words sent while a turn waits on its model reach the model once. Input still waiting
+  in the host may instead return to the user's queue after the restart. Release it and
+  require exactly one copy in the model request. If a legacy version takes over, verify
+  the pending message when the current build returns;
 - a command left running in the background: its end reaches its conversation once;
-- a timer of the node's own table set to tell its conversation (`fastctx timer set`, the table a
-  sentinel's and a goal's alarms wait in): it fires once, into its conversation;
+- a timer set with `fastctx timer set` fires once, into its own conversation;
 - a conversation whose deletion the end of the node cut off: it is gone within the time recovery
   takes, nothing of it left (its directory, its listing, its Codex thread);
 - every conversation left settled: none working, no words waiting;
@@ -77,19 +75,27 @@ def elsewhere(mock, thread, mark):
                for request in requests if (request.get("body") or {}).get("prompt_cache_key") != thread)
 
 
-def taken_into_a_turn(lab, mark):
-    """Whether the node's records say a turn of its host took the words marked `mark`: a delivery the
-    host heard, with the turn it went into (the database and its log are read as bytes, the node not
-    asked)."""
-    heard = re.compile(rb'"event":"heard"[^\n]{0,400}?"turn":"[^"]+"[^\n]{0,400}?' + re.escape(mark.encode()))
-    world = lab.home / "world"
-    for name in ("node.sqlite3", "node.sqlite3-wal"):
-        try:
-            if heard.search((world / name).read_bytes()):
-                return True
-        except FileNotFoundError:
-            continue
-    return False
+def confirm_input(lab, mock, index, mark, waiting, accepted):
+    """A turn number alone is not proof. Check model input after explicit recovery."""
+    if accepted and not mock.marked.get(mark, 0):
+        def returned():
+            read, text = lab.run("conversation", "queue", waiting, "--json")
+            if read:
+                return None
+            candidates = [entry for entry in json.loads(text)["queue"] if mark in entry["text"]]
+            if len(candidates) == 1 and candidates[0].get("returned") and not candidates[0]["sending"]:
+                return candidates[0]
+            return None
+
+        if until(f"{mark} returned or reached the model", lambda: mock.marked.get(mark) or returned(), limit=45):
+            candidate = returned()
+            if candidate and not mock.marked.get(mark):
+                retry, out = lab.run("conversation", "queue", waiting, "--send", candidate["id"])
+                arrived = until(f"{mark} arrived on explicit release", lambda: mock.marked.get(mark), limit=60)
+                check(f"round {index}: interrupted input could be sent explicitly", retry == 0 and arrived, out[-400:])
+    times = mock.marked.get(mark, 0)
+    check(f"round {index}: words sent as the node ended went in once ({'taken' if accepted else 'failed'})",
+          times == 1 if accepted else times <= 1, (waiting, times))
 
 
 class Round:
@@ -154,7 +160,7 @@ class Round:
         time.sleep(self.rng.uniform(0.05, 0.4))
         return talking, speaking, f"#w{9000 + index}", waiting
 
-    def check(self, talking, speaking, mark, waiting):
+    def check(self, deferred, talking, speaking, mark, waiting):
         lab, index = self.lab, self.index
         talking.join(timeout=150)
         code = speaking.get("result", (-1, ""))[0]
@@ -166,16 +172,13 @@ class Round:
             check(f"round {index}: {seen} reached its conversation once, and no other",
                   ok and counted(self.mock, thread).get(seen) == 1 and not elsewhere(self.mock, thread, seen),
                   (conversation, counted(self.mock, thread).get(seen), elsewhere(self.mock, thread, seen)))
-        # The words: once where their command said they were taken, at most once where it failed;
-        # taken into the turn the node's end cut off and never read, a loss known of every release,
-        # known only where the node's records say a turn took them.
-        times = self.mock.marked.get(mark, 0)
-        if code == 0 and times == 0 and taken_into_a_turn(lab, mark):
-            say(f"KNOWN round {index}: words taken into the turn the node's end cut off never reached the "
-                f"model ({waiting})")
-        else:
-            check(f"round {index}: words sent as the node ended went in once ({'taken' if code == 0 else 'failed'})",
-                  times == 1 if code == 0 else times <= 1, (waiting, code, times))
+        # A rollback cannot operate the newer queue. Keep the obligation
+        # until a build that can inspect it takes the same World back.
+        deferred.append((index, mark, waiting, code == 0))
+        if lab.run("conversation", "queue", "--help")[0] == 0:
+            for case in deferred:
+                confirm_input(lab, self.mock, *case)
+            deferred.clear()
         # The deletion cut off: finished by recovery, nothing of it left.
         doomed, thread = self.deleting
         gone = until(f"{doomed} is gone", lambda: not concurrency.left_of(lab, doomed, thread),
@@ -202,12 +205,14 @@ def main():
     say(f"lab: {root}")
     mock = Mock()
     lab = Lab(Path(args.first), codex, root, mock)
-    lab.programs = [Path(args.first), Path(args.other)]
+    lab.alternate(args.other)
     try:
         if not lab.start_node():
             raise RuntimeError("the lab's node did not start")
+        lab.verify_program()
         code, out = lab.run("apply", "--target", "codex", "--home", str(lab.codex_home), "--workbench", timeout=180)
         check("the Codex login gets the World's tools", code == 0, out[-600:])
+        deferred = []
         for index in range(args.rounds * 2):
             way = "the first release, then the other" if index % 2 == 0 else "the other release, then the first"
             say(f"round {index}: {way}")
@@ -215,7 +220,11 @@ def main():
             left = round_.leave()
             # Ended at once with all of it under way, and the other release put in its place.
             lab.restart()
-            round_.check(*left)
+            round_.check(deferred, *left)
+        if deferred:
+            lab.restart()
+            for case in deferred:
+                confirm_input(lab, mock, *case)
         settled = until("every conversation settles", lambda: concurrency.settled(lab, [path.name for path in entries(lab.conversations(), missing_ok=True)]),
                         limit=180, every=2)
         check("every conversation is left settled", settled)

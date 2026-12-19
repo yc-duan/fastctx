@@ -209,6 +209,7 @@ pub fn fixtures() -> Fixtures {
                     }),
                     machines: vec![machine],
                     available: 1,
+                    minimum_client: Some(fastctx_types::update::MINIMUM_CLIENT.into()),
                     rollout_first: vec!["server".parse().unwrap()],
                 }),
             },

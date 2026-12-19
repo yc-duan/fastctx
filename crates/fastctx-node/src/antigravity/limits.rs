@@ -3,8 +3,9 @@
 //! machine it is on, and kept with when they were read. Nothing is read
 //! while no one looks, and no session is started to read them.
 
+use fastctx_hosts::inventory::walk;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use fastctx_types::agents::{AgentLimits, Fact};
@@ -13,14 +14,40 @@ use jiff::Timestamp;
 
 use crate::Node;
 
-/// One change of the table at a time: two logins written at once both stay.
-static WRITING: fastctx_platform::sync::Mutex<()> = fastctx_platform::sync::Mutex::new(());
+/// The CLI reports windows, not an account identifier. A directory is not
+/// proof of identity across restarts or a change to a shared system login.
+#[derive(Default)]
+pub(super) struct Readings {
+    next: u64,
+    latest: BTreeMap<String, (u64, Option<AgentLimits>)>,
+}
 
-/// Where the last reading of each login is kept, in the World.
-const FILE: &str = "antigravity-limits.json";
+pub(crate) fn invalidate(node: &Node) {
+    let mut readings = node.antigravity.readings.lock();
+    if !readings.latest.is_empty() {
+        readings.latest.clear();
+        drop(readings);
+        crate::logins::changed(node);
+    }
+}
 
-/// Reads the limits of the login `dir` now, and keeps them.
+pub(crate) fn kept(node: &Node, dir: &Path) -> Fact<AgentLimits> {
+    let key = walk::key(dir);
+    match node.antigravity.readings.lock().latest.get(&key) {
+        Some((_, Some(limits))) => Fact::known(limits.clone()),
+        _ => Fact::unavailable("no reading for the current Antigravity sign-in"),
+    }
+}
+
 pub(crate) async fn read(node: &Arc<Node>, dir: &Path) -> Result<AgentLimits, Failure> {
+    let key = walk::key(dir);
+    let ticket = {
+        let mut readings = node.antigravity.readings.lock();
+        readings.next = readings.next.wrapping_add(1);
+        let ticket = readings.next;
+        readings.latest.entry(key.clone()).or_default().0 = ticket;
+        ticket
+    };
     let (reading, home) = (node.clone(), dir.to_path_buf());
     let limits = fastctx_platform::task::blocking(move || {
         let (program, env, user_home) = super::launch::for_login(&reading, &home)?;
@@ -35,35 +62,14 @@ pub(crate) async fn read(node: &Arc<Node>, dir: &Path) -> Result<AgentLimits, Fa
         let offset = jiff::tz::TimeZone::system().to_offset(now).seconds();
         fastctx_hosts::acp::antigravity::limits(&answer.stdout, now, i64::from(offset)).map_err(Failure::new)
     })
-    .await?;
-    let (keeping, home, kept) = (node.clone(), dir.to_path_buf(), limits.clone());
-    fastctx_platform::task::blocking(move || keep(&keeping, &home, kept)).await?;
-    Ok(limits)
-}
-
-/// The limits last read of the login `dir`.
-pub(crate) fn kept(node: &Node, dir: &Path) -> Fact<AgentLimits> {
-    match all(node).into_iter().find(|(known, _)| crate::homes::same_dir(known, dir)) {
-        Some((_, limits)) => Fact::known(limits),
-        None => Fact::unavailable("not read yet: they are read when asked for"),
+    .await;
+    {
+        let mut readings = node.antigravity.readings.lock();
+        let Some((_, saved)) = readings.latest.get_mut(&key).filter(|(current, _)| *current == ticket) else {
+            return Err(Failure::not_run("the Antigravity login or its reading changed during refresh"));
+        };
+        *saved = limits.as_ref().ok().cloned();
     }
-}
-
-fn all(node: &Node) -> Vec<(PathBuf, AgentLimits)> {
-    let path = node.world.path().join(FILE);
-    fastctx_platform::disk::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<BTreeMap<PathBuf, AgentLimits>>(&bytes).ok())
-        .map(|kept| kept.into_iter().collect())
-        .unwrap_or_default()
-}
-
-fn keep(node: &Node, dir: &Path, limits: AgentLimits) -> Result<(), Failure> {
-    let _writing = WRITING.lock();
-    let mut kept: BTreeMap<PathBuf, AgentLimits> =
-        all(node).into_iter().filter(|(known, _)| !crate::homes::same_dir(known, dir)).collect();
-    kept.insert(dir.to_path_buf(), limits);
-    let bytes = serde_json::to_vec_pretty(&kept).expect("limits serialize");
-    fastctx_platform::atomic::publish(&node.world.path().join(FILE), &bytes, fastctx_platform::Permissions::Private)
-        .map_err(|error| Failure::new(format!("keeping Antigravity's limits: {error}")))
+    crate::logins::changed(node);
+    limits
 }

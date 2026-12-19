@@ -3,15 +3,14 @@
 /// A resident or page tried to write the goal record directly; a goal changes
 /// only through the goal command's own restricted state transitions.
 pub const DIRECT_RECORD: &str = "A goal is changed through the goal command, not by writing its account record.";
-pub const DISABLED: &str = "Goals are turned off for this account. Ask the user to enable Goals (目标) in Fastctx account settings under Watchers (观测).";
 pub const NO_GOAL: &str = "This conversation has no goal.";
 pub const UNOFFERED: &str = "Goals are not available in this version of Fastctx.";
 pub const BLANK_GOAL: &str = "The goal cannot be empty.";
 pub const BLANK_STATEMENT: &str = "Complete and blocked require a nonempty statement file.";
 pub const RETIRED: &str = "This conversation's goal ended when the conversation left the World.";
 pub const USER_PAUSED: &str = "The user paused the goal.";
-pub const AGENT_PAUSED: &str = "The agent says its owner asked it to pause.";
-pub const OWNER_ONLY: &str = "Only the user or the requesting conversation may resume this goal.";
+pub const AGENT_PAUSED: &str = "The agent paused the goal.";
+pub const OWNER_ONLY: &str = "This goal belongs to a different conversation.";
 pub const MAIN_ONLY: &str = "Only this goal's main agent may mark it complete or blocked.";
 pub const ACCOUNT_MISSING: &str = "This conversation has no matching account for its goal.";
 pub const ACCOUNT_AMBIGUOUS: &str = "Choose the goal's account and hub.";
@@ -25,7 +24,7 @@ pub const ARCHIVED: &str = "The conversation was archived or removed.";
 
 pub const DELETE_CHANGED: &str = "The goal changed while its conversation was being deleted; retry the deletion.";
 
-pub const HELP: &str = "fastctx goal                          show the goal and its state\nfastctx goal complete --file <draft>  the goal is done; the draft says what shows each part\nfastctx goal blocked --file <draft>   you cannot go on; the draft says what blocks you\nfastctx goal pause                    only when the user asks you to stop\nfastctx goal set <words>|--file <f>   set yourself a goal while none is in force\n\nThe user sets the goal and resumes it; you mark it done, blocked, or paused at their word.\nYou may set yourself one only while none is in force: never over one the user set, paused or blocked.\n\nFor a colleague you requested:\nfastctx goal pause <colleague>        pause its goal\nfastctx goal resume <colleague>       resume its goal";
+pub const HELP: &str = "At a terminal, name the conversation with --of ID[@MACHINE].\n  fastctx goal --of ID set \"Finish the report\"\n  fastctx goal --of ID pause | resume | clear\n  fastctx goal --of ID history [--page KEY]\n\nInside a conversation, omit --of to control its own goal.\n  fastctx goal set <words> | --file <path>   open a new goal\n  fastctx goal pause | resume                pause or continue the goal\n  fastctx goal complete --file <draft>       give evidence of completion\n  fastctx goal blocked --file <draft>        describe the blocker";
 pub const NO_OPERATION: &str = "A goal change needs an operation ID.";
 pub const REUSED_OPERATION: &str = "This goal operation ID already names another change.";
 pub const LOST_REVISION: &str = "The account record lost an accepted goal revision.";

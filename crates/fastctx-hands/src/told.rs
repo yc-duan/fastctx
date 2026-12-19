@@ -29,7 +29,7 @@ fn named(address: &Address, here: Option<&MachineName>) -> String {
 pub fn told(notice: &Notice, here: Option<&MachineName>) -> String {
     match notice {
         Notice::Sentinel { observation } => {
-            fastctx_types::sentinel_words::notification(observation, jiff::Timestamp::now())
+            fastctx_types::sentinel_notice::notification(observation, jiff::Timestamp::now())
         }
         Notice::JobEnded {
             job,

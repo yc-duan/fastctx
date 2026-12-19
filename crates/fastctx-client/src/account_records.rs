@@ -65,7 +65,7 @@ impl RecordsWatch {
     /// error to recover changes made while the connection was unavailable.
     pub async fn next(&mut self) -> Result<Watched, Error> {
         match self {
-            Self::Device(watch) => watch.next().await.map_err(|why| CallError::Failed(Failure::new(why)).into()),
+            Self::Device(watch) => watch.next_for_client().await.map_err(|why| CallError::Failed(why).into()),
             Self::Local { client, id } => match client.frame().await? {
                 NodeFrame::AccountRecords { id: received, event } if received == *id => Ok(event),
                 NodeFrame::Reply { id: received, reply: Err(failure) } if received == *id => {

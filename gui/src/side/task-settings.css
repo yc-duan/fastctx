@@ -1,0 +1,162 @@
+.pb-page {
+  container: plan-sheet / inline-size;
+}
+.pb-head {
+  gap: var(--space-2);
+}
+.pb-head .pb-meta {
+  flex: 1 1 auto;
+  gap: var(--space-2);
+}
+.pb-meta > span:first-child {
+  flex: none;
+}
+.pb-head .pb-meta:empty {
+  flex-basis: 0;
+}
+.pb-meta > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-head .pb-acts {
+  margin-inline-start: auto;
+}
+.task-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 34px;
+  max-width: 100%;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-m);
+  color: var(--text-2);
+  font: var(--size-under) / 1.4 var(--font-reading);
+  transition: background var(--hover) var(--ease);
+}
+.task-choice svg {
+  flex: none;
+}
+.task-choice small {
+  color: var(--text-3);
+  font: var(--size-fine) / 1.4 var(--font-reading);
+}
+.task-choice.task-on small {
+  color: var(--accent-bright);
+}
+.task-choice.task-on svg {
+  color: var(--accent);
+}
+.task-goal {
+  margin: var(--space-4) 0 var(--space-2) calc(-1 * var(--space-2));
+}
+.task-choice:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+.task-choice[hidden],
+.composer-goal[hidden] {
+  display: none;
+}
+.task-off {
+  margin-inline-end: auto;
+}
+.composer-goal {
+  flex: none;
+  color: var(--text-2);
+}
+@media (pointer: coarse) {
+  .task-choice {
+    min-height: 42px;
+  }
+}
+
+.task-plan {
+  flex: none;
+}
+.task-plan .task-short {
+  display: none;
+}
+@container plan-sheet (max-width: 375px) {
+  .pb-head {
+    gap: var(--space-1);
+  }
+  .task-choice {
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+  .pb-head .pb-act {
+    padding-inline: var(--space-2);
+  }
+  .pb-head:has(.task-plan:not([hidden])) .pb-meta > span:nth-child(2) {
+    display: none;
+  }
+}
+@container plan-sheet (max-width: 312px) {
+  .task-plan .task-short {
+    display: inline;
+  }
+  .task-plan .task-name {
+    display: none;
+  }
+}
+@container plan-sheet (max-width: 260px) {
+  .task-plan small {
+    display: none;
+  }
+  .pb-head .pb-act {
+    padding-inline: var(--space-1);
+  }
+}
+@container plan-sheet (max-width: 222px) {
+  .pb-head:not(:has(.pb-act-main)) .pb-meta {
+    display: none;
+  }
+}
+.pb-head:has(.pb-act-main) .task-choice {
+  display: none;
+}
+.task-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26%;
+  align-items: center;
+  column-gap: var(--space-4);
+}
+.task-intro figure {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+}
+.task-intro figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.task-intro p {
+  grid-column: 1;
+  grid-row: 1;
+}
+@media (max-width: 475px), (max-height: 650px) {
+  .task-intro {
+    display: block;
+  }
+  .task-intro figure {
+    display: none;
+  }
+}
+
+.task-illustration {
+  width: 100%;
+  min-height: var(--touch-target);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  gap: var(--space-3);
+}
+.task-illustration small {
+  display: block;
+  padding-top: var(--space-1);
+  color: var(--text-2);
+  font-size: var(--size-fine);
+  line-height: var(--leading-prose);
+}

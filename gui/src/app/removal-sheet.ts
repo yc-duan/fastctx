@@ -22,6 +22,10 @@ export class RemovalSheet {
       const opened = new Sheet("removal-sheet");
       opened.body.innerHTML = `${opened.head(this.words.title, this.words.cancel)}<div class="removal"></div>`;
       this.section = new RemovalSection(opened.body.querySelector<HTMLElement>(".removal")!, this.words, this.removing, (on) => (opened.busy = on));
+      opened.dialog.addEventListener("close", () => {
+        if (!opened.dialog.open) this.section?.leave();
+      });
+      opened.body.addEventListener("submit", (event) => event.preventDefault());
       this.sheet = opened;
     }
     this.sheet.show();

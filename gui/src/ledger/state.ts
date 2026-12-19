@@ -2,6 +2,7 @@
 // the reader is, what each view was last set to, the deeds a press may ask
 // for, and how the page is drawn again.
 
+import { usageDisplay } from "../app/usage/login-page";
 import { deeds, type Outcome, type Source, type Split } from "./data";
 
 export type Tab = "usage" | "calls" | "assist" | "risk" | "settings";
@@ -15,9 +16,8 @@ export type How = "page" | "forward" | "back" | "right" | "left" | "quiet";
 export const state = {
   place: { kind: "quota" } as Place,
   machine: "desktop",
-  chart: "days" as "days" | "weeks" | "year" | "hours",
+  ...usageDisplay(),
   split: "none" as Split | "none",
-  unit: "quota" as "quota" | "tokens",
   page: 1,
   /** Rows to a page of requests. */
   size: 50,

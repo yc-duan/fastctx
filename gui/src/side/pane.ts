@@ -248,7 +248,8 @@ export class SidePane {
 
   /** The tabs drawn again, as what the side shows changed. */
   restate(): void {
-    this.drawTabs();
+    for (const page of this.pages()) if (page.element.parentElement !== this.body) this.put(page);
+    this.drawShown();
   }
 
   /** Opens the side: at `part` when one is named, else where it was left. */

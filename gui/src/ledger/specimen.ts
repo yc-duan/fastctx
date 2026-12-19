@@ -11,7 +11,6 @@ import "../design/breath.css";
 import "../app/sheet.css";
 import "../app/talk-menu.css";
 import "../app/when.css";
-import "../app/agents-overview.css";
 import "./ledger.css";
 
 import { installPointerHints } from "../app/pointer-hint";
@@ -69,7 +68,7 @@ drawnBy((how) => {
 });
 
 /** Where a view stands among the views under its head. */
-const order = (place: Place) => (place.kind === "quota" ? 0 : place.kind === "attach" ? 1 : ["usage", "calls", "assist", "settings"].indexOf(place.tab));
+const order = (place: Place) => (place.kind === "attach" ? 0 : place.kind === "quota" ? 1 : ["usage", "calls", "assist", "settings"].indexOf(place.tab));
 
 /** How the page comes, going from one place to another. */
 function way(from: Place, to: Place): How {

@@ -141,23 +141,54 @@ pub fn calculate(mut state: State, context: Context) -> State {
 }
 
 fn stage(state: &State, activity: Option<Stage>, running: &str) -> Stage {
-    if let Some(repair) = &state.repair
-        && (repair.finished.is_none() || release(&repair.version) >= release(running))
-    {
-        if repair.finished.is_none() {
-            return Stage::Repairing {
-                version: repair.version.clone(),
-                layer: repair.steps.last().map(|s| s.layer.clone()).unwrap_or_else(|| "package".into()),
-            };
-        }
-        if !repair.success {
-            return Stage::Failed {
-                version: repair.version.clone(),
-                problem: Problem::from(repair.error.clone().unwrap_or_else(|| "repair did not complete".into())),
-            };
-        }
+    let newest_work = state
+        .failed
+        .as_ref()
+        .map(|f| f.version.as_str())
+        .into_iter()
+        .chain(state.renewing.as_ref().map(|r| r.version.as_str()))
+        .chain(state.fetching.as_ref().map(|f| f.version.as_str()))
+        .chain(activity.as_ref().and_then(Stage::version))
+        .chain(state.take.as_deref())
+        .chain([running])
+        .filter_map(release)
+        .max();
+    if let Some(repair) = state.repair.as_ref().filter(|repair| repair.finished.is_none()) {
+        return Stage::Repairing {
+            version: repair.version.clone(),
+            layer: repair.steps.last().map(|s| s.layer.clone()).unwrap_or_else(|| "package".into()),
+        };
     }
-    if let Some(failed) = &state.failed {
+    // A completed repair report remains inspectable. A new attempt owns
+    // the live stage, including while it retries a previously failed step.
+    if let Some(fetching) = &state.fetching {
+        return Stage::Fetching {
+            version: fetching.version.clone(),
+            via: (fetching.received > 0).then_some(fetching.via),
+            received: fetching.received,
+            total: fetching.total,
+        };
+    }
+    if let Some(active @ (Stage::Installing { .. } | Stage::WaitingIdle { .. } | Stage::WaitingSignIn { .. })) =
+        activity.as_ref()
+        && active.version().and_then(release) >= newest_work
+    {
+        return active.clone();
+    }
+    if let Some(repair) = &state.repair
+        && !repair.success
+        && release(&repair.version) >= newest_work
+    {
+        return Stage::Failed {
+            version: repair.version.clone(),
+            problem: Problem::from(repair.error.clone().unwrap_or_else(|| "repair did not complete".into())),
+        };
+    }
+    if let Some(failed) = &state.failed
+        && release(&failed.version) >= newest_work
+        && !(matches!(failed.reason, Some(FailureReason::Sources { .. }))
+            && state.kept.iter().any(|p| p.version == failed.version && p.target == failed.target))
+    {
         return Stage::Failed {
             version: failed.version.clone(),
             problem: Problem { reason: failed.reason.clone().unwrap_or(FailureReason::Other), why: failed.why.clone() },
@@ -175,14 +206,6 @@ fn stage(state: &State, activity: Option<Stage>, running: &str) -> Stage {
                 problem: Problem { reason: FailureReason::Other, why: renewing.error.clone().unwrap_or_default() },
             },
             _ => Stage::Renewing { version, phase: renewing.phase.clone() },
-        };
-    }
-    if let Some(fetching) = &state.fetching {
-        return Stage::Fetching {
-            version: fetching.version.clone(),
-            via: (fetching.received > 0).then_some(fetching.via),
-            received: fetching.received,
-            total: fetching.total,
         };
     }
     if let Some(activity) = activity {

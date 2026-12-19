@@ -19,6 +19,8 @@
 pub(crate) mod activity;
 pub(crate) mod cache;
 mod departures;
+mod outcome;
+pub(crate) use outcome::Outcome;
 mod records;
 mod removal;
 pub(crate) mod speaking;
@@ -35,7 +37,7 @@ use std::path::PathBuf;
 use fastctx_types::focus::Focus;
 use fastctx_types::ipc::Failure;
 use fastctx_types::layout::WorldDir;
-use fastctx_types::residents::{About, Activity, Hints, Host, Now, Origin, Places, Trouble, Whereabouts};
+use fastctx_types::residents::{About, Activity, Hints, Host, Now, Origin, Places, Whereabouts};
 use fastctx_types::{Address, AgentName, MachineName, ResidentId, TownName};
 use jiff::Timestamp;
 
@@ -307,6 +309,7 @@ impl Live {
 
 /// One resident on record, as `fastctx w` needs it.
 pub struct OnRecord {
+    pub entered_at: Option<Timestamp>,
     pub removed: Option<Timestamp>,
     pub sealed: Option<fastctx_types::risk::Sealed>,
     pub stopped: Option<fastctx_types::risk::Stopped>,
@@ -487,7 +490,7 @@ impl Residents {
     /// Changes only project membership, including that of an archived conversation.
     pub(crate) fn relocate_kept(&self, world: &WorldDir, id: &ResidentId, town: Option<&TownName>) -> io::Result<bool> {
         let writing = self.writing(id);
-        let _written = writing.lock();
+        let _written = writing.lock_for_io();
         let mut places = {
             let mut state = self.lock();
             let Some(live) = state.live.get(id) else {
@@ -621,6 +624,11 @@ impl Residents {
         let everyone = seen == 0 || self.everyone.load(std::sync::atomic::Ordering::SeqCst) > seen;
         let stamped = if everyone { None } else { state.live.stamped_since(seen) };
         Changed { at, everyone: stamped.is_none(), residents: stamped.unwrap_or_default() }
+    }
+
+    /// Wake viewers of this inbox without loading or rewriting its resident.
+    pub(crate) fn pending_changed(&self, id: &ResidentId) {
+        self.lock().live.pending_changed(id);
     }
 
     /// Moves `changes` though no resident changed: what is shown of them
@@ -870,7 +878,7 @@ impl Residents {
         change: impl FnOnce(&mut Changing) -> bool,
     ) -> io::Result<bool> {
         let writing = self.writing(id);
-        let _written = writing.lock();
+        let _written = writing.lock_for_io();
         let mut changing = {
             let mut state = self.lock();
             let Some(live) = state.live.get(id) else { return Err(io::Error::other("unknown conversation")) };
@@ -1057,6 +1065,7 @@ impl Residents {
     pub fn on_record(&self, id: &ResidentId) -> Option<OnRecord> {
         let mut state = self.lock_for(id);
         state.live.get(id).map(|live| OnRecord {
+            entered_at: live.places.stays.last().map(|stay| stay.from),
             id: id.clone(),
             removed: live.removed,
             sealed: live.sealed.clone(),
@@ -1214,16 +1223,14 @@ impl Residents {
 
     /// Who was owed `turn`'s end, taken now that it ended; the resident is
     /// idle, or asleep when whoever it works for is gone, unless words
-    /// meanwhile started another turn. `trouble` says the turn did not end
-    /// as it should.
+    /// meanwhile started another turn. The current outcome travels with it.
     pub fn take_owed(
         &self,
         world: &WorldDir,
         id: &ResidentId,
         turn: &str,
         names: &fastctx_types::layout::Names,
-        trouble: Option<Trouble>,
-        heard_user: bool,
+        outcome: Outcome,
     ) -> io::Result<Vec<Address>> {
         let origin = {
             let mut state = self.lock();
@@ -1255,8 +1262,7 @@ impl Residents {
                 // Words may meanwhile have started the next turn, whose state
                 // stands.
                 if current {
-                    now.last_turn = Some(turn.to_string());
-                    now.last_heard_user = Some(heard_user);
+                    outcome.publish(turn, now);
                     now.turn = None;
                     now.waiting_for_user = false;
                     now.waiting_since = None;
@@ -1269,9 +1275,6 @@ impl Residents {
                     now.answering = readers.clone();
                 }
                 now.owed = owed(live);
-                if current {
-                    now.trouble = trouble;
-                }
             },
             true,
         )?;
@@ -1316,7 +1319,7 @@ impl Residents {
         proven: bool,
     ) -> io::Result<()> {
         let writing = self.writing(id);
-        let _written = writing.lock();
+        let _written = writing.lock_for_io();
         let (now, previous_owed) = {
             let mut state = self.lock();
             let decided = decide(&mut state);
@@ -1330,7 +1333,9 @@ impl Residents {
             let mut now = before.clone().unwrap_or_else(|| idle(Timestamp::now()));
             let previous_owed = live.owed.clone();
             change(live, &mut now, decided);
-            if before.as_ref() == Some(&now) && live.owed == previous_owed {
+            // Empty reader sets only mark turns we have already entered.
+            // They stay in memory but do not change the persisted projection.
+            if before.as_ref() == Some(&now) {
                 return Ok(());
             }
             (now, previous_owed)
@@ -1405,6 +1410,8 @@ pub fn idle(since: Timestamp) -> Now {
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,

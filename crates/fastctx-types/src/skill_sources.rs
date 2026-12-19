@@ -154,7 +154,7 @@ pub fn parted(items: Vec<Item>, outer: usize) -> Vec<Vec<Item>> {
     let mut parts: Vec<Vec<Item>> = vec![Vec::new()];
     let mut bytes = 0;
     for item in items {
-        let size = serde_json::to_vec(&item).map_or(0, |encoded| encoded.len()) + 1;
+        let size = crate::json_size(&item).unwrap_or(0) + 1;
         if size > room / 4 {
             continue;
         }

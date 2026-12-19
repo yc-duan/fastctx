@@ -51,7 +51,7 @@ pub(crate) async fn run(
     };
     let (stopper, stopped) = watch::channel(false);
     let forwarder = if matches!(outgoing.old, Some(OldPlace::Forwarding) | None) {
-        let kept = crate::bind(kept, hub.listen).await?;
+        let kept = crate::bind(kept, hub.listen)?;
         log.line(format_args!(
             "the hub moved to {} at {}: this place forwards {} to it",
             outgoing.to,

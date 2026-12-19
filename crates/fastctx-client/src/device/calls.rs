@@ -175,138 +175,73 @@ impl Device {
                 };
                 return Ok((Reply::SkillFiles { result: Box::new(result) }, here()));
             }
+            #[cfg(feature = "replica")]
+            Call::Data(fastctx_types::data::DataCall::Histories { hub, account, after }) => {
+                let session = self.on_hub(hub.as_ref())?;
+                let account = profile_account(&session, account)?;
+                let replica = self.replica().ok_or_else(|| failed("this device has no local history cache"))?;
+                let link = session.link.clone();
+                let page = fastctx_platform::task::blocking(move || {
+                    crate::history_index::page(
+                        replica.library(),
+                        &link,
+                        &account,
+                        after,
+                        |s| replica.skips(link.hub(), &s.key, "timeline"),
+                        |key| replica.revoked(key),
+                    )
+                })
+                .await
+                .map_err(failed)?;
+                return Ok((Reply::Data(fastctx_types::data::DataReply::Histories { page }), here()));
+            }
+            #[cfg(feature = "replica")]
+            Call::Data(fastctx_types::data::DataCall::ClearCopies { hub, account, only, apply }) => {
+                let replica = self.replica().ok_or_else(|| failed("this device has no local history cache"))?;
+                let hub = fastctx_types::access::HubId::try_from(hub).map_err(failed)?;
+                let account = fastctx_types::AccountName::try_from(account).map_err(|e| failed(e.to_string()))?;
+                let cleared = replica.clear_history(&hub, account, only, apply).await.map_err(failed)?;
+                return Ok((Reply::Data(fastctx_types::data::DataReply::Cleared(cleared)), here()));
+            }
+            Call::Data(fastctx_types::data::DataCall::List { kept }) => {
+                let name = here();
+                let data =
+                    if kept { fastctx_types::data::DataReply::Unmeasured } else { self.usage(name.clone()).await? };
+                return Ok((Reply::Data(data), name));
+            }
+            Call::Data(fastctx_types::data::DataCall::LocateFile { original, file }) => {
+                let session =
+                    self.session(&original.account.hub).ok_or_else(|| failed("the file's network is not available"))?;
+                let answer = fastctx_net::storage::files::stored(&session.link, &original, &file)
+                    .await
+                    .map_err(crate::CallError::Failed)?;
+                return Ok((Reply::Data(answer), here()));
+            }
+            Call::Data(fastctx_types::data::DataCall::Storage { hub, account, request }) => {
+                let session = self.on_hub(hub.as_ref())?;
+                let account = profile_account(&session, account)?;
+                let answer = fastctx_net::storage::answer(&session.link, &account, *request).await.map_err(failed)?;
+                return Ok((Reply::Data(fastctx_types::data::DataReply::Storage { answer: Box::new(answer) }), here()));
+            }
             Call::AccountRecords { hub, account, request } => {
                 let session = self.on_hub(hub.as_ref())?;
                 let account = profile_account(&session, account)?;
+                #[cfg(feature = "replica")]
+                let replica = self.replica();
+                #[cfg(feature = "replica")]
+                let response =
+                    crate::memories::records(&session.link, &account, replica.as_ref().map(|r| r.library()), request)
+                        .await
+                        .map_err(failed)?;
+                #[cfg(not(feature = "replica"))]
                 let response = session.link.account_records(&account, request).await.map_err(failed)?;
                 return Ok((Reply::AccountRecords { response }, here()));
             }
-            Call::Sentinel { hub, account, request } => {
-                if matches!(request, fastctx_types::sentinel_control::Request::Create { .. }) {
-                    return Err(failed("a device cannot create a conversation's sentinel"));
-                }
-                let session = self.on_hub(hub.as_ref())?;
-                let account = profile_account(&session, account)?;
-                let view = session.link.view();
-                let candidates: Vec<_> = view
-                    .machines()
-                    .filter(|m| m.online && view.may_act_for(&account, &m.name) && view.rights(&account, &m.name).any())
-                    .map(|m| m.name.clone())
-                    .collect();
-                let mut unavailable = Vec::new();
-                for machine in candidates {
-                    match session
-                        .link
-                        .call(&machine, &account, fastctx_types::access::Purpose::Look, RemoteCall::Facts)
-                        .await
-                    {
-                        Ok(Ok(RemoteReply::Facts(facts))) if facts.sentinels => {}
-                        Ok(Ok(_)) => {
-                            unavailable.push(format!("upgrade {machine} to use sentinels"));
-                            continue;
-                        }
-                        Ok(Err(error)) => {
-                            unavailable.push(error.to_string());
-                            continue;
-                        }
-                        Err(error) => {
-                            unavailable.push(error.to_string());
-                            continue;
-                        }
-                    }
-                    let call = RemoteCall::SentinelControl { request };
-                    return match session
-                        .link
-                        .call(&machine, &account, call.purpose(), call)
-                        .await
-                        .map_err(failed)?
-                        .map_err(failed)?
-                    {
-                        RemoteReply::SentinelControl(reply) => Ok((Reply::Sentinel(reply), machine)),
-                        _ => Err(failed("the machine did not answer sentinel control")),
-                    };
-                }
-                return Err(failed(format!("no online sentinel-capable machine answered: {}", unavailable.join("; "))));
-            }
-            Call::SentinelSettings { hub, account, change } => {
-                let session = self.on_hub(hub.as_ref())?;
-                let account = profile_account(&session, account)?;
-                let view = session.link.view();
-                let candidates: Vec<_> = view
-                    .machines()
-                    .filter(|m| m.online && view.may_act_for(&account, &m.name) && view.rights(&account, &m.name).any())
-                    .map(|m| m.name.clone())
-                    .collect();
-                let mut unavailable = Vec::new();
-                for machine in candidates {
-                    match session
-                        .link
-                        .call(&machine, &account, fastctx_types::access::Purpose::Look, RemoteCall::Facts)
-                        .await
-                    {
-                        Ok(Ok(RemoteReply::Facts(facts))) if facts.sentinels => {}
-                        Ok(Ok(_)) => {
-                            unavailable.push(format!("upgrade {machine} to use sentinels"));
-                            continue;
-                        }
-                        Ok(Err(error)) => {
-                            unavailable.push(error.to_string());
-                            continue;
-                        }
-                        Err(error) => {
-                            unavailable.push(error.to_string());
-                            continue;
-                        }
-                    }
-                    let call = RemoteCall::SentinelSettings { change };
-                    return match session
-                        .link
-                        .call(&machine, &account, call.purpose(), call)
-                        .await
-                        .map_err(failed)?
-                        .map_err(failed)?
-                    {
-                        RemoteReply::SentinelSettings(reply) => Ok((Reply::SentinelSettings(reply), machine)),
-                        _ => Err(failed("the machine did not answer sentinel settings")),
-                    };
-                }
-                return Err(failed(format!(
-                    "no online sentinel-capable machine can read this account's settings: {}",
-                    unavailable.join("; ")
-                )));
-            }
-            Call::SentinelKey { hub, account, key, value } => {
-                // The key goes from this device straight to the home, through the hub alone.
-                let session = self.on_hub(hub.as_ref())?;
-                let account = profile_account(&session, account)?;
-                let home = sentinel_home(&session, &account).await?;
-                let call = RemoteCall::SentinelKey { key, value };
-                return match session
-                    .link
-                    .call(&home, &account, call.purpose(), call)
-                    .await
-                    .map_err(failed)?
-                    .map_err(failed)?
-                {
-                    RemoteReply::SentinelKeys(_) => Ok((Reply::Done, home)),
-                    _ => Err(failed("the sentinel home did not answer the key")),
-                };
-            }
-            Call::SentinelTry { hub, account } => {
-                let session = self.on_hub(hub.as_ref())?;
-                let account = profile_account(&session, account)?;
-                let home = sentinel_home(&session, &account).await?;
-                let call = RemoteCall::SentinelTry;
-                return match session
-                    .link
-                    .call(&home, &account, call.purpose(), call)
-                    .await
-                    .map_err(failed)?
-                    .map_err(failed)?
-                {
-                    RemoteReply::SentinelTried(report) => Ok((Reply::SentinelTried(report), home)),
-                    _ => Err(failed("the sentinel home did not answer the try")),
-                };
+            Call::Sentinel { .. }
+            | Call::SentinelSettings { .. }
+            | Call::SentinelKey { .. }
+            | Call::SentinelTry { .. } => {
+                return Err(failed("Observation is no longer available."));
             }
             Call::ProfileRead { hub, account } => {
                 let session = self.on_hub(hub.as_ref())?;
@@ -360,7 +295,7 @@ impl Device {
                 let address = Address { machine: machine.name.clone(), resident };
                 return Ok((Reply::Forgetting { resident: address, how }, machine.name));
             }
-            Call::WorldNow { known } => {
+            Call::WorldNow { known, .. } => {
                 return Ok((Reply::WorldNow(Box::new(self.world_now_known(&known).await?)), here()));
             }
             Call::Features => return Ok((Reply::Features(self.features()?), here())),
@@ -417,9 +352,9 @@ impl Device {
                     machine.ok_or_else(|| failed("choose a machine for file search; a device has no local files"))?;
                 (machine, RemoteCall::FindFiles { request }, None)
             }
-            Call::Folders { machine, path, cursor } => {
+            Call::Folders { machine, path, cursor, include_files } => {
                 let machine = machine.ok_or_else(|| failed("choose a machine for its folders; a device has none"))?;
-                (machine, RemoteCall::Folders { path, cursor }, None)
+                (machine, RemoteCall::Folders { path, cursor, include_files }, None)
             }
             Call::Stats { machine, after, seen } => {
                 let machine =
@@ -512,8 +447,8 @@ impl Device {
             Call::AgentCalls { machine, agent, dir, query } => {
                 (machine, RemoteCall::AgentCalls { agent, dir, query }, None)
             }
-            Call::AgentUsage { machine, agent, dir, lean } => {
-                (machine, RemoteCall::AgentUsage { agent, dir, lean }, None)
+            Call::AgentUsage { machine, agent, dir, lean, history } => {
+                (machine, RemoteCall::AgentUsage { agent, dir, lean, history }, None)
             }
             Call::ReadAgentLimits { machine, agent, dir } => {
                 (machine, RemoteCall::ReadAgentLimits { agent, dir }, None)
@@ -578,16 +513,22 @@ impl Device {
                 let machine = self.find(&resident, machine).await?;
                 (machine, RemoteCall::ItemDetail { resident: resident.clone(), turn, item }, Some(resident))
             }
-            Call::AgentActivity { resident, machine, agent } => {
+            Call::AgentActivity { resident, machine, agent, window } => {
                 let machine = self.find(&resident, machine).await?;
-                (machine, RemoteCall::AgentActivity { resident: resident.clone(), agent }, Some(resident))
+                (machine, RemoteCall::AgentActivity { resident: resident.clone(), agent, window }, Some(resident))
             }
             // What asks of the whole World, the device asks of each machine
             // itself (`around`).
             Call::Who { all, town, since } => return Ok((Reply::Who(self.who(all, town, since).await?), here())),
-            Call::Since { since, town } => return Ok((Reply::Since(self.since(since, town).await?), here())),
-            Call::Look { ids } => return Ok((Reply::Looked { looked: self.look(ids).await? }, here())),
-            Call::Agents { machine, .. } => return Ok((Reply::Agents(self.agents(machine).await?), here())),
+            Call::Since { since, town, recent } => {
+                return Ok((Reply::Since(self.since(since, town, recent.as_ref()).await?), here()));
+            }
+            Call::Look { ids, machine } => {
+                return Ok((Reply::Looked { looked: self.look(ids, machine).await? }, here()));
+            }
+            Call::Agents { machine, at_once } => {
+                return Ok((Reply::Agents(self.agents(machine, at_once).await?), here()));
+            }
             Call::AttachmentPlaces { target, machine, account: selected, preferred } => {
                 if machine.is_none() && matches!(target, fastctx_types::attachments::UploadTarget::New { .. }) {
                     let places = self.unattached_places(selected.as_ref(), preferred.as_ref())?;
@@ -606,17 +547,7 @@ impl Device {
                         selected.account
                     }
                     Some(_) => return Err(failed("this device is not logged in to the selected upload account")),
-                    None => match target.conversation_target() {
-                        fastctx_types::attachments::UploadTarget::Resident { resident } => {
-                            session.link.account_of(&machine.name, resident).map_err(failed)?
-                        }
-                        _ => {
-                            if session.link.view().me().is_some_and(|member| member.logins.len() > 1) {
-                                return Err(failed("choose the account this upload belongs to"));
-                            }
-                            session.account_for(&machine.name, fastctx_types::access::Purpose::Agents)?
-                        }
-                    },
+                    None => session.upload_account(&machine.name, target.conversation_target())?,
                 };
                 match session
                     .link
@@ -644,11 +575,14 @@ impl Device {
                     _ => Err(failed("the conversation machine did not list attachment destinations")),
                 };
             }
-            Call::AgentLogins { machine, .. } => {
-                return Ok((Reply::AgentLogins(self.agent_logins(machine).await?), here()));
+            Call::AgentLogins { machine, at_once } => {
+                return Ok((Reply::AgentLogins(self.agent_logins(machine, at_once).await?), here()));
             }
             Call::Nodes => return Ok((Reply::Nodes(self.nodes().await?), here())),
             Call::History(request) => return Ok((Reply::History(self.history(request).await?), here())),
+            Call::ArchiveTool { .. } | Call::MemoryNote { .. } | Call::Recall { .. } => {
+                return Err(failed("use memory from the conversation's computer"));
+            }
             Call::Memory(_) | Call::MemorySettings { .. } | Call::WatchMemory { .. } => {
                 return Err(failed("project memory was replaced by history; update the app"));
             }
@@ -834,6 +768,17 @@ impl Device {
             crate::Error::from(crate::CallError::Failed(fastctx_types::ipc::Failure::unanswered(error.to_string())))
         })?
         .map_err(|failure| Error::from(crate::CallError::Failed(failure)))?;
+        if matches!(
+            &answer,
+            RemoteReply::AgentLogins(_)
+                | RemoteReply::AgentLoginChanged(_)
+                | RemoteReply::AgentSignIn(_)
+                | RemoteReply::RiskPauses { .. }
+                | RemoteReply::ClaudeConsent { changed: true, .. }
+        ) || matches!(&remote, RemoteCall::Homes { .. })
+        {
+            self.inventory.cache.edited(&session.link, &machine);
+        }
         let address = resident.map(|resident| Address { machine: machine.clone(), resident });
         let reply = match (remote, answer) {
             (RemoteCall::Timeline { .. }, RemoteReply::Timeline(told)) => Reply::Timeline(told),
@@ -948,7 +893,7 @@ impl Device {
         if let Some(machine) = machine {
             return Ok(machine);
         }
-        let looked = self.look(vec![resident.to_string()]).await?;
+        let looked = self.look(vec![resident.to_string()], None).await?;
         let mut machines = std::collections::BTreeSet::new();
         let mut unasked = Vec::new();
         for item in looked {
@@ -1038,23 +983,6 @@ fn actors(session: &Session) -> Vec<(MachineName, fastctx_types::AccountName)> {
                 .map(|account| (machine.name.clone(), account.clone()))
         })
         .collect()
-}
-
-/// The machine the account's sentinels live on, as its settings record on
-/// the hub names it.
-async fn sentinel_home(session: &Session, account: &fastctx_types::AccountName) -> Result<MachineName, Error> {
-    let request = fastctx_types::account_records::Request::Read {
-        kind: fastctx_types::sentinel_settings::RECORD_KIND.into(),
-        key: fastctx_types::sentinel_settings::RECORD_KEY.into(),
-    };
-    let home = match session.link.account_records(account, request).await.map_err(failed)? {
-        fastctx_types::account_records::Response::Read { record: Some(record) } if !record.metadata.deleted => {
-            serde_json::from_value::<fastctx_types::sentinel_settings::Settings>(record.body).map_err(failed)?.home
-        }
-        fastctx_types::account_records::Response::Read { .. } => None,
-        _ => return Err(failed("the hub answered another account-records reply")),
-    };
-    home.ok_or_else(|| failed("choose the sentinel home first"))
 }
 
 pub(super) fn profile_account(

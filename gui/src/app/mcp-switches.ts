@@ -24,6 +24,10 @@ export class ServerLists {
     private readonly words: ProfileWords,
   ) {}
 
+  clear(): void {
+    this.kept.clear();
+  }
+
   /** The switches' list and its words for the account `login` names. */
   switches(login: () => Login | null): Omit<FocusServers, "off" | "changed"> {
     return {
@@ -32,6 +36,7 @@ export class ServerLists {
       list: () => this.list(login()),
       watch: (redraw) => {
         this.redraws.add(redraw);
+        return () => this.redraws.delete(redraw);
       },
     };
   }
@@ -41,19 +46,22 @@ export class ServerLists {
     const key = loginKey(login);
     const held = this.kept.get(key);
     if (!held || Date.now() - held.at > FRESH_MS) {
-      this.kept.set(key, { at: Date.now(), list: held?.list ?? null });
-      void this.read(login, key);
+      const pending = { at: Date.now(), list: held?.list ?? null };
+      this.kept.set(key, pending);
+      void this.read(login, key, pending);
     }
     return held?.list ?? null;
   }
 
-  private async read(login: Login, key: string): Promise<void> {
+  private async read(login: Login, key: string, pending: object): Promise<void> {
     try {
       const reply = await this.calls.mcp(login.hubName, login.account, { do: "list" });
+      if (this.kept.get(key) !== pending) return;
       const machines = pickables(this.store.world.peek());
       const list = reply.reply === "listed" ? reply.servers.map((one) => switchOf(one, machines)) : [];
       this.kept.set(key, { at: Date.now(), list });
     } catch {
+      if (this.kept.get(key) !== pending) return;
       // An older node or hub keeps none: the switches are not shown.
       this.kept.set(key, { at: Date.now(), list: [] });
     }

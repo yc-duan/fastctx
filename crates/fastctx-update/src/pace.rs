@@ -1,19 +1,17 @@
-//! How a source of a package is judged while it brings it, the same for the
-//! hub, a machine fetching for the network and one bringing its own update
-//! (`world-network.md`, 中枢替网络存的东西): a source that cannot be reached
-//! five times running is no use; one that, at the speed it has gone since
-//! it was requested, would need more than five minutes for the rest is slow,
-//! and the next is tried beside it; one that brings nothing for half a
-//! minute has stopped.
+//! A slow source stays in the race while a second source starts. Sample
+//! recent progress as well as the whole request: a fast burst before a
+//! long trickle must not hide the time still needed to finish.
 
 use std::time::{Duration, Instant};
 
 /// Connections that fail running before a source is given up.
 pub const TRIES: u32 = 5;
 /// How long a source goes from its request before its speed is judged.
-pub const SAMPLE: Duration = Duration::from_secs(30);
+pub const SAMPLE: Duration = Duration::from_secs(12);
+/// If the server omitted a length, a trickle is still observable.
+const UNKNOWN_RATE: f64 = 256.0 * 1024.0;
 /// Within how long a source must look like finishing not to be slow.
-pub const SOON: Duration = Duration::from_secs(5 * 60);
+pub const SOON: Duration = Duration::from_secs(3 * 60);
 /// How long a source may bring nothing once bytes came, before it stopped.
 pub const QUIET: Duration = Duration::from_secs(30);
 /// How many sources bring one package at once.
@@ -36,51 +34,61 @@ pub struct Pace {
     started: Instant,
     first: Option<(Instant, u64)>,
     last: (Instant, u64),
+    previous: (Instant, u64),
+    window: (Instant, u64),
 }
 
 impl Pace {
     pub fn new(now: Instant) -> Self {
-        Self { started: now, first: None, last: (now, 0) }
+        Self { started: now, first: None, last: (now, 0), previous: (now, 0), window: (now, 0) }
     }
 
     /// The source has brought `brought` bytes by `now`.
     pub fn heard(&mut self, now: Instant, brought: u64) {
-        match self.first {
-            None => {
-                if brought > 0 {
-                    self.first = Some((now, brought));
-                    self.last = (now, brought);
-                }
-            }
-            Some(_) => {
-                if brought > self.last.1 {
-                    self.last = (now, brought);
-                }
-            }
+        if brought < self.last.1 {
+            // A source that ignored Range replaced its partial file.
+            self.first = None;
+            self.previous = (now, brought);
+            self.window = self.previous;
+            self.last = self.previous;
+        }
+        if brought > 0 {
+            self.first.get_or_insert((now, brought));
+        }
+        if brought > self.last.1 {
+            self.last = (now, brought);
+        }
+        if now.saturating_duration_since(self.window.0) >= SAMPLE / 2 {
+            self.previous = self.window;
+            self.window = (now, brought);
         }
     }
 
-    /// How it looks at `now` for a package of `total` bytes, when known: a
-    /// source with nothing yet has `QUIET` to start.
+    /// Keep two adjacent half windows so an isolated progress event
+    /// cannot reset the decision. The clock also advances between chunks.
     pub fn verdict(&self, now: Instant, total: Option<u64>) -> Verdict {
-        let Some(_) = self.first else {
-            return if now.duration_since(self.started) >= QUIET { Verdict::Slow } else { Verdict::Promising };
-        };
         let (last_at, brought) = self.last;
         if total.is_some_and(|total| brought >= total) {
             return Verdict::Promising;
         }
-        if now.duration_since(last_at) >= QUIET {
+        if self.first.is_some() && now.saturating_duration_since(last_at) >= QUIET {
             return Verdict::Stopped;
         }
-        let going = now.duration_since(self.started);
-        if going < SAMPLE {
+        if now.saturating_duration_since(self.started) < SAMPLE {
             return Verdict::Promising;
         }
-        let Some(total) = total else { return Verdict::Promising };
-        let speed = brought as f64 / going.as_secs_f64();
-        let rest = total.saturating_sub(brought) as f64;
-        if speed <= 0.0 || rest / speed > SOON.as_secs_f64() { Verdict::Slow } else { Verdict::Promising }
+        let (start, before) = self.previous;
+        let seconds = now.saturating_duration_since(start).as_secs_f64();
+        let bytes = brought.saturating_sub(before);
+        if bytes == 0 || self.first.is_none() {
+            return Verdict::Slow;
+        }
+        let rate = bytes as f64 / seconds;
+        let slow = match total {
+            Some(size) => size.saturating_sub(brought) as f64 > rate * SOON.as_secs_f64(),
+            None => rate < UNKNOWN_RATE,
+        };
+        if slow { Verdict::Slow } else { Verdict::Promising }
     }
 
     /// Its speed in bytes a second since its first byte; none until more

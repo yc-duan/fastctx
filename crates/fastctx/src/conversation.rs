@@ -5,6 +5,9 @@
 //! its host's commands, answer what its host asks, delete it. A conversation
 //! is named as `fastctx w` names it, `ID` or `ID@MACHINE`.
 
+mod inspect;
+mod queue;
+
 use clap::{Args, Subcommand};
 use fastctx_types::logins::idle::IdleChoice;
 use fastctx_types::management::{Forgetting, Management};
@@ -86,6 +89,25 @@ enum ConversationCommand {
     Compact { conversation: String },
     /// Run one of its host's slash commands in it, named without the slash.
     Command { conversation: String, name: String, args: Vec<String> },
+    /// One page of file changes, as JSON. Pass through back as --after.
+    Files {
+        conversation: String,
+        #[arg(long, default_value_t = 0)]
+        after: u64,
+        #[arg(long,default_value_t=fastctx_types::timeline_pages::FILES_ITEMS)]
+        limit: u32,
+    },
+    /// Request the host record for one item, including the full tool input.
+    Item {
+        conversation: String,
+        item: String,
+        #[arg(long)]
+        turn: Option<String>,
+    },
+    /// Remote delivery failures waiting for this conversation's next turn.
+    Notices { conversation: String },
+    /// Review queued input, reorder it, send one message or discard it.
+    Queue(queue::Options),
     /// Take back a command queued for it, by the id it was given.
     Cancel { conversation: String, id: String },
     /// Answer a question its host asked: the question as it came and the
@@ -116,16 +138,19 @@ enum ConversationCommand {
     /// MACHINE=FOLDER,FOLDER; none named, it is pointed at none.
     Focus { conversation: String, machines: Vec<String> },
     /// A Codex session the World did not start, brought in to be held as
-    /// the World holds its own.
-    BringIn { conversation: String },
+    /// the World holds its own. Local ID only, without @MACHINE.
+    BringIn { conversation: fastctx_types::ResidentId },
     /// Write a conversation of the account on here from now on, the device
-    /// it lived on lost.
-    Adopt { conversation: String },
+    /// it lived on lost. Local ID only, without @MACHINE.
+    Adopt { conversation: fastctx_types::ResidentId },
 }
 
 pub fn run(args: ConversationArgs) -> anyhow::Result<()> {
     use ConversationCommand as C;
     match args.command {
+        C::Files { conversation, after, limit } => inspect::files(&conversation, after, limit),
+        C::Item { conversation, item, turn } => inspect::item(&conversation, turn, item),
+        C::Notices { conversation } => inspect::notices(&conversation),
         C::Rename { conversation, name } => control(&conversation, Control::Rename { name }),
         C::Archive { conversation } => manage(&conversation, Management::Archive, "archived"),
         C::Restore { conversation } => manage(&conversation, Management::Restore, "restored"),
@@ -168,6 +193,7 @@ pub fn run(args: ConversationArgs) -> anyhow::Result<()> {
             &conversation,
             Control::Command { name: name.trim_start_matches('/').to_string(), args: args.join(" "), path: None },
         ),
+        C::Queue(options) => queue::run(options),
         C::Cancel { conversation, id } => control(&conversation, Control::CancelControl { id }),
         C::Answer { conversation, request, answer } => control(
             &conversation,
@@ -192,16 +218,12 @@ pub fn run(args: ConversationArgs) -> anyhow::Result<()> {
             }
             manage(&conversation, Management::Focus { focus }, "pointed")
         }
-        C::BringIn { conversation } => {
-            let (resident, _) = crate::targets::conversation(&conversation)?;
+        C::BringIn { conversation: resident } => {
             crate::ask::call(Call::BringIn { resident: resident.clone() })?;
             println!("{resident}: brought in");
             Ok(())
         }
-        C::Adopt { conversation } => {
-            let (resident, _) = crate::targets::conversation(&conversation)?;
-            crate::targets::ask_and_print(Call::AdoptConversation { resident })
-        }
+        C::Adopt { conversation: resident } => crate::targets::ask_and_print(Call::AdoptConversation { resident }),
     }
 }
 
@@ -235,7 +257,8 @@ fn manage(conversation: &str, action: Management, said: &str) -> anyhow::Result<
 fn idle_now(conversation: &str) -> anyhow::Result<IdleChoice> {
     use fastctx_types::town::Looked;
     let (resident, machine) = crate::targets::conversation(conversation)?;
-    let Reply::Looked { looked } = crate::ask::call(Call::Look { ids: vec![resident.to_string()] })?.0 else {
+    let Reply::Looked { looked } = crate::ask::call(Call::Look { ids: vec![resident.to_string()], machine: None })?.0
+    else {
         anyhow::bail!("the node answered something other than details");
     };
     let found: Vec<_> = looked

@@ -1,17 +1,11 @@
-//! The jobs run here, in the asset library (design §13, §28.58, plan 3-4
-//! group 3): each job's facts as its record stands, and its output a piece
-//! at a time — what came since, as an object of its bytes — then, once the
-//! job ended and every byte is written, its end. Looked at every few
-//! seconds: the jobs running or ended within the day, and every one begun
-//! here and not finished since, however long ago; only what is new is
-//! written, each piece named by where it begins, so a piece written before a
-//! stop is not written again. Made by the machine the job runs on: a job of
-//! a conversation that lives here goes into the conversation's scope, which
-//! is ordered here; one run here for a conversation elsewhere (an `on`), or
-//! for a page, is kept here alone, as its files. The asset library is where
-//! a job of a conversation here is kept for good and read from elsewhere;
-//! its files go, as their retention says, only once its output is written
-//! whole in the conversation's scope (`whole_here`).
+//! Checkpoint local jobs and their output in the owning conversation.
+//! Each part is identified by its byte offset. Starts and open jobs are
+//! read incrementally. Recovery checks the files that still exist against
+//! their holding periods before retention may remove them.
+//! Jobs run for other machines are collected by their home via `remote`.
+
+pub(crate) mod remote;
+mod scan;
 
 use crate::Node;
 use fastctx_content::v2::{JobFacts, JobOutput, Kind as _, LEASE, Library, Write, Writer};
@@ -79,19 +73,35 @@ fn checkpoint(job: &JobRecord) -> String {
     format!("job/{}", key_of(job))
 }
 
+/// Do not give a new job the path of one already archived. The executor
+/// keeps the job sequence for remote output; the conversation also has
+/// its own immutable local output, including jobs from earlier releases.
+pub(crate) fn used(
+    node: &Node,
+    owner: &JobOwner,
+    job: &fastctx_types::JobId,
+    path: &std::path::Path,
+) -> std::io::Result<bool> {
+    let Some(address) = owner.resident() else { return Ok(false) };
+    if node.is_me(&address.machine)
+        && let Some(assets) = &node.assets
+        && let Some((_, scope)) =
+            crate::timeline::scope_of(node, &address.resident).map_err(|error| std::io::Error::other(error.message))?
+    {
+        return assets
+            .library
+            .item(&scope, JobFacts::STREAM, job.as_str().as_bytes())
+            .map(|entry| entry.is_some())
+            .map_err(std::io::Error::other);
+    }
+    crate::job_metadata::previously_used(path)
+}
+
 /// What `job` is named by in its conversation's streams, where ids are
 /// unique: its id.
 fn item_of(_home: &Home, job: &JobRecord) -> String {
     job.id.to_string()
 }
-
-/// The jobs found written whole, each with the holding period it was
-/// written in, kept from one look to the next: such a job is done for as
-/// long as its scope is held so (`Standing`), and nothing of it is asked of
-/// the library again. Every job of the day was asked after at every look —
-/// where it goes, who orders its streams, how it stands — some thousands
-/// of readings every few seconds on a machine that runs many.
-type Whole = HashMap<String, i64>;
 
 /// Where the jobs of one look go: the scope of each conversation asked
 /// after, and its holding, found once for all its jobs.
@@ -132,6 +142,9 @@ fn streams_of(_node: &Node, _home: &Home) -> (String, String) {
 
 /// Starts looking at the jobs here every few seconds.
 pub(crate) fn start(node: &Arc<Node>) {
+    if node.assets.is_some() {
+        remote::start(node);
+    }
     // Since when the jobs here are written at all, kept as the node starts
     // — before any job of this release can end — so none is taken for one
     // of before it (L04).
@@ -148,11 +161,7 @@ pub(crate) fn start(node: &Arc<Node>) {
     fastctx_platform::lasting::spawn(move || {
         let (mut moving, weak) = (moving.resubscribe(), weak.clone());
         async move {
-            // The first look takes in every job since then, as does one after a
-            // scope is held anew (NN07, L04).
-            let mut whole = true;
-            let mut held = 0u64;
-            let mut written = Whole::new();
+            let mut cursor = scan::Cursor::default();
             let mut first = true;
             // Whether a job here is still open after the last look: running, its
             // output not all taken in, or its conversation's scope not writable
@@ -161,7 +170,7 @@ pub(crate) fn start(node: &Arc<Node>) {
             let mut open = false;
             loop {
                 if !first && !open {
-                    // A scope held anew (`holdings`) is taken up by the quiet look.
+                    // A quiet pass picks up renewed holdings.
                     tokio::select! {
                         job = moving.recv() => if matches!(job, Err(tokio::sync::broadcast::error::RecvError::Closed)) { return },
                         () = tokio::time::sleep(QUIET) => {}
@@ -183,17 +192,14 @@ pub(crate) fn start(node: &Arc<Node>) {
                 let Some(node) = weak.upgrade() else { return };
                 if node.assets.is_some() {
                     let working = node.clone();
-                    let mut known = std::mem::take(&mut written);
-                    let (looked, known) = fastctx_platform::task::blocking(move || {
-                        let looked = look(&working, whole, held, &mut known);
-                        (looked, known)
+                    let (looked, next) = fastctx_platform::task::blocking(move || {
+                        let looked = cursor.look(&working);
+                        (looked, cursor)
                     })
                     .await;
-                    written = known;
+                    cursor = next;
                     match looked {
-                        Ok((now, still_open)) => {
-                            whole = false;
-                            held = now;
+                        Ok(still_open) => {
                             open = still_open;
                         }
                         Err(error) => {
@@ -217,94 +223,6 @@ fn open_jobs(library: &Library) -> Result<BTreeMap<String, PathBuf>, String> {
     }
 }
 
-/// What the conversations' scopes held here are held as, in one number: it
-/// changes as one is held anew.
-fn holdings(library: &Library) -> Result<u64, String> {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for (scope, _, holding) in library.live_scopes().map_err(|error| error.to_string())? {
-        if scope.starts_with("c/") || scope.starts_with("b/") {
-            (scope, holding).hash(&mut hasher);
-        }
-    }
-    Ok(hasher.finish())
-}
-
-/// One look at the jobs running or ended within the day, and those begun
-/// here and not finished since (MM21); `whole`, or a scope held anew since
-/// `held`, every job since the jobs here are written (NN07, L04). What the
-/// scopes are held as now. `written` is what the looks before found written
-/// whole, and what this one finds.
-fn look(node: &Arc<Node>, whole: bool, held: u64, written: &mut Whole) -> Result<(u64, bool), String> {
-    let Some(kept) = node.assets.as_ref() else { return Ok((held, false)) };
-    let library = &kept.library;
-    let error = |error: fastctx_content::Error| error.to_string();
-    let written_since = library
-        .checkpoint(SINCE)
-        .map_err(error)?
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|text| text.parse::<jiff::Timestamp>().ok());
-    let now_held = holdings(library)?;
-    let day = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24);
-    let found = match written_since {
-        // Every job since then, past the index's day (M07).
-        Some(written) if whole || now_held != held => crate::job_index::ended_since(&node.world, written.min(day)),
-        _ => crate::job_index::recent(&node.world, day),
-    };
-    let mut jobs: BTreeMap<String, (JobRecord, PathBuf)> =
-        found.map_err(|error| error.to_string())?.into_iter().map(|(job, path)| (key_of(&job), (job, path))).collect();
-    let open = open_jobs(library)?;
-    // Those open whose record cannot be read now stay open as they are.
-    let mut still = BTreeMap::new();
-    for (key, path) in &open {
-        if jobs.contains_key(key) {
-            continue;
-        }
-        match fastctx_hands::run::record::read(path) {
-            Ok(job) => {
-                jobs.entry(key_of(&job)).or_insert((job, path.clone()));
-            }
-            Err(_) => {
-                still.insert(key.clone(), path.clone());
-            }
-        }
-    }
-    let mut failed = None;
-    let mut homes = Homes::default();
-    // Whether a job this machine writes the assets of is left open: that
-    // one is looked at again soon. One open of before whose conversation is
-    // elsewhere waits for its record to go, and wants no look.
-    let mut writing = !still.is_empty();
-    written.retain(|key, _| jobs.contains_key(key));
-    for (key, (job, path)) in jobs {
-        let Some(home) = home_of(node, &job) else {
-            if open.contains_key(&key) {
-                still.insert(key, path);
-            }
-            continue;
-        };
-        match write_job(node, &home, &job, &key, &mut homes, written) {
-            Ok(true) => {}
-            Ok(false) => {
-                writing = true;
-                still.insert(key, path);
-            }
-            Err(error) => {
-                writing = true;
-                failed.get_or_insert(format!("{}: {error}", job.id));
-                still.insert(key, path);
-            }
-        }
-    }
-    // A job whose record is gone is open no more; one that cannot be
-    // looked at now stays (NN08).
-    still.retain(|_, path| !matches!(fastctx_platform::disk::metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound));
-    if still != open {
-        library.keep_checkpoint(OPEN, serde_json::to_vec(&still).map_err(|error| error.to_string())?).map_err(error)?;
-    }
-    failed.map_or(Ok((now_held, writing)), Err)
-}
-
 /// The scope a job's assets go in at `home`, and its holding, when this
 /// machine orders their streams there; `homes`, what this look found of
 /// the homes asked after before.
@@ -312,10 +230,8 @@ fn writable(
     node: &Arc<Node>,
     library: &Library,
     home: &Home,
-    job: &JobRecord,
     homes: &mut Homes,
 ) -> Result<Option<(String, i64)>, String> {
-    let _ = job;
     let Home::Conversation(resident) = home;
     if let Some(found) = homes.conversations.get(resident) {
         return Ok(found.clone());
@@ -368,23 +284,12 @@ fn length_of(path: &str) -> Result<Option<u64>, String> {
     }
 }
 
-/// Writes what is new of `job`, kept as `key`, whose assets go at `home`:
-/// whether everything of it is written now.
-fn write_job(
-    node: &Arc<Node>,
-    home: &Home,
-    job: &JobRecord,
-    key: &str,
-    homes: &mut Homes,
-    written: &mut Whole,
-) -> Result<bool, String> {
+/// Checkpoint this pass and report whether both streams are complete.
+fn write_job(node: &Arc<Node>, home: &Home, job: &JobRecord, homes: &mut Homes) -> Result<bool, String> {
     let Some(kept) = node.assets.as_ref() else { return Ok(true) };
     let library = &kept.library;
     let error = |error: fastctx_content::Error| error.to_string();
-    let Some((scope, holding)) = writable(node, library, home, job, homes)? else { return Ok(false) };
-    if written.get(key) == Some(&holding) {
-        return Ok(true);
-    }
+    let Some((scope, holding)) = writable(node, library, home, homes)? else { return Ok(false) };
     let name = checkpoint(job);
     let named = item_of(home, job);
     let (facts_stream, output_stream) = streams_of(node, home);
@@ -397,7 +302,6 @@ fn write_job(
         standing = Standing { holding, ..Standing::default() };
     }
     if standing.done {
-        written.insert(key.to_string(), holding);
         return Ok(true);
     }
     let signer = kept.signer();
@@ -406,7 +310,7 @@ fn write_job(
     // its one object, whole.
     let mut facts = serde_json::to_value(job).map_err(|error| error.to_string())?;
     let mut script = None;
-    if serde_json::to_vec(&facts).map_or(0, |bytes| bytes.len()) > FACTS_BYTES {
+    if fastctx_types::json_size(&facts).unwrap_or(0) > FACTS_BYTES {
         facts["script"] = serde_json::json!({ "in_object": true, "bytes": job.script.len() });
         script = Some(job.script.as_bytes());
     }
@@ -532,9 +436,6 @@ fn write_job(
         library
             .keep_checkpoint(&name, serde_json::to_vec(&standing).map_err(|error| error.to_string())?)
             .map_err(error)?;
-    }
-    if standing.done {
-        written.insert(key.to_string(), holding);
     }
     Ok(standing.done)
 }

@@ -22,6 +22,13 @@ pub fn ensure_user_only_dir(path: &Path) -> io::Result<()> {
     imp::make_user_only(path)
 }
 
+/// Creates a new directory with a user-only owner and access list at creation.
+/// A name that already exists is never adopted or modified.
+#[cfg(windows)]
+pub fn create_user_only_dir(path: &Path) -> io::Result<()> {
+    imp::create_user_only(path)
+}
+
 /// Shares a new temporary handoff with the approving administrator only.
 pub fn ensure_administrator_handoff_dir(path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(path)?;
@@ -87,6 +94,24 @@ mod imp {
             return Err(io::Error::other(format!("{} is not a plain directory", path.display())));
         }
         apply(path, &OwnerOnly::user_only()?, true)
+    }
+
+    pub fn create_user_only(path: &Path) -> io::Result<()> {
+        use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+        use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+
+        let wide = crate::win32_path::wide(path)?;
+        let access = OwnerOnly::user_only()?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: access.descriptor(),
+            bInheritHandle: 0,
+        };
+        // SAFETY: the terminated path and the descriptor live through this call.
+        if unsafe { CreateDirectoryW(wide.as_ptr(), &attributes) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 
     fn apply(path: &Path, access: &OwnerOnly, owner: bool) -> io::Result<()> {

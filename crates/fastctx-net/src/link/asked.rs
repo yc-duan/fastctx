@@ -17,7 +17,7 @@ pub(super) fn note(question: &Question) {
         Question::OwnedRecords { request: owned_records::Request::Record { request, .. }, .. } => {
             records("net.asked.owned_records.record", request);
         }
-        question => counter_of("net.asked", what(question)).add(1),
+        question => counter_of("net.asked", question_kind(question)).add(1),
     }
 }
 
@@ -25,11 +25,18 @@ pub(super) fn note(question: &Question) {
 fn records(family: &'static str, request: &account_records::Request) {
     use account_records::Request;
     let family = match (family, request) {
-        ("net.asked.account_records", Request::Read { .. }) => "net.asked.account_records.read",
+        (_, Request::SummaryWork { .. }) => "net.asked.account_records.summary_work",
+        (_, Request::MemoryIntake { .. }) => "net.asked.account_records.memory_intake",
+        (_, Request::MemoryPage { .. }) => "net.asked.account_records.memory_page",
+        (_, Request::FilePage { .. }) => "net.asked.account_records.file_page",
+        (_, Request::ReleaseFile { .. }) => "net.asked.account_records.file_release",
+        ("net.asked.account_records", Request::ReadOnce { .. } | Request::Read { .. }) => {
+            "net.asked.account_records.read"
+        }
         ("net.asked.account_records", Request::List { .. }) => "net.asked.account_records.list",
         ("net.asked.account_records", Request::Write { .. }) => "net.asked.account_records.write",
         ("net.asked.account_records", Request::Delete { .. }) => "net.asked.account_records.delete",
-        (_, Request::Read { .. }) => "net.asked.owned_records.record.read",
+        (_, Request::ReadOnce { .. } | Request::Read { .. }) => "net.asked.owned_records.record.read",
         (_, Request::List { .. }) => "net.asked.owned_records.record.list",
         (_, Request::Write { .. }) => "net.asked.owned_records.record.write",
         (_, Request::Delete { .. }) => "net.asked.owned_records.record.delete",
@@ -38,9 +45,24 @@ fn records(family: &'static str, request: &account_records::Request) {
 }
 
 /// What `question` asks, as its count is named.
-fn what(question: &Question) -> &'static str {
+/// A bounded diagnostic label, independent of account names and keys.
+pub fn question_kind(question: &Question) -> &'static str {
     match question {
         Question::Assets { request } => asset(request),
+        Question::AccountRecords { request, .. } => match request {
+            account_records::Request::List { .. } => "records.list",
+            account_records::Request::ReadOnce { .. } | account_records::Request::Read { .. } => "records.read",
+            account_records::Request::Write { .. } => "records.write",
+            account_records::Request::Delete { .. } => "records.delete",
+            account_records::Request::SummaryWork { .. } => "records.summary_work",
+            account_records::Request::MemoryIntake { .. } => "records.memory_intake",
+            account_records::Request::MemoryPage { .. } => "records.memory_page",
+            account_records::Request::FilePage { .. } => "records.file_page",
+            account_records::Request::ReleaseFile { .. } => "records.release_file",
+        },
+        Question::Manage { .. } => "manage",
+        Question::Worked { .. } => "worked",
+        Question::Listening { .. } => "listening",
         Question::SkillFiles { request, .. } => match request {
             skill_files::Request::Limits => "skill_files.limits",
             skill_files::Request::List => "skill_files.list",

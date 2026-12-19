@@ -6,6 +6,20 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::path::PathBuf;
 
+/// A PATH check applies only to a login that actually launches the bare
+/// command. The login page handles unreadable or invalid configurations.
+pub(crate) fn uses_portable_command(home: &Path) -> bool {
+    use fastctx_platform::read_budget::{self, Limits};
+
+    let path = home.join("config.toml");
+    let limit = 64 * 1024 * 1024;
+    let limits = Limits { file: limit, total: limit, files: 1 };
+    let Ok(Ok(bytes)) = read_budget::within(limits, || read_budget::read(&path)) else { return false };
+    let Ok(source) = super::Source::parse(&bytes, "config.toml") else { return false };
+    super::shared::portable(&source)
+        && source.item(&["mcp_servers", "fastctx", "enabled"]).and_then(toml_edit::Item::as_bool) != Some(false)
+}
+
 pub(super) fn available(home: &Path) -> Result<bool, String> {
     Ok(resolve(home)?.is_some())
 }

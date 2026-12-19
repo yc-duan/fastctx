@@ -9,6 +9,10 @@ impl Words {
         self.pick("在哪个文件夹里找登录", "The folder to look in for logins")
     }
 
+    pub(crate) fn inventory_previous(&self) -> &'static str {
+        self.pick("上次记录，待更新", "Last known, awaiting update")
+    }
+
     pub(crate) fn agents_scanning(&self) -> &'static str {
         self.pick("正在扫描…", "Looking for logins…")
     }
@@ -16,6 +20,10 @@ impl Words {
     /// A folder that looks like a login and is not among the logins yet.
     pub(crate) fn agents_candidate(&self) -> &'static str {
         self.pick("已发现，未接入", "found, not connected")
+    }
+
+    pub(crate) fn legacy_copy(&self) -> &'static str {
+        self.pick("接管前会将 Codex 配置、说明和旧版记录备份到 Fastctx 的 kept 目录。", "The Codex configuration, instructions and old registration will be backed up in the Fastctx kept folder before updating.")
     }
 
     pub(crate) fn agents_drift(&self) -> &'static str {
@@ -287,6 +295,22 @@ impl Words {
         }
     }
 
+    pub(crate) fn change_review(&self) -> &'static str {
+        self.pick("重新查看改动", "Review changes again")
+    }
+
+    pub(crate) fn change_saved(&self) -> &'static str {
+        self.pick("配置已写入", "Settings saved")
+    }
+
+    pub(crate) fn change_unverified(&self) -> &'static str {
+        self.pick("宿主核对未通过", "The host check failed.")
+    }
+
+    pub(crate) fn change_leftovers(&self) -> &'static str {
+        self.pick("以下内容未能清理", "Some items could not be removed")
+    }
+
     pub(crate) fn change_done(&self) -> &'static str {
         self.pick("已接入", "Connected")
     }
@@ -353,6 +377,28 @@ impl Words {
 
     pub(crate) fn login_gone(&self) -> &'static str {
         self.pick("这台电脑不再报告这个登录", "Its machine no longer tells of this login")
+    }
+
+    pub(crate) fn run_check(&self) -> &'static str {
+        self.pick("检查 run", "Check run")
+    }
+
+    pub(crate) fn check_details(&self) -> &'static str {
+        self.pick(
+            "通过 MCP 打印目标机器名。检查记入活动，不调用模型。",
+            "Ask run for the computer name over MCP. This appears in Activity and uses no model.",
+        )
+    }
+
+    pub(crate) fn run_verified(&self, name: &str) -> String {
+        match self.lang {
+            Lang::Zh => format!("{name} 已确认执行"),
+            Lang::En => format!("{name} confirmed execution"),
+        }
+    }
+
+    pub(crate) fn login_plan_changed(&self) -> &'static str {
+        self.pick("已更新套餐标注", "Plan label updated")
     }
 
     pub(crate) fn login_tools_title(&self) -> &'static str {

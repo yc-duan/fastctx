@@ -11,24 +11,35 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::Node;
 
-/// How many times what a conversation told is applied before it is given
-/// up: a write that failed once may go through the next time.
+/// Nonterminal reports have a short retry budget. A lost turn boundary
+/// cannot be reconstructed from a separate host transcript.
 const TRIES: u32 = 5;
 
-async fn apply(node: &Arc<Node>, id: &ResidentId, event: fastctx_types::session::SessionEvent) {
-    for tried in 1..=TRIES {
-        match crate::turns::apply(node, id, event.clone()).await {
-            Ok(()) => return,
-            // Gone with its conversation, it has nowhere to go.
-            Err(_) if !node.residents.knows(id) => return,
-            Err(error) if tried == TRIES => {
-                node.log.line(format_args!("applying what Antigravity told of {id}, given up: {error}"));
-            }
-            Err(error) => {
-                node.log.line(format_args!("applying what Antigravity told of {id}, again in a second: {error}"));
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            }
+async fn apply(node: &Arc<Node>, id: &ResidentId, event: SessionEvent) {
+    let boundary = matches!(event.happened, Happened::TurnStarted { .. } | Happened::TurnEnded { .. });
+    let mut retry = crate::again::Again::default();
+    let mut tries = 0u32;
+    let mut reported = String::new();
+    loop {
+        let error = match fastctx_platform::task::guarded(crate::turns::apply(node, id, event.clone())).await {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(fault) => format!("the event handler stopped on a fault: {fault}"),
+        };
+        if !node.residents.knows(id) {
+            return;
         }
+        tries = tries.saturating_add(1);
+        if !boundary && tries >= TRIES {
+            node.log.line(format_args!("applying what Antigravity told of {id}, given up: {error}"));
+            return;
+        }
+        if error != reported || tries == TRIES {
+            node.log.line(format_args!("applying what Antigravity told of {id}, will retry: {error}"));
+            reported = error;
+        }
+        let wait = std::time::Duration::from_secs(1);
+        tokio::time::sleep(if tries < TRIES { wait } else { retry.next().max(wait) }).await;
     }
 }
 
@@ -54,10 +65,7 @@ pub(super) fn listen(
                         node.log
                             .line(format_args!("telling the usage of {id}'s Antigravity stopped on a fault: {fault}"));
                     }
-                    if let Err(fault) = fastctx_platform::task::guarded(apply(&node, &id, event)).await {
-                        node.log
-                            .line(format_args!("applying an event of {id}'s Antigravity stopped on a fault: {fault}"));
-                    }
+                    apply(&node, &id, event).await;
                 }
                 Event::Gone { why } => {
                     for held in [&node.antigravity.live, &node.antigravity.closing] {

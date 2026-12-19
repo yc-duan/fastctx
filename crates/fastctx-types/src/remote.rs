@@ -68,23 +68,21 @@ pub enum RemoteCall {
         owner: crate::Address,
     },
     SentinelControl {
-        request: crate::sentinel_control::Request,
+        request: crate::retired::Payload,
     },
     SentinelHome {
-        request: crate::sentinel_control::HomeRequest,
+        request: crate::retired::Payload,
     },
     SentinelSettings {
-        change: Option<crate::sentinel_settings::WriteSettings>,
+        change: Option<crate::retired::Payload>,
     },
-    /// Keeps or removes one of the account's sentinel keys on its home.
     SentinelKey {
-        key: crate::sentinel_settings::KeyName,
-        value: Option<crate::sentinel_settings::Secret>,
+        key: crate::retired::Payload,
+        value: Option<crate::retired::Payload>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<u64>,
     },
-    /// Which of the account's sentinel keys its home holds.
     SentinelKeys,
-    /// Has the account's sentinel home try its model and search once, with
-    /// the keys it holds.
     SentinelTry,
     /// A running job returns its resident's project selection to its home.
     /// This call is relayed and authorized by a hub supporting project entry.
@@ -180,6 +178,11 @@ pub enum RemoteCall {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<crate::attachments::Attachment>,
     },
+    /// Collect an ended capture into its owner's conversation. Offsets
+    /// and the durable receipt travel on the same data connection.
+    CollectOutput {
+        capture: Box<crate::run::Capture>,
+    },
     /// Hand over, on this call's data connection, the standard output of
     /// the `on` job `job`, which went straight on to the calling machine
     /// (`world-run.md`, 数据跟着命令走), as `PipeWord`s and the bytes after
@@ -250,6 +253,11 @@ pub enum RemoteCall {
         attachment: crate::attachments::AttachmentSource,
         max: u32,
     },
+    ReadMedia {
+        input: crate::media::Input,
+        selection: Box<crate::media::Selection>,
+        accepts_audio: Option<bool>,
+    },
     ReadAttachment {
         attachment: crate::attachments::AttachmentSource,
         read: u64,
@@ -273,6 +281,8 @@ pub enum RemoteCall {
     /// The folders in a folder there, for the user to choose one.
     Folders {
         path: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_files: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cursor: Option<String>,
     },
@@ -458,6 +468,10 @@ pub enum RemoteCall {
         /// a machine of a release before answers whole.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         lean: bool,
+        /// A client that retains the older, per-reader history can ask for
+        /// just the moving end. An empty digest requests an initial snapshot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        history: Option<String>,
     },
     /// Up to one hundred request records, newest first, redacted for this reader.
     AgentCalls {
@@ -508,8 +522,22 @@ pub enum RemoteCall {
         conversation: crate::Address,
         attachments: Vec<crate::attachments::Attachment>,
     },
+    /// Resolve a receipt already delivered to the requesting conversation.
+    GivenAttachment {
+        resident: ResidentId,
+        id: crate::NoticeId,
+    },
+    StoreUpload {
+        upload: Box<crate::storage::Upload>,
+    },
+    TransferFile {
+        transfer: Box<crate::storage::Transfer>,
+        opened: i64,
+    },
     /// Reserve metadata at the conversation's home; bytes stay with the caller.
     ReserveAttachment {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<Box<crate::storage::Origin>>,
         target: crate::attachments::UploadTarget,
         file: crate::attachments::UploadFile,
         operation: String,
@@ -517,6 +545,8 @@ pub enum RemoteCall {
     },
     /// Complete a reserved upload with its verified location and small history image.
     CommitAttachment {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender: Option<crate::MachineName>,
         attachment: crate::attachments::Attachment,
         preview: Option<crate::thumbnail::Thumbnail>,
     },
@@ -542,6 +572,14 @@ pub enum RemoteCall {
         /// say `upload_resumes`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         resumes: bool,
+    },
+    /// An authenticated request for one already pending goal review.
+    ReviewGoal {
+        judgment: Box<crate::background::Judgment>,
+    },
+    /// Incremental material for the designated worker or a cited excerpt for an authorized reader.
+    MemorySource {
+        request: Box<crate::memories::source::Request>,
     },
     /// Reads a page of a resident's timeline, waits for its revision, or
     /// reads a range of an object that timeline names.
@@ -644,6 +682,9 @@ pub enum RemoteCall {
     AgentActivity {
         resident: ResidentId,
         agent: String,
+        /// Omitted by clients which require a single complete answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<crate::session::AgentWindow>,
     },
     /// What that machine is like, for `fastctx nodes`.
     Facts,
@@ -690,7 +731,7 @@ pub enum RemoteCall {
     /// `evidence_of`, it may read in the folder where the World keeps that
     /// conversation's evidence, as a goal's judge does.
     Inspect {
-        inspect: crate::inspect::Inspect,
+        inspect: crate::retired::Payload,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         evidence_of: Option<crate::Address>,
     },
@@ -755,21 +796,7 @@ impl RemoteCall {
             Self::Goal { .. } | Self::GoalCommand { .. } => Purpose::Agents,
             Self::EnterProject { .. } | Self::Plan { .. } => Purpose::Echo,
             Self::SentinelSettings { .. } | Self::SentinelControl { .. } | Self::SentinelKeys => Purpose::Look,
-            // A try spends the account's key on the home, as a sentinel would.
-            Self::SentinelKey { .. } | Self::SentinelTry => Purpose::Hands,
-            Self::SentinelHome { request: crate::sentinel_control::HomeRequest::Conversation { request, .. } } => {
-                if matches!(request.as_ref(), crate::sentinel_control::HomeRequest::Withdraw { .. }) {
-                    Purpose::Hands
-                } else {
-                    Purpose::Look
-                }
-            }
-            Self::SentinelHome {
-                request:
-                    crate::sentinel_control::HomeRequest::Inspect { .. }
-                    | crate::sentinel_control::HomeRequest::Record { .. },
-            } => Purpose::Look,
-            Self::SentinelHome { .. } => Purpose::Hands,
+            Self::SentinelKey { .. } | Self::SentinelTry | Self::SentinelHome { .. } => Purpose::Hands,
             RemoteCall::ReadAttachment { attachment: crate::attachments::AttachmentSource::Upload(file), .. }
                 if file.owner != *file.conversation() =>
             {
@@ -787,12 +814,14 @@ impl RemoteCall {
             | RemoteCall::Write { .. }
             | RemoteCall::On { .. }
             | RemoteCall::OnReceipt { .. }
+            | RemoteCall::CollectOutput { .. }
             | RemoteCall::Follow { .. }
             | RemoteCall::StopOn { .. }
             | RemoteCall::StopJob { .. }
             | RemoteCall::FindFiles { .. }
             | RemoteCall::Folders { .. }
             | RemoteCall::Outline { .. }
+            | RemoteCall::ReadMedia { .. }
             | RemoteCall::ReadFile { .. }
             | RemoteCall::Thumbnail { .. }
             | RemoteCall::Lines { .. }
@@ -802,6 +831,8 @@ impl RemoteCall {
             | RemoteCall::CopySend { .. }
             | RemoteCall::CopyFetch { .. }
             | RemoteCall::CopyReceive { .. }
+            | RemoteCall::TransferFile { .. }
+            | RemoteCall::StoreUpload { .. }
             | RemoteCall::Place { .. }
             | RemoteCall::PipeOut { .. }
             | RemoteCall::ClaudeConsent { .. }
@@ -831,6 +862,7 @@ impl RemoteCall {
             | RemoteCall::Book { .. } => Purpose::Hands,
             RemoteCall::Collaboration { .. }
             | RemoteCall::AttachmentPlaces { .. }
+            | RemoteCall::GivenAttachment { .. }
             | RemoteCall::ReserveAttachment { .. }
             | RemoteCall::CommitAttachment { .. }
             | RemoteCall::Composer { .. }
@@ -839,6 +871,8 @@ impl RemoteCall {
             | RemoteCall::Ask { .. }
             | RemoteCall::Talk { .. }
             | RemoteCall::Watch { .. }
+            | RemoteCall::ReviewGoal { .. }
+            | RemoteCall::MemorySource { .. }
             | RemoteCall::Timeline { .. }
             | RemoteCall::Assets
             | RemoteCall::Open { .. }
@@ -894,11 +928,11 @@ pub enum RemoteReply {
     WaitingJobs {
         jobs: Vec<crate::turn_evidence::WaitHandle>,
     },
-    SentinelControl(Box<crate::sentinel_control::Reply>),
-    SentinelHome(Box<crate::sentinel_control::HomeReply>),
-    SentinelSettings(Box<crate::sentinel_settings::SettingsReply>),
-    SentinelKeys(crate::sentinel_settings::KeyStatus),
-    SentinelTried(Box<crate::sentinel_settings::TryReport>),
+    SentinelControl(Box<crate::retired::Payload>),
+    SentinelHome(Box<crate::retired::Payload>),
+    SentinelSettings(Box<crate::retired::Payload>),
+    SentinelKeys(crate::retired::Payload),
+    SentinelTried(Box<crate::retired::Payload>),
     Entered {
         town: TownName,
         map: Box<crate::project::MapView>,
@@ -913,6 +947,7 @@ pub enum RemoteReply {
     Outlined {
         outlines: Vec<crate::focus::Outlined>,
     },
+    Media(Box<crate::media::Page>),
     Thumbnail(crate::thumbnail::Thumbnail),
     Lines(crate::lines::Reply),
     ClaudeConsent {
@@ -923,6 +958,9 @@ pub enum RemoteReply {
     ConversationRetention(crate::conversation_retention::RetentionAnswer),
     AttachmentPlaces(crate::attachments::AttachmentPlaces),
     Uploaded(crate::attachments::Attachment),
+    Storage {
+        answer: Box<crate::storage::Answer>,
+    },
     Run(Box<RunReply>),
     /// An `on` job's end was handed over, or it was stopped.
     OnDone,
@@ -1001,6 +1039,12 @@ pub enum RemoteReply {
     },
     /// A watch ended: the caller left, or the session's machine stopped it.
     Watched,
+    GoalReviewed {
+        receipt: Box<crate::background::Receipt>,
+    },
+    MemorySource {
+        answer: Box<crate::memories::source::Told>,
+    },
     Timeline(crate::timeline_pages::TimelineTold),
     /// A conversation's setting there changed as asked.
     Set,
@@ -1011,7 +1055,7 @@ pub enum RemoteReply {
     Stats(Box<crate::stats::MachineStats>),
     Checks(Box<crate::checks::Checks>),
     Topics(crate::topics::TopicsTold),
-    Inspected(crate::inspect::Inspected),
+    Inspected(crate::retired::Payload),
     MemoryRoom {
         bytes: u64,
     },
@@ -1039,6 +1083,12 @@ impl RemoteCall {
     pub fn transfer_purpose(&self) -> Option<crate::sync::transfer::Purpose> {
         use crate::sync::transfer::Purpose;
         match self {
+            Self::ReadMedia { .. } => Some(Purpose::Observation),
+            Self::GivenAttachment { .. } => Some(Purpose::Observation),
+            Self::CollectOutput { .. } => Some(Purpose::AssetSync),
+            Self::TransferFile { .. } | Self::StoreUpload { .. } => Some(Purpose::AssetSync),
+            Self::ReviewGoal { .. } => Some(Purpose::ExecutionControl),
+            Self::MemorySource { .. } => Some(Purpose::Observation),
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             // What a machine's node holds its own work to.
             Self::Checks => Some(Purpose::Observation),
@@ -1152,6 +1202,10 @@ impl RemoteReply {
     pub fn answer_purpose(&self) -> Option<crate::sync::transfer::Purpose> {
         use crate::sync::transfer::Purpose;
         match self {
+            Self::Media { .. } => Some(Purpose::Observation),
+            Self::Storage { .. } => Some(Purpose::AssetSync),
+            Self::GoalReviewed { .. } => Some(Purpose::ExecutionControl),
+            Self::MemorySource { .. } => Some(Purpose::Observation),
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             Self::Checks(_) => Some(Purpose::Observation),
             Self::Copies { .. } => Some(Purpose::AssetSync),

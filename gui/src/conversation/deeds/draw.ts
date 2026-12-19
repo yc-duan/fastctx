@@ -5,22 +5,23 @@
 // its seal and the way to the branch; a copy two machines, the sheet
 // carried from one to the other; a job its terminal and how it ended, its
 // last lines; a project entered, the plan written, a goal
-// settled, a sentinel set; pictures as themselves. A command not
+// settled; pictures as themselves. A command not
 // recognised is named on a quiet line; at the foot, the run's own words,
 // folded, as they were always shown.
 
 import "./deeds.css";
 import { glyph, type GlyphName } from "../glyphs";
 import { drops } from "./marks";
-import { carried, grid, pennant, planned, seal, shield, terminal, town, watching } from "../cards/drawings";
+import { carried, grid, pennant, planned, seal, shield, terminal, town } from "../cards/drawings";
 import { escape } from "../prose";
 import type { LongText } from "../long-text";
 import type { StepSummary } from "../../world/run-facts";
-import type { ChecksDeed, CommitDeed, CopyDeed, Deed, DeedWords, FileDeed, JobDeed, LogDeed, PictureDeed, PlainDeed, PushDeed, SearchDeed, StatusDeed, StopDeed, TestsDeed, WorldDeed, WritesDeed } from "./types";
+import type { ChecksDeed, CommitDeed, CopyDeed, Deed, DeedWords, FanDeed, FileDeed, JobDeed, LogDeed, PictureDeed, PlainDeed, PushDeed, SearchDeed, StatusDeed, StopDeed, TestsDeed, WorldDeed, WritesDeed } from "./types";
 import { bytesSaid } from "../../bytes";
 import { fanCard, sentHtml, troubled } from "./fan";
 
 export interface DeedTools {
+  inspect(step: string): void;
   words: DeedWords;
   /** A file's lines in a card as a change's are: numbered, in its colours. */
   file(deed: FileDeed): { element: HTMLElement; longs: LongText[] };
@@ -80,18 +81,16 @@ export function drawDeeds(
       element.append(commit(deed, next?.kind === "push" ? next : null, tools.words));
       return;
     }
-    element.append(drawn(deed, tools.words));
+    element.append(deed.kind === "fan" ? fanCard(deed, tools.words, tools.inspect) : drawn(deed, tools.words));
   });
   element.append(foot(tools.words, raw, ending));
   return { element, longs };
 }
 
-function drawn(deed: Exclude<Deed, FileDeed | WritesDeed | PictureDeed>, words: DeedWords): HTMLElement {
+function drawn(deed: Exclude<Deed, FileDeed | WritesDeed | PictureDeed | FanDeed>, words: DeedWords): HTMLElement {
   switch (deed.kind) {
     case "plain":
       return plain(deed, words);
-    case "fan":
-      return fanCard(deed, words);
     case "tests":
       return tests(deed, words);
     case "checks":
@@ -180,13 +179,11 @@ function stopped(deed: StopDeed, words: DeedWords): HTMLElement {
   return scene(terminal(deed.what, deed.stopped ? "stopped" : "failed").svg, said);
 }
 
-/** The plan written, a goal settled, a sentinel set. */
+/** The plan written, a goal settled. */
 function settled(deed: WorldDeed, words: DeedWords): HTMLElement {
   switch (deed.act) {
     case "plan":
       return scene(planned(deed.command ?? "plan").svg, `<span class="dd-big">${escape(words.world.plan)} ${escape(words.thePlan)}</span>`);
-    case "sense":
-      return scene(watching(deed.command ?? "sense").svg, `<span class="dd-big">${escape(deed.said ?? "")}</span><span class="dd-quiet">${escape(words.watching)}</span>`);
     default: {
       const state = deed.act === "goal-complete" ? "complete" : deed.act === "goal-blocked" ? "blocked" : "pause";
       return scene(pennant(deed.command ?? "goal", state).svg, `<span class="dd-big${state === "blocked" ? " dd-wrong" : ""}">${escape(words.goal[state].said)}</span>`);

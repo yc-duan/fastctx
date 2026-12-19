@@ -273,7 +273,6 @@ export class Tokens {
     field.querySelector(".field-label")!.textContent = several ? words.label : words.name;
     const input = field.querySelector<HTMLInputElement>("input")!;
     input.placeholder = several ? words.lineHint : words.nameAuto;
-    input.classList.toggle("mono", !several);
   }
 
   private copy(text: string): string {
@@ -328,10 +327,10 @@ export class Tokens {
       // Joined from that computer's own World with the account's password:
       // each address the server is reached at, on a line of its own.
       const addresses = this.options.addresses(login);
-      const reached = addresses.length ? addresses.map((address) => `<dd><span class="mono">${escape(address)}</span>${this.copy(address)}</dd>`).join("") : `<dd><span class="mono">—</span></dd>`;
+      const reached = addresses.length ? addresses.map((address) => `<dd><span>${escape(address)}</span>${this.copy(address)}</dd>`).join("") : `<dd><span>—</span></dd>`;
       body = `<dl class="facts device-facts">
           <dt>${escape(words.hub)}</dt>${reached}
-          <dt>${escape(words.account)}</dt><dd><span class="mono">${escape(login.account)}</span></dd>
+          <dt>${escape(words.account)}</dt><dd><span>${escape(login.account)}</span></dd>
         </dl>
         <div class="device-middle">${this.storyboard("computer")}</div>`;
     } else if (this.face === "managed") {
@@ -350,7 +349,7 @@ export class Tokens {
         ${
           server
             ? `<label class="field" data-line-name><span class="field-label">${escape(words.name)}</span>
-          <input name="name" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off" class="mono" placeholder="${escape(words.nameAuto)}"></label>`
+          <input name="name" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${escape(words.nameAuto)}"></label>`
             : ""
         }
         ${this.spanField()}
@@ -496,7 +495,7 @@ export class Tokens {
           ? this.managedCode(made, codeName, valid)
           : face === "phone"
             ? `<div class="device-middle"><div class="invitation"><div class="qr-frame">${qrSvg(made, words.qr)}</div><p class="field-hint">${escape(valid)}</p></div></div>`
-            : `<div class="device-made"><p class="field-label">${escape(line === "windows" ? words.windowsCommand : line === "mac" ? words.macCommand : words.command)}</p><div class="code-box"><p class="invite-code mono">${escape(made)}</p>${this.copy(made)}</div><p class="field-hint">${escape(valid)}</p></div>`
+            : `<div class="device-made"><p class="field-label">${escape(line === "windows" ? words.windowsCommand : line === "mac" ? words.macCommand : words.command)}</p><div class="code-box"><p class="invite-code">${escape(made)}</p>${this.copy(made)}</div><p class="field-hint">${escape(valid)}</p></div>`
       }
         <footer class="sheet-foot"><span></span><button class="text-button make-again" type="button">${escape(words.again)}</button></footer>`;
       // The codes made, with this one, are beside the title.
@@ -543,10 +542,10 @@ export class Tokens {
     const line = `fastctx login --token ${code}`;
     return `<div class="managed-code">
         ${name ? `<p class="managed-code-name">${escape(name)}</p>` : ""}
-        <div class="code-box"><p class="invite-code mono">${escape(code)}</p>${this.copy(code)}</div>
+        <div class="code-box"><p class="invite-code">${escape(code)}</p>${this.copy(code)}</div>
         <p class="field-hint">${escape(until)}</p>
         ${this.storyboard("managed")}
-        <div class="managed-line"><span class="field-label">${escape(words.line)}</span><div class="code-box code-line"><code class="mono" title="${escape(line)}">${escape(line)}</code>${this.copy(line)}</div></div>
+        <div class="managed-line"><span class="field-label">${escape(words.line)}</span><div class="code-box code-line"><code title="${escape(line)}">${escape(line)}</code>${this.copy(line)}</div></div>
       </div>`;
   }
 }

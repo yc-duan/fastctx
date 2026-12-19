@@ -644,8 +644,7 @@ pub async fn move_login(
                 .lines()
                 .filter_map(|line| line.strip_prefix(MOVE_SAID))
                 .map(str::trim)
-                .filter(|op| move_op(op))
-                .next_back()
+                .rfind(|op| move_op(op))
                 .map(str::to_string),
             MoveAsk::DropBackup { op, .. } => Some(op.clone()),
             MoveAsk::Status => None,

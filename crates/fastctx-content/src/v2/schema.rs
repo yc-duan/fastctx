@@ -13,7 +13,8 @@ pub(crate) const LAYOUT: &str = "2026-11-14.2";
 
 /// Made before anything else as the library opens (`layout.rs`): where its
 /// layout is stamped. Nothing is written when it is there already.
-pub(crate) const PRELUDE: &str = "CREATE TABLE IF NOT EXISTS stamps (name TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;";
+pub(crate) const PRELUDE: &str =
+    "CREATE TABLE IF NOT EXISTS stamps (name TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;";
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS stamps (name TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
@@ -30,6 +31,7 @@ CREATE TABLE IF NOT EXISTS scopes (
     -- The holding period every stream of the scope was last pulled whole
     -- in, on a device: until it is the current one, the scope is asked
     -- after by itself, not by the change numbers alone (design §28.1).
+    -- Its negative marks a previously pulled copy resuming after a pause.
     pulled INTEGER,
     -- What the hub last said this device may hold of the scope, on a
     -- device: changed, the scope is pulled whole again (HH04).
@@ -231,6 +233,17 @@ CREATE TABLE IF NOT EXISTS object_refs (
     PRIMARY KEY (scope, holding, stream, hash)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS object_refs_by_hash ON object_refs (hash);
+-- A signed replacement for a legacy attachment explicitly confirms a
+-- separate original. Only that revision of the same item can release its
+-- historical object's bytes from a read-only replica.
+CREATE TABLE IF NOT EXISTS verified_originals (
+    hash BLOB NOT NULL,
+    stream INTEGER NOT NULL,
+    holding INTEGER NOT NULL,
+    item BLOB NOT NULL,
+    local INTEGER NOT NULL,
+    PRIMARY KEY(hash,stream,holding,item)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS objects (
     hash BLOB NOT NULL,
     life INTEGER NOT NULL,

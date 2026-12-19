@@ -62,8 +62,7 @@ pub fn publish_changed(path: &Path, bytes: &[u8], permissions: Permissions) -> i
 /// there already: for records that are written once and never change.
 #[track_caller]
 pub fn publish_new(path: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<()> {
-    crate::roles::in_place("publish", || put(path, bytes, permissions, false, true, || Ok(())))
-        .map_err(|failure| failure.error)
+    create(path, bytes, permissions, true)
 }
 
 /// Creates an empty, private marker at `path`, failing with `AlreadyExists`
@@ -80,8 +79,20 @@ pub fn mark_new(path: &Path) -> io::Result<()> {
 /// `publish_new` without waiting for the disk, as `publish_unsynced` says.
 #[track_caller]
 pub fn publish_new_unsynced(path: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<()> {
-    crate::roles::in_place("publish", || put(path, bytes, permissions, false, false, || Ok(())))
-        .map_err(|failure| failure.error)
+    create(path, bytes, permissions, false)
+}
+
+#[track_caller]
+fn create(path: &Path, bytes: &[u8], permissions: Permissions, synced: bool) -> io::Result<()> {
+    crate::roles::in_place("publish", || {
+        // Rechecking an existing record should not write and sync a
+        // temporary file. Only the atomic no-replace operation below can
+        // establish that this caller created the record.
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        put(path, bytes, permissions, false, synced, || Ok(())).map_err(|failure| failure.error)
+    })
 }
 
 /// What `publish_noted` wrote, taken from the new file itself before it was
@@ -106,10 +117,9 @@ pub struct Noted {
 /// (`Noted::displaced`).
 #[track_caller]
 pub fn publish_noted(path: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<Noted> {
-    crate::roles::in_place("publish", || imp::publish_noted(path, bytes, permissions).map_err(|error| PublishFailure {
-        error,
-        published: false,
-    }))
+    crate::roles::in_place("publish", || {
+        imp::publish_noted(path, bytes, permissions).map_err(|error| PublishFailure { error, published: false })
+    })
     .map_err(|failure| failure.error)
 }
 
@@ -189,6 +199,13 @@ impl Staged {
     #[track_caller]
     pub fn commit(self) -> io::Result<()> {
         crate::roles::in_place("staging a file", || self.inner.commit())
+    }
+
+    /// Publish only if the target still has no entry. A concurrent writer
+    /// wins without losing its file, even if the transfer took a long time.
+    #[track_caller]
+    pub fn commit_new(self) -> io::Result<()> {
+        crate::roles::in_place("staging a file", || self.inner.commit_new())
     }
 
     /// Removes what was staged, kept for another try or not.
@@ -414,6 +431,21 @@ mod imp {
             self.file.as_mut().expect("open until committed").write_all(bytes)
         }
 
+        pub fn commit_new(mut self) -> io::Result<()> {
+            let file = self.file.as_ref().expect("open until committed");
+            owned_as_directory(file, &self.target)?;
+            file.sync_all()?;
+            #[cfg(target_os = "android")]
+            rename_new(&self.temporary, &self.target)?;
+            #[cfg(not(target_os = "android"))]
+            {
+                fs::hard_link(&self.temporary, &self.target)?;
+                fs::remove_file(&self.temporary)?;
+            }
+            drop(self.file.take());
+            sync_directory(&self.target)
+        }
+
         pub fn commit(mut self) -> io::Result<()> {
             let file = self.file.take().expect("open until committed");
             owned_as_directory(&file, &self.target)?;
@@ -567,13 +599,21 @@ mod imp {
             write_all(self.handle.as_ref().expect("open until committed").0, bytes)
         }
 
-        pub fn commit(mut self) -> io::Result<()> {
+        pub fn commit_new(self) -> io::Result<()> {
+            self.finish(false)
+        }
+
+        pub fn commit(self) -> io::Result<()> {
+            self.finish(true)
+        }
+
+        fn finish(mut self, replace: bool) -> io::Result<()> {
             let handle = self.handle.as_ref().expect("open until committed").0;
             // SAFETY: a valid handle opened for writing.
             if unsafe { FlushFileBuffers(handle) } == 0 {
                 return Err(io::Error::last_os_error());
             }
-            rename_by_handle(handle, &self.target, true)?;
+            rename_by_handle(handle, &self.target, replace)?;
             drop(self.handle.take());
             Ok(())
         }

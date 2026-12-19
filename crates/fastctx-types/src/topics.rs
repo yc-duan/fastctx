@@ -22,8 +22,6 @@ pub const LOGINS: &str = "logins";
 /// not news of its own logins.
 pub const LOGINS_ELSEWHERE: &str = "logins-elsewhere";
 
-/// Local sentinel registrations, summaries and wake records (`Call::Sentinel`).
-pub const SENTINELS: &str = "sentinels";
 /// This machine's update state (`Call::Update(State)`, local `MachineUpdates`).
 pub const UPDATE: &str = "update";
 /// This machine's activity book (`Call::Book`).
@@ -33,7 +31,7 @@ pub const MAP_PREFIX: &str = "map/";
 
 /// Names understood by this version. A trailing slash names a family whose
 /// suffix identifies the state, rather than one fixed piece of state.
-pub const NAMES: &[&str] = &[LOGINS, LOGINS_ELSEWHERE, SENTINELS, UPDATE, BOOK, MAP_PREFIX];
+pub const NAMES: &[&str] = &[LOGINS, LOGINS_ELSEWHERE, UPDATE, BOOK, MAP_PREFIX];
 
 /// Whether this version knows the named state. Known topics start at revision
 /// 1; revision 0 means only that the node does not know this name.

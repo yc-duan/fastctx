@@ -47,7 +47,7 @@ pub struct FormPage {
 enum Kind {
     OpenAgent { preset: Option<TownName> },
     NewProject,
-    EditProject { town: TownName, machines: Vec<MachineName> },
+    EditProject { town: TownName, original: Box<Record> },
 }
 
 struct Field {
@@ -146,7 +146,7 @@ impl FormPage {
             .map(|place| format!("{} | {} | {}", place.what, place.location.machine, place.location.path))
             .collect();
         Self::new(
-            Kind::EditProject { town, machines: record.machines.clone() },
+            Kind::EditProject { town, original: Box::new(record.clone()) },
             vec![
                 Field::text(Key::Name, Editor::single().with(&record.name)),
                 Field::text(Key::What, Editor::multi().with(&record.what)),
@@ -193,12 +193,16 @@ impl FormPage {
                 self.refresh_choices(ctx);
                 Act::Stay
             }
-            Data::Done { result, .. } => {
+            Data::Done { result, job } => {
                 self.working = false;
                 match result {
                     Ok(done) => self.done(ctx, done),
+                    Err(error) if matches!(job, Job::Open { .. }) && error.is_unconfirmed() => {
+                        self.note = Some(wrong(ctx, ctx.words.new_unconfirmed().to_string()));
+                        Act::Stay
+                    }
                     Err(why) => {
-                        self.note = Some(wrong(ctx, crate::problem::said(&ctx.words, &why)));
+                        self.note = Some(wrong(ctx, crate::problem::said(&ctx.words, &why.to_string())));
                         Act::Stay
                     }
                 }
@@ -230,7 +234,7 @@ impl FormPage {
         let self_assisting = self.assisting.clone();
         let words = ctx.words;
         let initial = match &self.kind {
-            Kind::EditProject { machines, .. } => machines.clone(),
+            Kind::EditProject { original, .. } => original.machines.clone(),
             _ => vec![here.clone()],
         };
         let preset = match &self.kind {
@@ -285,8 +289,8 @@ impl FormPage {
             // A machine the record names that is not in the World any more
             // stays, ticked, for the World to refuse by name.
             for machine in &initial {
-                if first && !every.contains(machine) {
-                    options.push((machine.to_string(), true));
+                if !every.contains(machine) {
+                    options.push((machine.to_string(), first || ticked.contains(&machine.to_string())));
                 }
             }
         }
@@ -413,6 +417,14 @@ impl FormPage {
             self.tries += 1;
         }
         match job {
+            Ok(Job::EditTown { ref fields, .. })
+                if fields.name.is_none()
+                    && fields.what.is_none()
+                    && fields.machines.is_none()
+                    && fields.places.is_none() =>
+            {
+                Act::Back
+            }
             Ok(job) => {
                 self.working = true;
                 self.note = Some(quiet(ctx, ctx.words.working()));
@@ -500,14 +512,24 @@ impl FormPage {
             let machine = machine_named(ctx, machine)?;
             places.push(Listing { what: what.to_string(), location: Location { machine, path: path.to_string() } });
         }
-        Ok(RecordFields {
-            name: Some(name),
-            what: Some(what),
-            description: None,
-            machines: Some(machines),
-            places: Some(places),
-            canon: None,
-        })
+        let before = match &self.kind {
+            Kind::EditProject { original, .. } => Some(original.as_ref()),
+            _ => None,
+        };
+        let fields = RecordFields {
+            base: before.map(|old| old.version),
+            name: before.is_none_or(|old| old.name.trim() != name).then_some(name),
+            what: before.is_none_or(|old| old.what.trim() != what).then_some(what),
+            machines: before
+                .is_none_or(|old| {
+                    old.machines.len() != machines.len()
+                        || machines.iter().any(|machine| !old.machines.contains(machine))
+                })
+                .then_some(machines),
+            places: before.is_none_or(|old| old.places != places).then_some(places),
+            ..Default::default()
+        };
+        Ok(fields)
     }
 
     pub fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect, pasting: Option<usize>) {

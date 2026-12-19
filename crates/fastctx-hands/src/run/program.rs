@@ -72,12 +72,24 @@ pub fn uses(world: &WorldDir) -> io::Result<Vec<ProgramUse>> {
     Ok(uses)
 }
 
+/// No shell can have run if the job is closed under its lock with no
+/// supervisor identity. All versions that record a call id also publish
+/// that identity before spawn. Pre-release records without either proof
+/// keep their reservation until reboot.
+pub fn before_spawn(job: &JobRecord) -> bool {
+    job.program.as_ref().is_some_and(|program| program.registers_first || job.call_id.is_some())
+        && job.supervisor.is_none()
+        && job.pid.is_none()
+        && job.exit.is_none()
+}
+
 fn needed(job: &JobRecord) -> io::Result<Option<&'static str>> {
     match job.end.as_ref().map(|end| &end.how) {
         Some(EndedHow::Finished | EndedHow::Stopped) => return Ok(None),
         // No tree was started. Errors after spawn retain the shell PID and
         // may leave descendants on Linux, so Failed alone is not enough.
         Some(EndedHow::Failed { .. }) if job.pid.is_none() => return Ok(None),
+        Some(EndedHow::Interrupted { .. }) if before_spawn(job) => return Ok(None),
         _ => {}
     }
     if let Some(supervisor) = &job.supervisor {

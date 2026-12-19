@@ -1,0 +1,94 @@
+/* Login views use their available column, including on a desktop with a
+   wide sidebar. Keep the view switch and the chart readable as it narrows. */
+.lg-head-login .segment {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  text-align:center;
+}
+.lg-head-login .segment > .glyph { display:none; }
+.lg-head-login .lg-head-end { flex: none; }
+.lg-sets .lg-set-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 100%;
+}
+.lg-sets .lg-set-end .choice-options { display: flex; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.lg-sets .lg-set-what { flex: 1 1 15em; min-width: min(14em, 100%); }
+.lg-sets .lg-set { row-gap: var(--space-2); }
+.lg-sets .lg-set-what small { line-height: 1.55; user-select: text; color: var(--text-2); }
+.lg-sets .lg-set-what b { font-family:var(--font-emphasis); }
+.lg-sets .lg-set-end:has(.choice-options) { max-width:100%; }
+.lg-set .lg-word, .lg-set .lg-switch { min-height: 36px; }
+.lg-calls-view .lg-foot[hidden] { display: none; }
+.lg-group-head h2 { flex: none; font-family:var(--font-emphasis); }
+.lg-group-head small { color:var(--text-2); line-height:1.5; }
+.lg-group .lg-now > .lg-big { min-width:0; }
+.lg-group .lg-now .lg-big > .lg-cell { max-width: 100%; min-width: 0; }
+.lg-group .lg-now .lg-big > .lg-cell > small { font-size: var(--size-fine); line-height:1.5; white-space: normal; }
+@container ledger (max-width: 55em) {
+  :is(.lg, .lg-app) .lg-head-login .segmented { justify-self: stretch; max-width:100%; }
+  :is(.lg, .lg-app) .lg-head-login .segment { flex: 1 1 auto; min-width: 0; padding-inline: clamp(4px,1.4cqw,12px); }
+  :is(.lg, .lg-app) .lg-head-login .segment span { white-space: nowrap; }
+  .lg-group .lg-now { column-gap: var(--space-6); }
+  .lg-group .lg-now .lg-big .lg-meter > b { font-size: var(--size-figure); }
+  .lg-group .lg-now .lg-big h3 { color: var(--text-2); }
+  .lg-group .lg-now .lg-big .lg-meter { gap: var(--space-1); }
+}
+@container ledger (max-width: 43em) {
+  .lg-main .lg-page .lg-group .lg-now {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-5);
+    padding: var(--space-1) var(--space-1) var(--space-4);
+  }
+  .lg-main .lg-page .lg-group .lg-group-head {
+    padding: var(--space-2) var(--space-1);
+    gap: var(--space-2);
+    align-items: baseline;
+    flex-wrap:wrap;
+  }
+  .lg-main .lg-page .lg-group .lg-now[data-count="1"] > div,
+  .lg-main .lg-page .lg-group .lg-now[data-count="3"] > div:has(.lg-figure) {
+    grid-column: 1 / -1;
+  }
+  .lg-group .lg-now .lg-big:has(.lg-figure) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+  .lg-group .lg-now .lg-big:has(.lg-figure) > .lg-cell {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    gap:var(--space-2);
+  }
+  .lg-group .lg-now .lg-big .lg-figure::after { display: none; }
+  .lg-group .lg-now .lg-big:has(.lg-figure) > .lg-cell > small { margin-top:0; }
+  .lg-group .lg-now .lg-big .lg-cell > small { margin-top:0; }
+  .lg-group .lg-now .lg-big .lg-ink { height: 14px !important; }
+  .lg-main .lg-page .lg-set { padding:var(--space-3) var(--space-1); }
+  .lg-main .lg-page .lg-set:has(.choice-options) .lg-set-what { flex-basis:100%; }
+  .lg-set .lg-word, .lg-set .lg-switch, .lg-set .choice { min-height: 42px; }
+  :is(.lg, .lg-app) .lg-stats-head .lg-head-end { gap:var(--space-2); max-width:100%; flex-wrap: wrap; }
+  :is(.lg, .lg-app) .lg-stats-head .ledger-switch button { padding-inline: var(--space-2); }
+  .lg-stats .lg-chart { min-width:0; }
+  .lg-stats .lg-figures { flex-wrap: wrap; }
+}
+@container ledger (max-width: 29em) {
+  :is(.lg, .lg-app) .lg-head-login .segment { padding-inline: 3px; font-size:var(--size-under); }
+  .lg-sets .lg-set { column-gap:var(--space-2); }
+  .lg-sets .lg-set-what { min-width:0; flex-basis: 12em; }
+  .lg-sets .lg-set-what small { font-size:var(--size-fine); }
+  .lg-sets .lg-set .lg-set-end .choice { padding-inline:6px; }
+}
+@container ledger (max-width: 20em) {
+  :is(.lg, .lg-app) .lg-head-login .segment:has(.glyph) > span { display:none; }
+  :is(.lg, .lg-app) .lg-head-login .segment > .glyph { display:block; }
+  :is(.lg, .lg-app) .lg-head-login .segment:has(.glyph) { display:grid; place-items:center; }
+  .lg-stats-head .ledger-switch { max-width:100%; flex-wrap:wrap; }
+  .lg-group .lg-now .lg-big .lg-cell > small { overflow-wrap: anywhere; }
+}

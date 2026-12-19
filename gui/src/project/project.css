@@ -2,7 +2,7 @@
    on what it is, then what is long in regions that scroll on their own. */
 
 .project-page {
-  --board: min(100% - 2 * var(--gutter), var(--column));
+  --board: var(--page-width);
   container-type: inline-size;
   display: flex;
   flex-direction: column;
@@ -75,6 +75,20 @@
   }
 }
 
+.project-page > .page-head .begin-here {color:var(--text-strong);}
+.project-page > .project-intro:empty {display:none;}
+.project-page > .page-head .page-head-actions {gap:var(--space-1);}
+@container (max-width: 39em) {
+  .project-page > .page-head .text-button span {
+    width:1px;
+    height:1px;
+    position:absolute;
+    clip-path:inset(50%);
+    overflow:hidden;
+  }
+  .project-page > .page-head .text-button {height:42px;min-width:40px;justify-content:center;padding:0;}
+}
+
 .project-intro {
   flex: none;
   width: var(--board);
@@ -109,43 +123,6 @@
 
 .project-facts.unreachable {
   color: var(--caution);
-}
-
-/* The page's views, chosen above the board: the work now, drawn
-   (`hub.css`), what the project keeps, and its history. */
-.tabs {
-  flex: none;
-  display: flex;
-  gap: var(--space-1);
-  width: var(--board);
-  margin: var(--space-4) auto 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.tab {
-  flex: none;
-  height: 32px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-full);
-  color: var(--text-3);
-  font-size: var(--size-text);
-  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
-}
-
-.tab:hover {
-  color: var(--text);
-}
-
-.tab.chosen {
-  color: var(--text-strong);
-  background: var(--hairline);
-}
-
-@media (pointer: coarse) {
-  .tab {
-    height: 44px;
-  }
 }
 
 .project-board {
@@ -196,17 +173,13 @@
 }
 
 @container (min-width: 920px) {
-  .project-page {
-    --board: min(100% - 2 * var(--gutter), 1080px);
-  }
-
   .project-board[data-view="reference"] {
     overflow: hidden;
   }
 
   .ph-reference {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.6fr) minmax(14em, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     column-gap: var(--space-12);
     height: 100%;
@@ -226,9 +199,7 @@
     scrollbar-width: thin;
   }
 
-  .ph-reference .home-section {
-    padding: 0;
-  }
+  .ph-reference .home-section { padding-bottom:var(--space-6); }
 }
 
 /* Where things are: what, then its machine and path. */
@@ -260,8 +231,6 @@
 
 .place-where code {
   min-width: 0;
-  font-family: var(--font-code);
-  font-variation-settings: var(--code-axes);
   font-size: var(--size-text);
   overflow-wrap: anywhere;
 }

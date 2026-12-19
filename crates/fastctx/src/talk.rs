@@ -7,6 +7,8 @@
 //! ends. With `--open`, it first opens a session for the user. It is the
 //! user's own voice, so it does not work in a command a resident runs.
 
+mod files;
+
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, Write as _};
 
@@ -50,6 +52,13 @@ pub struct TalkArgs {
     /// With --open: one of the account's MCP servers it runs without.
     #[arg(long = "without-mcp", value_name = "NAME", requires = "open")]
     without_mcp: Vec<String>,
+    /// Reuse this ID only to retry the identical message and files from
+    /// this computer. Applies to a single send to an existing conversation.
+    #[arg(long, conflicts_with = "open", value_name = "ID")]
+    request_id: Option<String>,
+    /// Send a local file with the message (repeat for several files).
+    #[arg(long = "file", value_name = "PATH")]
+    files: Vec<std::path::PathBuf>,
     /// The resident, such as codex-7f3a or codex-7f3a@laptop, then the words
     /// to say; with --open, only the words.
     args: Vec<String>,
@@ -58,6 +67,8 @@ pub struct TalkArgs {
 pub fn run(args: TalkArgs) -> anyhow::Result<()> {
     let choices = choices(&args)?;
     if std::env::var_os("FASTCTX_RESIDENT").is_some() {
+        anyhow::ensure!(args.request_id.is_none(), "--request-id names a user message from a terminal");
+        anyhow::ensure!(args.files.is_empty(), "--file sends files with a user's message at a terminal");
         return crate::talk_between::run(args.open, args.town, args.node, args.model, args.effort, choices, args.args);
     }
     let world = World::here()?;
@@ -66,7 +77,7 @@ pub fn run(args: TalkArgs) -> anyhow::Result<()> {
         let mut printer = Printer::default();
         if let Some(agent) = &args.open {
             let text = args.args.join(" ");
-            if text.trim().is_empty() {
+            if text.trim().is_empty() && args.files.is_empty() {
                 bail!("say something to start the session with");
             }
             let options = fastctx_types::agents::SessionOptions {
@@ -76,18 +87,24 @@ pub fn run(args: TalkArgs) -> anyhow::Result<()> {
             };
             // Words longer than an input box holds go as a text attachment,
             // as the input box sends them (design §28.49).
-            let (said, _) = world
-                .open_long(
-                    AgentName::try_from(agent.as_str())?,
-                    args.town.as_deref().map(TownName::try_from).transpose()?,
-                    args.node.as_deref().map(fastctx_types::access::Written::parse).transpose()?,
-                    text.clone(),
-                    options,
-                    choices,
-                )
-                .await?;
+            let agent = AgentName::try_from(agent.as_str())?;
+            let town = args.town.as_deref().map(TownName::try_from).transpose()?;
+            let node = args.node.as_deref().map(fastctx_types::access::Written::parse).transpose()?;
+            let said = if args.files.is_empty() {
+                world.open_long(agent, town, node, text, options, choices).await?.0
+            } else {
+                let target = fastctx_types::attachments::UploadTarget::New { agent: agent.clone(), town: town.clone() };
+                let operation = fastctx_client::attachments::words_id();
+                let (text, files) = files::attach(&world, target, node.clone(), &choices, text, &args.files, &operation).await?;
+                let to = files.first().expect("an opening with files").conversation().clone();
+                match world.open_with_attachments(agent, town, node, text, options, files, choices).await {
+                    Ok(said) => said,
+                    Err(error) if error.is_unconfirmed() => bail!("{error}. Check {}@{} before opening again.",to.resident,to.machine),
+                    Err(error) => return Err(error.into()),
+                }
+            };
             println!("=== opened {} on {} ===", said.to.resident, said.to.machine);
-            let (mut conversation, history) = Conversation::watch(
+            let (mut conversation, taken) = Conversation::stream(
                 &world,
                 said.to.resident.clone(),
                 Some(
@@ -97,14 +114,15 @@ pub fn run(args: TalkArgs) -> anyhow::Result<()> {
                         .transpose()?
                         .unwrap_or_else(|| said.to.machine.clone().into()),
                 ),
+                Some(&said),
+                |page| printer.events(page),
             )
             .await?;
-            printer.events(&history);
-            if !conversation.said(&said, &text) {
+            if !taken {
                 printer.note(&gone(&said));
                 return Ok(());
             }
-            if conversation.ended_among(&history) {
+            if conversation.following().is_none() {
                 return Ok(());
             }
             return follow(&mut conversation, &mut printer).await;
@@ -114,16 +132,46 @@ pub fn run(args: TalkArgs) -> anyhow::Result<()> {
             Some((resident, machine)) => (resident.parse()?, Some(fastctx_types::access::Written::parse(machine)?)),
             None => (ResidentId::try_from(target.as_str())?, None),
         };
-        let (mut conversation, history) = Conversation::watch(&world, resident.clone(), machine.clone()).await?;
-        printer.events(&history);
-        if !words.is_empty() {
+        if let Some(id) = &args.request_id {
+            anyhow::ensure!(!words.is_empty() || !args.files.is_empty(), "--request-id needs a message or a file");
+            anyhow::ensure!((1..=112).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'_'|b'-')),
+                "--request-id takes up to 112 letters, digits, hyphens or underscores");
+        }
+        let (mut conversation, _) = Conversation::stream(&world, resident.clone(), machine.clone(), None, |page| {
+            printer.events(page);
+        })
+        .await?;
+        if !words.is_empty() || !args.files.is_empty() {
             let text = words.join(" ");
-            let (said, _) = world.talk_long(resident, machine, text.clone(), None).await?;
+            let request = args.request_id.unwrap_or_else(fastctx_client::attachments::words_id);
+            let id = format!("cli-{request}");
+            let sent = if args.files.is_empty() {
+                world.talk_long(resident, machine, text, Some(id)).await
+            } else {
+                let target = fastctx_types::attachments::UploadTarget::Resident { resident: resident.clone() };
+                let (text, files) = files::attach(&world, target, machine.clone(), &choices, text, &args.files, &id).await?;
+                world.talk_with_attachments(resident, machine, text.clone(), files, None, Some(id)).await.map(|said|(said,text))
+            };
+            let (said,text) = match sent {
+                Ok(pair) => pair,
+                Err(error) if error.is_unconfirmed() => bail!(
+                    "{error}. Check {target} first. To retry this same message from this computer, repeat it with --request-id {request}."
+                ),
+                Err(error) => return Err(error.into()),
+            };
             if !conversation.said(&said, &text) {
                 printer.note(&gone(&said));
                 return Ok(());
             }
-            return follow(&mut conversation, &mut printer).await;
+            follow(&mut conversation, &mut printer).await?;
+            if let Landed::JoinedTurn { turn } = &said.landed
+                && printer.interrupted.as_ref() == Some(turn)
+            {
+                printer.note(&format!(
+                    "Before resending, check the conversation and run fastctx conversation queue {target}."
+                ));
+            }
+            return Ok(());
         }
         // No words: say each line typed, and show everything until input
         // ends.
@@ -217,6 +265,8 @@ fn gone(said: &Said) -> String {
 /// Shows a session's events in the terminal as they come.
 #[derive(Default)]
 struct Printer {
+    interrupted: Option<String>,
+    answers: fastctx_client::conversation::Answers,
     /// Messages whose text has been shown piece by piece as it was written.
     streamed: HashMap<(String, String), String>,
     /// Items whose text is not shown as it grows: thinking and plans.
@@ -231,15 +281,10 @@ struct Printer {
 
 impl Printer {
     /// Shows past events; returns the turns that ended among them.
-    fn events(&mut self, events: &[SessionEvent]) -> HashSet<String> {
-        let mut ended = HashSet::new();
+    fn events(&mut self, events: &[SessionEvent]) {
         for event in events {
-            if let Happened::TurnEnded { turn, .. } = &event.happened {
-                ended.insert(turn.clone());
-            }
             self.event(event);
         }
-        ended
     }
 
     fn event(&mut self, event: &SessionEvent) {
@@ -264,6 +309,7 @@ impl Printer {
                 }
                 What::Message { text } if !text.is_empty() => self.chunk((turn.clone(), item.id.clone()), text),
                 What::Tool(tool) => {
+                    self.answers.tool(turn);
                     self.tools.insert((turn.clone(), item.id.clone()));
                     self.line(&format!("  · {} {}", tool.name, fastctx_client::shown::tool_detail(tool)))
                 }
@@ -297,6 +343,9 @@ impl Printer {
                     let written = self.streamed.remove(&(turn.clone(), item.id.clone())).or_else(|| {
                         item.draft.as_ref().and_then(|draft| self.streamed.remove(&(turn.clone(), draft.clone())))
                     });
+                    if !self.answers.message(turn, text) {
+                        return;
+                    }
                     if let Some(written) = written
                         && let Some(rest) = text.strip_prefix(&written)
                     {
@@ -309,6 +358,7 @@ impl Printer {
                 }
                 What::Plan { text } => self.line(&format!("── proposed plan\n{text}")),
                 What::Tool(tool) => {
+                    self.answers.tool(turn);
                     let detail = fastctx_client::shown::tool_detail(tool);
                     let failed = matches!(tool.status, ToolStatus::Failed | ToolStatus::Declined);
                     match (self.tools.remove(&(turn.clone(), item.id.clone())), failed) {
@@ -334,6 +384,23 @@ impl Printer {
             }
             Happened::Context { .. } | Happened::Titled { .. } => {}
             Happened::TurnEnded { turn, end } => {
+                self.interrupted = (end.how != fastctx_types::session::TurnHow::Completed).then(|| turn.clone());
+                if let Some(text) = self.answers.end(turn, end) {
+                    let shown = self
+                        .streamed
+                        .iter()
+                        .filter(|((own, _), _)| own == turn)
+                        .filter_map(|(_, shown)| text.strip_prefix(shown.as_str()))
+                        .min_by_key(|rest| rest.len());
+                    match shown {
+                        Some(rest) => {
+                            print!("{rest}");
+                            self.open_line = !text.ends_with('\n');
+                            self.end_line();
+                        }
+                        None => self.line(text),
+                    }
+                }
                 self.streamed.retain(|(t, _), _| t != turn);
                 self.quiet.retain(|(t, _)| t != turn);
                 self.tools.retain(|(t, _)| t != turn);

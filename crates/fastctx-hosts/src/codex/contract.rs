@@ -26,7 +26,8 @@ fn dormant_threads_and_completed_turns_release_runtime_state_without_losing_iden
         host.adopt(
             &thread,
             super::ThreadSpec {
-            native_resume: false,                user_mcp: Default::default(),
+                native_resume: false,
+                user_mcp: Default::default(),
                 owner: fastctx_types::Address {
                     machine: "desktop".parse().unwrap(),
                     resident: "codex-c0de".parse().unwrap(),
@@ -126,7 +127,8 @@ fn presentation_fields_and_hidden_items_follow_the_frozen_contract() {
     );
     let What::Tool(tool) = call.what else { panic!() };
     assert_eq!(tool.input, json!("{\"literal\":true}"));
-    assert!(tool.output.iter().all(|p| matches!(p, Content::Other { .. })));
+    assert!(matches!(&tool.output[..], [Content::Other{..}, Content::AudioUrl{url}, Content::Other{..}]
+        if url == "data:audio/wav;base64,YQ=="));
     assert_eq!(call.detail.unwrap()["mcpAppUi"]["resourceUri"], "ui://a");
     let dynamic = item(
         json!({"type":"dynamicToolCall","id":"d","tool":"x","arguments":"123","status":"completed","success":true,"contentItems":[{"type":"inputImage","imageUrl":"https://example.org/x.png"},{"type":"inputAudio","audioUrl":"data:audio/wav;base64,YQ=="}]}),

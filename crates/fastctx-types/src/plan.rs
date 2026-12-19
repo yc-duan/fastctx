@@ -104,8 +104,8 @@ pub fn validate(markdown: &str) -> std::result::Result<(), String> {
 }
 
 pub mod words {
-    pub const HELP: &str = "Show this conversation's plan, or another's by its id";
-    pub const OF_HELP: &str = "Another conversation's id, such as a colleague's from `fastctx w`; append @machine where the id names more than one";
+    pub const HELP: &str = "Read a plan by conversation ID, write a version, or configure summaries";
+    pub const OF_HELP: &str = "Conversation ID from `fastctx w`, optionally followed by @MACHINE";
     pub fn invalid_body(error: impl std::fmt::Display) -> String {
         format!("invalid plan body: {error}")
     }

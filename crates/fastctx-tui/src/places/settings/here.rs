@@ -1,7 +1,7 @@
 //! This computer's own settings, under the account's on the settings page:
 //! the language its interfaces speak, the terminal's theme, whether its
 //! interfaces talk to agents, its name, its proxy to the hub, starting at
-//! boot; and the pages of what it keeps (`data.rs`), how it syncs
+//! boot; and the pages of storage (`storage`), how it syncs
 //! (`sync.rs`), its updates (`update.rs`) and taking Fastctx off it
 //! (`uninstall.rs`).
 
@@ -31,8 +31,10 @@ pub enum HereLine {
     Proxy,
     Boot,
     Data,
+    Retained,
     Sync,
     Update,
+    Diagnostics,
     Uninstall,
 }
 
@@ -40,6 +42,7 @@ pub(super) enum HereCame {
     Proxy(Result<Option<String>, String>),
     /// Whether a system service keeps this computer's node.
     Boot(Result<bool, String>),
+    Retained(bool),
     Update(Result<Box<State>, String>),
     /// Start at boot was asked for.
     Kept(Result<Kept, String>),
@@ -61,6 +64,7 @@ pub(super) struct Here {
     boot: Option<Result<bool, String>>,
     update: Option<Result<Box<State>, String>>,
     over: Option<HereOver>,
+    retained: bool,
     /// Said under the page for a while: what came of a change.
     pub said: Option<(String, bool)>,
 }
@@ -75,7 +79,7 @@ fn boot_kept() -> Result<bool, String> {
 
 impl Here {
     /// The lines there are: syncing is of a network's.
-    pub(super) fn lines(ctx: &Ctx) -> Vec<HereLine> {
+    pub(super) fn lines(&self, ctx: &Ctx) -> Vec<HereLine> {
         let in_network = ctx.world.as_ref().is_some_and(|world| !world.accounts.hubs.is_empty());
         let mut lines = vec![
             HereLine::Language,
@@ -90,7 +94,10 @@ impl Here {
         if in_network {
             lines.push(HereLine::Sync);
         }
-        lines.extend([HereLine::Update, HereLine::Uninstall]);
+        lines.extend([HereLine::Update, HereLine::Diagnostics, HereLine::Uninstall]);
+        if self.retained {
+            lines.push(HereLine::Retained);
+        }
         lines
     }
 
@@ -99,6 +106,11 @@ impl Here {
         vec![
             Ask::new(|world| async move {
                 HereCame::Proxy(world.hub_proxy(None, false).await.map_err(|error| error.to_string()))
+            }),
+            Ask::new(|_| async move {
+                HereCame::Retained(
+                    tokio::task::spawn_blocking(fastctx_install::upgrade::history::available).await.unwrap_or_default(),
+                )
             }),
             Ask::new(|_world| async move {
                 let kept = tokio::task::spawn_blocking(boot_kept).await;
@@ -124,8 +136,10 @@ impl Here {
             HereLine::Proxy => words.here_proxy(),
             HereLine::Boot => words.here_boot(),
             HereLine::Data => words.here_data(),
+            HereLine::Retained => words.pick("旧版作业", "0.x jobs"),
             HereLine::Sync => words.here_sync(),
             HereLine::Update => words.here_update(),
+            HereLine::Diagnostics => words.pick("诊断报告", "Diagnostic report"),
             HereLine::Uninstall => words.here_uninstall(),
         }
     }
@@ -140,8 +154,12 @@ impl Here {
             HereLine::Proxy => words.here_proxy_about(),
             HereLine::Boot => words.here_boot_about(),
             HereLine::Data => words.here_data_about(),
+            HereLine::Retained => {
+                words.pick("查看和导出这台电脑上 0.x 的作业输出。", "Read or export output retained on this computer.")
+            }
             HereLine::Sync => words.here_sync_about(),
             HereLine::Update => words.here_update_about(),
+            HereLine::Diagnostics => crate::places::archive::report_hint(words),
             HereLine::Uninstall => words.here_uninstall_about(),
         }
     }
@@ -185,7 +203,9 @@ impl Here {
                 Some(Err(why)) => (crate::text::first_line(why), Role::Wrong),
                 None => reading(),
             },
-            HereLine::Data | HereLine::Sync | HereLine::Uninstall => (words.here_open().to_string(), Role::Faint),
+            HereLine::Retained | HereLine::Data | HereLine::Sync | HereLine::Diagnostics | HereLine::Uninstall => {
+                (words.here_open().to_string(), Role::Faint)
+            }
         }
     }
 
@@ -236,7 +256,9 @@ impl Here {
                     |world| async move { HereCame::Kept(crate::feed::keep_connected(&world).await) },
                 ));
             }
-            HereLine::Data => return Act::Push(Page::View(Box::new(super::data::DataPage::new(crumbs)))),
+            HereLine::Data => return super::storage::open(ctx, crumbs),
+            HereLine::Retained => return super::retained::open(ctx, crumbs),
+            HereLine::Diagnostics => return crate::places::archive::report(ctx, crumbs),
             HereLine::Sync => return Act::Push(Page::View(Box::new(super::sync::SyncPage::new(crumbs)))),
             HereLine::Update => return Act::Push(Page::View(Box::new(super::update::UpdatePage::new(crumbs)))),
             HereLine::Uninstall => {
@@ -364,6 +386,7 @@ impl Here {
         match came {
             HereCame::Proxy(proxy) => self.proxy = Some(proxy),
             HereCame::Boot(boot) => self.boot = Some(boot),
+            HereCame::Retained(any) => self.retained = any,
             HereCame::Update(update) => self.update = Some(update),
             HereCame::Kept(Ok(kept)) => {
                 let said = match &kept {

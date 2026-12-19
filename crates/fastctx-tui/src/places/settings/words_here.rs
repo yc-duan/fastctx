@@ -122,13 +122,13 @@ impl Words {
     }
 
     pub(crate) fn here_data(&self) -> &'static str {
-        self.pick("本机数据", "Data here")
+        self.pick("存储与同步", "Storage & sync")
     }
 
     pub(crate) fn here_data_about(&self) -> &'static str {
         self.pick(
-            "Fastctx 在本机占用的空间，逐段对话查看与删除，命令输出保留多久",
-            "What Fastctx keeps here, conversation by conversation, to see and delete; how long command output stays",
+            "管理账号的文件与对话历史，查看本机占用和清理缓存",
+            "Manage files and conversation history, check disk usage and clear local caches",
         )
     }
 

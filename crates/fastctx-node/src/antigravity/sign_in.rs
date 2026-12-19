@@ -114,6 +114,7 @@ pub(crate) fn or_signed_out(
     if !conversation.signed_out() {
         return failure;
     }
+    super::limits::invalidate(node);
     let dir = home.map(Path::to_path_buf).or_else(super::launch::default_login).unwrap_or_default();
     Failure::not_run(format!(
         "the Antigravity login {} on {} is not signed in: sign it in from its line on the agents page, then try again",
@@ -210,6 +211,9 @@ async fn finish(node: &Arc<Node>, dir: &Path, code: String, attempt: Option<&str
         Some(None) => return Err(Failure::not_run("this sign-in is being finished already")),
         None => return Err(Failure::not_run("this sign-in ended meanwhile: begin it again")),
     };
+    // All homes may share this system sign-in. Invalidate before handing
+    // over the code and again after the process exits to fence late reads.
+    super::limits::invalidate(node);
     let from = said.borrow().count;
     let line = format!("{code}\n");
     // One deadline for handing the code over and signing in with it.
@@ -241,6 +245,7 @@ async fn finish(node: &Arc<Node>, dir: &Path, code: String, attempt: Option<&str
     let _ = process.kill();
     let _ = tokio::time::timeout(DRAIN, watching.wait_for(|said| said.open == 0)).await;
     let said = said.borrow().clone();
+    super::limits::invalidate(node);
     let words = told(&said, from).map(|words| hidden(&words, &code));
     match said.ended {
         Some(Ok(())) => Ok(SignIn::Done { said: words.unwrap_or_else(|| "signed in".to_string()) }),

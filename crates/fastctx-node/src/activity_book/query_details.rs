@@ -55,7 +55,7 @@ pub(super) fn load(db: &Connection, deeds: &mut [(String, Deed)]) -> Result<()> 
     Ok(())
 }
 
-fn how(word: &str) -> TouchHow {
+pub(super) fn how(word: &str) -> TouchHow {
     match word {
         "added" => TouchHow::Added,
         "removed" => TouchHow::Removed,

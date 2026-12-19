@@ -86,6 +86,7 @@ fn models(options: &Value, window: Option<u64>) -> Vec<ModelOffer> {
                 efforts: efforts.clone(),
                 default_effort: default_effort.clone(),
                 service_tiers: Vec::new(),
+                input_modalities: Vec::new(),
                 default_service_tier: None,
                 context_window: window,
                 id,
@@ -284,8 +285,10 @@ async fn fork(node: &Arc<Node>, source: &About, through: Option<String>, side: b
     let born_as = {
         let (giving, home, working, agent) =
             (node.clone(), source.home.clone(), source.acting.clone(), source.host.agent.clone());
-        fastctx_platform::task::blocking(move || crate::assists::born_as(&giving, &working, &agent, home.as_deref()))
-            .await?
+        crate::assists::preparing(node, &source.acting, move || {
+            crate::assists::born_as(&giving, &working, &agent, home.as_deref())
+        })
+        .await?
     };
     let _permit = crate::purges::permit(node, &born_as)?;
     let _birth = crate::here::born(

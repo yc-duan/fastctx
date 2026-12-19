@@ -150,7 +150,7 @@ async fn publish(node: &Arc<Node>, link: &Arc<Link>, account: &AccountName, open
             parts: u32::MAX,
             items: Vec::new(),
         };
-        let outer = serde_json::to_vec(&outer).map_or(0, |encoded| encoded.len());
+        let outer = fastctx_types::json_size(&outer).unwrap_or(0);
         let parts = sources::parted(source.items, outer);
         let count = u32::try_from(parts.len()).unwrap_or(u32::MAX);
         for (part, items) in parts.into_iter().enumerate() {

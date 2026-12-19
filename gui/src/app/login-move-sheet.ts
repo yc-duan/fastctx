@@ -245,7 +245,7 @@ export class LoginMoveSheet {
     const field = (name: string, label: string, attributes: string, value: string) =>
       `<label class="field"><span class="field-label">${escape(label)}</span><input name="${name}" ${attributes} value="${escape(value)}"></label>`;
     const note = this.problem ? `<p class="sheet-note" role="alert">${escape(this.problem)}</p>` : "";
-    const head = this.sheet.head(`${words.title} · ${this.target.written}`, words.close);
+    const head = this.sheet.head(`${words.title} (${this.target.written})`, words.close);
     let body = "";
     switch (this.stage) {
       case "form": {
@@ -253,11 +253,11 @@ export class LoginMoveSheet {
         const logins = this.logins.map((dir) => `<option value="${escape(dir)}"></option>`).join("");
         body = `<p class="welcome-form-what">${escape(words.what)}</p>
           <div class="field-pair remote-address">
-            ${field("host", words.server, 'class="mono" required spellcheck="false" autocapitalize="off"', this.typed.host)}
-            ${field("sshPort", words.sshPort, 'class="mono" inputmode="numeric" pattern="[0-9]{1,5}" required', this.typed.port)}
+            ${field("host", words.server, 'required spellcheck="false" autocapitalize="off"', this.typed.host)}
+            ${field("sshPort", words.sshPort, 'inputmode="numeric" pattern="[0-9]{1,5}" required', this.typed.port)}
           </div>
           <div class="field-pair">
-            ${field("user", words.user, 'class="mono" required spellcheck="false" autocapitalize="off"', this.typed.user)}
+            ${field("user", words.user, 'required spellcheck="false" autocapitalize="off"', this.typed.user)}
             <div class="field remote-by-field"><span class="field-label">${escape(words.signInBy)}</span>
               <div class="segmented remote-by" role="radiogroup" aria-label="${escape(words.signInBy)}">
                 <button class="segment${password ? " chosen" : ""}" type="button" role="radio" aria-checked="${password}" data-lm-by="password">${escape(words.password)}</button>
@@ -268,12 +268,12 @@ export class LoginMoveSheet {
           ${
             password
               ? `<label class="field"><span class="field-label">${escape(words.password)}</span><input name="password" type="password" autocomplete="off" value="${escape(this.secret.password)}"></label>`
-              : `<div class="field-pair"><div class="field remote-key"><span class="field-label">${escape(words.keyFile)}</span><span class="remote-key-pick"><input name="keyfile" type="file" hidden><button class="pick-file" type="button" data-lm="choose-key">${glyph("file", 16)}<span>${escape(words.chooseKey)}</span></button><span class="remote-key-name mono">${escape(this.key?.name ?? "")}</span></span></div>
+              : `<div class="field-pair"><div class="field remote-key"><span class="field-label">${escape(words.keyFile)}</span><span class="remote-key-pick"><input name="keyfile" type="file" hidden><button class="pick-file" type="button" data-lm="choose-key">${glyph("file", 16)}<span>${escape(words.chooseKey)}</span></button><span class="remote-key-name">${escape(this.key?.name ?? "")}</span></span></div>
                  <label class="field"><span class="field-label">${escape(words.keyPassword)}<span class="field-optional">${escape(words.optional)}</span></span><input name="passphrase" type="password" autocomplete="off" value="${escape(this.secret.passphrase)}"></label></div>`
           }
           ${this.wantsSudo ? `<label class="field"><span class="field-label">${escape(words.sudoPassword)}</span><input name="sudo" type="password" autocomplete="off" value="${escape(this.secret.sudo)}"></label>` : ""}
-          <label class="field"><span class="field-label">${escape(words.login)}</span><input name="login" class="mono" list="lm-logins" spellcheck="false" autocapitalize="off" value="${escape(this.typed.login)}"><datalist id="lm-logins">${logins}</datalist></label>
-          <label class="field"><span class="field-label">${escape(words.target)}</span><input name="target" class="mono" spellcheck="false" autocapitalize="off" placeholder="/data/claude" value="${escape(this.typed.target)}"><span class="field-hint">${escape(words.targetHint)}</span></label>
+          <label class="field"><span class="field-label">${escape(words.login)}</span><input name="login" list="lm-logins" spellcheck="false" autocapitalize="off" value="${escape(this.typed.login)}"><datalist id="lm-logins">${logins}</datalist></label>
+          <label class="field"><span class="field-label">${escape(words.target)}</span><input name="target" spellcheck="false" autocapitalize="off" placeholder="/data/claude" value="${escape(this.typed.target)}"><span class="field-hint">${escape(words.targetHint)}</span></label>
           <label class="lm-stop"><input name="stopAgents" type="checkbox"${this.typed.stopAgents ? " checked" : ""}><span>${escape(words.stopAgents)}<span class="field-hint">${escape(words.stopAgentsWhat)}</span></span></label>
           ${note}<footer class="welcome-foot"><span class="login-ways"></span><button class="sheet-go" type="submit"${busy}>${escape(this.sheet.busy ? words.looking : words.next)}</button></footer>`;
         break;
@@ -281,13 +281,13 @@ export class LoginMoveSheet {
       case "key": {
         const probed = this.probed!;
         body = `<h2 class="welcome-form-title">${escape(probed.known === "changed" ? words.changed : words.firstTime)}</h2>
-          <p class="remote-fingerprint mono">${escape(probed.fingerprint)}</p>
-          <p class="field-hint mono">${escape(probed.address)}</p>
+          <p class="remote-fingerprint">${escape(probed.fingerprint)}</p>
+          <p class="field-hint">${escape(probed.address)}</p>
           ${note}<footer class="welcome-foot"><span class="login-ways"><button class="text-button login-way" type="button" data-lm="back">${escape(words.back)}</button></span><button class="sheet-go" type="submit"${busy}>${escape(words.trust)}</button></footer>`;
         break;
       }
       case "running":
-        body = `<p class="welcome-form-what">${escape(words.running)}</p><pre class="lm-output mono"></pre>`;
+        body = `<p class="welcome-form-what">${escape(words.running)}</p><pre class="lm-output"></pre>`;
         break;
       case "done": {
         const record = this.record();
@@ -311,7 +311,7 @@ export class LoginMoveSheet {
             acts.push(`<button class="text-button quiet-button" type="button" data-lm="resume"${busy}>${escape(words.resume)}</button>`);
           }
         }
-        body = `<p class="welcome-form-what">${escape(said)}</p><pre class="lm-output mono">${escape(this.output)}</pre>${note}
+        body = `<p class="welcome-form-what">${escape(said)}</p><pre class="lm-output">${escape(this.output)}</pre>${note}
           <footer class="welcome-foot"><span class="login-ways">${acts.join("")}</span><button class="sheet-go" type="button" data-lm="close"${busy}>${escape(words.close)}</button></footer>`;
         break;
       }

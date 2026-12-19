@@ -10,6 +10,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Address, JobId, MachineName, ProcessIdentity, TownName};
 
+/// A remote capture identified by the terminal facts already delivered to
+/// its conversation. Neither a path nor the name of a different reader can
+/// be supplied by the caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capture {
+    pub resident: crate::ResidentId,
+    pub job: JobId,
+    pub call: String,
+    pub started: Timestamp,
+    pub finished: Timestamp,
+    pub output: crate::session::Fingerprint,
+}
+
 /// A resident's request to run a bash script.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunRequest {
@@ -429,6 +442,10 @@ pub struct JobProgram {
     /// Identifies the boot even if the starter dies before the supervisor
     /// publishes its own identity.
     pub starter: ProcessIdentity,
+    /// This supervisor must publish its identity under the job lock before
+    /// any shell can start. Older unmarked programs keep their old rule.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub registers_first: bool,
 }
 
 /// A host received an ended job's answer. The output name distinguishes

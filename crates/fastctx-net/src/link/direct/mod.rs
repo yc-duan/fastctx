@@ -17,6 +17,8 @@
 //! hub's bytes for machines whose own line to the hub is down.
 
 mod data;
+mod files;
+pub(super) use files::file_stream;
 mod listen;
 mod peer;
 
@@ -57,6 +59,7 @@ pub(crate) struct Direct {
     keepers: Mutex<HashMap<MachineName, Keeper>>,
     /// How each link stands, for the interfaces and the hub.
     seen: Mutex<BTreeMap<MachineName, LinkSeen>>,
+    transfers: tokio::sync::Notify,
     /// Calls other machines made over direct links that this one answers.
     answering: Mutex<HashMap<u64, Answering>>,
     /// The data connections other machines opened that no call here took
@@ -123,6 +126,8 @@ impl Drop for Listening {
 
 struct Keeper {
     at: Vec<SocketAddr>,
+    needed: Arc<tokio::sync::Notify>,
+    attempts: Arc<std::sync::atomic::AtomicU64>,
     task: JoinHandle<()>,
 }
 
@@ -189,6 +194,7 @@ impl Direct {
 
     fn mark(&self, peer: &MachineName, up: bool, why: Option<String>) {
         let mut seen = self.seen.lock();
+        self.transfers.notify_waiters();
         let previous = seen.get(peer).map(|link| link.up);
         let link = LinkSeen { peer: peer.clone(), up, ms: None, since: Timestamp::now(), why };
         if previous == Some(up) {
@@ -358,7 +364,11 @@ impl Inner {
         if !self.kind.is_computer() {
             let demand = self.direct.demand.lock();
             for member in view.machines() {
-                if !member.direct.is_empty() && demand.get(&member.name).is_some_and(|calls| *calls > 0) {
+                if !member.direct.is_empty()
+                    && demand.get(&member.name).is_some_and(|calls| *calls > 0)
+                    && may_talk(view, &view.me, &member.name)
+                    && view.me().is_some_and(|mine| !view.directory.direct_withheld(mine, member, Timestamp::now()))
+                {
                     wanted.insert(member.name.clone(), member.direct.clone());
                 }
             }
@@ -383,11 +393,13 @@ impl Inner {
                 continue;
             }
             // Kept on the control lines' thread (`crate::threads`).
+            let needed = Arc::new(tokio::sync::Notify::new());
+            let attempts = Arc::new(std::sync::atomic::AtomicU64::new(0));
             let task = fastctx_platform::task::spawn_on(
                 &crate::threads::lines(),
-                peer::keep(self.clone(), peer.clone(), at.clone()),
+                peer::keep(self.clone(), peer.clone(), at.clone(), needed.clone(), attempts.clone()),
             );
-            keepers.insert(peer, Keeper { at, task });
+            keepers.insert(peer, Keeper { at, task, needed, attempts });
         }
     }
 
@@ -479,7 +491,15 @@ impl Inner {
             return None;
         }
         let conn = self.direct.link(to)?;
-        if crate::message::login_asked(call).is_some() && !self.view().may_act_for(account, to) {
+        let view = self.view();
+        let peer = view.member(to)?;
+        if peer.key != conn.key || view.directory.direct_withheld(view.me()?, peer, Timestamp::now()) {
+            return None;
+        }
+        if (crate::message::login_asked(call).is_some()
+            || matches!(call, fastctx_types::remote::RemoteCall::ReserveAttachment { origin: Some(_), .. }))
+            && !view.may_act_for(account, to)
+        {
             return None;
         }
         Some(conn)

@@ -45,6 +45,7 @@ export interface ProblemWords {
   /** The machine's Claude Code said no version the World can read. */
   claudeVersionUnknown: string;
   /** The machine has no Claude Code, or no Codex, to start. */
+  agentLogin: string;
   claudeMissing: string;
   codexMissing: string;
   /** A fork that did not finish; it is made again from its source. */
@@ -103,6 +104,7 @@ export const zhProblems: ProblemWords = {
   },
   claudeTooOld: (oldest) => `该机器的 Claude Code 版本过旧，请升级到 ${oldest} 或更高版本`,
   claudeVersionUnknown: "无法识别该机器的 Claude Code 版本",
+  agentLogin: "请在「智能体」里重新登录，再发送这条消息。",
   claudeMissing: "该机器未安装 Claude Code",
   codexMissing: "该机器未安装 Codex",
   forkIncomplete: "分叉未完成，请从原对话重新分叉",
@@ -150,6 +152,7 @@ export const enProblems: ProblemWords = {
   },
   claudeTooOld: (oldest) => `This machine's Claude Code is too old. Update it to ${oldest} or later`,
   claudeVersionUnknown: "Can't tell which Claude Code this machine has",
+  agentLogin: "Sign in again under Agents, then resend this message.",
   claudeMissing: "This machine doesn't have Claude Code installed",
   codexMissing: "This machine doesn't have Codex installed",
   forkIncomplete: "This fork didn't finish. Fork the original conversation again",
@@ -167,7 +170,7 @@ export const enProblems: ProblemWords = {
 };
 
 const KNOWN: [RegExp, keyof ProblemWords][] = [
-  [/no answer came within two minutes/, "unanswered"],
+  [/no answer came within two minutes|No confirmation of (?:opening the conversation|reading the draft|updating the composer|sending the message|stopping the turn) within /, "unanswered"],
   [/that queued message is being delivered/, "alreadyGoing"],
   [/the draft was sent from another device|this draft was already sent/, "sentElsewhere"],
   [/current account view is unavailable/, "viewPending"],
@@ -175,6 +178,7 @@ const KNOWN: [RegExp, keyof ProblemWords][] = [
   [/assisted conversation predates host isolation/, "assistedOld"],
   [/unavailable in an assisted conversation/, "assistedCommand"],
   [/did not say a version the World can read/, "claudeVersionUnknown"],
+  [/Not logged in .{0,16}Please run \/login|Claude Code .{0,64}not logged in|Codex .{0,64}not logged in/i, "agentLogin"],
   [/Claude Code is not installed on/, "claudeMissing"],
   [/the workbench is not open in this login/, "workbenchClosed"],
   [/Codex is not installed on this machine/, "codexMissing"],

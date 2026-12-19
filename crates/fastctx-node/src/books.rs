@@ -7,7 +7,6 @@ pub(crate) use cleanup::resume;
 
 use std::io;
 
-use fastctx_hands::run::record;
 use fastctx_types::Address;
 use fastctx_types::layout::{ConversationDir, Kind};
 
@@ -141,15 +140,13 @@ pub(crate) fn in_flight(node: &Node, owner: &Address, directory: &ConversationDi
     if crate::inbox::answers::has_pending(directory)? || crate::stops::has_pending(directory)? {
         return Ok(true);
     }
-    {
-        for jobs in node.world.job_directories(&owner.machine, owner)? {
-            for path in crate::retention::entries(&jobs)? {
-                match path.extension().and_then(|extension| extension.to_str()) {
-                    Some("json") if crate::job_metadata::exists(&path.with_extension("owed"))? => return Ok(true),
-                    Some("json") if record::read(&path)?.end.is_none() => return Ok(true),
-                    _ => {}
-                }
-            }
+    let directories = node.world.job_directories(&owner.machine, owner)?;
+    if crate::job_index::active_in(&node.world, Some(&directories))?.next().transpose()?.is_some() {
+        return Ok(true);
+    }
+    for jobs in directories {
+        if !crate::job_metadata::owed::paths(&jobs)?.is_empty() {
+            return Ok(true);
         }
     }
     crate::here::has_pending(directory)

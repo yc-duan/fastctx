@@ -50,6 +50,11 @@ impl World {
         receive: &mut (impl Sink + Send),
         only_notes: bool,
     ) -> Result<LinesReply, Error> {
+        let machine = self
+            .line_sources
+            .lock()
+            .destination(&machine, &source)
+            .ok_or_else(|| Error::Other("the line source closed before it could be read".into()))?;
         let reply = if let Some(device) = self.device() {
             let mut reading = device.read_lines(machine, source, start, count, only_notes)?;
             loop {

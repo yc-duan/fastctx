@@ -226,9 +226,12 @@ async fn receive_here_locked(
         .ok_or_else(|| Failure::new(format!("no resident {to} lives on {}", node.machine())))?;
     // A session the user opened outside Fastctx and never brought in is
     // only heard through its own calls (`world-layers.md`): the World says
-    // nothing into it. The end of a job it started waits for its next call
-    // of a World tool, which carries it back with the answer.
-    if !about.world_managed() && !matches!(delivery.notice, Notice::JobEnded { .. }) {
+    // nothing into it. Its job result, or the fact that the result can
+    // no longer arrive, waits for its next call of a World tool.
+    if !about.world_managed()
+        && !matches!(delivery.notice, Notice::JobEnded { .. })
+        && !delivery.notice.delivery_failure()
+    {
         return Err(Failure::refused(OWN_SESSION));
     }
     let (reading, recipient, input) = (node.clone(), to.clone(), delivery.id.clone());
@@ -248,7 +251,9 @@ async fn receive_here_locked(
         Owed::Nobody => Vec::new(),
     };
     let directory = node.world.conversation(to);
-    if let Some(kind) = delivery.notice.along() {
+    if let Some(kind) = delivery.notice.along()
+        && !delivery.notice.delivery_failure()
+    {
         // Told again before it went in: what has not gone anywhere yet goes
         // no more; what a mod holds, it drops (`claude::into_inbox`).
         let replaced: Vec<NoticeId> = {
@@ -304,7 +309,11 @@ async fn receive_here_locked(
         if let Some(refused) = closed_since_kept(node, to, &pending.delivery.id).await {
             return refused;
         }
-        node.idle_probes.touched(to);
+        if pending.delivery.notice.delivery_failure() {
+            node.residents.pending_changed(to);
+        } else {
+            node.idle_probes.touched(to);
+        }
         crate::goals::engine::input_changed(node, to);
         if words {
             crate::timeline::described(node, to);
@@ -321,12 +330,6 @@ async fn receive_here_locked(
     if !kept {
         if let Some(why) = uncertainty(&directory, &pending.delivery.id).await? {
             return Ok(Landed::Uncertain { why });
-        }
-        if matches!(pending.delivery.notice, Notice::Sentinel { .. })
-            && let Some(current) = read(&directory, &pending.delivery.id).await?
-            && current.state == PendingState::Waiting
-        {
-            return hand_over_locked(node, to, &about, &directory, current).await;
         }
         // The same thing told again: it is on its way or went in already.
         return Ok(Landed::Waiting { why: None, answered: answered(node, to, &about) });
@@ -533,13 +536,8 @@ async fn hand_over_locked(
             answered: answered(node, to, about),
         });
     }
-    if matches!(pending.delivery.notice, Notice::Sentinel { .. })
-        && read(directory, &pending.delivery.id).await?.is_none_or(|current| current.state != PendingState::Waiting)
-    {
-        return Ok(Landed::Waiting { why: None, answered: answered(node, to, about) });
-    }
     if pending.delivery.notice.along().is_some()
-        && about.host.agent.as_str() != "claude"
+        && (about.host.agent.as_str() != "claude" || pending.delivery.notice.delivery_failure())
         && node.residents.now(to).is_none_or(|now| now.turn.is_none())
     {
         return Ok(Landed::Waiting { why: None, answered: true });
@@ -642,7 +640,6 @@ async fn hand_over_locked(
         return landed;
     }
     let why = None;
-    let sentinel = matches!(pending.delivery.notice, Notice::Sentinel { .. });
     if about.world_managed()
         && matches!(about.host.agent.as_str(), "codex" | crate::antigravity::HOST)
         && let Some(thread) = &about.session
@@ -654,16 +651,8 @@ async fn hand_over_locked(
             });
         }
         match into_thread(node, to, thread, directory, pending.clone()).await {
-            Ok(landed) => {
-                if sentinel {
-                    crate::sentinels::report(node, &format!("delivery {to}"), None);
-                }
-                return Ok(landed);
-            }
+            Ok(landed) => return Ok(landed),
             Err(failure) => {
-                if sentinel {
-                    crate::sentinels::report(node, &format!("delivery {to}"), Some(failure.message.clone()));
-                }
                 if crate::lifecycle::retry::still_waiting(directory, &pending.delivery.id).await {
                     return crate::lifecycle::retry::defer(node, to, &pending.delivery.id, &failure.message).await;
                 }
@@ -818,23 +807,17 @@ async fn submit_thread(
             return crate::lifecycle::retry::defer(node, id, &pending.delivery.id, &error.message).await.map(Some);
         }
     };
-    // Its tools start before the words go in, outside the lock others' words
-    // and its turns' ends wait on.
-    if single {
-        if idle_only && (node.residents.now(id).is_some_and(|now| now.turn.is_some()) || codex.running_turn().is_some())
-        {
-            withdraw(directory, &pending.delivery.id).await?;
-            let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
-            node.words.gone_in(&here, [pending.delivery.id.as_str()]);
-            return Ok(None);
-        }
-        if keep(directory, &pending).await? {
-            if let Some(refused) = closed_since_kept(node, id, &pending.delivery.id).await {
-                return refused.map(Some);
-            }
-            node.idle_probes.touched(id);
-            crate::goals::engine::input_changed(node, id);
-        }
+    // Both callers have already kept this input. The current inbox under
+    // the speech lock decides whether it still waits. Re-inserting it here
+    // could revive a withdrawn input and waits behind unrelated commits.
+    if single
+        && idle_only
+        && (node.residents.now(id).is_some_and(|now| now.turn.is_some()) || codex.running_turn().is_some())
+    {
+        withdraw(directory, &pending.delivery.id).await?;
+        let here = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
+        node.words.gone_in(&here, [pending.delivery.id.as_str()]);
+        return Ok(None);
     }
     // A paused subject's words wait before they take any room in the login.
     if let Some(said) = crate::risk::refusal(node, &about) {
@@ -884,9 +867,6 @@ async fn submit_thread(
         }
         return Ok(Some(Landed::Waiting { why: Some(crate::handoff::Handoff::waiting_why(node)), answered: true }));
     };
-    if single && keep(directory, &pending).await? {
-        crate::goals::engine::input_changed(node, id);
-    }
     // What rides with the next turn does not go into a turn the user stopped
     // that has not ended yet, alone or before other words; read holding the
     // resident's speech, as the stop's own check is.
@@ -909,16 +889,7 @@ async fn submit_thread(
             .map_err(|error| Failure::new(format!("reading what waits: {error}")))?
     };
     if !waits {
-        if let Some(why) = uncertainty(directory, &pending.delivery.id).await? {
-            return Ok(Some(Landed::Uncertain { why }));
-        }
-        return match input_turn(directory, &pending.delivery.id).await? {
-            Some(turn) => Ok(Some(Landed::JoinedTurn { turn })),
-            None => Ok(Some(Landed::Waiting {
-                why: Some("this delivery is already recorded; it was not submitted again".to_string()),
-                answered: true,
-            })),
-        };
+        return recorded(directory, &pending.delivery.id).await;
     }
     let audience = if batch.iter().any(|pending| pending.working)
         && crate::goals::replies::inherits(node, id).await.map_err(|error| Failure::new(error.to_string()))?
@@ -948,6 +919,47 @@ async fn submit_thread(
     // meanwhile, as answers leave out what another holds.
     let (notes, context, held_opening) =
         if opening { crate::context::turn::for_turn(node, id).await? } else { (Vec::new(), None, None) };
+    let mut input = match batch.as_slice() {
+        // A fact of its own work reads best as the output of the tool that
+        // started it.
+        // Codex does not attach a client message id to toolOutput. A
+        // notification joining a running turn needs the same recoverable
+        // identity as all other in-flight notices.
+        [only]
+            if (opening || about.host.agent.as_str() != "codex")
+                && as_tool_output(&[&only.delivery.notice], along_only) =>
+        {
+            Input::ToolOutput {
+                name: "run".to_string(),
+                namespace: None,
+                output: told::told(&only.delivery.notice, Some(&node.machine())),
+            }
+        }
+        batch if batch.iter().any(|kept| matches!(kept.delivery.notice, Notice::Attached { .. })) => Input::Messages(
+            batch
+                .iter()
+                .map(|kept| {
+                    let images = match &kept.delivery.notice {
+                        Notice::Attached { message, .. } => message
+                            .attachments
+                            .iter()
+                            .filter(|attachment| attachment.is_image() && node.is_me(&attachment.owner.machine))
+                            .map(|attachment| attachment.path.clone())
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    let text = told::told(&kept.delivery.notice, Some(&node.machine()));
+                    fastctx_hosts::codex::InputMessage { text, images }
+                })
+                .collect(),
+        ),
+        batch => {
+            let here = node.machine();
+            Input::Text(batch.iter().map(|kept| said(&kept.delivery.notice, &here)).collect::<Vec<_>>().join("\n\n"))
+        }
+    };
+    let identified = !matches!(input, Input::ToolOutput { .. });
+    crate::context::turn::prepend(&mut input, &notes);
     let (kept, stamp, held) = (
         batch.clone(),
         crate::context::input::stamp(&notes),
@@ -955,57 +967,15 @@ async fn submit_thread(
     );
     let mut handover = crate::delivery::local(directory, move |directory| {
         let _held = held;
-        crate::delivery::begin_with_context(directory, kept, context, stamp)
+        crate::delivery::sending(directory, kept, context, stamp)
     })
     .await
     .map_err(|error| Failure::new(error.to_string()))?;
-    let client = Some(format!("{}{}", fastctx_hosts::codex::WORLD_CLIENT, handover.id));
-    let (mut input, client) = match batch.as_slice() {
-        // A fact of its own work reads best as the output of the tool that
-        // started it.
-        [only] if as_tool_output(&[&only.delivery.notice], along_only) => (
-            Input::ToolOutput {
-                name: "run".to_string(),
-                namespace: None,
-                output: told::told(&only.delivery.notice, Some(&node.machine())),
-            },
-            None,
-        ),
-        batch if batch.iter().any(|kept| matches!(kept.delivery.notice, Notice::Attached { .. })) => (
-            Input::Messages(
-                batch
-                    .iter()
-                    .map(|kept| {
-                        let images = match &kept.delivery.notice {
-                            Notice::Attached { message, .. } => message
-                                .attachments
-                                .iter()
-                                .filter(|attachment| attachment.is_image() && node.is_me(&attachment.owner.machine))
-                                .map(|attachment| attachment.path.clone())
-                                .collect(),
-                            _ => Vec::new(),
-                        };
-                        let text = told::told(&kept.delivery.notice, Some(&node.machine()));
-                        fastctx_hosts::codex::InputMessage { text, images }
-                    })
-                    .collect(),
-            ),
-            client,
-        ),
-        batch => {
-            let here = node.machine();
-            (
-                Input::Text(
-                    batch.iter().map(|kept| said(&kept.delivery.notice, &here)).collect::<Vec<_>>().join("\n\n"),
-                ),
-                client,
-            )
-        }
-    };
-    crate::context::turn::prepend(&mut input, &notes);
-    for kept in &batch {
-        set_state(directory, &kept.delivery.id, PendingState::Sending).await?;
+    if handover.turn.is_some() || handover.unresolved.is_some() {
+        return recorded(directory, &pending.delivery.id).await;
     }
+    let client = identified.then(|| format!("{}{}", fastctx_hosts::codex::WORLD_CLIENT, handover.id));
+    let identifiable = client.is_some() && about.host.agent.as_str() == "codex" && about.world_managed();
     let sending = if along_only {
         let Input::Text(text) = input else { unreachable!("non-waking notices are text facts") };
         codex.send_to_running(text, client).await
@@ -1048,7 +1018,8 @@ async fn submit_thread(
             return Ok(Some(Landed::Uncertain { why }));
         }
     };
-    if let Err(error) = bind(node, id, directory, &mut handover, &sent.turn).await {
+    let joined = (identifiable && sent.joined).then(|| thread.to_owned());
+    if let Err(error) = bind_receipt(node, id, directory, &mut handover, &sent.turn, joined).await {
         let accepted = input_turn(directory, &pending.delivery.id).await?;
         if accepted.as_deref() != Some(&sent.turn) {
             return Err(error);
@@ -1127,6 +1098,17 @@ pub async fn bind(
     handover: &mut crate::delivery::Handover,
     turn: &str,
 ) -> Result<(), Failure> {
+    bind_receipt(node, id, directory, handover, turn, None).await
+}
+
+async fn bind_receipt(
+    node: &Arc<Node>,
+    id: &ResidentId,
+    directory: &ConversationDir,
+    handover: &mut crate::delivery::Handover,
+    turn: &str,
+    joined: Option<String>,
+) -> Result<(), Failure> {
     let (mut kept, key, working, resident, held) = (
         handover.clone(),
         turn.to_string(),
@@ -1136,7 +1118,7 @@ pub async fn bind(
     );
     *handover = crate::delivery::local(directory, move |directory| {
         let _held = held;
-        crate::delivery::accept(directory, &mut kept, &key)?;
+        crate::delivery::accepted(directory, &mut kept, &key, joined)?;
         if let Some(receipt) = &kept.context {
             crate::context::turn::accepted(&working, &resident, receipt)?;
         }
@@ -1264,7 +1246,9 @@ pub fn heard(node: &Arc<Node>, id: &ResidentId, delivery: &Delivery, turn: &str)
         return Ok(());
     }
     let directory = node.world.conversation(id);
-    if crate::delivery::event(&directory, &format!("heard:{}", delivery.id), &event)? {
+    let heard = format!("heard:{}", delivery.id);
+    let arrived = crate::delivery::event(&directory, &heard, &event)?;
+    if arrived {
         node.watchers.publish(id, &event);
     }
     // The user's first words name the conversation where its host does not,
@@ -1272,9 +1256,28 @@ pub fn heard(node: &Arc<Node>, id: &ResidentId, delivery: &Delivery, turn: &str)
     // beside its first turn (`codex_title`).
     if matches!(from, Speaker::User { .. }) {
         let words = crate::turns::opening(&text, FIRST_WORDS_CHARS);
-        if !words.is_empty() {
+        let eligible = matches!(event.happened, Happened::Heard { notice: None, .. })
+            && node.residents.about(id).is_some_and(|(about, _)| !about.side && matches!(about.origin, Origin::User));
+        let input = if !eligible {
+            None
+        } else if arrived {
+            Some(event.at)
+        } else {
+            // The immutable receipt can survive a crash before now.json
+            // is published. A replay retains the original consent time.
+            let key = fixed_id("event", &[&heard]);
+            crate::session_record::keyed(&directory, key.as_str())?.map(|kept| kept.at)
+        };
+        if input.is_some() || !words.is_empty() {
             node.residents.change_now(&node.world, id, |now| {
-                now.first_words.get_or_insert(words);
+                if !words.is_empty() {
+                    now.first_words.get_or_insert(words);
+                }
+                if let Some(at) = input
+                    && (arrived || now.latest_input.as_ref().is_none_or(|(_, since)| *since < at))
+                {
+                    now.latest_input = Some((delivery.id.clone(), at));
+                }
             })?;
         }
         if let Some((about, _)) = node.residents.about(id) {
@@ -1296,12 +1299,17 @@ pub fn heard(node: &Arc<Node>, id: &ResidentId, delivery: &Delivery, turn: &str)
     Ok(())
 }
 
-async fn set_state(directory: &ConversationDir, id: &NoticeId, state: PendingState) -> Result<(), Failure> {
-    let (directory, id) = (directory.clone(), id.clone());
-    fastctx_platform::task::spawn_blocking(move || crate::inbox::set_state(&directory, &id, state))
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?
-        .map_err(|error| Failure::new(format!("keeping what is on its way: {error}")))
+async fn recorded(directory: &ConversationDir, id: &NoticeId) -> Result<Option<Landed>, Failure> {
+    if let Some(why) = uncertainty(directory, id).await? {
+        return Ok(Some(Landed::Uncertain { why }));
+    }
+    match input_turn(directory, id).await? {
+        Some(turn) => Ok(Some(Landed::JoinedTurn { turn })),
+        None => Ok(Some(Landed::Waiting {
+            why: Some("this delivery is already recorded; it was not submitted again".to_string()),
+            answered: true,
+        })),
+    }
 }
 
 /// Something kept went in: it is no longer kept, and its id is known.
@@ -1332,7 +1340,18 @@ pub async fn restore(node: &Arc<Node>, residents: &[crate::residents::OnRecord])
             // Deleted since it was listed: nothing of it is left to restore.
             let Some(speaking) = node.residents.speaking(&resident.id) else { return Ok(()) };
             let _speaking = speaking.lock().await;
-            for mut handover in crate::delivery::local(&directory, crate::delivery::handovers::active).await? {
+            let thread = (resident.about.host.agent.as_str() == "codex" && resident.about.world_managed())
+                .then(|| resident.about.session.clone())
+                .flatten();
+            let active = crate::delivery::local(&directory, move |directory| {
+                let active = crate::delivery::handovers::active(directory)?;
+                if let Some(thread) = thread {
+                    crate::codex::steering::resume(directory, &thread, &active)?;
+                }
+                Ok(active)
+            })
+            .await?;
+            for mut handover in active {
                 if let Some(turn) = handover.turn.clone() {
                     bind(node, &resident.id, &directory, &mut handover, &turn)
                         .await
@@ -1429,11 +1448,9 @@ struct Batch {
 /// steers the turn; later ones are sent separately, preserving both order
 /// and each message's speaker framing; facts that only ride with a turn may
 /// precede its first actual input. One handover takes as much as it holds,
-/// a longer wait goes over several turns, and only as much of the wait is
-/// read as goes in, with the one after.
-/// What goes in one handover with `own`, oldest first. With the running
-/// turn one the user stopped (`stopped`), what rides with the next turn
-/// stays behind for it.
+/// a longer wait goes over several handovers. When passive facts fill
+/// the first batch, keep looking for the input that can start a turn.
+/// A stopped turn leaves those facts behind for the next one.
 fn next_batch(
     node: &Node,
     id: &ResidentId,
@@ -1457,15 +1474,31 @@ fn next_batch(
                 continue;
             }
             // The handover's own fields and framing keep a tenth of its budget.
-            let size = serde_json::to_vec(&kept).map_or(0, |encoded| encoded.len());
-            if closed || !batch.is_empty() && (batch.len() == INPUTS || bytes + size > BYTES / 10 * 9) {
-                after = Some(kept);
+            let size = fastctx_types::json_size(&kept).unwrap_or(0);
+            if closed {
+                after.get_or_insert(kept);
                 return Ok(std::ops::ControlFlow::Break(()));
             }
+            let starts_turn = kept.delivery.notice.along().is_none();
+            let full = |count, total: usize| count == INPUTS || total.saturating_add(size) > BYTES / 10 * 9;
+            if !starts_turn && (after.is_some() || !batch.is_empty() && full(batch.len(), bytes)) {
+                after.get_or_insert(kept);
+                continue;
+            }
+            // An idle host cannot accept a batch consisting solely of
+            // passive facts. The first deferred one rides the turn instead.
+            while !batch.is_empty() && full(batch.len(), bytes) {
+                let deferred = batch.pop().expect("a nonempty prefix");
+                bytes = bytes.saturating_sub(fastctx_types::json_size(&deferred).unwrap_or(0));
+                after = Some(deferred);
+            }
             waits |= kept.delivery.id == *own;
-            bytes += size;
-            closed = kept.delivery.notice.along().is_none();
+            bytes = bytes.saturating_add(size);
+            closed = starts_turn;
             batch.push(kept);
+            if closed && after.is_some() {
+                return Ok(std::ops::ControlFlow::Break(()));
+            }
         }
         Ok(std::ops::ControlFlow::Continue(()))
     })?;
@@ -1553,7 +1586,7 @@ async fn recover_held(
             }
             continue;
         }
-        if handover.turn.is_none() && (handover.attempting || handover.unresolved.is_some()) && written_before {
+        if handover.turn.is_none() && written_before {
             // A stop before all of its inputs were marked as being sent came
             // before any of them went: they wait again, as after a refusal.
             let id = handover.id.clone();
@@ -1618,35 +1651,24 @@ async fn recover_held(
         )
         .await?;
     }
-    // What can open a turn first, a sentinel's finding before the rest.
-    crate::delivery::local(&directory, |directory| {
-        first_waiting(directory, |input| {
-            (input.delivery.notice.along().is_some(), !matches!(input.delivery.notice, Notice::Sentinel { .. }))
-        })
-    })
-    .await
+    crate::delivery::local(&directory, first_waiting).await
 }
 
-/// The first of what waits whose `rank` is least: what waits is read only
-/// until one of the least possible rank, `(false, false)`, is found.
-fn first_waiting(
-    directory: &ConversationDir,
-    rank: impl Fn(&Pending) -> (bool, bool),
-) -> std::io::Result<Option<Pending>> {
-    let mut best: Option<((bool, bool), Pending)> = None;
+/// Prefer the oldest input that can start a turn. If there is none,
+/// the oldest accompanying notice can still join a running turn.
+fn first_waiting(directory: &ConversationDir) -> std::io::Result<Option<Pending>> {
+    let mut first = None;
     crate::inbox::pages(directory, |page| {
         for input in page.into_iter().filter(|input| input.state == PendingState::Waiting) {
-            let ranked = rank(&input);
-            if best.as_ref().is_none_or(|(least, _)| ranked < *least) {
-                best = Some((ranked, input));
-                if ranked == (false, false) {
-                    return Ok(std::ops::ControlFlow::Break(()));
-                }
+            if input.delivery.notice.along().is_none() {
+                first = Some(input);
+                return Ok(std::ops::ControlFlow::Break(()));
             }
+            first.get_or_insert(input);
         }
         Ok(std::ops::ControlFlow::Continue(()))
     })?;
-    Ok(best.map(|(_, input)| input))
+    Ok(first)
 }
 
 /// What was recovered goes on: the words waiting first ask to be delivered,
@@ -1679,10 +1701,7 @@ pub fn resume(node: &Arc<Node>, runtime: &tokio::runtime::Handle) {
             let result = async {
                 let Some(speaking) = node.residents.speaking(&resident.id) else { return Ok(()) };
                 let guard = speaking.lock().await;
-                let waiting = crate::delivery::local(&directory, |directory| {
-                    first_waiting(directory, |input| (input.delivery.notice.along().is_some(), false))
-                })
-                .await?;
+                let waiting = crate::delivery::local(&directory, first_waiting).await?;
                 drop(guard);
                 if let Some(input) = waiting {
                     hand_over(&node, &resident.id, &resident.about, &directory, input)

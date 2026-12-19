@@ -119,7 +119,7 @@ pub(crate) type Slot = Arc<tokio::sync::Mutex<Copy>>;
 #[derive(Default)]
 pub(crate) struct State {
     pub copies: Mutex<BTreeMap<String, Slot>>,
-    pub folders: Mutex<BTreeMap<PathBuf, Folder>>,
+    pub(super) folders: Mutex<super::folders::Folders>,
     pub routes: Mutex<BTreeMap<String, Route>>,
     /// Taken shared by a document's write and alone by what withdraws
     /// documents and folders: a write never lands after its withdrawal.
@@ -243,7 +243,7 @@ impl State {
         })?;
         each(&root(world).join("folders"), &mut |path| {
             let folder: Folder = serde_json::from_slice(&fastctx_platform::disk::read(path)?)?;
-            self.folders.lock().insert(folder.path.clone(), folder);
+            self.folders.lock().insert(folder);
             Ok(())
         })?;
         *loaded = true;
@@ -253,8 +253,10 @@ impl State {
 
     pub(crate) fn remove(&self, id: &str) {
         self.copies.lock().remove(id);
-        self.routes.lock().remove(id);
-        self.paths.lock().retain(|_, value| value != id);
+        let route = self.routes.lock().remove(id);
+        if let Some(route) = route {
+            self.forget_path(id, &route.path);
+        }
     }
 
     pub(crate) fn at(&self, path: &Path) -> Option<Slot> {
@@ -284,10 +286,25 @@ impl State {
         slot
     }
 
-    pub(crate) fn relocated(&self, copy: &Copy) {
-        let id = copy.id();
-        self.paths.lock().retain(|_, value| value != &id);
-        self.paths.lock().insert(path_key(&copy.path), id);
+    fn forget_path(&self, id: &str, former: &Path) {
+        let path = path_key(former);
+        let mut paths = self.paths.lock();
+        if paths.get(&path).is_some_and(|current| current == id) {
+            paths.remove(&path);
+        }
+    }
+
+    pub(super) fn relocated(&self, id: String, route: Route) {
+        let next = path_key(&route.path);
+        let previous = self.routes.lock().insert(id.clone(), route);
+        let mut paths = self.paths.lock();
+        if let Some(previous) = previous {
+            let old = path_key(&previous.path);
+            if old != next && paths.get(&old) == Some(&id) {
+                paths.remove(&old);
+            }
+        }
+        paths.insert(next, id);
     }
 }
 

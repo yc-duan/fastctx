@@ -13,8 +13,7 @@ import { lendTitles } from "../world/names";
 import type { Address } from "../world/events";
 import type { MachineWho, ResidentNow, RunningJob, WhoFor, WhoReply } from "../world/world";
 import { keepNetwork, shownNetwork, viewOf } from "./network";
-import { noteOpened } from "./app-opened";
-import { signal, type Signal } from "./signals";
+import { batch, signal, type Signal } from "./signals";
 
 export interface Store {
   /** Whether the World is really there, or a specimen stands in. */
@@ -58,15 +57,15 @@ export function createStore(specimen?: () => { world: WorldNow; now: Date }): St
     const now = written(given);
     remember(now);
     lendTitles([...residentsOf(now, true), ...unreachedOf(now, true)]);
-    whole.set(now);
-    world.set(viewOf(now, shownNetwork(now)));
-    if (live) noteOpened(now);
+    batch(() => {
+      whole.set(now);
+      world.set(viewOf(now, shownNetwork(now)));
+    });
   };
   const showNetwork = (hub: string) => {
     keepNetwork(hub);
     const now = whole.peek();
     if (now) world.set(viewOf(now, shownNetwork(now)));
-    if (now && live) noteOpened(now);
   };
   const trouble = signal<string | null>(null);
   const clock = signal(new Date());
@@ -177,16 +176,22 @@ export function createStore(specimen?: () => { world: WorldNow; now: Date }): St
     );
   };
   begin();
+  let issued = 0;
+  let applied = 0;
   const refresh = async () => {
     const before = pieces;
+    const request = ++issued;
     try {
       const now = await worldNow(knownMachines());
-      if (pieces !== before) return;
+      // A late refresh must not roll back the directory a newer read
+      // already showed, even while the watch stays quiet.
+      if (pieces !== before || request < applied) return;
+      applied = request;
       failed = null;
       say();
       came(now);
     } catch (error) {
-      if (pieces !== before || broken === null) return;
+      if (pieces !== before || request < applied || broken === null) return;
       failed = String(error);
       say();
     }

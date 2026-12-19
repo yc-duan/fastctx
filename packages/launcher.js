@@ -3,6 +3,7 @@
 
 const { spawn } = require('node:child_process');
 const { constants } = require('node:os');
+const { dirname, join } = require('node:path');
 
 const platforms = {
   'win32-x64': '@fastctx/win32-x64',
@@ -18,11 +19,13 @@ function main() {
   const name = platforms[platform];
   if (!name) throw new Error(`Unsupported platform: ${platform}`);
   const version = require('./package.json').version;
-  const installed = require(`${name}/package.json`).version;
+  const manifest = require.resolve(`${name}/package.json`);
+  const installed = require(manifest).version;
   if (installed !== version) {
     throw new Error(`${name} is ${installed}; this launcher requires ${version}`);
   }
-  const binary = require.resolve(`${name}/bin/fastctx${process.platform === 'win32' ? '.exe' : ''}`);
+  // Keep the executable and the checked manifest in the same package.
+  const binary = join(dirname(manifest), 'bin', process.platform === 'win32' ? 'fastctx.exe' : 'fastctx');
   // Old upgraders start this exact file with their original Node executable.
   // Inherited handles keep the TUI's terminal; FINALIZE reaches native main.
   const child = spawn(binary, process.argv.slice(2), { stdio: 'inherit', env: process.env });

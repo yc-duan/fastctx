@@ -8,10 +8,8 @@
 // While the first words are on their way the dots are pencil, not ink;
 // waiting on the user, they stand still in the accent.
 //
-// It is there for the whole of a turn, whatever the turn is doing, and it
-// is a boundary: above it what the session has taken in, below it words
-// sent that it has not read yet. It comes in softly and goes at once, when
-// the turn ends or is stopped. The dots go on where the system asks for
+// The line stays at the end through local sends and late receipts.
+// It leaves when the turn ends or stops. The dots go on with
 // less motion: they are the one sign that the model is at work.
 
 import type { StartShown } from "./model";
@@ -296,14 +294,14 @@ export class TurnLine {
     else this.enlist();
     if (!fresh) return;
     this.tick();
-    if (!drawn) return;
+    if (!drawn || !this.element.isConnected) return;
     const duration = time(getComputedStyle(this.element), "--line-in");
     if (duration > 0) this.element.animate([{ "--rise": 0 }, { "--rise": 1 }], { duration, delay: after, easing: curve("--ease-out"), fill: "backwards" });
   }
 
   /** Takes the line away at once. */
   remove(): void {
-    if (!this.element.isConnected) return;
+    // A cached page can finish while detached. Clear its state there too.
     for (const animation of this.element.getAnimations()) animation.cancel();
     this.element.remove();
     clearTimeout(this.ticking);

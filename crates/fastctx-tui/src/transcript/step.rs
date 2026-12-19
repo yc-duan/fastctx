@@ -187,8 +187,9 @@ fn headline(tool: &Tool) -> Headline {
         Does::Edit { changes } => {
             let (mut added, mut removed) = (0, 0);
             for change in changes {
-                added += change.diff.lines().filter(|line| line.starts_with('+') && !line.starts_with("+++")).count();
-                removed += change.diff.lines().filter(|line| line.starts_with('-') && !line.starts_with("---")).count();
+                let (plus, minus) = change.line_counts();
+                added += plus;
+                removed += minus;
             }
             let (act, object) = match changes.as_slice() {
                 [one] => match &one.how {
@@ -425,19 +426,23 @@ pub(super) fn under(ctx: &Ctx, tool: &Tool, open: bool, width: usize) -> Vec<Lin
                 };
                 plain(&mut lines, &path, Role::Muted);
             }
-            let diff: Vec<(Option<u64>, &str)> =
-                numbered(&change.diff).into_iter().filter(|(_, line)| open || line.starts_with(['+', '-'])).collect();
-            let digits = digits(diff.iter().take(most_diff).filter_map(|(number, _)| *number));
-            for (number, line) in diff.iter().take(most_diff) {
-                let role = match line.chars().next() {
-                    Some('+') => Role::Alive,
-                    Some('-') => Role::Wrong,
+            use fastctx_types::run_facts::DiffLineKind as Kind;
+            let mut rows = fastctx_types::session::patch::lines(&change.diff)
+                .filter(|row| open || matches!(row.kind, Kind::Added | Kind::Removed));
+            let visible: Vec<_> = rows.by_ref().take(most_diff).collect();
+            let digits = digits(visible.iter().filter_map(|row| row.after.or(row.before)));
+            for row in visible {
+                let role = match row.kind {
+                    Kind::Added => Role::Alive,
+                    Kind::Removed => Role::Wrong,
                     _ => Role::Faint,
                 };
-                plain(&mut lines, &format!("{} {line}", number_cell(*number, digits)), role);
+                let cell = number_cell(row.after.or(row.before), digits);
+                plain(&mut lines, &format!("{cell} {}", row.raw), role);
             }
-            if diff.len() > most_diff {
-                plain(&mut lines, &words.more_lines_after(diff.len() - most_diff), Role::Faint);
+            let hidden = rows.count();
+            if hidden > 0 {
+                plain(&mut lines, &words.more_lines_after(hidden), Role::Faint);
             }
             if !open {
                 break;
@@ -514,6 +519,8 @@ pub(super) fn under(ctx: &Ctx, tool: &Tool, open: bool, width: usize) -> Vec<Lin
         match piece {
             Content::Text { text } => output.extend(text.lines().map(str::to_string)),
             Content::Image { mime, .. } | Content::ImageRef { mime, .. } => output.push(words.image(mime)),
+            Content::AudioUrl { url } if url.starts_with("data:") => output.push(words.block("audio")),
+            Content::ImageUrl { url } if url.starts_with("data:") => output.push(words.block("image")),
             Content::ImageUrl { url } | Content::AudioUrl { url } => output.push(url.clone()),
             // A block of a kind the World does not read, by its type.
             Content::Other { block } => {
@@ -556,48 +563,6 @@ pub(super) fn under(ctx: &Ctx, tool: &Tool, open: bool, width: usize) -> Vec<Lin
             line
         })
         .collect()
-}
-
-/// The lines of a unified diff, without its file headers, each with its
-/// number in the file: what it is now, or what it was for a line taken out;
-/// none for a hunk's head.
-fn numbered(diff: &str) -> Vec<(Option<u64>, &str)> {
-    let (mut before, mut after) = (0u64, 0u64);
-    let mut out = Vec::new();
-    for line in diff.lines() {
-        if line.starts_with("+++") || line.starts_with("---") {
-            continue;
-        }
-        if let Some(head) = line.strip_prefix("@@") {
-            // `@@ -12,5 +12,6 @@`: where each side of the hunk begins.
-            let start = |sign: char| {
-                head.split_whitespace()
-                    .find_map(|part| part.strip_prefix(sign))
-                    .and_then(|part| part.split(',').next())
-                    .and_then(|first| first.parse::<u64>().ok())
-            };
-            before = start('-').unwrap_or(before);
-            after = start('+').unwrap_or(after);
-            out.push((None, line));
-            continue;
-        }
-        match line.chars().next() {
-            Some('+') => {
-                out.push((Some(after), line));
-                after += 1;
-            }
-            Some('-') => {
-                out.push((Some(before), line));
-                before += 1;
-            }
-            _ => {
-                out.push((Some(after), line));
-                before += 1;
-                after += 1;
-            }
-        }
-    }
-    out
 }
 
 /// How many digits the largest of `numbers` takes.

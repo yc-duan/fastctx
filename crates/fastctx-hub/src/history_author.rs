@@ -35,7 +35,7 @@ pub(crate) fn check(
                 return legacy(author, submitted, now);
             }
             let (conversation, _) = owners
-                .resolve(directory.all, actor, address)
+                .resolve(&directory, actor, address)
                 .map_err(|_| "the history author is not a registered conversation for this account")?;
             if &conversation.account != actor {
                 return Err("the history author's conversation belongs to a different account".into());

@@ -10,6 +10,7 @@ pub(crate) fn seed(hub: &Hub, standings: &[Standing]) -> Vec<oneshot::Receiver<S
             standing,
             &standing.from,
             0,
+            false,
         )
         .expect("one standing for each probe stream");
         let (cut, receiver) = oneshot::channel();

@@ -277,7 +277,7 @@ pub(crate) async fn prepare_here(
                 || (matches!(resource, Resource::History { .. })
                     && !fastctx_platform::disk::is_dir(root.path().join("history")))
             {
-                super::sync::conversation(node, &link, conversation).await.map_err(failure)?;
+                super::discovery::prepare(node, &link, conversation).await.map_err(failure)?;
             }
             if matches!(resource, Resource::History { .. }) {
                 root.path().join("history")

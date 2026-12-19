@@ -1,7 +1,7 @@
 // The World's own doings in the deeds specimen (`deeds.ts`): a model
 // trained on one machine in the background and waited for, its weights
 // copied to another, a plot and a page of a datasheet looked at, a page
-// published, a stray job stopped, the plan written, a sentinel set and the
+// published, a stray job stopped, the plan written, and the
 // goal completed. Each prints what the World prints for it, and carries
 // the steps the World told of it: the `on` that sent it, and what it did in
 // the job that `on` started.
@@ -51,7 +51,6 @@ export function worldWork(s: Script, user: Speaker): void {
     1,
   );
   s.tool("t4", stepped(run("on laptop fastctx stop j-p0q1r2", "=== run on laptop (exited 0) ===", "=== stop j-p0q1r2 on lab (stopped) ===", { duration_ms: 400 }), { kind: "stop", what: "j-p0q1r2", on: "lab", how: "stopped" }), 1);
-  s.tool("t4", stepped(run("on laptop fastctx sense '训练的验证误差降到 0.005 以下' --tell '可以停了，接进控制环'", "=== run on laptop (exited 0) ===", "", { duration_ms: 300 }), { kind: "sense", sentinel: "s-41c2", condition: "训练的验证误差降到 0.005 以下" }), 1);
   s.say("t4", "thinking", "**Waiting for the run on gpu**", 2);
   s.tool(
     "t4",

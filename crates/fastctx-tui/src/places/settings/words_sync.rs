@@ -203,7 +203,7 @@ impl Words {
             0 => self.pick("同步中", "Catching up"),
             1 => self.pick("未报告", "Not reporting"),
             2 => self.pick("离线", "Offline"),
-            _ => self.pick("已同步", "Caught up"),
+            _ => self.pick("下载已同步", "Downloads up to date"),
         }
     }
 
@@ -264,8 +264,8 @@ impl Words {
 
     pub(crate) fn sync_why_synced(&self, ago: &str) -> String {
         match self.lang {
-            Lang::Zh => format!("已同步，{ago}确认"),
-            Lang::En => format!("Caught up, confirmed {ago}"),
+            Lang::Zh => format!("下载已同步，{ago}确认"),
+            Lang::En => format!("Downloads up to date, confirmed {ago}"),
         }
     }
 

@@ -2,7 +2,7 @@
 // and the colleagues it asked, followed as they change, and what the user
 // does to them. Each `watch` returns how to stop following.
 
-import type { Listing } from "../files/tree";
+import type { ListDirectory } from "../files/tree";
 import type { FilesWords } from "../files/words";
 import type { PageSeams, PlanShown } from "../plan/panel";
 import type { BrowserOptions } from "../history/browser";
@@ -10,6 +10,7 @@ import type { PlanWords } from "../plan/words";
 import type { Address } from "../world/wire";
 import type { CollabNode, GoalShown, PastGoal, WhereShown } from "./types";
 import type { SideWords } from "./words";
+import type { ReportIssue } from "./record-watch";
 
 /** The colleagues followed: stopped, or asked for more or less of them. */
 export interface Following {
@@ -26,14 +27,15 @@ export interface SideSeams {
    *  own app, editor or command line, whose turns the World neither sees
    *  nor starts (`world-goal.md`). */
   noGoal?: boolean;
+  tasks?: import("./task-source").SourceOf;
   plan: {
     words: PlanWords;
     /** The plan's seams but its answers, which go in as the user's words. */
     seams: Omit<PageSeams, "answer">;
-    watch(show: (plan: PlanShown | null) => void): () => void;
+    watch(show: (plan: PlanShown | null) => void, report?: ReportIssue): () => void;
   };
   goal: {
-    watch(show: (goal: GoalShown | null) => void): () => void;
+    watch(show: (goal: GoalShown | null, revoked?: boolean) => void, report?: ReportIssue): () => void;
     /** Sets the goal or its words anew, opening one done again. `seen` is
      *  the version the user began from; each resolves false when the goal
      *  changed elsewhere first. */
@@ -63,7 +65,7 @@ export interface SideSeams {
    *  (`files-page.ts`): their words, and how a machine's folders are read. */
   files?: {
     words: FilesWords;
-    list: ((machine: string, path: string) => Promise<Listing>) | null;
+    list: ListDirectory | null;
     home(machine: string): Promise<string | null>;
     /** Goes to a machine's own page of files, at one of its folders. */
     browse?(machine: string, folder: string | null): void;

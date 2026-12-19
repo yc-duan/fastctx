@@ -119,7 +119,7 @@ fn keep_now(
     crate::records::write_then_at(
         conversation,
         fastctx_storage::Priority::Interactive,
-        serde_json::to_vec(&intent)?.len(),
+        fastctx_types::json_size(&intent)?,
         move |rows| keep_in(rows, &intent),
         committed,
     )

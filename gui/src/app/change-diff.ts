@@ -8,10 +8,14 @@
 
 import type { FilePreview, ItemChange } from "../world/logins";
 
-/** A path as it reads: without Windows' long-path prefix, the home as `~`. */
+/** The file list and the cards can name the same Windows file with
+ *  different prefixes. Keep the full home when comparing paths. */
+export function previewPath(path: string): string {
+  return path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\(?=[a-z]:\\)/i, "");
+}
+
 export function shortPath(path: string): string {
-  return path
-    .replace(/^\\\\\?\\(?!UNC\\)/, "")
+  return previewPath(path)
     .replace(/^[A-Za-z]:\\Users\\[^\\]+(?=\\|$)/i, "~")
     .replace(/^\/(?:home\/[^/]+|root|Users\/[^/]+)(?=\/|$)/, "~");
 }

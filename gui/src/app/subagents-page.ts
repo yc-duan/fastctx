@@ -18,7 +18,8 @@ import type { WorldNow } from "../world/bridge";
 import { PROMPT_MOST } from "../world/profile";
 import type { SubagentOperation, SubagentSpec, SubagentView } from "../world/subagents";
 import type { Confirm } from "./confirm";
-import { AccountChoice, loginKey } from "./profile-account";
+import { ProfileText } from "./profile-text";
+import { AccountChoice } from "./profile-account";
 import type { ProfileWords } from "./profile-words";
 import { detailOf } from "./problem";
 import type { Page } from "./shell";
@@ -58,7 +59,9 @@ export class SubagentsPage implements Page {
   private readonly sheet: SubagentSheet;
   private readonly stop: () => void;
   private state: State = { kind: "none" };
-  private shownLogin: string | null = null;
+  private shownLogin: Login | null = null;
+  private draft: ProfileText | null = null;
+  private cancelQuestion: (() => void) | null = null;
   private models: AgentModel[] = [];
   private saving = false;
   private said = false;
@@ -105,6 +108,8 @@ export class SubagentsPage implements Page {
     this.stop();
     clearTimeout(this.saidTimer);
     this.choice.leave();
+    this.cancelQuestion?.();
+    this.sheet.dismiss();
   }
 
   /** The account pill as the World now stands, and the account's subagents
@@ -112,23 +117,28 @@ export class SubagentsPage implements Page {
   private draw(world: WorldNow | null): void {
     this.choice.draw(world);
     const login = this.choice.chosen();
-    if (login && loginKey(login) !== this.shownLogin) void this.load(login);
+    if (login !== this.shownLogin) void this.load(login);
   }
 
-  private async load(login: Login): Promise<void> {
-    const key = loginKey(login);
-    this.shownLogin = key;
+  private async load(login: Login | null): Promise<void> {
+    this.cancelQuestion?.();
+    this.sheet.dismiss();
+    clearTimeout(this.saidTimer);
+    this.shownLogin = login;
+    this.said = false;
+    this.saving = false;
     this.note = null;
-    if (this.state.kind !== "ready") {
-      this.state = { kind: "reading" };
-      this.render();
-    }
+    this.draft = login ? new ProfileText(this.choice, "subagents") : null;
+    this.state = { kind: login ? "reading" : "none" };
+    this.render();
+    if (!login) return;
     try {
       const view = await this.options.call(login.hubName, login.account, { operation: "list" });
-      if (this.shownLogin !== key) return;
+      if (!this.choice.current(login)) return;
       this.state = view.supported ? { kind: "ready", view } : { kind: "older" };
     } catch (error) {
-      if (this.shownLogin === key) this.state = { kind: "failed", detail: detailOf(error) };
+      if (!this.choice.current(login)) return;
+      this.state = { kind: "failed", detail: detailOf(error) };
     }
     this.render(true);
   }
@@ -162,8 +172,8 @@ export class SubagentsPage implements Page {
       this.drawn = html;
       this.body.innerHTML = html;
       const text = this.element.querySelector<HTMLTextAreaElement>(".sa-text");
-      if (text) text.value = fresh || typed === undefined ? (this.draft() ?? this.saved()) : typed;
-    } else if (fresh && paper) paper.value = this.draft() ?? this.saved();
+      if (text) text.value = fresh || typed === undefined ? (this.draft?.read() ?? this.saved()) : typed;
+    } else if (fresh && paper) paper.value = this.draft?.read() ?? this.saved();
     this.drawFoot();
     this.drawStatus();
   }
@@ -201,18 +211,19 @@ export class SubagentsPage implements Page {
   private click(event: Event): void {
     const target = event.target as HTMLElement;
     const state = this.state;
-    if (state.kind !== "ready") return;
+    const login = this.choice.chosen();
+    if (state.kind !== "ready" || this.saving || !login) return;
     if (target.closest("[data-sa-save]")) {
       void this.saveInstructions();
       return;
     }
     if (target.closest("[data-sa-reset]")) {
       const s = this.options.words.subagents;
-      this.options.confirm.ask({
+      this.cancelQuestion = this.options.confirm.question({
         title: s.resetTitle,
         what: s.resetWhat,
         go: s.reset,
-        act: () => this.change({ operation: "reset", version: this.version() }),
+        act: () => this.change(login, { operation: "reset", version: this.version() }),
         done: () => {},
       });
       return;
@@ -225,19 +236,19 @@ export class SubagentsPage implements Page {
         agent: agent ?? null,
         taken: taken(agent?.name ?? null),
         models: this.models,
-        save: (spec, previous) => this.change({ operation: "save", version: this.version(), previous, agent: spec }),
-        remove: () => agent && this.remove(agent.name),
+        save: (spec, previous) => this.change(login, { operation: "save", version: this.version(), previous, agent: spec }),
+        remove: () => agent && this.choice.current(login) && this.remove(login, agent.name),
       });
     }
   }
 
-  private remove(name: string): void {
+  private remove(login: Login, name: string): void {
     const s = this.options.words.subagents;
-    this.options.confirm.ask({
+    this.cancelQuestion = this.options.confirm.question({
       title: s.removeTitle(name),
       what: s.removeWhat,
       go: s.remove,
-      act: () => this.change({ operation: "delete", version: this.version(), name }),
+      act: () => this.change(login, { operation: "delete", version: this.version(), name }),
       done: () => {},
     });
   }
@@ -249,9 +260,8 @@ export class SubagentsPage implements Page {
   /** Makes `operation` as the account shown, and shows what it left; a
    *  refusal is the caller's to say, after the tab shows the version that
    *  stands now. */
-  private async change(operation: SubagentOperation): Promise<void> {
-    const login = this.choice.chosen();
-    if (!login) return;
+  private async change(login: Login, operation: SubagentOperation): Promise<void> {
+    if (!this.choice.current(login)) return;
     this.saving = true;
     this.note = null;
     this.drawStatus();
@@ -268,20 +278,27 @@ export class SubagentsPage implements Page {
           break;
         } catch (error) {
           if (made.operation === "list" || tries >= SAVE_TRIES || !/the profile changed/.test(detailOf(error))) throw error;
+          if (!this.choice.current(login)) return;
           await this.reread(login);
+          if (!this.choice.current(login)) return;
           made = { ...made, version: this.version() };
         }
       }
+      if (!this.choice.current(login)) return;
       this.state = { kind: "ready", view };
       // The defaults come back whole, over anything typed.
-      if (operation.operation === "reset") this.forgetDraft();
+      if (operation.operation === "reset") this.draft?.clear();
+      if (operation.operation === "instructions") this.draft?.clear(operation.text);
       this.saidNow();
     } catch (error) {
+      if (!this.choice.current(login)) return;
       await this.reread(login);
       throw error;
     } finally {
-      this.saving = false;
-      this.render(operation.operation !== "save" && operation.operation !== "delete");
+      if (this.choice.current(login)) {
+        this.saving = false;
+        this.render(operation.operation === "reset");
+      }
     }
   }
 
@@ -289,7 +306,7 @@ export class SubagentsPage implements Page {
   private async reread(login: Login): Promise<void> {
     try {
       const view = await this.options.call(login.hubName, login.account, { operation: "list" });
-      if (view.supported) this.state = { kind: "ready", view };
+      if (view.supported && this.choice.current(login)) this.state = { kind: "ready", view };
     } catch {
       // What was shown stays.
     }
@@ -309,51 +326,23 @@ export class SubagentsPage implements Page {
     return this.state.kind === "ready" ? this.state.view.configuration.instructions : "";
   }
 
-  private draftKey(): string | null {
-    return this.shownLogin === null ? null : `profile.subagents.${this.shownLogin}`;
-  }
-
-  private draft(): string | null {
-    const key = this.draftKey();
-    if (!key) return null;
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  }
-
-  private forgetDraft(): void {
-    const key = this.draftKey();
-    try {
-      if (key) localStorage.removeItem(key);
-    } catch {
-      // Nothing was kept.
-    }
-  }
-
-  /** What is typed and not saved stays on this device until it is. */
   private keepDraft(): void {
-    const key = this.draftKey();
     const text = this.element.querySelector<HTMLTextAreaElement>(".sa-text");
-    if (!key || !text) return;
-    try {
-      if (text.value === this.saved()) localStorage.removeItem(key);
-      else localStorage.setItem(key, text.value);
-    } catch {
-      // Kept on the page only.
-    }
+    if (text) this.draft?.keep(text.value, this.saved());
   }
 
   private async saveInstructions(): Promise<void> {
     const text = this.element.querySelector<HTMLTextAreaElement>(".sa-text");
     if (!text || this.saving || this.state.kind !== "ready") return;
+    const login = this.choice.chosen();
+    if (!login) return;
     const value = text.value;
     if (value === this.saved() || new TextEncoder().encode(value).length > PROMPT_MOST) return;
     try {
-      await this.change({ operation: "instructions", version: this.version(), text: value });
-      this.keepDraft();
+      await this.change(login, { operation: "instructions", version: this.version(), text: value });
+      if (this.choice.current(login)) this.keepDraft();
     } catch (error) {
+      if (!this.choice.current(login)) return;
       const detail = detailOf(error);
       this.note = { text: /the profile changed/.test(detail) ? this.options.words.changedElsewhere : this.options.words.saveFailed, detail };
       this.drawFoot();

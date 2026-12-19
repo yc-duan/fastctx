@@ -61,6 +61,8 @@ export interface Now {
   turn: string | null;
   /** The latest turn that ended. */
   last_turn?: string;
+  /** Settled with the preview, including while a later turn is running. */
+  last_end?: { at: Timestamp; how: string; reason?: string; compacted?: boolean };
   owed: Record<string, Address[]>;
   answering: Address[];
   trouble: Trouble | null;
@@ -128,6 +130,7 @@ export interface Action {
 }
 
 export interface ResidentNow {
+  entered_at?: Timestamp;
   about: About;
   town: TownName | null;
   here: boolean;
@@ -162,6 +165,17 @@ export interface MachineSource {
   hub: string;
   key: string;
   written: string;
+}
+
+/** A machine may have answered only some accounts. A retained projection
+ *  is authorized for this reader, but is not a live status report. */
+export interface InventoryObservation {
+  source: MachineSource;
+  unanswered?: ({ account: AccountName } & (
+    | { kind: "offline"; since: Timestamp | null }
+    | { kind: "no_answer"; reason: string }
+  ))[];
+  retained_at?: Timestamp;
 }
 
 export interface Moved {
@@ -251,6 +265,11 @@ export interface MachineFacts {
   mcp_bridge?: boolean;
   /** It says where an attached file may be kept before any of it comes. */
   attachment_places?: boolean;
+  /** Understands reservations and receipts for account-managed originals. */
+  managed_files?: boolean;
+  device_history?: boolean;
+  read_media?: boolean;
+  collect_output?: boolean;
   /** It takes the attachments a script is sent with into its scratch. */
   attachment_runs?: boolean;
   /** It takes a colleague's question without being woken by it. */
@@ -375,7 +394,7 @@ export interface Numbers {
   book?: number;
   /** How its updates stand. */
   updates?: number;
-  /** How the sentinels it is home to stand. */
+  /** Revision reported by older nodes for the retired observation feature. */
   sentinels?: number;
 }
 

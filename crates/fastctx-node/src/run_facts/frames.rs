@@ -23,7 +23,7 @@ pub(super) fn notes(notes: &mut Vec<OutputNoteMatch>) -> io::Result<()> {
     let mut bytes = 2;
     let mut keep = 0;
     for note in notes.iter().rev().take(NOTES) {
-        bytes += serde_json::to_vec(note)?.len() + 1;
+        bytes += fastctx_types::json_size(note)? + 1;
         if bytes > NOTE_BYTES {
             break;
         }
@@ -38,7 +38,7 @@ pub(super) fn notes(notes: &mut Vec<OutputNoteMatch>) -> io::Result<()> {
 /// One too large for any frame travels as its size, so it cannot hold back the
 /// job's other facts.
 fn shorten(item: &mut WriteFact, base: usize) -> io::Result<()> {
-    if serde_json::to_vec(item)?.len() + 1 + base <= MAXIMUM {
+    if fastctx_types::json_size(item)? + 1 + base <= MAXIMUM {
         return Ok(());
     }
     if let Some(WriteNote::Text { text, .. }) = &mut item.note {
@@ -78,8 +78,8 @@ pub(super) fn split(mut update: JobFacts) -> io::Result<Vec<JobFacts>> {
     // erase the source information they received with the first one.
     let empty = frame.clone();
     let mut frames = Vec::new();
-    let mut bytes = serde_json::to_vec(&frame)?.len();
-    let base = serde_json::to_vec(&empty)?.len();
+    let mut bytes = fastctx_types::json_size(&frame)?;
+    let base = fastctx_types::json_size(&empty)?;
     if base > MAXIMUM / 2 {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "job fact metadata exceeds its frame budget"));
     }
@@ -92,7 +92,7 @@ pub(super) fn split(mut update: JobFacts) -> io::Result<Vec<JobFacts>> {
         base: usize,
         put: impl FnOnce(&mut JobFacts, T),
     ) -> io::Result<()> {
-        let size = serde_json::to_vec(&item)?.len() + 1;
+        let size = fastctx_types::json_size(&item)? + 1;
         if size + base > MAXIMUM {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "one job fact exceeds its 12 MiB frame budget"));
         }
@@ -121,7 +121,7 @@ pub(super) fn split(mut update: JobFacts) -> io::Result<Vec<JobFacts>> {
     frames.push(update);
     for frame in &frames {
         // Include headroom for the letter envelope, maximum sequence and escaping.
-        if serde_json::to_vec(frame)?.len() > MAXIMUM {
+        if fastctx_types::json_size(frame)? > MAXIMUM {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "job fact frame exceeds its budget"));
         }
     }

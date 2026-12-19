@@ -11,7 +11,7 @@ fn metadata(value: &mut Metadata, usable: &dyn Fn(&MachineName) -> bool) {
 
 fn record(
     hub: &Hub,
-    directory: &fastctx_net::directory::Directory,
+    directory: &fastctx_net::directory_index::Indexed<'_>,
     actor: &AccountName,
     value: &mut Record,
     usable: &dyn Fn(&MachineName) -> bool,
@@ -36,11 +36,12 @@ fn record(
 
 pub(super) fn redact(hub: &Hub, actor: &AccountName, response: &mut Response) -> Result<(), String> {
     let store = hub.store();
-    let usable = |machine: &MachineName| store.book.directory.authorize(actor, Action::Work(machine)).is_ok();
+    let directory = store.indexed();
+    let usable = |machine: &MachineName| directory.authorize(actor, Action::Work(machine)).is_ok();
     match response {
         Response::PlanHead { metadata: Some(value), .. } => metadata(value, &usable),
         Response::Record { response } => match response {
-            RecordResponse::Read { record: Some(value) } => record(hub, &store.book.directory, actor, value, &usable)?,
+            RecordResponse::Read { record: Some(value) } => record(hub, &directory, actor, value, &usable)?,
             RecordResponse::Listed { entries } => entries.iter_mut().for_each(|value| metadata(value, &usable)),
             RecordResponse::Written { metadata: value } | RecordResponse::Conflict { current: Some(value) } => {
                 metadata(value, &usable)
@@ -48,25 +49,25 @@ pub(super) fn redact(hub: &Hub, actor: &AccountName, response: &mut Response) ->
             _ => {}
         },
         Response::Revision { record: value } | Response::Submitted { record: Some(value) } => {
-            record(hub, &store.book.directory, actor, value, &usable)?
+            record(hub, &directory, actor, value, &usable)?
         }
         Response::Versions { versions } => {
             for version in versions {
                 metadata(&mut version.metadata, &usable);
                 if let Some(history) = &mut version.history {
-                    crate::history_projection::revision(hub, &store.book.directory, actor, history);
+                    crate::history_projection::revision(hub, &directory, actor, history);
                 }
             }
         }
         Response::Catalog { catalog } => {
             for revision in &mut catalog.documents {
-                crate::history_projection::revision(hub, &store.book.directory, actor, revision);
+                crate::history_projection::revision(hub, &directory, actor, revision);
             }
         }
         Response::Replicas { catalog } => {
             for head in &mut catalog.documents {
                 if let Some(revision) = &mut head.history {
-                    crate::history_projection::revision(hub, &store.book.directory, actor, revision);
+                    crate::history_projection::revision(hub, &directory, actor, revision);
                 }
             }
         }

@@ -55,12 +55,19 @@ pub(crate) fn finished(hub: &Hub, member: &MachineName, town: &TownId) -> Result
         let mut store = hub.edit_store();
         let key =
             store.book.directory.member(member).ok_or_else(|| "the member is no longer on the hub".to_string())?.key;
-        if let Some(pending) = store.book.project_deletions.iter_mut().find(|pending| pending.project.town == *town) {
-            std::sync::Arc::make_mut(pending).waiting.retain(|waiting| *waiting != key);
-        }
+        let Some(pending) = store
+            .book
+            .project_deletions
+            .iter_mut()
+            .find(|pending| pending.project.town == *town && pending.waiting.contains(&key))
+        else {
+            return Ok(Told::Done);
+        };
+        std::sync::Arc::make_mut(pending).waiting.retain(|waiting| *waiting != key);
         store.book.project_deletions.retain(|pending| !pending.waiting.is_empty());
         store.save_book().map_err(|error| error.to_string())?;
     }
-    hub.changed();
+    // Only the acknowledging member's pending list changed.
+    hub.configuration_changed_for(Vec::new(), vec![member.clone()]);
     Ok(Told::Done)
 }

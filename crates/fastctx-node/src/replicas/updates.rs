@@ -18,6 +18,8 @@ pub(crate) struct Updates(Mutex<BTreeMap<HubId, Pending>>);
 #[derive(Default)]
 struct Pending {
     all: bool,
+    /// IDs only. A withdrawal or a newer edit can supersede this wake.
+    edits: BTreeSet<String>,
     projects: BTreeSet<TownId>,
     topics: BTreeMap<(TownId, String), u64>,
     records: BTreeMap<(AccountName, String, String), Changed>,
@@ -38,6 +40,16 @@ pub(crate) enum Change {
         version: u64,
     },
     Record(Changed),
+}
+
+/// The edit itself is already durable. A previous attempt may have failed
+/// without a disconnect or a new revision to wake ordinary replication.
+pub(super) fn defer(node: &Arc<Node>, copy: &super::state::Copy) {
+    let id = copy.id();
+    fastctx_platform::readings::counter("replicas.edits.deferred").add(1);
+    start(node, &copy.account.hub, true, |pending| {
+        pending.edits.insert(id);
+    });
 }
 
 /// Gives the documents a synchronization of `account` could not bring up to
@@ -150,10 +162,11 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
             tokio::time::sleep(ALL_GATHERS).await;
             continue;
         }
-        let (all, projects, topics, records, documents) = {
+        let (edits, all, projects, topics, records, documents) = {
             let mut updates = node.replicas.updates.0.lock();
             let pending = updates.get_mut(&hub).expect("one worker owns the pending entry");
             if !pending.all
+                && pending.edits.is_empty()
                 && pending.projects.is_empty()
                 && pending.topics.is_empty()
                 && pending.records.is_empty()
@@ -163,6 +176,7 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
                 return;
             }
             (
+                std::mem::take(&mut pending.edits),
                 std::mem::take(&mut pending.all),
                 std::mem::take(&mut pending.projects),
                 std::mem::take(&mut pending.topics),
@@ -172,15 +186,20 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
         };
         let mut retry = Pending::default();
         let mut first = None;
-        if all {
-            gathered = false;
+        if !edits.is_empty() {
+            let failed = super::submissions::retry(&node, &link, edits).await;
+            for (id, error) in failed {
+                retry.edits.insert(id);
+                first.get_or_insert(error);
+            }
         }
         if all {
+            gathered = false;
             match super::sync::all(&node, &link).await {
                 Ok(()) => fastctx_platform::readings::counter("replicas.all.done").add(1),
                 Err(error) => {
                     retry.all = true;
-                    first = Some(error);
+                    first.get_or_insert(error);
                 }
             }
         }
@@ -223,6 +242,7 @@ async fn run(node: Arc<Node>, hub: HubId, wake: Arc<tokio::sync::Notify>) {
             let mut updates = node.replicas.updates.0.lock();
             let pending = updates.get_mut(&hub).expect("worker entry");
             pending.all |= retry.all;
+            pending.edits.extend(retry.edits);
             pending.projects.extend(retry.projects);
             for (key, version) in retry.topics {
                 pending.topics.entry(key).and_modify(|kept| *kept = (*kept).max(version)).or_insert(version);

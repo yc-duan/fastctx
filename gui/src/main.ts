@@ -6,14 +6,14 @@
 
 import { projectWho, mergeFormer } from "./project/who";
 import { followFormer } from "./project/former";
-import { localHome } from "./sentinel/local";
-import { BOOK, configureTopics, followState, mapTopic, SENTINELS } from "./world/topics";
-import { followAll, followMachine, followNumbers, numbersOf } from "./app/numbers";
+import { BOOK, configureTopics, followState, mapTopic } from "./world/topics";
+import { followMachine, followNumbers, numbersOf } from "./app/numbers";
 import { followSwitches, grabSwitches } from "./app/segment-slide";
 import { followTabs } from "./app/arrive";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { Attachment, FilePlace, UploadTarget } from "./world/attachments";
-import type { AssistantFiles } from "./conversation/node-tray";
+import type { Attachment, UploadTarget } from "./world/attachments";
+import { pickStored } from "./storage/picker";
+import { attachStored } from "./world/storage";
 import { standsUnder } from "./conversation/landing";
 import "katex/dist/katex.min.css";
 import "./design/fonts.css";
@@ -35,6 +35,7 @@ import "./app/updates.css";
 import "./app/versions.css";
 import "./app/pages.css";
 import "./design/head-switch.css";
+import "./design/page-choices.css";
 import "./app/accounts.css";
 import "./app/me.css";
 import "./app/when.css";
@@ -56,7 +57,6 @@ import "./app/collab.css";
 import "./app/removal.css";
 import "./app/managed.css";
 import "./app/progress-steps.css";
-import "./app/data-page.css";
 import "./app/waiting.css";
 import "./app.css";
 import "./app/risk.css";
@@ -70,24 +70,27 @@ import { ProjectActs, enProjectActs, zhProjectActs } from "./app/project-acts";
 import { enMe, zhMe } from "./app/me-words";
 import { enPeople, zhPeople } from "./app/people-words";
 import { LoginPage } from "./app/login";
-import { enUsage, zhUsage } from "./app/usage/words";
 import "./app/usage/usage.css";
 import "./app/sync.css";
-import "./app/usage/resets.css";
-import "./app/usage/calls.css";
-import { keepLoginsFor, keptRecord } from "./app/usage/kept";
+import { keepLoginsFor, readerNow } from "./ledger/reader";
+import type { Bookmark } from "./memories/visit";
+import { closeTerminal } from "./terminal/dialog";
+import { showJob, type Job } from "./terminal/job";
+import { TaskPreferences } from "./app/task-preferences";
+import { sampleTasks, taskSample } from "./specimen/summary";
+import { reopening } from "./specimen/reopening";
 import { specimenUsage } from "./specimen/usage";
 import { specimenCalls } from "./specimen/calls";
 import { enAgentLogins, zhAgentLogins } from "./app/agent-logins-words";
-import { AgentsOverview } from "./app/agents-overview";
-import { AgentsPage } from "./ledger/page";
+import { AgentsPage, forgetLogins, keptRecord } from "./ledger/page";
+import { checkRun } from "./world/run-check";
 import "./ledger/ledger.css";
-import { enAgentsOverview, zhAgentsOverview } from "./app/agents-overview-words";
 import { enProfile, zhProfile } from "./app/profile-words";
 import { isHost, keepSection, sectionOf } from "./app/agent-sections";
 import { PromptPage } from "./app/prompt-page";
 import { HostPrefs } from "./app/host-prefs";
-import { ModelPrefsPage, settingsHead, settingsTabOf } from "./app/talk-settings";
+import { HISTORY } from "./app/preview";
+import { ModelPrefsPage, keptSettings, settingsHead, settingsTabOf } from "./app/talk-settings";
 import { enTalkSettings, zhTalkSettings } from "./app/talk-settings-words";
 import "./app/talk-settings.css";
 import { SubagentsPage } from "./app/subagents-page";
@@ -108,7 +111,7 @@ import { mcp as mcpCall, readProfile, writeProfile } from "./world/profile";
 import { specimenProfileCalls } from "./specimen/profile";
 import { ServerLists } from "./app/mcp-switches";
 import { enAgentChange, zhAgentChange } from "./app/agent-change";
-import "./app/agent-logins.css";
+import "./app/agent-change.css";
 import "./app/disclose.css";
 import { specimenChange as specimenLoginChange, specimenChangeModels, specimenFolder, specimenLogins, specimenPreview, specimenScan, specimenSetIdleCompaction, specimenSetTitle, specimenTakeUp } from "./specimen/logins";
 import { TalksPage, enTalks, zhTalks } from "./app/talks";
@@ -116,8 +119,9 @@ import { FeaturesPage } from "./app/features";
 import { workbenchShown } from "./app/workbench-shown";
 import { ActivityPage } from "./activity/page";
 import { enActivity, zhActivity } from "./activity/words";
-import { bookChanges, type RowsOf } from "./files/book";
-import type { FileChange } from "./files/model";
+import type { RowsOf } from "./files/book";
+import { readWindow, startOfSpan, type ReadWindow } from "./files/book-pages";
+import { listDirectory } from "./files/directory";
 import type { FilesPage } from "./files/page";
 import type { ViewSeams } from "./files/view";
 import type { SideSeams } from "./side/seams";
@@ -130,23 +134,31 @@ import { type Asked, untilAnswered, whyOf } from "./world/again";
 import { enFeatures, zhFeatures } from "./app/features-words";
 import { enHomes, zhHomes } from "./app/agent-homes";
 import { Tokens, type CodeAsked } from "./app/tokens";
-import { keepLanguage } from "./language";
+import { displayLanguage, keepLanguage } from "./language";
 import { codeName, codesOf, enCodes, zhCodes } from "./app/code-rows";
 import { ManagedPage, managedOf } from "./app/managed-page";
 import { enManaged, zhManaged } from "./app/managed-words";
 import { RemovalSheet } from "./app/removal-sheet";
 import { noticeDissolved } from "./app/dissolved-notice";
+import { signedIn, signedOutOf } from "./app/account-id";
+import { forgetProfileText } from "./app/profile-text";
 import { NewTalk } from "./app/new-talk";
+import { NewPages, signedOut } from "./app/new-pages";
+import type { NewDraft } from "./app/new-drafts";
+import { clearHistoryDrafts, historyKey } from "./history/drafts";
 import { enModelPanel, zhModelPanel } from "./conversation/model-panel";
 import "./app/new-talk.css";
+import "./app/agent-picker.css";
+import "./conversation/composer-layout.css";
 import "./app/talk-menu.css";
 import "./app/focus-panel.css";
 import "./app/project-form.css";
 import "./app/folder-picker.css";
 import "./app/fingers.css";
 import { Palette, type PaletteItem } from "./app/palette";
+import { talksOf } from "./app/talk-row";
 import { ProjectForm } from "./app/project-form";
-import { fileLink, link, placeOf, talkLink, type Place } from "./app/places";
+import { link, placeOf, talkLink, type Place } from "./app/places";
 import { enMachinePage, zhMachinePage } from "./app/machine-page-words";
 import { enManage, zhManage } from "./app/machine-manage-words";
 import { enLoginMove, zhLoginMove } from "./app/login-move-words";
@@ -162,25 +174,26 @@ import { enSync, zhSync } from "./app/sync-words";
 import { syncStatus } from "./world/sync";
 import { doctorReadings } from "./world/doctor";
 import { SettingsPage } from "./app/settings";
-import { DataPage, enData, totalOf, zhData } from "./app/data-page";
+import { StoragePage } from "./storage/page";
+import { download, opener } from "./storage/files-access";
 import { data } from "./world/data";
 import { conversationCheckKeep, keptForget, keptUsage, keptClear, seenDissolved, unwatch } from "./world/bridge";
 import { Tape } from "./conversation/tape";
 import { SelfChecks } from "./conversation/self-check";
-import { PREVIEW } from "./app/preview";
-import { accountFeatures, featureAccount } from "./app/account-features";
+import { featureAccount } from "./app/conversation-account";
 import { historyForProject, historyForTalk } from "./app/history-offered";
-import { talksOf } from "./app/talk-row";
 import { ProjectsPage, enProjects, zhProjects } from "./app/projects-page";
 import "./app/projects.css";
-import { specimenCache, specimenData } from "./specimen/data";
+import { sampleStorage } from "./specimen/storage";
+import { sampleCitation, sampleMemory } from "./specimen/memory";
 import { specimenCopies } from "./specimen/copies";
 import { specimenLoginMove } from "./specimen/login-move";
 import { ReaderPage } from "./app/reader";
 import { Shell, pageHead, type Page } from "./app/shell";
 import { deferredPage } from "./app/deferred-page";
 import { effect, signal } from "./app/signals";
-import { addressOf, assistedBy, bareName, createStore, forgetAnswered, isDeparted, isUnreached, jobsOf, lookRevision, machineReach, letGo, residentAt, residentsOf, sameAddress, unreachedOf } from "./app/store";
+import { afterSwitch, inNetwork } from "./app/network-place";
+import { addressOf, assistedBy, createStore, forgetAnswered, isDeparted, isUnreached, jobsOf, lookRevision, machineReach, letGo, residentAt, residentsOf, sameAddress, unreachedOf } from "./app/store";
 import { TalkActs } from "./app/talk-acts";
 import { TalkMenu } from "./app/talk-menu";
 import { enTalkMenu, zhTalkMenu } from "./app/talk-menu-words";
@@ -189,7 +202,6 @@ import { TalkToast } from "./app/talk-toast";
 import type { Controlled, PendingControl } from "./world/control";
 import type { JsonValue } from "./world/wire";
 import { escape as escapeText } from "./conversation/prose";
-import { glyph } from "./conversation/glyphs";
 import {
   enComposer,
   enConsent,
@@ -213,13 +225,14 @@ import {
 import { enRemoval, zhRemoval } from "./app/removal-words";
 import { enRisk, zhRisk } from "./app/risk-words";
 import { specimenArchive } from "./specimen/archive";
+import { exampleEvents, examplePause, examplePolicy } from "./specimen/pauses";
 import { ArchiveSheet } from "./app/archive-sheet";
 import type { Subject } from "./world/risk";
 import { ME as LEDGER_ME } from "./ledger/data";
 import { holderLoginOf } from "./app/machine-logins";
 import { enAccess, enLogin, enMachines, enToken, zhAccess, zhLogin, zhMachines, zhToken } from "./app/account-words";
-import { LASTING, loginsOf, type AccountChange, type Login, type TokenSeen, type TokenWay } from "./world/accounts";
-import { assistantOf, assistantsOf, fileHome, groupsOf, inNoNetwork, loginKey, loginLabel, machineNamed, machinesOf, residentIn } from "./app/reach";
+import { LASTING, actsFor, loginsOf, type AccountChange, type Login, type TokenSeen, type TokenWay } from "./world/accounts";
+import { assistantOf, assistantsOf, groupsOf, inNoNetwork, loginKey, loginLabel, machineNamed, machineWritten, machinesOf, residentIn } from "./app/reach";
 import { folders as foldersOf, type Folders } from "./world/focus";
 import { ComposerSession } from "./conversation/composer";
 import { allowPrivacy, attachmentThumbnail, exportText, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
@@ -238,10 +251,7 @@ import { enDesk, zhDesk } from "./desk/words";
 import type { Seed } from "./conversation/starting";
 import { watched } from "./conversation/source";
 import { redrawDiagrams } from "./conversation/diagrams";
-import { HomePage } from "./home/page";
-import type { Away, WorldState } from "./home/model";
-import { happeningsOf } from "./home/since";
-import type { SinceEvent } from "./world/since";
+import { frontPage } from "./home/controller";
 import { enHome, zhHome } from "./home/words";
 import { installHints } from "./app/hint";
 import { installSheetDrag } from "./app/sheet-drag";
@@ -249,18 +259,13 @@ import { installPresses } from "./app/press";
 import { installPointerHints } from "./app/pointer-hint";
 import { installPens } from "./pen/filters";
 import { installRules } from "./pen/rules";
+import { closeExport } from "./history/export";
 import type { BrowserOptions, HistorySource } from "./history/browser";
 import type { Chosen } from "./history/shelf";
 import { enHistory, zhHistory } from "./history/words";
 import { history as historySeam, type HistoryAuthor, type HistoryCatalog, type HistoryScope } from "./world/history";
 import { specimenHistory, specimenHistoryDocument, specimenHistoryRemove, specimenHistoryRestore, specimenHistoryRetire, specimenHistorySave, specimenHistoryWatch } from "./specimen/history";
-import { sentinelList, sentinelListAll, sentinelOverview, sentinelRecord, sentinelStop, sentinels as liveSentinels, type SentinelSummary } from "./world/sentinels";
-import { planRead } from "./world/plan";
-import { specimenHubPlans, specimenHubSenses } from "./specimen/hub";
-import type { Job as PanelJob } from "./conversation/jobs-panel";
-import { specimenSentinels } from "./specimen/sentinels";
-import { specimenWatcherRecord, specimenWatchers, specimenWatchersOverview } from "./specimen/watchers";
-import { enSentinel, zhSentinel } from "./sentinel/words";
+import { specimenHubPlans } from "./specimen/hub";
 import { ProjectPage } from "./project/page";
 import { enProject, zhProject } from "./project/words";
 import { specimenMap } from "./specimen/project";
@@ -274,7 +279,7 @@ import { specimenRemote } from "./specimen/remote";
 import { specimenNameProblem } from "./specimen/names";
 import { specimenMachineLog } from "./specimen/machine-log";
 import type { RemoteSeams } from "./app/remote-world";
-import { specimenClaudeOffers, specimenComputer, specimenFiles, specimenOffers, specimenOutput, specimenPeek, specimenCopy, specimenPhone, specimenPicture, specimenRead, specimenUpload } from "./specimen/seams";
+import { specimenClaudeOffers, specimenComputer, specimenFiles, specimenOffers, specimenOutput, specimenPeek, specimenPhone, specimenPicture, specimenRead, specimenUpload } from "./specimen/seams";
 import { RemoteLines } from "./world/remote-lines";
 import { specimenLines } from "./specimen/run-facts";
 import { applyTheme, chooseTheme, themes } from "./theme";
@@ -283,11 +288,10 @@ import { showPathNotice } from "./app/path-notice";
 import { forgetConversation, manage as manageResident, type Forgetting, type Managed, type Management } from "./world/management";
 import { FileSearch } from "./world/file-search";
 import { configurePhone, onPhone, phoneSeam, routeActivations, tellPhoneViewing } from "./app/phone";
-import { copySeam } from "./app/phone-copy";
 import { renewalState, renewHere, type VersionMismatch } from "./world/renewal";
 import type { Address, SessionEvent } from "./world/events";
 import { IDLE_DEFAULT, type IdleCompaction, type MachineLogins, type WorldLogins } from "./world/logins";
-import { ownerResident, type ResidentNow, type WorldWho } from "./world/world";
+import { ownerResident, type ResidentNow, type RunningJob, type WorldWho } from "./world/world";
 import { agentName, titleOf } from "./world/names";
 import { liveSide, specimenSide } from "./side/live";
 import { forgetCollaborations } from "./side/collaboration-follow";
@@ -301,6 +305,7 @@ import {
   addAgentLogin,
   agentFolder,
   agentCalls,
+  agentCallsCsv,
   agentLogins,
   agentUsage,
   changeAgentLogin,
@@ -319,6 +324,7 @@ import {
   placeFastctx,
   setupState,
   onComputer,
+  withLocalNode,
   connectionState,
   canScan,
   scanToken,
@@ -349,7 +355,6 @@ import {
   claudeConsent,
   open as openAgent,
   openOutside,
-  since,
   projectMap,
   projectFormer,
   stop,
@@ -401,15 +406,7 @@ import { agentKind } from "./app/model-memory";
 import type { AgentModel } from "./world/agents";
 
 const params = new URLSearchParams(location.search);
-const language: "zh" | "en" = (() => {
-  const asked = params.get("lang");
-  if (asked === "en" || asked === "zh") return asked;
-  try {
-    return localStorage.getItem("lang") === "en" ? "en" : "zh";
-  } catch {
-    return "zh";
-  }
-})();
+const language = displayLanguage();
 const english = language === "en";
 
 /** Opens a file on this device; a program only once the user chose to run
@@ -430,9 +427,8 @@ const planWords = english ? enPlan : zhPlan;
 const closeWord = english ? "Close" : "关闭";
 const presenceWords = english ? enPresence : zhPresence;
 const shellWords = english ? enShell : zhShell;
-document.documentElement.lang = english ? "en" : "zh-CN";
 
-const specimen = import.meta.env.DEV ? specimenNow(params.get("accounts") === "2") : null;
+const specimen = import.meta.env.DEV ? specimenNow(params.get("accounts") === "2", english) : null;
 if (specimen) {
   // `?managed`: this computer as a managed machine; `?managed=removed`, one
   // its owner took off the network.
@@ -493,8 +489,8 @@ if (departing) {
 if (!live && import.meta.env.DEV) Object.assign(window, { __specimen: specimen, __store: store });
 /** Whether this interface reaches the World as a device (a phone, or a
  *  computer started with --device): it joins as one and sets nothing up.
- *  A specimen shows one when asked. The shell's own answer follows. */
-let asDevice = live ? !onComputer() : params.has("phone");
+ *  The shell has already selected this mode at startup. */
+const asDevice = live ? !withLocalNode() : params.has("phone") || params.has("device");
 
 const head = (title: string, actions?: string) => pageHead(shellWords, title, actions, backName);
 /** The account's own configuration, from the World or the specimen's
@@ -508,8 +504,10 @@ const profileDefaults = new ProfileDefaults(profileWrites);
 const profileCalls: ProfileCalls = {
   ...profileWrites,
   write: async (hub, account, profile) => {
+    const login = loginsOf(store.whole.peek()?.accounts).find((one) => one.hubName === hub && one.account === account);
+    const valid = login && signedIn(store, login);
     const version = await profileWrites.write(hub, account, profile);
-    profileDefaults.saved(hub, account, { ...profile, version });
+    if (login && valid?.()) profileDefaults.saved(login.hub, account, { ...profile, version });
     return version;
   },
 };
@@ -549,13 +547,14 @@ const WORKBENCH_PLACES: Place["kind"][] = ["home", "new", "project", "projects",
 /** The pages one comes into from another, which have a way back in their
  *  head (`world-gui.md`, 界面的结构); the sidebar's own pages have none. */
 function inner(at: Place): boolean {
+  if (at.kind === "feature" && at.feature === "history") return false;
   // The parts of the conversations' settings are tabs of one row, gone
   // between on the row itself; a subagent's page is a step in from them.
   if (settingsTabOf(at) !== null && at.kind !== "subagents" && at.kind !== "prompt") return false;
   // An agent's own page is a step in from the agents' overview, which the
   // sidebar names; the agents themselves it does not.
   if (at.kind === "agents" && (at.section === "claude" || at.section === "codex")) return true;
-  return ["feature", "data", "sync", "file", "files", "login", "talks", "archived", "machine", "usage", "subagents", "prompt", "sentinel", "sentinels"].includes(at.kind);
+  return ["feature", "sync", "file", "files", "login", "talks", "archived", "machine", "usage", "subagents", "prompt"].includes(at.kind);
 }
 
 /** Where a page's back goes when it was not come into from another page,
@@ -572,18 +571,14 @@ function parentOf(at: Place): Place {
       return { kind: "agents", machine: null, section: at.agent, tab: "prefs" };
     case "feature":
       return { kind: "features" };
-    case "data":
-      return { kind: "settings" };
     case "sync":
-      return { kind: "account" };
+      return { kind: "storage" };
     case "machine":
       return { kind: "machines" };
     case "files":
       return { kind: "activity" };
     case "archived":
-      return { kind: "data" };
-    case "sentinel":
-      return { kind: "sentinels" };
+      return { kind: "storage", tab: "history" };
     default:
       return { kind: "home" };
   }
@@ -611,6 +606,8 @@ function placeName(at: Place): string {
       return shellWords.features;
     case "settings":
       return shellWords.settings;
+    case "storage":
+      return shellWords.storage;
     case "account":
       return shellWords.account;
     case "sync":
@@ -621,10 +618,6 @@ function placeName(at: Place): string {
     }
     case "talks":
       return at.town ?? (english ? enTalks : zhTalks).title;
-    case "sentinel":
-      return (english ? enSentinel : zhSentinel).title;
-    case "sentinels":
-      return (english ? enSentinel : zhSentinel).overview.title;
     case "files":
       return (english ? enFiles : zhFiles).title;
     default:
@@ -653,8 +646,16 @@ function replacePlace(to: string): void {
  *  node refuses an interface of another protocol, and the reason is asked
  *  of the program that can still read it. */
 const oldWorld = signal<VersionMismatch | null>(null);
-if (live && onComputer()) {
-  void renewalState().then(status => showPathNotice(status, english ? enSettings : zhSettings, closeWord));
+async function repairLocalProgram(): Promise<void> {
+  await placeFastctx();
+  await renewHere();
+}
+
+if (live && !asDevice) {
+  void renewalState().then(
+    status => showPathNotice(status, english ? enSettings : zhSettings, closeWord, repairLocalProgram),
+    () => {}, // Settings reports an unavailable status and offers another check.
+  );
   effect(() => {
     if (!store.trouble.get()) {
       oldWorld.set(null);
@@ -678,8 +679,6 @@ function workbenchChanged(open: boolean): void {
   if (open) workbenchShown.open();
 }
 
-/** Reads a machine's logins, or with null every machine's, as a live World
- *  or the specimen answers. */
 /** The agents' section's one page, kept while it is shown and gone to again
  *  from within: its places move what is in it (`ledger/page.ts`). */
 let agentsShown: AgentsPage | null = null;
@@ -693,12 +692,17 @@ function agentsPage(next: Place): Page {
       store,
       words: english ? enAgentLogins : zhAgentLogins,
       changeWords: english ? enAgentChange : zhAgentChange,
+      showLimits: () => workbenchShown.on.peek(),
+      ...(!asDevice ? { checkRun: live ? checkRun : async (target: string) => {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        return {stage: "verified" as const, target, from: "desktop", server: "1.0.1-beta.33", elapsed_ms: 185, problem: null};
+      }, previewCheck: !live } : {}),
       // Every machine's at once: the page follows the logins topic.
       read: (machine) => readAllLogins(machine, machine === null),
       scan: (machine, stop) => (live ? scanAgents(machine, stop) : specimenScan(machine, stop, specimen!.now)),
       add: (machine, agent, dir) => (live ? addAgentLogin(machine, agent, dir) : specimenTakeUp(machine, agent as "claude" | "codex", dir, specimen!.now)),
       folder: (machine, dir, change) => (live ? agentFolder(machine, dir, change) : specimenFolder(machine, dir, change, specimen!.now)),
-      pick: live && onComputer() ? pickFolder : null,
+      pick: live && !asDevice ? pickFolder : null,
       folders: (machine, path, cursor) => (live ? foldersOf(machine, path, cursor) : specimenFolders(machine, path)),
       preview: (machine, agent, dir, into, takeBack, workbench) => (live ? previewAgentChange(machine, agent, dir, into, takeBack, workbench) : specimenPreview(machine, agent, dir, into, workbench)),
       change: (machine, agent, dir, into, raise, takeBack, expected, workbench) => (live ? changeAgentLogin(machine, agent, dir, into, raise, takeBack, expected, workbench) : specimenLoginChange(machine, agent, dir, into, workbench)),
@@ -710,9 +714,13 @@ function agentsPage(next: Place): Page {
       changeModels: (machine, agent, dir, change) => (live ? changeAgentModels(machine, agent, dir, change) : specimenChangeModels(machine, agent, dir, change, specimen!.now)),
       setIdleCompaction: (machine, agent, dir, setting) => (live ? setIdleCompaction(machine, agent, dir, setting) : specimenSetIdleCompaction(machine, agent, dir, setting, specimen!.now)),
       conversationRetention: live ? conversationRetention : undefined,
-      usage: (machine, agent, dir) => (live ? agentUsage(machine, agent, dir, true) : specimenUsage(machine, agent, dir, specimen!.now)),
+      usage: (machine, agent, dir, history) => (live ? agentUsage(machine, agent, dir, true, history) : specimenUsage(machine, agent, dir, specimen!.now)),
+      ...(live ? { csv: agentCallsCsv } : {}),
       calls: (machine, agent, dir, query) => (live ? agentCalls(machine, agent, dir, query) : specimenCalls(machine, agent, dir, query, specimen!.now)),
-      change_: change,
+      change_: async (login, made, refresh = true) => {
+        await change(login, made, false);
+        if (refresh) await store.refresh();
+      },
       benched: (open) => workbenchChanged(open),
       talkOn: (machine, agent, home) => {
         workbenchChanged(true);
@@ -739,14 +747,14 @@ function agentsPage(next: Place): Page {
               person === null ? { kind: "here" } : { kind: "account", hub: by.hub, account: person === LEDGER_ME ? by.account : person };
             return riskPause(machine, agent, dir, by, { subject, pause: true, op: crypto.randomUUID() });
           }
-        : undefined,
+        : import.meta.env.DEV ? (machine, agent, dir, person) => examplePause(machine, agent, dir, person === LEDGER_ME ? "me" : person) : undefined,
       letGo: live
         ? (machine, agent, dir, pause) => {
             const by = holderOf(machine);
             if (!by) return Promise.reject(new Error("你不是这台机器的持有者"));
             return riskPause(machine, agent, dir, by, { subject: pause.subject, pause: false, version: pause.version, op: crypto.randomUUID(), as_seen: true });
           }
-        : undefined,
+        : import.meta.env.DEV ? examplePause : undefined,
       // What a holder reads of the pauses Claude's safety classifier set on
       // a login, and of each conversation sealed in one.
       riskEvents: live
@@ -754,13 +762,13 @@ function agentsPage(next: Place): Page {
             const by = holderOf(machine);
             return by ? riskEvents(machine, agent, dir, by) : Promise.reject(new Error("你不是这台机器的持有者"));
           }
-        : undefined,
+        : import.meta.env.DEV ? exampleEvents : undefined,
       riskAuto: live
         ? (machine, agent, dir, off) => {
             const by = holderOf(machine);
             return by ? riskAuto(machine, agent, dir, by, off) : Promise.reject(new Error("你不是这台机器的持有者"));
           }
-        : undefined,
+        : import.meta.env.DEV ? examplePolicy : undefined,
       openArchive: (machine, seal) => {
         const holder = live ? holderOf(machine) : { hub: "specimen", account: "me" };
         if (!holder) return;
@@ -794,37 +802,28 @@ function agentsOn(machine: string | null, atOnce = false) {
   return Promise.resolve({ machine: specimen!.world.here, machines: names.flatMap((name) => specimenAgents(name, specimen!.now).machines) });
 }
 
-/** The new-conversation pages, one for each project and one outside any:
- *  each kept while the interface is open, so what was written there and
- *  the files attached wait for the user to come back. */
-const newTalks = new Map<string, NewTalk>();
-/** A login or machine the next new-conversation page is opened for. */
-let newTalkFor: { pick: string | null; machine: string | null } | null = null;
-
-function newTalkOf(town: string | null): NewTalk {
-  const key = town ?? "";
-  let talk = newTalks.get(key);
-  if (!talk) {
-    talk = makeNewTalk(town);
-    newTalks.set(key, talk);
-  }
-  return talk;
-}
+let previewedPicker = false;
+const newTalks = new NewPages(store, (draft) => makeNewTalk(draft), (english ? enNewTalk : zhNewTalk).asking);
 
 /** Opens a new conversation's page, in `town` or outside any, for a login
  *  (`pick`) or a machine when one was chosen where it was asked for. */
 function beginTalk(town: string | null = null, pick: string | null = null, machine: string | null = null): void {
   // A new conversation is the workbench's: in Connect it is not begun.
   if (!workbenchShown.on.peek()) return;
-  newTalkFor = pick || machine ? { pick, machine } : null;
+  newTalks.select(pick || machine ? { pick, machine } : null);
   const there = link({ kind: "new", town });
   if (location.hash === there) show(placeOf(there));
   else location.hash = there;
 }
 
-const makeNewTalk = (town: string | null) => new NewTalk({
+const makeNewTalk = (draft: NewDraft) => new NewTalk({
   store,
-  town,
+  draft,
+  town: draft.town,
+  switchAuthor: (account) => {
+    newTalks.select({ account, pick: null, machine: null });
+    show({ kind: "new", town: draft.town });
+  },
   head: (title) => head(title),
   words: english ? enNewTalk : zhNewTalk,
   focusWords,
@@ -835,15 +834,14 @@ const makeNewTalk = (town: string | null) => new NewTalk({
   // Every machine's at once: the picker follows the logins topic.
   agents: (machine) => agentsOn(machine, machine === null),
   folders: (machine, path, cursor) => (live ? foldersOf(machine, path, cursor) : specimenFolders(machine, path)),
-  async begin({ agent, machine, town, text, model, effort, attachments, account, focus, home, filesOn, mcpOff }) {
+  async begin({ agent, machine, town, text, model, effort, attachments, account, focus, home, mcpOff }, waiting) {
     if (!live) return specimenBegin(params.get("start")).then((to) => ({ to, delivery: null }));
     const { to, landed, delivery } = await openAgent(agent, machine, town, text, model, effort, attachments, {
       ...(account ? { account } : {}),
       ...(focus.machines.length ? { focus } : {}),
       ...(home ? { home } : {}),
-      ...(filesOn ? { files_on: filesOn } : {}),
       ...(mcpOff.length ? { mcp_off: mcpOff } : {}),
-    });
+    }, waiting);
     void store.refresh();
     return { to, delivery: delivery ?? (landed.kind === "handed" ? landed.id : null) };
   },
@@ -858,10 +856,11 @@ const makeNewTalk = (town: string | null) => new NewTalk({
   allowClaude: (machine, go, home) => consent.allow(machine, go, home),
   attach: {
     words: (english ? enComposer : zhComposer).attach,
+    library:library(),english,
     async upload(machine, target, source, progress, place) {
       if (!live) return specimenUpload(machine, target, source, progress);
       if (source.kind === "path") return uploadPath(machine, target, source.path, progress, place);
-      const done = await uploadBytes(machine, target, source.file, place);
+      const done = await uploadBytes(machine, target, source.file, place, progress);
       progress(source.file.size);
       return done;
     },
@@ -916,18 +915,18 @@ const specimenAddresses = [
   { interface: "Meta", address: "198.18.0.1", physical: false },
 ];
 /** Makes a change as a login, and asks the World again. */
-const change = async (login: Login, made: AccountChange): Promise<void> => {
+const change = async (login: Login, made: AccountChange, refresh = true): Promise<void> => {
   if (!live) {
     // Kept in the specimen, so what was done stays as the page is read again.
     const changed = specimenChange(specimen!.world, login.hub, made);
     if (!changed) return notLive();
     specimen!.world = changed;
-    await store.refresh();
+    if (refresh) await store.refresh();
     return;
   }
   await accountChange(login.hubName, login.account, made);
-  if (made.change === "logout") forgetShown();
-  void store.refresh();
+  if (made.change === "logout") forgetShown(login);
+  if (refresh) void store.refresh();
 };
 
 /** What this device showed of conversations goes with an account logged out
@@ -935,14 +934,25 @@ const change = async (login: Login, made: AccountChange): Promise<void> => {
  *  behind it, what each machine last said of its conversations, the words
  *  left unsent in them. Whoever logs in next finds none of it
  *  (`world-network.md`). */
-function forgetShown(): void {
+function forgetShown(login: Login): void {
+  signedOutOf(login);
+  newTalks.forget(login);
+  forgetProfileText(login);
+  profileDefaults.clear();
+  serverLists.clear();
+  seeds.clear();
+  forgetLogins();
+  closeExport();
   forgetAnswered();
-  theDesk?.forget();
-  keptTalks.dropAll();
+  if (theDesk?.belongsTo(login.hub)) {
+    theDesk.forget();
+    keptTalks.dropAll();
+  }
+  clearHistoryDrafts(login);
   forgetCollaborations(store);
   filesShown?.page?.forgetRecent();
   try {
-    for (const key of Object.keys(localStorage)) if (key.startsWith("draft:") || key === "desk" || key === "side-open") localStorage.removeItem(key);
+    for (const key of Object.keys(localStorage)) if (key.startsWith("draft:") || key === "desk" || key === `desk:${login.hub}` || key === "side-open") localStorage.removeItem(key);
   } catch {
     // Storage that cannot be read kept nothing to forget.
   }
@@ -1036,7 +1046,7 @@ const tokens = new Tokens({
   nameProblem: live ? nameProblem : specimenNameProblem,
   // Over SSH only from a computer: a phone carries no Linux program.
   remote:
-    live && !onComputer()
+    asDevice
       ? undefined
       : {
           seams: live ? remoteSeams : specimenRemote(),
@@ -1053,7 +1063,7 @@ const tokens = new Tokens({
 
 /** Taking fastctx off this computer, from wherever it is asked for. */
 const removal = (() => {
-  const removing = live ? (onComputer() ? { plan: removalPlan, run: removeHere, finish: removeApp } : undefined) : specimenComputer().removing;
+  const removing = asDevice ? undefined : live ? { plan: removalPlan, run: removeHere, finish: removeApp } : specimenComputer().removing;
   return removing ? new RemovalSheet(english ? enRemoval : zhRemoval, removing) : undefined;
 })();
 
@@ -1077,7 +1087,8 @@ function historySource(id: string, scope: HistoryScope, title?: { name: string; 
     });
   return {
     id,
-    key: scope.kind === "project" ? `project:${scope.project}` : `conversation:${scope.resident}@${scope.machine}`,
+    scope,
+    key: historyKey(store.world.peek(), scope),
     ...(title ? { title } : {}),
     watch: (show) => followHistoryOf(scope, show),
     read: (name, version) => (live ? historySeam.read(scope, name, version) : answered(() => specimenHistoryDocument(scope, name, version, at()))),
@@ -1143,31 +1154,6 @@ function followHistoryOf(scope: HistoryScope, show: (catalog: HistoryCatalog | n
     if (id !== null) void unwatch(id);
   };
 }
-const sentinelSeam = live ? liveSentinels : specimenSentinels(params.has("sentinels"));
-accountFeatures.connect(sentinelSeam);
-/** The machines the sentinels may live on, the ones online first; a
- *  phone is a device, not one of them. */
-/** The machines a login's sentinels may live on: its own and those shared
- *  with it whole, never a managed one, which acts for no one (`world-senses.md`,
- *  哨兵住在哪). */
-function sentinelHomes(hub: string, account: string): { name: string; form: "desktop" | "laptop" | "server" }[] {
-  const world = live ? store.world.peek() : specimen!.world;
-  if (!world) return [];
-  const seen = world.accounts?.hubs.find((one) => one.name === hub);
-  const homes = seen
-    ? new Set(
-        seen.members
-          .filter((member) => member.kind === "computer" && !member.managed)
-          .filter((member) => member.logins.includes(account) || member.home === account || seen.shares.some((share) => share.machine === member.name && share.account === account))
-          .map((member) => member.name),
-      )
-    : null;
-  return machinesOf(world)
-    .filter((machine) => !homes || homes.has(machine.name))
-    .sort((a, b) => Number(b.online) - Number(a.online))
-    .map((machine) => ({ name: machine.written, form: machine.facts.Ok?.form ?? "desktop" }));
-}
-
 /** What the user does to conversations from their "⋯", and the line that
  *  says what was just done (`app/talk-acts.ts`). */
 const talkMenuWords = english ? enTalkMenu : zhTalkMenu;
@@ -1334,7 +1320,7 @@ function talkArchive(address: Address) {
   };
 }
 
-function talkManage(address: Address, page: () => ConversationPage, markdown?: () => Promise<string>) {
+function talkManage(address: Address, page: () => ConversationPage, markdown?: () => Promise<Saved>) {
   return {
     words: { more: talkMenuWords.more, archived: talkMenuWords.archivedNote, restore: talkMenuWords.restore, deleted: talkMenuWords.deletedNote },
     open: (anchor: HTMLElement) => {
@@ -1358,7 +1344,6 @@ function talkManage(address: Address, page: () => ConversationPage, markdown?: (
               export: () => {
                 page().notify(talkMenuWords.exporting);
                 void markdown()
-                  .then((text) => exportText(text, markdownFileName(text)))
                   .then(
                     (saved) => {
                       if (saved.kind === "saved") page().notify(talkMenuWords.exported);
@@ -1500,22 +1485,15 @@ const updateCard = new UpdateCard(appUpdates, updateWords, live ? !onComputer() 
   },
 }, {
   versions: (look) => versionsHere(look),
-  relays: live ? onComputer() : !params.has("phone"),
+  relays: !asDevice,
   // The World's program here: put in place by the interface's, then the
   // node asked to hand over to it.
-  renewing: live
-    ? onComputer()
-      ? {
+  renewing: asDevice ? null : live
+    ? {
           state: renewalState,
-          renew: async () => {
-            await placeFastctx();
-            await renewHere();
-          },
+          renew: repairLocalProgram,
         }
-      : null
-    : params.has("phone")
-      ? null
-      : specimenComputer().renewing,
+    : specimenComputer().renewing,
   settings: english ? enSettings : zhSettings,
 });
 const versionWindow = new VersionWindow(updateWords.versions);
@@ -1566,6 +1544,7 @@ followTabs();
 
 const shell = new Shell({
   store,
+  find: () => palette.open(),
   words: shellWords,
   updates: { offered: appUpdates.offered, open: () => updateCard.open(), words: updateWords },
   // The sidebar's own is the one outside any project, wherever it is
@@ -1586,52 +1565,6 @@ const shell = new Shell({
   },
 });
 document.getElementById("app")!.append(shell.element);
-
-/** When the reader last looked at the front page: kept on this device, and
- *  brought up to date while the front page is in view, so what it says
- *  happened "while you were away" is what they have not seen there. */
-const seen = {
-  read(): Date | null {
-    try {
-      const stored = localStorage.getItem("lastSeen");
-      return stored ? new Date(Number(stored)) : null;
-    } catch {
-      return null;
-    }
-  },
-  now(): void {
-    try {
-      localStorage.setItem("lastSeen", String(Date.now()));
-    } catch {
-      // A device that keeps nothing never says when the reader was last here.
-    }
-  },
-};
-
-function stateOf(world: WorldNow, away: Away | null): WorldState {
-  return {
-    here: world.here,
-    machines: world.who.machines,
-    known: [...residentsOf(world, true), ...unreachedOf(world, true)],
-    others: world.who.others ?? [],
-    nodes: machinesOf(world),
-    assisting: new Map(assistantsOf(world).map((one) => [one.machine, one.owner ?? ""])),
-    towns: world.towns,
-    away,
-  };
-}
-
-/** The parts of the World's present whose change leaves something behind
- *  to tell: a turn ending, a job going, a machine coming or going, someone
- *  arriving. */
-function shapeOf(world: WorldNow): string {
-  return JSON.stringify([
-    residentsOf(world).map((r) => [r.about.id, r.about.machine, r.now?.activity ?? null, r.now?.turn ?? null, r.town]),
-    jobsOf(world).map((job) => job.job),
-    machinesOf(world).map((machine) => [machine.written, machine.online]),
-    world.towns.map((town) => town.town),
-  ]);
-}
 
 const focusWords = english ? enFocus : zhFocus;
 const composerWords = english ? enComposer : zhComposer;
@@ -1662,15 +1595,17 @@ function windowDrops(on: { over(over: boolean): void; dropped(paths: string[]): 
 
 /** A conversation as Markdown, named as its page names it: all of it, the
  *  parts the page does not hold read from the shell. */
-function exported(conversation: Conversation, someone: Someone): () => Promise<string> {
-  return () =>
-    markdownOf(conversation, words, {
-      title: conversation.title ?? (someone.assistFrom ? shellWords.someoneAssisting(someone.agent, someone.assistFrom) : `${someone.agent} ${someone.machine}`),
+function exported(conversation: Conversation, someone: Someone): () => Promise<Saved> {
+  return () => {
+    const title = conversation.title ?? (someone.assistFrom ? shellWords.someoneAssisting(someone.agent, someone.assistFrom) : `${someone.agent} ${someone.machine}`);
+    return exportText(markdownOf(conversation, words, {
+      title,
       agent: someone.agent,
       you: homeWords.you,
       plan: words.plan,
       waiting: words.waitingForYou,
-    });
+    }), markdownFileName(title));
+  };
 }
 
 /** A specimen's folders: a few made up, the same on every machine. */
@@ -1704,207 +1639,33 @@ function stillScene(world: WorldNow, marked: string | null = null): MachineMapSc
   return { ...map, adds: [], waiting: new Set(), selected: marked, fresh: new Set(), opening: new Set(), framed: [] };
 }
 
+function openJob(job: Job, owner?: Address | null) {
+  return showJob(job, () => live
+    ? RemoteLines.open(job.machine, job.output, { kind: "output", job: job.job,
+        ...(owner ? { archive: { owner, executor: job.machine } } : {}) })
+    : Promise.resolve(specimenOutput(job.command)), live);
+}
+
+function openRunning(job: RunningJob): void {
+  openJob(job, ownerResident(job.owner));
+}
+
 function home(): Page {
-  const lastVisit = live ? seen.read() : specimen!.lastVisit;
-  // The drawing of the World; a machine on it opens on the machines page,
-  // a hub on the account page, a box the machines page.
-  const drawing = new MachineMap({
-    words: english ? enMachines : zhMachines,
-    storageKey: MAP_ORDER,
-    still: true,
-    event: (event) => {
-      if (event.kind !== "select" || !event.key) return;
-      const { key } = event;
-      location.hash = key.startsWith("hub:")
-        ? link({ kind: "account" })
-        : key.startsWith("group:")
-          ? link({ kind: "machines" })
-          : key.startsWith("assist:")
-            ? link({ kind: "machines", focus: key.slice("assist:".length) })
-            : link({ kind: "machine", name: key.slice("m:".length) });
-    },
-  });
-  const page = new HomePage({
-    drawing: drawing.element,
+  return frontPage({
+    store,
+    machines: english ? enMachines : zhMachines,
+    mismatch: () => oldWorld.get(),
+    ...(!live ? { specimen: { lastVisit: specimen!.lastVisit, away: specimen!.away } } : {}),
     words: homeWords,
-    lastVisit,
     link: talkLink,
     head: head(""),
     newTalk: () => beginTalk(),
+    openJob: openRunning,
     stopJob: live ? (job, machine) => stopJob(job, machine) : async () => {},
     updates: () => updateCard.open(),
   });
-  let away: Away | null = live ? null : specimen!.away;
-  // What happened while the reader was away is asked of every machine when
-  // the page opens, and again whenever the present changes in a way that
-  // leaves something to tell; one question at a time. Asked again, only
-  // what came after the last reading began is read, and added to what was:
-  // whole again where a machine did not answer, or a new one is there.
-  let shape = "";
-  let asking = false;
-  let again = false;
-  let heard: { events: Map<string, SinceEvent>; machines: string; from: Date } | null = null;
-  const ask = async (): Promise<void> => {
-    if (!lastVisit) return;
-    if (asking) {
-      again = true;
-      return;
-    }
-    asking = true;
-    try {
-      const known = heard;
-      const answer = await since(known?.from ?? lastVisit, null);
-      const answered = answer.machines.flatMap((machine) => (machine.kind === "answered" ? [machine.reply] : []));
-      const machines = answer.machines.map((machine) => (machine.kind === "answered" ? machine.reply.machine : machine.machine)).sort().join(" ");
-      const events = new Map(known && known.machines === machines ? known.events : []);
-      for (const event of answer.events) events.set(event.id, event);
-      const whole = answered.length === answer.machines.length && (!known || known.machines === machines);
-      const began = Math.min(...answered.map((reply) => Date.parse(reply.read_started_at)));
-      heard = whole && Number.isFinite(began) ? { events, machines, from: new Date(Math.max(lastVisit.getTime(), began - 2000)) } : null;
-      if (known && known.machines !== machines) again = true;
-      const read = happeningsOf({ ...answer, events: [...events.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)) });
-      away = { happenings: read.happenings, unasked: read.unasked, trouble: null };
-    } catch (error) {
-      away = { happenings: away?.happenings ?? [], unasked: [], trouble: String(error) };
-    }
-    asking = false;
-    const world = store.world.peek();
-    if (world) page.update(stateOf(world, away), store.clock.peek());
-    if (again) {
-      again = false;
-      void ask();
-    }
-  };
-  const stop = effect(() => {
-    const world = store.world.get();
-    const trouble = store.trouble.get();
-    const now = store.clock.get();
-    if (world) {
-      page.update(stateOf(world, away), now);
-      // A computer in no network is the only machine: there is nothing to
-      // draw, and nothing on the drawing to open.
-      const alone = inNoNetwork(world);
-      page.showDrawing(!alone);
-      if (!alone) drawing.update(stillScene(world));
-    }
-    if (live && world) {
-      const next = shapeOf(world);
-      if (next !== shape) {
-        shape = next;
-        void ask();
-      }
-    }
-    if (trouble) page.unreachable(trouble, now, oldWorld.get());
-    if (live && document.visibilityState === "visible" && world) seen.now();
-  });
-  return {
-    element: page.element,
-    title: homeWords.world,
-    leave() {
-      stop();
-      drawing.dispose();
-      if (live) seen.now();
-    },
-  };
 }
 
-/** The watchers last listed anywhere, by id: what a watcher's page draws
- *  until its own record is read. */
-const knownSentinels = new Map<string, SentinelSummary>();
-
-function remembered(one: SentinelSummary): SentinelSummary {
-  knownSentinels.set(one.definition.id, one);
-  return one;
-}
-
-/** A watcher as a row among a conversation's jobs. */
-function sentinelRow(one: SentinelSummary): PanelJob {
-  return {
-    job: one.definition.id,
-    machine: one.definition.home,
-    started_at: "",
-    command: one.definition.condition || one.plan,
-    output: "",
-    sentinel: {
-      phase: words.sentinelPhase(one.phase),
-      plan: one.plan,
-      seen: one.latest?.text ?? one.reason,
-      wakes: one.definition.at ?? [],
-      generation: one.definition.generation,
-    },
-  };
-}
-
-/** A watcher's own page, from its row. */
-function watchLink(job: PanelJob): string {
-  return link({ kind: "sentinel", home: job.machine, id: job.job, generation: job.sentinel?.generation ?? 1 });
-}
-
-/** A watcher's own page: its record read from the machine it lives on, or
- *  the specimen's. */
-function sentinelPage(at: Extract<Place, { kind: "sentinel" }>): Page {
-  const { home, id, generation } = at;
-  const own = english ? enSentinel : zhSentinel;
-  return deferredPage(own.title, async () => {
-    const { SentinelPage } = await import("./sentinel/page");
-    const found = params.has("found");
-    return new SentinelPage({
-      words: own,
-      talkWords: words,
-      english,
-      here: (live ? store.world.peek()?.here : specimen!.world.here) ?? "",
-      head,
-      sentinel: { id, home, generation },
-      local: () => live && localHome(store.whole.peek(), home),
-      known: knownSentinels.get(id) ?? null,
-      read: (held) =>
-        live
-          ? sentinelRecord(id, home, generation, held)
-          : new Promise((resolve) => setTimeout(() => resolve(specimenWatcherRecord(english, Date.now(), id, found)), 300)),
-      withdraw: live ? () => sentinelStop(id, home) : async () => {},
-      confirm: accountConfirm,
-      form: (machine) => {
-        const world = live ? store.world.peek() : specimen!.world;
-        const known = world ? machinesOf(world).find((one) => one.name === machine || one.written === machine) : undefined;
-        return known?.facts.Ok?.form ?? "desktop";
-      },
-      lines: live ? (machine, path, decoding) => RemoteLines.open(machine, path, decoding) : async (_machine, path) => specimenLines(path),
-      now: () => Date.now(),
-      detail: (error) => whyOf(error),
-    });
-  });
-}
-
-/** Every watcher of the user's accounts, read from the machines they live
- *  on, or the specimen's. */
-function sentinelsPage(): Page {
-  const own = english ? enSentinel : zhSentinel;
-  return deferredPage(own.overview.title, async () => {
-    const { SentinelOverviewPage } = await import("./sentinel/overview");
-    return new SentinelOverviewPage({
-      words: own,
-      talkWords: words,
-      english,
-      head,
-      ...(live ? { follow: (read: () => Promise<void>) => followAll(store.world, "sentinels", SENTINELS, read, 60_000) } : {}),
-      read: () =>
-        live
-          ? sentinelOverview().then((overview) => {
-              for (const one of overview.watched) remembered(one.summary);
-              return overview;
-            })
-          : new Promise((resolve) => setTimeout(() => resolve(specimenWatchersOverview(english, Date.now())), 200)),
-      link: (one) => link({ kind: "sentinel", home: one.summary.definition.home, id: one.summary.definition.id, generation: one.summary.definition.generation }),
-      form: (machine) => {
-        const world = live ? store.world.peek() : specimen!.world;
-        const known = world ? machinesOf(world).find((one) => one.name === machine || one.written === machine) : undefined;
-        return known?.facts.Ok?.form ?? "desktop";
-      },
-      now: () => Date.now(),
-      detail: (error) => whyOf(error),
-    });
-  });
-}
 
 /** Forks made in the specimen, by key: each holds what its conversation
  *  held up to the turn it was made from, then the point it was made at. */
@@ -1943,7 +1704,8 @@ function specimenFork(source: Address, sample: Specimen, through: string | null)
 }
 
 function specimenTalk(address: Address): DeskTalk {
-  const planSample = planSamples[params.get("plan") ?? "blog"] ?? planSamples.blog!;
+  const illustrated = address.resident === "codex-b61e" ? reopening(english, params.get("stage")) : null;
+  const planSample = illustrated?.plan ?? planSamples[params.get("plan") ?? "blog"] ?? planSamples.blog!;
   let queuedHere: PendingControl[] = [];
   let toldHere = 0;
   // The shared input kept in the page; `?queued` puts two in its queue.
@@ -1988,7 +1750,7 @@ function specimenTalk(address: Address): DeskTalk {
   const sharedInput = () =>
     (shared ??= specimenComposer(address, () => conversation.turning(), params.has("queued") ? (english ? ["Then run the overflow test on lab", "And write the result into the journal"] : ["然后在 lab 上跑溢出测试", "再把结果写进手记"]) : [], retrying, slow));
   const name = address.resident;
-  const sample: Specimen & { later?: SessionEvent[]; rate?: number; timed?: boolean } = specimenForks.get(talkKey(address)) ?? (name.startsWith("stream")
+  const sample: Specimen & { later?: SessionEvent[]; rate?: number; timed?: boolean } = specimenForks.get(talkKey(address)) ?? sampleCitation(name) ?? illustrated?.conversation ?? (name.startsWith("stream")
     ? streamSpecimen(params)
     : name.endsWith("-ag3nts")
     ? agentsSpecimen(name.startsWith("codex") ? "codex" : "claude")
@@ -2041,7 +1803,9 @@ function specimenTalk(address: Address): DeskTalk {
     conversation,
     side: withFiles(specimenSide(sideWords, planWords, { ...planSample, facts: (id) => planSample.facts[id] ?? null }, english, {
       self: address,
-      goal: params.get("goal"),
+      solo: !!illustrated,
+      goal: illustrated || name.startsWith("codex-memory-") ? "none" : params.get("goal"),
+      tasks: taskSample(address, planSample.version, english, illustrated ? "phone" : params.get("s") === "summary" ? null : params.get("summary")),
       history: sideHistory(address, known ? known.town : sample.town),
       where: () => whereOf(specimen!.world, address, (name) => link({ kind: "machine", name })),
     })),
@@ -2123,6 +1887,7 @@ function specimenTalk(address: Address): DeskTalk {
     // moment, so the tray can be looked at.
     attach: {
       words: composerWords.attach,
+      stored:accept=>pickStored(library(),english,()=>fileAccount(address),accept),
       seam: {
         upload: (source, name, progress) =>
           new Promise((resolve) => {
@@ -2156,8 +1921,7 @@ function specimenTalk(address: Address): DeskTalk {
     // button offers to stop it again.
     stop: () => new Promise<boolean>(() => {}),
     stopJob: async () => {},
-    jobOutput: async (job) => specimenOutput(job.command),
-    watchLink,
+    openJob: (job) => openJob(job, address),
     // `?slowlines=<ms>`: a file's lines come from a machine that takes that
     // long to answer.
     lines: async (machine, path) => {
@@ -2177,10 +1941,6 @@ function specimenTalk(address: Address): DeskTalk {
     calls: (turn) => void openCalls(known?.about ?? { machine: address.machine, host: { agent: sample.agent } }, address, turn),
   });
   // What it started that still runs, as the specimen World lists it.
-  // With `?sentinels`, the watchers the conversation left stand beside them.
-  const watcherRows: PanelJob[] = params.has("sentinels")
-    ? specimenWatchers(english, store.clock.peek().getTime(), params.has("found")).map((one) => sentinelRow(remembered(one)))
-    : [];
   const runningJobs = effect(() => {
     const now = store.clock.get();
     page.running(
@@ -2189,7 +1949,6 @@ function specimenTalk(address: Address): DeskTalk {
           const owner = ownerResident(job.owner);
           return owner?.resident === address.resident && owner.machine === address.machine;
         }),
-        ...watcherRows,
       ],
       now,
     );
@@ -2285,33 +2044,17 @@ function specimenTalk(address: Address): DeskTalk {
   };
 }
 
-/** For a conversation an agent of another's works in for the user: where
- *  its files other than images go, one of the user's own machines, as the
- *  World is now (`world-run.md`, 受协助的人附的文件). */
-function assistantFiles(address: Address, nowhere: string): AssistantFiles {
-  const assistant = () => {
-    const world = store.world.peek();
-    const known = residentAt(world, address);
-    return known ? assistantOf(world, known) : null;
-  };
-  return {
-    assisting: () => !!assistant(),
-    place: () => {
-      const one = assistant();
-      return one ? fileHome(store.world.peek(), one.login) : null;
-    },
-    nowhere,
-  };
+/** A file selected in the composer is always offered to that conversation's account. */
+function fileAccount(address:Address): Login|null{
+  const world=store.world.peek();
+  const known=residentAt(world,address);
+  const signed=loginsOf(world?.accounts);
+  const candidates=known?signed.filter(login=>actsFor(known.about.acting,login)):signed;
+  return candidates.length===1?candidates[0]!:null;
 }
 
-/** Where a file this device attaches to `address` goes, when an agent of
- *  another's works there for the user; none for any other conversation. */
-function filePlace(address: Address): FilePlace | null {
-  const world = store.world.peek();
-  const known = residentAt(world, address);
-  const assistant = known ? assistantOf(world, known) : null;
-  const filesOn = assistant ? fileHome(world, assistant.login) : null;
-  return assistant && filesOn ? { account: { hub: assistant.login.hub, account: assistant.login.account }, filesOn } : null;
+function library(){
+  return import.meta.env.DEV && !live ? sampleStorage(params,()=>store.world.peek()?.accounts.hubs??[]).ask : data;
 }
 
 /** Who a resident is, as the World last listed it, removed or not; null
@@ -2354,13 +2097,15 @@ function listedTitle(address: Address): string | null {
  *  its place opens beside it at once, waits for the turn under way, closes
  *  where none came of it, and takes the fork once made. */
 function forkSeams(address: Address) {
+  const network = deskNetwork();
+  const current = () => network === null || deskNetwork() === network;
   return {
-    forking: (through: string | null) => desk().forking(address, through),
-    forkQueued: () => desk().forkQueued(address),
-    forkFailed: () => desk().forkFailed(address),
+    forking: (through: string | null) => { if (current()) desk().forking(address, through); },
+    forkQueued: () => { if (current()) desk().forkQueued(address); },
+    forkFailed: () => { if (current()) desk().forkFailed(address); },
     forked: (resident: Address) => {
       void store.refresh();
-      desk().forked(address, resident);
+      if (current()) desk().forked(address, resident);
     },
   };
 }
@@ -2373,8 +2118,13 @@ function liveTalk(address: Address): DeskTalk {
   // Codex's own app, editor or command line holds a conversation the user
   // opened there: the World cannot drive a goal in it.
   const known = residentAt(world, address);
-  const features = accountFeatures.talk(store.whole.peek(), address);
-  const noGoal = !features.goals || (!!known && /^codex/i.test(known.about.host.agent) && !known.about.world_started);
+  const supportsGoals = (who: typeof known) => !who || !/^codex/i.test(who.about.host.agent) || !!who.about.world_started;
+  const noGoal = !supportsGoals(known);
+  const actorKey = (state: WorldNow | null) => {
+    const login = featureAccount(state, address);
+    return login ? JSON.stringify([login.hub, login.account]) : null;
+  };
+  const actor = actorKey(store.whole.peek());
   // The history its side shows follows its project and whether history is
   // on for it: either changing, the conversation is drawn anew.
   const historyOf = (now: WorldNow | null) => {
@@ -2453,7 +2203,7 @@ function liveTalk(address: Address): DeskTalk {
         if (picture.attachment) {
           // A computer that is a device of a network, not a machine of its
           // own, cannot read its own files this way: the picture is asked.
-          const whole = onComputer() && here
+          const whole = !asDevice && here
             ? await fetchAttachment(picture.attachment, held)
                 .then((fetched) => (fetched.source === "original" ? readBytes(here, fetched.path, held) : null))
                 .catch(() => null)
@@ -2482,13 +2232,18 @@ function liveTalk(address: Address): DeskTalk {
     },
     attach: {
       words: composerWords.attach,
-      filesOn: assistantFiles(address, composerWords.attach.imagesOnly),
+      stored:accept=>pickStored(library(),english,()=>fileAccount(address),accept),
       seam: {
         upload: async (source, _name, progress) => {
           const target: UploadTarget = { kind: "resident", resident: address.resident };
-          const place = filePlace(address);
+          const login=fileAccount(address);
+          const place=login?{account:{hub:login.hub,account:login.account}}:null;
+          if(source.kind==="stored"){
+            if(!login||login.hub!==source.picked.login.hub||login.account!==source.picked.login.account)throw new Error(composerWords.attach.accountMismatch);
+            return (await attachStored(data,login,source.picked.entry,{kind:"attach",home:address.machine,target,operation:source.operation,composer:null})).attachment;
+          }
           if (source.kind === "path") return uploadPath(address.machine, target, source.path, progress, place);
-          const done = await uploadBytes(address.machine, target, source.file, place);
+          const done = await uploadBytes(address.machine, target, source.file, place, progress);
           progress(source.file.size);
           return done;
         },
@@ -2514,7 +2269,7 @@ function liveTalk(address: Address): DeskTalk {
         const go = () => {
           asked?.stop();
           const sending = untilAnswered(
-            () => talk(address, text, attached.refs as Attachment[], attached.filesOn ?? null, id),
+            () => talk(address, text, attached.refs as Attachment[], null, id),
             (why) => {
               conversation.sent(key, { state: "waiting", why });
               page.update();
@@ -2565,63 +2320,16 @@ function liveTalk(address: Address): DeskTalk {
       });
     },
     stop: (turn, words) => stop(address, turn, words),
-    // A sentinel's row withdraws it, then the list is asked again.
-    stopJob: (job, machine) => (sentinelRows.peek().some((row) => row.job === job) ? sentinelStop(job, machine).then(async () => { await readSentinels(); }) : stopJob(job, machine)),
-    jobOutput: (job) => RemoteLines.open(job.machine, job.output, { kind: "output", job: job.job }),
-    watchLink,
-    lines: (machine, path, decoding) => RemoteLines.open(machine, path, decoding),
-    agentRecord: (agent) => agentActivity(address, agent),
+    stopJob,
+    openJob: (job) => openJob(job, address),
+    lines: (machine, path, decoding) => RemoteLines.open(machine, path, decoding.kind === "output" && machine ? { ...decoding, archive: { owner: address, executor: machine } } : decoding),
+    agentRecord: (agent, window) => agentActivity(address, agent, window),
     calls: (turn) => {
       const about = residentAt(store.world.peek(), address)?.about;
       if (about) void openCalls(about, address, turn);
     },
   });
   let left = false;
-  // The sentinels it left, as rows beside its jobs; the goal's own sentinel
-  // goes with the goal and is not withdrawn by hand.
-  const sentinelRows = signal<PanelJob[]>([]);
-  // One question at a time: one asked for while a reading is on its way,
-  // which may have read before what moved it, is asked once that one
-  // answers, and the later answers both.
-  let sentinelReading: Promise<boolean> | null = null;
-  let sentinelAgain = false;
-  const readSentinelsOnce = (): Promise<boolean> =>
-    (accountFeatures.talk(store.whole.peek(), address).sentinels
-      ? sentinelList(address, (() => { const account = featureAccount(store.whole.peek(), address); return account ? { hub: account.hubName, account: account.account } : undefined; })())
-      : Promise.resolve([]))
-      .then(
-        (listed) => {
-          if (!left) sentinelRows.set(listed.filter((one) => one.definition.kind !== "goal").map((one) => sentinelRow(remembered(one))));
-          return true;
-        },
-        // A home that cannot be asked now keeps the rows last seen.
-        () => false,
-      );
-  const readSentinels = (): Promise<boolean> => {
-    if (sentinelReading) {
-      sentinelAgain = true;
-      return sentinelReading;
-    }
-    // Begun after it is kept, so even one that fails at once lets go.
-    const reading = Promise.resolve().then(async () => {
-      let read = false;
-      try {
-        do {
-          sentinelAgain = false;
-          read = await readSentinelsOnce();
-        } while (sentinelAgain && !left);
-      } finally {
-        // Let go as the last look at `sentinelAgain` is taken, so a question
-        // after it begins a reading of its own.
-        sentinelReading = null;
-      }
-      return read;
-    });
-    sentinelReading = reading;
-    return reading;
-  };
-  // What it started that still runs, as the World last answered, and the
-  // sentinels it left.
   const running = effect(() => {
     const world = store.world.get();
     const now = store.clock.get();
@@ -2629,12 +2337,8 @@ function liveTalk(address: Address): DeskTalk {
       const owner = ownerResident(job.owner);
       return owner?.resident === address.resident && owner.machine === address.machine;
     });
-    page.running([...jobs, ...sentinelRows.get()], now);
+    page.running(jobs, now);
   });
-  // The sentinels are read as the page opens, after one is withdrawn, and
-  // as they change: their records here, or what a home's number tells of
-  // them there (`app/numbers.ts`); a home that tells none, every half minute.
-  const stopSentinels = features.sentinels ? followAll(store.world, "sentinels", SENTINELS, async () => { if (!await readSentinels()) throw new Error("the sentinel list did not answer"); }, 30_000) : () => {};
   // The conversation as the World's watch reads it (`conversation/source.ts`):
   // the page holds its latest part and reads the rest as the reader comes to
   // it; what is new is shown at once. When the host replaced or removed
@@ -2783,9 +2487,8 @@ function liveTalk(address: Address): DeskTalk {
         if (!known || !who || left) return;
         const history = historyOf(now);
         store.clock.get();
-        const currentFeatures = accountFeatures.talk(store.whole.get(), address);
-        const featuresChanged = !!currentFeatures.goals !== !!features.goals || !!currentFeatures.sentinels !== !!features.sentinels;
-        if (!renewing && (featuresChanged || history.town !== historyWas.town || history.shown !== historyWas.shown)) {
+        const whole = store.whole.get();
+        if (!renewing && (actorKey(whole) !== actor || history.town !== historyWas.town || history.shown !== historyWas.shown)) {
           renewing = true;
           queueMicrotask(() => {
             if (left) return;
@@ -2794,6 +2497,8 @@ function liveTalk(address: Address): DeskTalk {
           });
           return;
         }
+        if (renewing) return;
+        page.sideParts?.goalsEnabled(supportsGoals(known));
         if (shown && who.agent === shown.agent && who.project === shown.project && who.model === shown.model) return;
         shown = who;
         page.identify(who);
@@ -2809,7 +2514,6 @@ function liveTalk(address: Address): DeskTalk {
       left = true;
       named();
       running();
-      stopSentinels();
       checks.stop();
       page.leave();
       search.close();
@@ -2828,7 +2532,7 @@ function openWorldId(id: string): void {
     return;
   }
   const job = jobsOf(world).find((one) => one.job === id);
-  if (job) location.hash = fileLink(job.machine, job.output, true);
+  if (job) openRunning(job);
 }
 
 /** How long a page whose machine does not tell what holds of it now hears
@@ -2844,10 +2548,17 @@ const keptTalks = new KeptPages<DeskTalk>();
 /** The conversations shown side by side (`desk/desk.ts`), made when first
  *  shown. */
 let theDesk: Desk | null = null;
+function deskNetwork(): string | null {
+  const world = store.world.peek();
+  return world ? (world.accounts.hubs[0]?.hub ?? "local") : null;
+}
+
 function desk(): Desk {
   return (theDesk ??= new Desk({
     words: english ? enDesk : zhDesk,
     side: sideWords,
+    network: deskNetwork,
+    mayRestore: (address, legacy) => inNetwork(store.whole.peek(), store.world.peek(), address, legacy),
     take: (address) => keptTalks.take(talkKey(address), () => (live ? liveTalk(address) : specimenTalk(address))),
     release: (address) => keptTalks.release(talkKey(address)),
     // The address follows the one in focus: in place on the desk, as a step
@@ -2871,6 +2582,12 @@ function openBeside(address: Address): void {
 
 /** A turn to bring into view as its conversation is shown. */
 let turnWanted: { key: string; turn: string } | null = null;
+let citation: { key: string; from: Bookmark } | null = null;
+
+function openCitation(address: Address, turn: string | null, from: Bookmark): void {
+  citation = { key: talkKey(address), from };
+  openTurn(address, turn);
+}
 /** A document of its histories to read in a conversation's side as it is
  *  shown, and one of a project's to read on its page: where the address of
  *  a document leads, which has no page of its own. */
@@ -2909,6 +2626,16 @@ function projectPage(town: string, note: string | null = null): Page {
     home: homeWords,
     someone: (r) => someoneSaid(r, homeWords),
     town,
+    devices: (name) => {
+      const world = live ? store.world.peek() : specimen!.world;
+      const item = machineWritten(world,name) ?? machineNamed(world,name);
+      const form = item && "Ok" in item.facts ? item.facts.Ok?.form : null;
+      return {kind: form === "server" || form === "laptop" ? form : "desktop", online: item?.online ?? null};
+    },
+    ...(live ? {planAccount: (address: Address) => {
+      const actor = featureAccount(store.whole.peek(), address);
+      return actor ? { hub:actor.hubName,account:actor.account } : null;
+    }} : {}),
     head,
     newTalk: shellWords.newTalk,
     edit: shellWords.edit,
@@ -2918,8 +2645,6 @@ function projectPage(town: string, note: string | null = null): Page {
     notes: historyWords.history,
     ...(note ? { asked: "notes" as const } : {}),
     machineLink: (name) => link({ kind: "machine", name }),
-    senseLink: (one) => link({ kind: "sentinel", home: one.definition.home, id: one.definition.id, generation: one.definition.generation }),
-    phase: (phase) => words.sentinelPhase(phase),
     more: {
       label: projectActsWords.more,
       shown: (town) => projectActs.acts(town).length > 0,
@@ -2939,54 +2664,13 @@ function projectPage(town: string, note: string | null = null): Page {
     if (offered) asked = null;
   };
   if (!live) {
-    const map = specimenMap();
-    page.showPlans(specimenHubPlans());
-    if (PREVIEW) page.showSenses(specimenHubSenses().map(remembered));
-    page.update(map, { machine: specimen!.world.here, scope: { kind: "town", town, record: null }, machines: specimen!.world.who.machines.map((machine) => machine.kind === "answered" ? { ...machine, reply: { ...machine.reply, residents: machine.reply.residents.filter((r) => r.town === town) } } : machine) }, specimen!.now);
+    const map = specimenMap(town, english);
+    page.showPlans(town === "mark50" ? specimenHubPlans() : new Map());
+    page.update(map, { machine: specimen!.world.here, scope: { kind: "town", town, record: null }, machines: specimen!.world.who.machines.map((machine) => machine.kind === "answered" ? { ...machine, reply: { ...machine.reply, residents: machine.reply.residents.filter((r) => r.town === town), jobs: machine.reply.jobs.filter((j) => j.town === town) } } : machine) }, specimen!.now);
     offerNotes(specimen!.world);
     return { element: page.element, title: map.record.name, leave: () => page.leave() };
   }
   let left = false;
-  // Each conversation's plan, read again when the conversation first shows
-  // or its state moves (its plan is written as it works), and the senses
-  // its conversations keep, listed again every half minute.
-  const plans = new Map<string, string | null>();
-  const planMoments = new Map<string, string>();
-  const readPlans = async (who: WorldWho) => {
-    const own = who.machines
-      .flatMap((machine) => (machine.kind === "answered" ? machine.reply.residents : []))
-      .filter((r) => !r.removed && r.about.origin.kind === "user");
-    const stale = own.filter((r) => planMoments.get(talkKey({ resident: r.about.id, machine: r.about.machine })) !== `${r.now?.activity}@${r.now?.since}`);
-    if (!stale.length) return;
-    await Promise.all(
-      stale.map(async (r) => {
-        const key = talkKey({ resident: r.about.id, machine: r.about.machine });
-        planMoments.set(key, `${r.now?.activity}@${r.now?.since}`);
-        const read = await planRead(r.about.id, null, bareName(r.about.machine)).catch(() => null);
-        plans.set(key, read?.body?.markdown ?? null);
-      }),
-    );
-    if (!left) page.showPlans(new Map(plans));
-  };
-  const readSenses = async () => {
-    if (left) return;
-    if (document.visibilityState === "visible") {
-      const world = store.world.peek();
-      const accounts = loginsOf(world?.accounts).filter((login) => {
-        const hub = world?.accounts.hubs.find((hub) => hub.hub === login.hub);
-        const project = hub?.projects.find((project) => project.name === town);
-        return project && (project.owner === login.account || project.granted.includes(login.account)) && accountFeatures.get(login).sentinels;
-      });
-      const listed = await Promise.all(accounts.map((login) => sentinelListAll({ hub: login.hubName, account: login.account }).catch(() => null)));
-      if (listed.some((list) => list === null)) throw new Error("the sentinel list did not answer");
-      if (!left && listed.every((list) => list !== null)) {
-        const all = listed.flatMap((list) => list ?? []);
-        page.showSenses(all.map(remembered));
-      }
-    }
-
-  };
-  const stopSenses = followAll(store.world, "sentinels", SENTINELS, readSenses, 30_000);
   let map: import("./world/world").MapView | null = null;
   let former: WorldWho | null = null;
   const showProject = () => {
@@ -2995,11 +2679,12 @@ function projectPage(town: string, note: string | null = null): Page {
     const who = projectWho(world.who, town, map.record, former);
     shell.retitle(map.record.name);
     page.update(map, who, new Date());
-    void readPlans(who);
   };
   const refresh = async () => {
     try {
       map = await projectMap(town);
+      if (left) return;
+      page.reached();
       showProject();
     } catch (error) {
       if (!left) page.unreachable(String(error));
@@ -3034,7 +2719,6 @@ function projectPage(town: string, note: string | null = null): Page {
       stopMap();
       stopWorld();
       formerReader.close();
-      stopSenses();
     },
   };
 }
@@ -3066,7 +2750,7 @@ function when(at: Date, now: Date): string {
 function bookMachines(world: WorldNow | null): { written: string | null; name: string; online: boolean }[] {
   const machines = machinesOf(world);
   const here = machines.find((machine) => machine.here);
-  const asked = [{ written: null as string | null, name: here?.name ?? "", online: true }];
+  const asked = !asDevice && here ? [{ written: null as string | null, name: here.name, online: true }] : [];
   for (const machine of machines) {
     if (machine.here) continue;
     if (!machine.on.some((on) => on.rights.some(([, rights]) => rights.hands))) continue;
@@ -3089,9 +2773,8 @@ function sessionNamed(session: string): { name: string; link: string } | null {
 const specimenRowsOf: RowsOf = (_machine, deed, touched) => () => specimenRows(touched.path, touched.how, touched.added ?? 0, touched.removed ?? 0, `${deed.job}:${touched.path}`);
 
 /** How far back a machine's files page reads what was changed there. */
-const FILES_DAYS = 30;
+const FILES_DAYS = 90;
 
-/** A machine's changes of late, as its activity book tells them. */
 /** How often a machine's changes are read on the files page where nothing
  *  tells when they move. */
 const FILES_AGAIN_MS = 8000;
@@ -3106,14 +2789,18 @@ function followBook(machine: string, read: () => void, every: number): () => voi
   return followMachine(store.world, "book", asked?.written ?? machine, read, every);
 }
 
-function machineChanges(machine: string): Promise<FileChange[]> {
+const machineChanges: ReadWindow = (machine, previous, earlier, path) => {
   const now = live ? Date.now() : specimen!.now.getTime();
-  const from = now - FILES_DAYS * 86_400_000;
-  const query = { ask: "deeds" as const, from: new Date(from).toISOString(), to: new Date(now + 60_000).toISOString(), limit: 2000 };
-  if (!live) return specimenBook(machine, query, now).then((answer) => bookChanges(answer, from, specimenRowsOf));
-  const asked = bookMachines(store.world.peek()).find((one) => one.name === machine);
-  return asked ? readBook(asked.written, query).then((answer) => bookChanges(answer, from)) : Promise.resolve([]);
-}
+  const from = startOfSpan(now, FILES_DAYS);
+  const asked = live ? bookMachines(store.world.peek()).find((one) => one.name === machine) : null;
+  const reader = readerNow();
+  return readWindow({
+    name: machine,
+    path,
+    read: (query) => live ? readBook(asked ? asked.written : machine, query) : specimenBook(machine, query, now),
+    rows: live ? undefined : specimenRowsOf,
+  }, from, now, previous, earlier, () => readerNow() === reader);
+};
 
 /** How an opened file is read: its lines and pictures from the machine
  *  holding it, the rest with this device's program. */
@@ -3149,8 +2836,7 @@ const withFiles = (seams: SideSeams): SideSeams => ({ ...seams, files: sideFiles
 function sideFiles(): NonNullable<SideSeams["files"]> {
   return {
     words: english ? enFiles : zhFiles,
-    // Machines do not list their files yet: the trees show what was changed.
-    list: live ? null : specimenList,
+    list: live ? listDirectory : specimenList,
     home: async (machine) => (live ? (await foldersOf(machine, null)).home : (await specimenPlaces(machine)).home),
     browse: (machine, folder) => {
       location.hash = link({ kind: "files", machine, path: null, tab: null, folder });
@@ -3165,6 +2851,11 @@ let filesShown: { shell: Page | null; page: FilesPage | null } | null = null;
 let skillsShown: SkillsPage | null = null;
 
 function show(next: Place): void {
+  if ((next.kind === "talk" || next.kind === "talk-history")
+    && !inNetwork(store.whole.peek(), store.world.peek(), next.address)) {
+    replacePlace(link({ kind: "home" }));
+    return;
+  }
   // A document asked for by an address that led elsewhere in the end is
   // not read at the next place.
   if (noteWanted && !(next.kind === "talk" && talkKey(next.address) === noteWanted.key)) noteWanted = null;
@@ -3202,6 +2893,26 @@ function show(next: Place): void {
     replacePlace(link({ kind: "machines" }));
     return;
   }
+  // Old links to the tail of a listed job also open in place. A normal
+  // file link, including one to an arbitrary .log file, stays a file.
+  if (next.kind === "file" && next.tail) {
+    const target = next;
+    const job = jobsOf(store.world.peek()).find((one) => one.machine === target.machine && one.output === target.path);
+    if (job) {
+      if (!shownPage) {
+        next = { kind: "home" };
+        history.replaceState(history.state, "", link(next));
+        queueMicrotask(() => openRunning(job));
+      } else {
+        history.replaceState(history.state, "", link(place));
+        openRunning(job);
+        return;
+      }
+    }
+  }
+  const atSource = next.kind === "talk" && citation?.key === talkKey(next.address);
+  const returning = next.kind === "feature" && next.feature === "history" ? citation?.from ?? null : null;
+  if (!atSource && !inner(next)) citation = null;
   const to = link(next);
   const replaced = replacedTo === to;
   replacedTo = null;
@@ -3229,20 +2940,16 @@ function show(next: Place): void {
       const address = next.address;
       page = desk();
       desk().show(address);
+      desk().returnTo(atSource ? (english ? "Back to memory" : "返回记忆") : null, shellWords.memory);
       if (turnWanted?.key === talkKey(address)) desk().reach(address, turnWanted.turn);
       turnWanted = null;
       if (noteWanted?.key === talkKey(address)) desk().note(address, noteWanted.chosen);
       noteWanted = null;
       break;
     }
-    case "new": {
-      const talk = newTalkOf(next.town);
-      const chosen = newTalkFor;
-      newTalkFor = null;
-      talk.show(chosen?.pick ?? null, chosen?.machine ?? null);
-      page = { element: talk.element, title: talk.title, leave: () => talk.leave() };
+    case "new":
+      page = newTalks.page(next.town);
       break;
-    }
     case "project": {
       const note = projectNote?.town === next.town ? projectNote.name : null;
       projectNote = null;
@@ -3371,7 +3078,7 @@ function show(next: Place): void {
           arrive: () => (live ? arriveHub() : notLive()),
           // Over SSH only from a computer, as a server is added.
           remote:
-            live && !onComputer()
+            asDevice
               ? undefined
               : {
                   seams: live ? remoteSeams : specimenRemote(),
@@ -3394,33 +3101,6 @@ function show(next: Place): void {
       // before is its machine's agents now.
       if ((!next.section || next.section === "claude" || next.section === "codex") && next.tab !== "prefs") {
         page = agentsPage(next.section ? { kind: "agents", machine: next.machine } : next);
-        break;
-      }
-      if (!next.section && next.tab !== "prefs") {
-        const agentsPlace = next;
-        page = new AgentsOverview({
-          store,
-          words: english ? enAgentsOverview : zhAgentsOverview,
-          logins: english ? enAgentLogins : zhAgentLogins,
-          changeWords: english ? enAgentChange : zhAgentChange,
-          head,
-          machine: agentsPlace.machine,
-          workbench: workbenchShown.on,
-          read: readAllLogins,
-          scan: (machine, stop) => (live ? scanAgents(machine, stop) : specimenScan(machine, stop, specimen!.now)),
-          preview: (machine, agent, dir, into, takeBack, workbench) => (live ? previewAgentChange(machine, agent, dir, into, takeBack, workbench) : specimenPreview(machine, agent, dir, into, workbench)),
-          change: (machine, agent, dir, into, raise, takeBack, expected, workbench) => (live ? changeAgentLogin(machine, agent, dir, into, raise, takeBack, expected, workbench) : specimenLoginChange(machine, agent, dir, into, workbench)),
-          showing: (machine) => {
-            const place: Place = { kind: "agents", machine };
-            history.replaceState(history.state, "", link(place));
-            shell.mark(place);
-          },
-          benched: (open) => workbenchChanged(open),
-          talkOn: (machine, agent, home) => {
-            workbenchChanged(true);
-            beginTalk(null, loginKey(machine, agent, home), machine);
-          },
-        });
         break;
       }
       const section = sectionOf(next) ?? "claude";
@@ -3468,77 +3148,34 @@ function show(next: Place): void {
       }
       // An agent's preferences are the conversations' settings, not its
       // logins' (`./app/talk-settings`).
-      if (next.tab === "prefs") {
-        page = new ModelPrefsPage({
-          store,
-          words: settings,
-          head,
-          make: (agent) =>
-            new HostPrefs({
-              agent,
-              words: profile,
-              english,
-              calls: profileCalls,
-              models: agentModels,
-              prompt: () => {
-                location.hash = link({ kind: "prompt", agent });
-              },
-              subagents:
-                agent === "claude"
-                  ? {
-                      names: async (login) => {
-                        const view = await subagentCalls(login.hubName, login.account, { operation: "list" });
-                        return view.supported ? view.configuration.agents.map((agent) => agent.name) : null;
-                      },
-                      open: () => {
-                        location.hash = link({ kind: "subagents" });
-                      },
-                    }
-                  : undefined,
-            }),
-        });
-        break;
-      }
-      page = deferredPage(section === "claude" ? (english ? enAgentLogins : zhAgentLogins).claude : (english ? enAgentLogins : zhAgentLogins).codex, async () => {
-        const { AgentLoginsPage } = await import("./app/agent-logins");
-        return new AgentLoginsPage({
-        store,
-        words: english ? enAgentLogins : zhAgentLogins,
-        changeWords: english ? enAgentChange : zhAgentChange,
-        access: english ? enAccess : zhAccess,
-        usage: english ? enUsage : zhUsage,
+      page = new ModelPrefsPage({
+        store, initial: next.section === "codex" ? "codex" : "claude",
+        words: settings,
         head,
-        agent: section,
-        machine: next.machine,
-        showing: (machine, agent) => {
-          // The address and the sidebar follow the machine and the agent
-          // shown, without coming anew.
-          place = { kind: "agents", section: agent, machine };
-          keepSection(agent);
-          history.replaceState(history.state, "", link(place));
-          shell.mark(place);
-        },
-        when,
-        workbench: workbenchShown.on,
-        read: readAllLogins,
-        scan: (machine, stop) => (live ? scanAgents(machine, stop) : specimenScan(machine, stop, specimen!.now)),
-        add: (machine, agent, dir) => (live ? addAgentLogin(machine, agent, dir) : specimenTakeUp(machine, agent, dir, specimen!.now)),
-        folder: (machine, dir, change) => (live ? agentFolder(machine, dir, change) : specimenFolder(machine, dir, change, specimen!.now)),
-        // A phone holds no folder of the World's; a plain browser walks the
-        // specimen's folders.
-        pick: live && onComputer() ? pickFolder : null,
-        folders: (machine, path, cursor) => (live ? foldersOf(machine, path, cursor) : specimenFolders(machine, path)),
-        preview: (machine, agent, dir, into, takeBack, workbench) => (live ? previewAgentChange(machine, agent, dir, into, takeBack, workbench) : specimenPreview(machine, agent, dir, into, workbench)),
-        change: (machine, agent, dir, into, raise, takeBack, expected, workbench) => (live ? changeAgentLogin(machine, agent, dir, into, raise, takeBack, expected, workbench) : specimenLoginChange(machine, agent, dir, into, workbench)),
-        benched: (open) => workbenchChanged(open),
-        limits: (machine, agent, dir) => (live ? readAgentLimits(machine, agent, dir) : notLive()),
-        setTitle: (machine, agent, dir, on) => (live ? setAgentTitle(machine, agent, dir, on) : specimenSetTitle(machine, agent, dir, on, specimen!.now)),
-        changeModels: (machine, agent, dir, change) => (live ? changeAgentModels(machine, agent, dir, change) : specimenChangeModels(machine, agent, dir, change, specimen!.now)),
-        setIdleCompaction: (machine, agent, dir, setting) => (live ? setIdleCompaction(machine, agent, dir, setting) : specimenSetIdleCompaction(machine, agent, dir, setting, specimen!.now)),
-        usageOf: (machine, agent, dir) => (live ? agentUsage(machine, agent, dir) : specimenUsage(machine, agent, dir, specimen!.now)),
-        change_: change,
-        confirm: accountConfirm,
-      });
+        make: (agent) =>
+          new HostPrefs({
+            store,
+            agent,
+            words: profile,
+            english,
+            calls: profileCalls,
+            models: agentModels,
+            prompt: () => {
+              location.hash = link({ kind: "prompt", agent });
+            },
+            subagents:
+              agent === "claude"
+                ? {
+                    names: async (login) => {
+                      const view = await subagentCalls(login.hubName, login.account, { operation: "list" });
+                      return view.supported ? view.configuration.agents.map((agent) => agent.name) : null;
+                    },
+                    open: () => {
+                      location.hash = link({ kind: "subagents" });
+                    },
+                  }
+                : undefined,
+          }),
       });
       break;
     }
@@ -3582,7 +3219,24 @@ function show(next: Place): void {
       });
       break;
     case "feature":
-      page = new FeaturesPage({ store, words: english ? enFeatures : zhFeatures, homeWords: agentHomeWords, english, head: next.feature === "collaboration" || next.feature === "conversations" ? settingsHead(head, english ? enTalkSettings : zhTalkSettings, "collab") : next.feature === "history" ? settingsHead(head, english ? enTalkSettings : zhTalkSettings, "history") : head, feature: next.feature === "conversations" ? "collaboration" : next.feature, agents: () => agentsOn(null), confirm: accountConfirm, sentinels: { seam: sentinelSeam, machines: sentinelHomes } });
+      if (next.feature === "tasks") {
+        page = new TaskPreferences({
+          store, english, head: settingsHead(head, english ? enTalkSettings : zhTalkSettings, "tasks"),
+          words: english ? enTalkSettings : zhTalkSettings,
+          ...(import.meta.env.DEV && !live ? {
+            sample: sampleTasks,
+          } : {}),
+        });
+        break;
+      }
+      page = new FeaturesPage({
+        store, english, confirm: accountConfirm, homeWords: agentHomeWords, agents: () => agentsOn(null),
+        memory: import.meta.env.DEV && !live ? sampleMemory(params, english) : undefined,
+        visit: { returning, open: openCitation },
+        words: english ? enFeatures : zhFeatures,
+        head: next.feature === "history" ? head : settingsHead(head, english ? enTalkSettings : zhTalkSettings, "collab"),
+        feature: next.feature === "conversations" ? "collaboration" : next.feature,
+      });
       break;
     case "activity":
       page = new ActivityPage({
@@ -3593,7 +3247,21 @@ function show(next: Place): void {
         read: (machine, query) => (live ? readBook(machine, query) : specimenBook(machine, query, specimen!.now.getTime())),
         named: sessionNamed,
         link: (machine, path, tab) => link({ kind: "files", machine, path, tab }),
-        ...(live ? { books: { told: () => new Set(numbersOf(store.world.peek(), "book").keys()), follow: (moved: (machines: string[]) => void) => followNumbers(store.world, "book", moved) } } : {}),
+        ...(live ? { books: {
+          reader: readerNow,
+          told: () => new Set(numbersOf(store.world.peek(), "book").keys()),
+          follow: (moved: (machines: string[]) => void) => {
+            let scope = "";
+            const numbers = followNumbers(store.world, "book", moved);
+            const access = effect(() => {
+              const machines = bookMachines(store.world.get());
+              const key = JSON.stringify([readerNow(), machines]);
+              if (key !== scope) queueMicrotask(() => moved([]));
+              scope = key;
+            });
+            return () => { numbers(); access(); };
+          },
+        } } : {}),
         ...(live && workbenchShown.on.peek() ? { bringIn: (resident: string) => bringIn(resident).then(() => store.refresh()) } : {}),
         ...(live ? {} : { now: () => specimen!.now.getTime(), rows: specimenRowsOf }),
       });
@@ -3617,9 +3285,7 @@ function show(next: Place): void {
             const top = await foldersOf(asked?.written ?? machine, null);
             return { home: top.home, places: top.folders.filter((folder) => folder.path !== top.home).map(({ name, path }) => ({ name, path })) };
           },
-          // Machines do not list their files yet: the tree shows what was
-          // changed, which the changes themselves tell.
-          list: live ? null : specimenList,
+          list: live ? listDirectory : specimenList,
           changes: machineChanges,
           ...(live ? { follow: (machine: string, read: () => void) => followBook(machine, read, FILES_AGAIN_MS) } : {}),
           seams: fileSeams(),
@@ -3675,7 +3341,7 @@ function show(next: Place): void {
         // A phone reads the token off the computer's screen; a specimen
         // shows the button when asked as a phone.
         scan: canScan() ? scanToken : !live && params.has("phone") ? async () => "FX5SPECIMEN" : undefined,
-        deviceName: !asDevice ? undefined : live ? () => phoneSeam.status().then((status) => status.deviceName) : async () => "REDMI K80 Ultra",
+        deviceName: onPhone() ? () => phoneSeam.status().then((status) => status.deviceName) : !live && params.has("phone") ? async () => "REDMI K80 Ultra" : undefined,
         keep: asDevice ? undefined : () => (live ? keepHere() : notLive()),
         nameProblem: live ? nameProblem : specimenNameProblem,
         drawing: {
@@ -3702,6 +3368,7 @@ function show(next: Place): void {
         return new MePage({
         store,
         words: english ? enMe : zhMe,
+        access: english ? enAccess : zhAccess,
         machines: english ? enMachines : zhMachines,
         head,
         when,
@@ -3711,12 +3378,6 @@ function show(next: Place): void {
         say: (text, options) => talkToast.say(text, options),
       });
       });
-      break;
-    case "sentinel":
-      page = sentinelPage(next);
-      break;
-    case "sentinels":
-      page = sentinelsPage();
       break;
     case "file":
       page = new ReaderPage({
@@ -3743,31 +3404,40 @@ function show(next: Place): void {
         now: () => Date.now(),
       });
       break;
-    case "data":
-      page = new DataPage({
-        words: english ? enData : zhData,
-        head,
-        data: live ? (onComputer() && !asDevice ? data : undefined) : params.has("phone") ? undefined : specimenData,
-        cache: live ? { size: async () => (await keptUsage()).bytes, clear: asDevice ? keptClear : async () => { await data({ do: "clear_cache" }); } } : specimenCache,
+    case "storage": {
+      const mock = import.meta.env.DEV && !live ? sampleStorage(params, () => store.world.peek()?.accounts.hubs ?? []) : null;
+      page = new StoragePage({
+        store, english, head, live,
+        title: shellWords.storage,
+        desktop: !asDevice,
+        tab: next.tab ?? "overview",
+        target:next.target,
+        canStart:()=>workbenchShown.on.peek(),
+        showing(tab) {
+          place = { kind: "storage", tab };
+          history.replaceState(history.state, "", link(place));
+        },
+        ask: mock?.ask ?? data,
+        cache: mock?.cache ?? {
+          size: async () => (await keptUsage()).bytes,
+          clear: asDevice ? keptClear : async () => { await data({ do: "clear_cache" }); },
+        },
+        open: mock?.open ?? opener(openFile),
+        save: mock?.save ?? download,
+        retention: mock?.retention ?? conversationRetention,
         confirm: accountConfirm,
-        now: () => new Date(),
-        // Conversations are the workbench's: in Connect none are offered.
-        archived: () => (workbenchShown.on.peek() ? talksOf(store.world.peek(), talkActs).archived.length : 0),
+        forget: mock?.forget ?? (async (resident, machine) => {
+          const address = { resident, machine };
+          const item = residentAt(store.world.peek(), address);
+          return item ? talkActs.deleteConfirmed(item,true) : forgetConversation(address);
+        }),
       });
       break;
+    }
     case "settings":
       page = new SettingsPage({
         store,
         words: english ? enSettings : zhSettings,
-        account: () => {
-          const settingsWords = english ? enSettings : zhSettings;
-          const features = english ? enFeatures : zhFeatures;
-          const row = (label: string, href: string, value: string) =>
-            `<dt>${escapeText(label)}</dt><dd><a class="settings-link" href="${href}"><span>${escapeText(value)}</span>${glyph("chevron", 14)}</a></dd>`;
-          return workbenchShown.on.peek()
-            ? row(features.sentinels.name, link({ kind: "feature", feature: "sentinels" }), settingsWords.dataOpen)
-            : "";
-        },
         removalWords: english ? enRemoval : zhRemoval,
         head,
         language,
@@ -3791,7 +3461,6 @@ function show(next: Place): void {
           },
         },
         phone: live ? (onPhone() ? phoneSeam : undefined) : params.has("phone") ? specimenPhone : undefined,
-        copy: live ? (onPhone() ? copySeam : undefined) : params.has("phone") ? specimenCopy : undefined,
         updates: {
           updates: appUpdates,
           words: updateWords,
@@ -3801,36 +3470,38 @@ function show(next: Place): void {
         notifyChanged: (on) => {
           if (live && onPhone()) void configurePhone(presenceWords, on).catch((error: unknown) => console.error("telling the phone its calls", error));
         },
-        computer: live
-          ? onComputer()
-            ? {
+        computer: asDevice ? undefined : live
+          ? {
                 setup: setupState,
                 keep: keepHere,
                 removing: { plan: removalPlan, run: removeHere, finish: removeApp },
                 removal,
-                dataSize: async () => {
-                  const reply = await data({ do: "list" });
-                  return reply.data === "listed" ? totalOf(reply) : 0;
-                },
                 proxy: { get: () => hubProxy(null, false), set: (url) => hubProxy(url, true) },
                 renewing: {
                   state: renewalState,
-                  // The program the interface carries is put in place,
-                  // then the node is asked to hand over to it.
-                  renew: async () => {
-                    await placeFastctx();
-                    await renewHere();
-                  },
+                  renew: repairLocalProgram,
                 },
               }
-            : undefined
           : { ...specimenComputer(), removal },
       });
       break;
   }
+  const previous = shownPage;
   shell.show(next, page);
   shownPage = page;
-  setPageBack(!inner(next) ? null : came ? () => history.back() : () => { location.hash = link(parent); });
+  if (import.meta.env.DEV && !live && page instanceof NewTalk && !previewedPicker && params.has("picker")) {
+    previewedPicker = true;
+    requestAnimationFrame(() => {
+      if (shownPage !== page) return;
+      page.element.querySelector<HTMLButtonElement>('.new-talk-mark[aria-expanded="false"]')?.click();
+      const kind = params.get("picker");
+      const choices = page.element.querySelectorAll<HTMLButtonElement>(".picker-kind");
+      for (const button of choices) if (button.dataset.value === kind) button.click();
+    });
+  }
+  if (previous instanceof NewTalk && previous !== page) newTalks.trim(page);
+  setPageBack(atSource ? () => history.back() : !inner(next) ? null
+    : came ? () => history.back() : () => { location.hash = link(parent); });
 }
 
 /** The one page of a managed machine. */
@@ -3854,10 +3525,8 @@ function managedPage(): Page {
     remove: removal ? () => removal.open() : undefined,
     // A managed machine no one signs in to is connected by its startup
     // service alone; the specimen shows it missing with `?managed=unkept`.
-    service: live
-      ? onComputer()
-        ? { kept: async () => (await setupState()).service, keep: keepHere }
-        : undefined
+    service: asDevice ? undefined : live
+      ? { kept: async () => (await setupState()).service, keep: keepHere }
       : { kept: async () => params.get("managed") !== "unkept", keep: async () => ({ kind: "installed" as const }) },
   });
 }
@@ -3912,7 +3581,11 @@ function specimenPlace(): Place | null {
     case "settings":
       return { kind: "settings" };
     case "data":
-      return { kind: "data" };
+      return { kind: "storage", tab: "device" };
+    case "storage": {
+      const tab=params.get("area");
+      return tab === "files" || tab === "history" || tab === "device" ? { kind:"storage",tab } : {kind:"storage"};
+    }
     case "codex":
       return { kind: "talk", address: { resident: "codex-7f3a", machine: "laptop" } };
     // `?s=solo`: a conversation in no project.
@@ -3922,8 +3595,14 @@ function specimenPlace(): Place | null {
       return { kind: "talk", address: { resident: "codex-a51c", machine: "laptop" } };
     case "stream":
       return { kind: "talk", address: { resident: "stream-1", machine: "laptop" } };
+    case "summary":
+      return { kind: "talk", address: { resident: "codex-b61e", machine: "laptop" } };
     case "steps":
       return { kind: "talk", address: { resident: "claude-5teps", machine: "laptop" } };
+    case "controls":
+      return { kind: "talk", address: { resident: "claude-c0ntrols", machine: "laptop" } };
+    case "goaling":
+      return { kind: "talk", address: { resident: "claude-g0al", machine: "laptop" } };
     case "interruptions":
       return { kind: "talk", address: { resident: "codex-order", machine: "laptop" } };
     case "trips":
@@ -3956,14 +3635,19 @@ function specimenPlace(): Place | null {
 
 const paletteWords = english ? enPalette : zhPalette;
 const themeNames = (english ? enSettings : zhSettings).themes;
-new Palette({
+const palette = new Palette({
   words: paletteWords,
+  beforeOpen: () => shell.closeDrawer(),
+  scope: () => JSON.stringify([workbenchShown.on.peek(), store.world.peek()?.accounts.hubs.map((hub) => hub.hub), readerNow()]),
   items() {
     const world = store.world.peek();
     const go = (to: Place) => () => {
       location.hash = link(to);
     };
     const workbench = workbenchShown.on.peek();
+    const logins = loginsOf(world?.accounts);
+    const names = new Map(world?.towns.map((t) => [t.town, t.record.name]));
+    const conversations = workbench ? talksOf(world, talkActs).listed : [];
     const items: PaletteItem[] = [
       ...(workbench
         ? [
@@ -3971,7 +3655,7 @@ new Palette({
             { group: paletteWords.actions, label: shellWords.newProject, run: () => projectForm.open() },
           ]
         : []),
-      ...loginsOf(world?.accounts).map((login) => ({
+      ...logins.map((login) => ({
         group: paletteWords.actions,
         label: paletteWords.invite(loginLabel(login)),
         run: () => tokens.open(login),
@@ -3988,21 +3672,31 @@ new Palette({
           ]
         : []),
       ...themes.map((theme) => ({ group: paletteWords.actions, label: paletteWords.theme(themeNames[theme]), run: () => chooseTheme(theme) })),
-      ...(workbench ? [{ group: paletteWords.places, label: shellWords.world, run: go({ kind: "home" }) }] : []),
+      { group: paletteWords.places, label: shellWords.agents, run: go({ kind: "agents", machine: null }) },
+      { group: paletteWords.places, label: shellWords.storage, run: go({ kind: "storage" }) },
+      ...(workbench ? [
+        { group: paletteWords.places, label: shellWords.world, run: go({ kind: "home" }) },
+        { group: paletteWords.places, label: shellWords.allProjects, run: go({ kind: "projects" }) },
+        ...(HISTORY && logins.length ? [{ group: paletteWords.places, label: shellWords.memory, run: go({ kind: "feature", feature: "history" }) }] : []),
+        ...(logins.length ? [
+          { group: paletteWords.places, label: shellWords.talkSettings, run: go(keptSettings()) },
+          { group: paletteWords.places, label: english ? "Goal review" : "目标复核", run: go({ kind: "feature", feature: "tasks" }) },
+          { group: paletteWords.places, label: english ? "Plan summary" : "计划概览", run: go({ kind: "feature", feature: "tasks" }) },
+        ] : []),
+      ] : []),
       { group: paletteWords.places, label: shellWords.activity, run: go({ kind: "activity" }) },
       ...(workbench ? (world?.towns ?? []) : []).map((town) => ({ group: paletteWords.places, label: town.record.name, note: town.town, run: go({ kind: "project", town: town.town }) })),
       { group: paletteWords.places, label: shellWords.machines, run: go({ kind: "machines" }) },
       { group: paletteWords.places, label: shellWords.settings, run: go({ kind: "settings" }) },
-      ...(loginsOf(world?.accounts).length ? [{ group: paletteWords.places, label: shellWords.account, run: go({ kind: "account" }) }] : []),
+      ...(logins.length ? [{ group: paletteWords.places, label: shellWords.account, run: go({ kind: "account" }) }] : []),
       { group: paletteWords.places, label: shellWords.logIn, run: go({ kind: "login" }) },
-      ...residentsOf(world)
-        .filter((r) => workbench && (r.about.world_started || r.about.native_resumed) && (r.here || r.now?.waiting_for_user))
-        .map((r) => ({
-          group: paletteWords.agents,
-          label: titleOf(r) ?? someoneSaid(r),
-          note: [titleOf(r) ? someoneSaid(r) : null, r.town].filter(Boolean).join(" "),
-          run: go({ kind: "talk", address: { resident: r.about.id, machine: r.about.machine } }),
-        })),
+      ...conversations.map((r) => ({
+        group: paletteWords.agents,
+        label: titleOf(r) ?? someoneSaid(r),
+        note: [titleOf(r) ? someoneSaid(r) : null, r.town ? names.get(r.town) ?? r.town : null].filter(Boolean).join(" "),
+        match: [r.about.id, r.town].filter(Boolean).join(" "),
+        run: go({ kind: "talk", address: addressOf(r) }),
+      })),
       ...(inNoNetwork(world) ? [] : machinesOf(world)).map((machine) => ({
         group: paletteWords.machines,
         label: machine.written,
@@ -4012,6 +3706,14 @@ new Palette({
     ];
     return items;
   },
+});
+
+// The palette holds one set of actions while the reader types. Do not
+// carry it into a different network or account.
+effect(() => {
+  store.world.get();
+  workbenchShown.on.get();
+  palette.invalidate();
 });
 
 /** Whether this computer has been shown the way to log in: on its own it
@@ -4033,7 +3735,7 @@ const welcomed = {
   },
 };
 
-if (live) {
+if (live && !asDevice) {
   // A computer is useful on its own: it opens on its agents and is never
   // sent to join a network (`world-gui.md`, 账号、机器、共享与协助). Only
   // when fastctx is not on it yet is the way on to put it there.
@@ -4052,13 +3754,26 @@ if (live) {
 // The workbench's places go with it: the place shown follows the switch.
 effect(() => {
   const workbench = workbenchShown.on.get();
-  if (!workbench && WORKBENCH_PLACES.includes(place.kind)) show({ kind: "activity" });
+  if (!workbench && WORKBENCH_PLACES.includes(place.kind)) show({ kind: "agents", machine: null });
 });
 
 // Everything that broke is tried again at once when the window comes to the
 // front or the network is back (`world-network.md`, 断开不是结束).
 if (live) {
-  const now = () => void retryNow().catch((error: unknown) => console.error("trying again now", error));
+  let retried = -Infinity;
+  const now = () => {
+    const offline = store.whole.peek()?.accounts.hubs.some(hub => hub.link.kind === "connecting");
+    const network = !!offline && performance.now() - retried > 5000;
+    if (network) retried = performance.now();
+    void retryNow(network).catch((error: unknown) => console.error("trying again now", error));
+  };
+  let opened = false;
+  effect(() => {
+    const first = store.whole.get();
+    if (!first || opened) return;
+    opened = true;
+    if (first.accounts.hubs.some(hub => hub.link.kind === "connecting" && hub.link.last_error)) now();
+  });
   addEventListener("focus", now);
   addEventListener("online", now);
 }
@@ -4104,6 +3819,48 @@ applyTheme(() => {
   void redrawDiagrams(shell.element);
 });
 show(specimenPlace() ?? placeOf(location.hash));
+// Compare all logins for sign-out. Selecting another network changes only
+// the visible view, so it cannot wipe that network's pending messages.
+let previousWorld = store.whole.peek();
+let projected = store.world.peek();
+effect(() => {
+  const world = store.world.get();
+  const whole = store.whole.get();
+  if (!world || !whole) return;
+  const before = projected;
+  const all = previousWorld;
+  previousWorld = whole;
+  projected = world;
+  const ended = all && all.accounts !== whole.accounts ? signedOut(all, whole) : [];
+  for (const login of ended) forgetShown(login);
+  if (world.accounts === before?.accounts && world.nodes === before.nodes) return;
+  const changed = !!before && before.accounts.hubs[0]?.hub !== world.accounts.hubs[0]?.hub;
+  const leftAccount = ended.some((login) => login.hub === before?.accounts.hubs[0]?.hub);
+  if (changed || leftAccount) {
+    closeTerminal();
+    citation = null;
+    trail = [];
+    turnWanted = null;
+    noteWanted = null;
+    projectNote = null;
+    const focus = theDesk?.changeNetwork() ?? null;
+    keptTalks.dropAll();
+    if (place.kind !== "new" && place.kind !== "login") {
+      const next = afterSwitch(place, focus);
+      const target = link(next);
+      if (target !== link(place) || ["home", "account", "machines", "activity", "projects"].includes(place.kind)) {
+        replacedTo = target;
+        history.replaceState(history.state, "", target);
+        show(next);
+      }
+    }
+  }
+  if (place.kind === "new") {
+    if (changed && place.town && !world.towns.some((town) => place.kind === "new" && town.town === place.town)) {
+      replacePlace(link({ kind: "new", town: null }));
+    } else if (newTalks.changed(world, shownPage, place.town)) show(place);
+  }
+});
 // A device in no network any more, however it left (it logged out, the
 // network was dissolved, its hub went away), has only the way in to show,
 // as when it first opened (`world-gui.md`).
@@ -4114,7 +3871,7 @@ effect(() => {
   const inAny = loginsOf(world.accounts).length > 0;
   const left = deviceIn && !inAny;
   deviceIn = inAny;
-  if (live && asDevice && left && place.kind !== "login" && place.kind !== "data") replacePlace(link({ kind: "login" }));
+  if (live && asDevice && left && place.kind !== "login" && place.kind !== "storage") replacePlace(link({ kind: "login" }));
 });
 // Becoming a managed machine, or no longer being one, changes the whole
 // window (`world-gui.md`, 受管机器上的界面).
@@ -4126,14 +3883,10 @@ effect(() => {
   show(place);
 });
 // A device logged in nowhere has nothing to show but the way in.
-if (live) {
+if (live && asDevice) {
   void connectionState().then((state) => {
-    asDevice = state.mode === "device";
-    // The data page shows a device only its cache, which it knows now.
-    if (place.kind === "data") show(place);
-    if (asDevice && !state.device?.hubs.length && (place.kind === "home" || place.kind === "agents")) replacePlace(link({ kind: "login" }));
-    else if (place.kind === "login") show(place);
-  });
+    if (!state.device?.hubs.length && (place.kind === "home" || place.kind === "agents")) replacePlace(link({ kind: "login" }));
+  }, () => void store.refresh());
 }
 if (!live && params.get("s") === "new") beginTalk(params.get("town"));
 if (!live && params.get("s") === "new-project") projectForm.open();

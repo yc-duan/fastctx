@@ -1,19 +1,18 @@
-// What the user hands the agent with their words: files pasted, dropped
-// onto the conversation, or picked. Each is carried to the machine the
-// agent lives on as soon as it is attached, and shown in a tray above the
-// words while it goes: what it is, how big, whether it has arrived. The
-// words go once everything attached has; what the agent is told of each,
-// and where it was put, is the World's to say.
+// Files stay in the input until storage confirms their receipts. A new
+// conversation defers transfer until its account and host are known.
 
+import { picture, type SelectedFile } from "../world/page-upload";
 import { leave } from "../app/leave";
 import { viewAttached } from "./attached-pictures";
 import { AttachmentRows } from "./attachment-rows";
 import type { TextWords } from "./text-words";
 
-/** Where an attachment's bytes come from: a file on this computer, which
- *  the shell reads itself, or bytes the page holds (pasted, picked on a
- *  phone). */
-export type AttachSource = { kind: "path"; path: string } | { kind: "bytes"; file: File };
+import type { PickedFile } from "../world/storage";
+
+/** Browser selections, native paths and existing originals all share
+ *  the draft tray. Only the first two upload bytes. */
+export type NewFile = { kind:"path"; path:string } | {kind:"bytes"; file:SelectedFile};
+export type AttachSource = NewFile | {kind:"stored"; picked:PickedFile; operation:string};
 
 export interface AttachWords {
   text: TextWords;
@@ -22,6 +21,7 @@ export interface AttachWords {
   photo: string;
   drop(agent: string): string;
   remove: string;
+  preparing: string;
   sending: string;
   /** An upload whose connection broke, waiting to go on from where it stopped. */
   resuming: string;
@@ -31,10 +31,8 @@ export interface AttachWords {
   size(bytes: number): string;
   /** Said when words are sent while something attached is still going. */
   wait: string;
-  /** Said when a file other than an image is offered for an agent of
-   *  another's and no computer of the user's is online to keep it: images
-   *  go with the conversation, other files only to the user's own. */
-  imagesOnly: string;
+  stored: string;
+  accountMismatch: string;
 }
 
 export interface Attached {
@@ -54,9 +52,8 @@ export interface Attached {
 }
 
 export interface AttachSeam {
-  /** Carries one attachment to the agent's machine; resolves with what
-   *  the World answered for it. */
-  upload(source: AttachSource, name: string, progress: (sent: number) => void): Promise<unknown>;
+  /** Resolve once the selected storage computer has accepted this upload. */
+  upload(source: AttachSource, name: string, progress: import("../world/page-upload").Progress): Promise<unknown>;
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
@@ -71,11 +68,7 @@ export class AttachTray {
   private readonly aside = new Set<Attached>();
   private readonly rows: AttachmentRows;
   private sent = new Map<string, number>();
-  /** Whether files other than images are taken now: why not, when not. */
-  private refusing: (() => string | null) | null = null;
-  /** Says why a file offered was not taken. */
-  private refused: (why: string) => void = () => {};
-
+  private hashing = new Set<string>();
   constructor(
     private readonly words: AttachWords,
     private readonly seam: AttachSeam,
@@ -96,36 +89,29 @@ export class AttachTray {
         return;
       }
       if (button.dataset.remove) this.remove(button.dataset.remove);
-      else void this.send(this.items.find((item) => item.key === button.dataset.retry)!);
+      else {
+        const item = this.items.find((one) => one.key === button.dataset.retry);
+        if (item?.state === "failed" && (!this.deferred || !this.sending)) void this.send(item);
+      }
     });
   }
 
-  /** Files other than images are taken only while `refusing` gives no
-   *  reason; one offered then is not taken, and `refused` hears why. */
-  onlyImages(refusing: () => string | null, refused: (why: string) => void): void {
-    this.refusing = refusing;
-    this.refused = refused;
-  }
-
-  /** Why a file other than an image is not taken now; null when it is. */
-  private refusal(image: boolean): string | null {
-    return image ? null : (this.refusing?.() ?? null);
+  addStored(picked:PickedFile):void {
+    const {name,size,media_type}=picked.entry.file.file;
+    if(this.items.some(item=>item.source?.kind==="stored"&&item.source.picked.entry.file.original.id===picked.entry.file.original.id))return;
+    this.add({name,size,image:media_type.startsWith("image/")||IMAGE.test(name),preview:null,
+      source:{kind:"stored",picked,operation:crypto.randomUUID()}});
   }
 
   /** Files from the page: pasted, picked, or dropped in a browser. */
-  addFiles(files: Iterable<File>): void {
+  addFiles(files: Iterable<SelectedFile>): void {
     for (const file of files) {
       const image = file.type.startsWith("image/") || IMAGE.test(file.name);
-      const why = this.refusal(image);
-      if (why) {
-        this.refused(why);
-        continue;
-      }
       this.add({
         name: file.name || this.words.attach,
         size: file.size,
         image,
-        preview: image ? URL.createObjectURL(file) : null,
+        preview: image ? picture(file) : null,
         source: { kind: "bytes", file },
       });
     }
@@ -133,8 +119,6 @@ export class AttachTray {
 
   /** A generated text file, with a completion receipt for preserving refused edits. */
   async addText(file: File): Promise<void> {
-    const why = this.refusal(false);
-    if (why) throw new Error(why);
     serial += 1;
     const item: Attached = { key: `attach-${serial}`, name: file.name, size: file.size, image: false, preview: null,
       source: { kind: "bytes", file }, state: this.deferred ? "waiting" : "sending", ref: null, why: null };
@@ -150,11 +134,6 @@ export class AttachTray {
     for (const path of paths) {
       const name = path.split(/[\\/]/).pop() ?? path;
       const image = IMAGE.test(name);
-      const why = this.refusal(image);
-      if (why) {
-        this.refused(why);
-        continue;
-      }
       this.add({ name, size: null, image, preview: null, source: { kind: "path", path } });
     }
   }
@@ -182,12 +161,6 @@ export class AttachTray {
 
   get count(): number {
     return this.items.length;
-  }
-
-  /** How many of what is held are files other than images: those go where
-   *  the agent works, not where it lives. */
-  get files(): number {
-    return this.items.filter((item) => !item.image).length;
   }
 
   /** Sends `items`, what is held now unless said, one after another, since
@@ -241,6 +214,7 @@ export class AttachTray {
     if (!this.deferred) return;
     for (const item of this.items) {
       item.state = "waiting";
+      if(item.source?.kind==="stored")item.source.operation=crypto.randomUUID();
       item.ref = null;
       item.why = null;
     }
@@ -268,7 +242,8 @@ export class AttachTray {
 
   /** Releases previews still owned by this input. */
   close(): void {
-    for (const item of this.release()) if (item.preview) URL.revokeObjectURL(item.preview);
+    for (const item of [...this.release(), ...this.aside]) if (item.preview) URL.revokeObjectURL(item.preview);
+    this.aside.clear();
     this.sent.clear();
   }
 
@@ -296,19 +271,25 @@ export class AttachTray {
     this.sent.set(item.key, 0);
     this.draw();
     return this.seam
-      .upload(source, item.name, (sent) => {
+      .upload(source, item.name, (sent, hashing) => {
+        if (item.state !== "sending") return;
+        if (hashing) this.hashing.add(item.key);
+        else this.hashing.delete(item.key);
         this.sent.set(item.key, sent);
         this.progress(item);
       })
       .then((ref) => {
+        if (item.state !== "sending") return;
         item.ref = ref;
         item.state = "ready";
       })
       .catch((error: unknown) => {
+        if (item.state !== "sending") return;
         item.state = "failed";
         item.why = String(error);
       })
       .finally(() => {
+        this.hashing.delete(item.key);
         if (this.items.includes(item)) this.draw();
       });
   }
@@ -331,7 +312,11 @@ export class AttachTray {
 
   private progress(item: Attached): void {
     const bar = this.element.querySelector<HTMLElement>(`[data-item="${item.key}"] .attach-progress`);
-    if (bar && item.size) bar.style.width = `${Math.min(100, (100 * (this.sent.get(item.key) ?? 0)) / item.size)}%`;
+    if (!bar) return;
+    const sent = this.sent.get(item.key) ?? 0;
+    if (item.size) bar.style.width = `${Math.min(100, (100 * sent) / item.size)}%`;
+    const fact = bar.parentElement?.querySelector<HTMLElement>(".attach-fact");
+    if (fact) fact.textContent = transferText(this.words, this.hashing.has(item.key), sent, item.size);
   }
 
   private draw(): void {
@@ -340,9 +325,9 @@ export class AttachTray {
       const file = item.source?.kind === "bytes" ? item.source.file : null;
       return {
         key: item.key, name: item.name, image: item.image, preview: item.preview, state: item.state,
-        ...(file?.type.startsWith("text/plain") ? { open: () => { void import("./text-preview").then(({ previewText }) => previewText(file, words.text)); } } : {}),
+        ...(file && !("document" in file) && file.type.startsWith("text/plain") ? { open: () => { void import("./text-preview").then(({ previewText }) => previewText(file, words.text)); } } : {}),
         fact: item.state === "failed" ? words.failed(item.why ?? "")
-          : item.state === "sending" ? words.sending
+          : item.state === "sending" ? transferText(words, this.hashing.has(item.key), this.sent.get(item.key) ?? 0, item.size)
           : item.size === null ? "" : words.size(item.size),
         why: item.why, retry: item.state === "failed" ? item.key : null, remove: item.key,
         progress: item.state === "sending" && item.size ? 100 * (this.sent.get(item.key) ?? 0) / item.size : null,
@@ -358,4 +343,10 @@ export function sizeOf(bytes: number, units: [string, string, string, string]): 
   if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} ${units[1]}`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} ${units[2]}`;
   return `${(bytes / 1024 ** 3).toFixed(1)} ${units[3]}`;
+}
+
+export function transferText(words: AttachWords, hashing: boolean, sent: number, size: number | null): string {
+  const status = hashing ? words.preparing : words.sending;
+  if (!sent) return status;
+  return `${status.replace(/…$/, "")} ${size ? Math.min(100, Math.floor(100 * sent / size)) + '%' : words.size(sent)}`;
 }

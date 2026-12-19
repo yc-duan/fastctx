@@ -385,7 +385,8 @@ impl State {
                 if let Some(previous) = self.to.take() {
                     let _ = previous.out.send(crate::Out::End(fastctx_net::wire::Refusal::Replaced));
                 }
-                let renumbered = self.record().epoch != letters.epoch;
+                let prior = self.record().clone();
+                let renumbered = prior.epoch != letters.epoch;
                 let record = self.record_mut();
                 if renumbered {
                     record.epoch = letters.epoch;
@@ -405,14 +406,25 @@ impl State {
                 record.machine_updates = caps.machine_updates;
                 record.history_switch = caps.history_switch;
                 record.asset_seals = caps.asset_seals;
+                let same = *record == prior;
                 record.connected_at = Some(jiff::Timestamp::now());
                 let taken = fastctx_net::window::standing(letters.taken, record.out_epoch);
                 let result = async {
                     if renumbered {
                         self.count().await?;
                     }
-                    self.persist().await?;
                     self.load().await?;
+                    // Only presence changed. With no mail to expire, its
+                    // timestamp can wait for close, flush, or the next put.
+                    // A new epoch, changed capabilities or pending mail
+                    // still reaches disk before the welcome.
+                    if same && !self.dirty_count && !self.dirty_metadata && self.held.count == 0 {
+                        self.current()?;
+                        self.dirty_metadata = true;
+                        self.published.store(Some(Arc::new(self.record().clone())));
+                    } else {
+                        self.persist().await?;
+                    }
                     self.erase_through(taken).await?;
                     self.generation.store(generation, Ordering::Release);
                     self.to = Some(Sending { generation, out, viewed: false, window: Window::from(taken) });
@@ -475,6 +487,11 @@ impl State {
                     // Counted first, so what is held is told whole, not as
                     // the one letter added to a mailbox never read.
                     self.load().await?;
+                    // Persist a deferred opening before a letter could be
+                    // recovered under an older offline timestamp.
+                    if self.dirty_metadata {
+                        self.persist().await?;
+                    }
                     let seq = self.record().next;
                     let path = self.directory().join(format!("{seq:020}"));
                     let size = blocking(move || crate::store::write_letter(&path, &message)).await?;

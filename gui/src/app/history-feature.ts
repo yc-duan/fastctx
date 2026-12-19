@@ -23,7 +23,7 @@ export interface FeatureFrame {
   celebrate(name: string, gained: string, make: (shape: Shape) => Built): void;
   onTop(gained: string, solo?: boolean): string;
   offWay(name: string): string;
-  askOff(name: string, what: string, off: () => Promise<void>, done: () => void): void;
+  askOff(name: string, what: string, off: () => Promise<void>, done: () => void): () => void;
   gives(list: [GlyphName, string][]): string;
 }
 
@@ -36,6 +36,11 @@ export class HistoryFeature {
   private on: boolean | null = null;
   private trouble: string | null = null;
   private busy = false;
+  private readonly life = new AbortController();
+
+  leave(): void {
+    this.life.abort();
+  }
   private readonly make: (shape: Shape) => Built;
 
   constructor(
@@ -44,7 +49,7 @@ export class HistoryFeature {
   ) {
     const words = frame.words.history;
     this.make = (shape) => historyFilm(words.film, shape);
-    frame.body.addEventListener("click", (event) => this.click(event));
+    frame.body.addEventListener("click", (event) => this.click(event), { signal: this.life.signal });
     this.draw();
     void this.read();
   }
@@ -82,7 +87,7 @@ export class HistoryFeature {
         () => {
           this.busy = false;
           this.draw();
-          this.frame.celebrate(words.history.name, words.history.after, this.make);
+          if (!this.life.signal.aborted) this.frame.celebrate(words.history.name, words.history.after, this.make);
         },
         (error: unknown) => {
           this.busy = false;
@@ -96,6 +101,7 @@ export class HistoryFeature {
   }
 
   private draw(): void {
+    if (this.life.signal.aborted) return;
     const { body, words } = this.frame;
     const said = words.history;
     const on = this.on === true;

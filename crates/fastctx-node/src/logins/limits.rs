@@ -126,7 +126,7 @@ pub(super) fn of(node: &Node, kept: &kept::Kept, dir: &Path) -> Fact<AgentLimits
     Fact::known(merged)
 }
 
-fn raw_of(kept: &kept::Kept, dir: &Path) -> Fact<AgentLimits> {
+pub(super) fn raw_of(kept: &kept::Kept, dir: &Path) -> Fact<AgentLimits> {
     let account = kept.codex.logins.iter().find(|login| crate::homes::same_dir(&login.dir, dir)).and_then(|login| {
         match &login.identified.who {
             Fact::Known { value } => Some(crate::usage::accounts::key(value, login.account_generation())),

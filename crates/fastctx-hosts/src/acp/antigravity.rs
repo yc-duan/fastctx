@@ -74,19 +74,23 @@ pub fn limits(output: &[u8], now: Timestamp, offset_seconds: i64) -> Result<Agen
     let mut windows = Vec::new();
     for group in groups {
         for bucket in group["buckets"].as_array().into_iter().flatten() {
-            let Some(remaining) = bucket["remaining_fraction"].as_f64() else { continue };
+            let Some(remaining) = bucket["remaining_fraction"].as_f64().filter(|r| (0.0..=1.0).contains(r)) else {
+                continue;
+            };
             let minutes = match bucket["window"].as_str() {
                 Some("weekly") => Some(7 * 24 * 60),
                 Some("daily") => Some(24 * 60),
                 Some("hourly") => Some(60),
                 _ => None,
             };
-            let name = bucket["id"]
-                .as_str()
-                .or_else(|| bucket["name"].as_str())
-                .or_else(|| group["name"].as_str())
-                .unwrap_or("usage")
-                .to_string();
+            let label = |value: &Value| value.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+            let bucket_name = label(&bucket["id"]).or_else(|| label(&bucket["name"]));
+            let group_name = label(&group["name"]);
+            let name = match (group_name, bucket_name) {
+                (Some(group), Some(bucket)) if minutes.is_none() && bucket != group => format!("{group} · {bucket}"),
+                (Some(group), _) => group,
+                (None, other) => other.unwrap_or_else(|| "usage".into()),
+            };
             let used = ((1.0 - remaining) * 1000.0).round().max(0.0);
             // A window not used yet says now and its length, which is no reset.
             let resets_at = (remaining < 1.0)
@@ -95,6 +99,9 @@ pub fn limits(output: &[u8], now: Timestamp, offset_seconds: i64) -> Result<Agen
                 .and_then(|reset| reset_at(reset, bucket["description"].as_str(), now, offset_seconds));
             windows.push(LimitWindow { name, minutes, used_tenths: used as u32, resets_at, since: None });
         }
+    }
+    if windows.is_empty() {
+        return Err("Antigravity reported no usage fractions for this login".into());
     }
     Ok(AgentLimits { observed_at: now, windows, credits: None })
 }

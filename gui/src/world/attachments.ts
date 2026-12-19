@@ -1,6 +1,6 @@
 // Files the user attaches to their words, as the core describes them
-// (`fastctx-types/src/attachments.rs`): kept on the sending computer, with
-// a small history image at the conversation's home. Phones upload there.
+// (`fastctx-types/src/attachments.rs`). Managed originals are addressed
+// by account and identity, including after a move.
 
 import type { HubAccount } from "./accounts";
 import type { Address, NoticeId, ResidentId } from "./wire";
@@ -18,20 +18,11 @@ export interface SentUploadTarget {
   machine: string;
   target: UploadTarget;
   operation: string;
-  /** The account the file is for, where the conversation works for one
-   *  assisted by another's agent. */
   account?: HubAccount;
-  /** The machine of that account's the original goes to, as written. */
-  files_on?: string;
 }
 
-/** Where a file other than an image goes, for a conversation an agent of
- *  another's works in for the user: that account, and one of its own
- *  machines (`world-run.md`, 受协助的人附的文件). */
-export interface FilePlace {
-  account: HubAccount;
-  filesOn: string;
-}
+/** The account whose policy selects the storage computer. */
+export interface FilePlace { account: HubAccount }
 
 export interface UploadFile {
   name: string;
@@ -45,6 +36,7 @@ export interface UploadFile {
 export interface Attachment extends UploadFile {
   id: NoticeId;
   owner: Address;
+  original?: { account: HubAccount; opened: number; id: NoticeId };
   conversation?: Address;
   town: string | null;
   path: string;

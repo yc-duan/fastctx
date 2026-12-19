@@ -166,48 +166,39 @@ pub(super) fn read(path: &Path, most: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Writes `bytes` at `path` whole, made executable or not, its folders made
-/// as needed; noted by the new file before it moved into place. What it
-/// displaced, where the platform swaps the two and that was not `expected`
-/// (the digest of what this computer wrote there), comes back: a program's
-/// save just before, for the caller to keep.
+/// Publish a file without discarding a concurrent save. On filesystems with
+/// atomic exchange, a displaced file survives until identified or moved aside.
 pub(super) fn write(
-    path: &Path,
+    folder: &Path,
+    relative: &str,
     bytes: &[u8],
     executable: bool,
     expected: Option<&str>,
-) -> io::Result<(Noted, Option<Vec<u8>>)> {
+    aside: &mut dyn FnMut(&str, &Path) -> io::Result<()>,
+) -> io::Result<Noted> {
+    let path = folder.join(relative);
     if let Some(parent) = path.parent() {
         fastctx_platform::disk::create_dir_all(parent)?;
     }
-    let noted = fastctx_platform::publish_noted(path, bytes, fastctx_platform::Permissions::KeepExisting)?;
-    // Its mode first: what it displaced leaves the disk only once nothing
-    // more can fail here, and a failure leaves it where it was.
-    mode(path, executable)?;
-    let raced = match &noted.displaced {
-        Some(displaced) => {
-            let held = fastctx_platform::disk::read(displaced)?;
+    let digest = fastctx_types::skill_tree::digest_of(bytes);
+    let noted = fastctx_platform::publish_noted(&path, bytes, fastctx_platform::Permissions::KeepExisting)?;
+    if let Some(displaced) = &noted.displaced {
+        let held = digested(displaced, None).ok().flatten().and_then(|v| v.digest);
+        if held.as_deref().is_some_and(|v| Some(v) == expected || v == digest) {
             fastctx_platform::disk::remove_file(displaced)?;
-            let digest = fastctx_types::skill_tree::digest_of(&held);
-            (Some(digest.as_str()) != expected && held != bytes).then_some(held)
+        } else {
+            aside(relative, displaced).map_err(|error| {
+                io::Error::new(error.kind(), format!("a concurrent save remains at {}: {error}", displaced.display()))
+            })?;
         }
-        None => None,
-    };
+    }
+    mode(&path, executable)?;
     let modified = noted
         .modified
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|since| i128::try_from(since.as_nanos()).ok());
     let file = noted.identity.as_ref().and_then(|identity| serde_json::to_string(identity).ok()).unwrap_or_default();
-    Ok((
-        Noted {
-            digest: Some(fastctx_types::skill_tree::digest_of(bytes)),
-            size: bytes.len() as u64,
-            executable,
-            modified,
-            file,
-        },
-        raced,
-    ))
+    Ok(Noted { digest: Some(digest), size: bytes.len() as u64, executable, modified, file })
 }
 
 #[cfg(unix)]
@@ -248,7 +239,14 @@ pub(super) fn make_way(
         at.push_str(part);
         let goes_folder = index + 1 < parts.len() || wanted;
         let standing = folder.join(&at);
-        let Ok(metadata) = fastctx_platform::disk::symlink_metadata(&standing) else { return Ok(()) };
+        let metadata = match fastctx_platform::disk::symlink_metadata(&standing) {
+            Ok(value) => value,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if fastctx_platform::owned_directory::is_link(&metadata) {
+            return Err(io::Error::other(format!("cannot write a skill through a link: {at}")));
+        }
         let stands_folder = metadata.is_dir();
         if stands_folder != goes_folder {
             return aside(&at, &standing);
@@ -292,6 +290,9 @@ fn folder_known(standing: &Path, at: &str, known: &BTreeMap<String, Noted>) -> i
         let name = entry.file_name().to_string_lossy().into_owned();
         let (inner, within) = (entry.path(), format!("{at}/{name}"));
         let metadata = fastctx_platform::disk::symlink_metadata(&inner)?;
+        if fastctx_platform::owned_directory::is_link(&metadata) {
+            return Ok(false);
+        }
         let whole = if metadata.is_dir() {
             !ignored(&name, true) && folder_known(&inner, &within, known)?
         } else {
@@ -317,28 +318,29 @@ pub(super) fn same_file(one: &Path, other: &Path) -> bool {
 /// Takes away a file the version before had and this one has not, where it
 /// still stands as a file: a folder of this version standing there now, or
 /// a file of this version standing where its folder was, stays.
-pub(super) fn remove_left(path: &Path) -> io::Result<()> {
-    match fastctx_platform::disk::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() => Ok(()),
-        Ok(_) => remove(path),
-        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(()),
-        Err(error) => Err(error),
+pub(super) fn remove_left(
+    path: &Path,
+    expected: Option<&str>,
+    keep: &mut dyn FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if fastctx_platform::disk::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Ok(());
     }
-}
-
-/// Takes the file at `path` away; one already gone is no failure.
-pub(super) fn remove(path: &Path) -> io::Result<()> {
-    match fastctx_platform::disk::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
+    crate::replicas::displaced::remove(path, |moved| {
+        let held = digested(moved, None)?.ok_or_else(|| io::Error::other("a skill file is changing"))?;
+        if held.digest.as_deref() != expected {
+            keep(moved)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// Takes the folders under `folder` that hold nothing any more away, the
 /// deepest first, but those `kept`, the empty folders of the skill's tree;
 /// `folder` itself stays.
 pub(super) fn prune(folder: &Path, kept: &BTreeSet<String>) -> io::Result<()> {
-    fn walk(dir: &Path, prefix: &str, kept: &BTreeSet<String>) -> io::Result<bool> {
+    fn walk(dir: &Path, prefix: &str, kept: &BTreeMap<String, &str>) -> io::Result<bool> {
         let mut empty = true;
         for entry in fastctx_platform::disk::read_dir(dir)? {
             let entry = entry?;
@@ -349,9 +351,25 @@ pub(super) fn prune(folder: &Path, kept: &BTreeSet<String>) -> io::Result<()> {
             // one this computer put out of the way, is neither walked nor
             // taken away, and keeps its folder.
             if metadata.is_dir() && !fastctx_platform::owned_directory::is_link(&metadata) && !ignored(&name, true) {
-                if walk(&entry.path(), &relative, kept)? && !kept.contains(&relative) {
-                    let _ = fastctx_platform::disk::remove_dir(entry.path());
-                } else {
+                let child_empty = walk(&entry.path(), &relative, kept)?;
+                if let Some(spelling) = kept.get(&fastctx_types::skill_files::path_key(&relative)) {
+                    let leaf = spelling.rsplit('/').next().unwrap_or(spelling);
+                    if name == leaf {
+                        empty = false;
+                        continue;
+                    }
+                    let requested = dir.join(leaf);
+                    // On a case-sensitive volume both names may coexist.
+                    if fastctx_platform::disk::exists(&requested)?
+                        && fastctx_platform::disk::identity(entry.path())?
+                            == fastctx_platform::disk::identity(&requested)?
+                    {
+                        fastctx_platform::disk::rename(entry.path(), requested)?;
+                        empty = false;
+                        continue;
+                    }
+                }
+                if !child_empty || fastctx_platform::disk::remove_dir(entry.path()).is_err() {
                     empty = false;
                 }
             } else {
@@ -360,7 +378,15 @@ pub(super) fn prune(folder: &Path, kept: &BTreeSet<String>) -> io::Result<()> {
         }
         Ok(empty)
     }
-    match walk(folder, "", kept) {
+    let mut names = BTreeMap::new();
+    for path in kept {
+        let mut at = Some(path.as_str());
+        while let Some(folder) = at {
+            names.insert(fastctx_types::skill_files::path_key(folder), folder);
+            at = folder.rsplit_once('/').map(|(parent, _)| parent);
+        }
+    }
+    match walk(folder, "", &names) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }

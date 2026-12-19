@@ -34,6 +34,54 @@ pub(crate) fn initializing(node: &Node, resident: &ResidentId) -> Result<bool, F
     node.content()?.checkpoint(&super::checkpoint(resident.as_str())).map(|state| state.is_none()).map_err(failure)
 }
 
+/// The activity feed can announce a turn before its events are visible.
+/// Look up the named receipt using the timeline's existing item index
+/// before scanning a long conversation. A content-only timeline has
+/// different identities and continues through the normal page reader.
+pub(crate) async fn await_record(
+    node: &Node,
+    resident: &ResidentId,
+    name: &str,
+    within: Duration,
+) -> Result<(), Failure> {
+    use fastctx_content::v2::{Kind as _, Timeline};
+
+    let Some(held) = super::local::held(node, resident)? else { return Ok(()) };
+    let item = super::names::named_base(name);
+    let until = tokio::time::Instant::now() + within;
+    for _ in 0..4 {
+        let Some(at) = held.library().view_revision(held.scope(), Timeline::STREAM).map_err(failure)? else {
+            return Ok(());
+        };
+        if held.library().item(held.scope(), Timeline::STREAM, &item).map_err(failure)?.is_some() {
+            return Ok(());
+        }
+        let remaining = until.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() || super::local::moved(&held, at, remaining).await?.is_none() {
+            break;
+        }
+    }
+    Err(Failure::not_run("the timeline has not reached its latest receipt"))
+}
+
+/// Continue from the same event when merging late host records changed
+/// its sort key. A removed item still defines a boundary by its old key.
+pub(crate) fn relocated(node: &Node, resident: &ResidentId, mut place: Place) -> Result<Place, Failure> {
+    use fastctx_content::v2::{Kind as _, Timeline};
+    if let Some(held) = super::local::held(node, resident)? {
+        let mut found = held
+            .library()
+            .orders_of(held.scope(), Timeline::STREAM, std::slice::from_ref(&place.item))
+            .map_err(failure)?;
+        if let Some((_, order, _)) = found.pop() {
+            place.order = order;
+        }
+    } else if let Some(item) = node.content()?.item(&super::stream(resident), &place.item).map_err(failure)? {
+        place.order = item.order;
+    }
+    Ok(place)
+}
+
 /// A page of the conversation's timeline. It blocks for the read: on a task
 /// thread it waits in place.
 pub(crate) fn page(

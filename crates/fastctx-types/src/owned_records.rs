@@ -140,7 +140,7 @@ pub enum Response {
         allowed: bool,
     },
     Sentinels {
-        registrations: Vec<crate::sentinel_control::Registration>,
+        registrations: Vec<crate::retired::Payload>,
     },
     Deleted,
     DeletionPrepared,

@@ -24,7 +24,8 @@ const SHOWN = 9;
  *  before or after it. */
 function stretch(route: Station[]): { stations: Station[]; before: boolean; after: boolean } {
   if (route.length <= SHOWN) return { stations: route, before: false, after: false };
-  const here = Math.max(0, route.findIndex((one) => one.where === "here"));
+  const next = route.findIndex((one) => one.where === "here" || one.where === "ahead");
+  const here = next >= 0 ? next : route.every((one) => one.where === "walked") ? route.length - 1 : 0;
   const start = Math.min(Math.max(0, here - 3), route.length - SHOWN);
   return { stations: route.slice(start, start + SHOWN), before: start > 0, after: start + SHOWN < route.length };
 }
@@ -44,19 +45,19 @@ export function wayDrawing(route: Station[], seed: string, asks: boolean): strin
     if (index === 0) return;
     const from: Point = [at(index - 1)[0] + 7, y];
     const to: Point = [at(index)[0] - 7, y];
-    if (station.where === "ahead" || station.maybe) sketch.dashed(from, to, 1.2, station.where === "ahead" ? "current" : "graphite", 4, 4);
+    if (station.where === "ahead" || station.maybe || stations[index-1]?.where === "ahead") sketch.dashed(from, to, 1.2, station.where === "ahead" ? "current" : "graphite", 4, 4);
     else sketch.rule(from, to, 1.5, "graphite");
   });
   if (after) sketch.dashed([at(stations.length - 1)[0] + 6, y], [width - EDGE + 2, y], 1.1, "current", 2.5, 3);
   stations.forEach((station, index) => {
     const point = at(index);
-    if (station.where === "walked") sketch.blot(point, 3.8, "graphite");
+    if (station.where === "walked") sketch.blot(point, 4.5, "graphite");
     else if (station.where === "here") {
       sketch.blot(point, 5.6, "graphite");
       if (asks) sketch.ring(point, 10.5, 1.5, "clay");
-    } else sketch.ring(point, 4, 1.2, "current");
+    } else sketch.ring(point, 4.5, 1.5, station.where === "path" ? "graphite" : "current");
   });
-  return sketch.svg(width, HEIGHT, "ph-way-ink").replace("<svg ", `<svg width="${width}" height="${HEIGHT}" `);
+  return sketch.svg(width, HEIGHT, "ph-way-ink").replace("<svg ", `<svg preserveAspectRatio="xMinYMid meet" width="${width}" height="${HEIGHT}" `);
 }
 
 /** The ground the machines stand on: one line ruled across, stretched to

@@ -1,11 +1,19 @@
 // A conversation's goal, read and written through the host's World
 // (`world-goal.md`). The goal is one account record; only its live view is
-// pushed, the goal's sentinel's last reading of a stop with it.
+// pushed, the reviewer’s last reading of a stop with it.
 
+import { timed } from "../measurements";
 import { invoke } from "@tauri-apps/api/core";
 import { observe } from "./delivery";
-import type { GoalShown, GoalStatus, PastGoal, PausedBy, SentinelLook } from "../side/types";
-import type { ResidentId, Timestamp } from "./wire";
+import type { GoalShown, GoalStatus, PastGoal, PausedBy, GoalReview } from "../side/types";
+import type { MachineName, ResidentId, Timestamp } from "./wire";
+import type { HubAccount } from "./accounts";
+
+export interface GoalTarget {
+  residentId: ResidentId;
+  machineName: MachineName;
+  account: HubAccount | null;
+}
 
 type StopKind = "user" | "claimed" | "quota" | "assistance" | "review" | "retry_exhausted" | "context";
 
@@ -69,15 +77,15 @@ const UNWOKEN = "The standing goal stopped twice in a row with nothing left to w
 
 export type GoalPiece =
   | { kind: "snapshot"; view: GoalView }
-  | { kind: "interrupted"; error: string; since: number };
+  | { kind: "interrupted"; error: string; since: number; terminal?: boolean };
 
-export function goalRead(owner: ResidentId): Promise<GoalView> {
-  return invoke<GoalView>("goal_read", { residentId: owner });
+export function goalRead(target: GoalTarget): Promise<GoalView> {
+  return timed("goal_read", () => invoke<GoalView>("goal_read", { ...target }));
 }
 
 /** The conversation's earlier goals, oldest first. */
-export async function goalPast(owner: ResidentId): Promise<PastGoal[]> {
-  const past = await invoke<{ goals: PastWire[] }>("goal_past", { residentId: owner });
+export async function goalPast(target: GoalTarget): Promise<PastGoal[]> {
+  const past = await invoke<{ goals: PastWire[] }>("goal_past", { ...target });
   return past.goals.map((goal) => ({
     id: goal.id,
     objective: goal.objective,
@@ -90,22 +98,19 @@ export async function goalPast(owner: ResidentId): Promise<PastGoal[]> {
 }
 
 export function goalUpdate(
-  owner: ResidentId,
+  target: GoalTarget,
   operationId: string,
   expected: number | null,
   change: GoalChange,
 ): Promise<GoalUpdated> {
-  return invoke<GoalUpdated>("goal_update", { residentId: owner, operationId, expected, change });
+  return timed("goal_update", () => invoke<GoalUpdated>("goal_update", { ...target, operationId, expected, change }));
 }
 
-/** Follows the goal: its view now (resolved here), then after each change. */
-export function watchGoal(owner: ResidentId, onPiece: (piece: GoalPiece) => void): Promise<{ id: number; view: GoalView }> {
-  return observe<GoalPiece, { id: number; view: GoalView }>("goal_watch", { residentId: owner }, onPiece);
+/** The initial snapshot and later changes share an ordered delivery channel. */
+export function watchGoal(target: GoalTarget, onPiece: (piece: GoalPiece) => void): Promise<number> {
+  return observe<GoalPiece, number>("goal_watch", { ...target }, onPiece);
 }
 
-/** Which stop paused the goal, in the interface's terms: the agent pauses
- *  only at the user's word; a review or an ended assistance is the World's,
- *  left for the user to decide. */
 function pausedBy(kind: StopKind | undefined, reason: string | undefined): PausedBy {
   if (kind === "review" && reason === UNWOKEN) return "unwoken";
   if (kind === "user") return "user";
@@ -114,8 +119,8 @@ function pausedBy(kind: StopKind | undefined, reason: string | undefined): Pause
   return "agent";
 }
 
-/** What the goal's sentinel last made of a stop; nothing where it could not judge. */
-function lookOf(goal: GoalRecord): SentinelLook | null {
+/** What the goal's review last made of a stop; nothing where it could not judge. */
+function lookOf(goal: GoalRecord): GoalReview | null {
   const review = goal.runtime?.last_review;
   const at = review ? Date.parse(review.at) : NaN;
   if (!review || !Number.isFinite(at)) return null;
@@ -145,15 +150,15 @@ export function goalShown(view: GoalView): GoalShown | null {
     since,
     paused: null,
     statement: goal.statement ?? null,
-    sentinel: lookOf(goal),
+    review: lookOf(goal),
     id: goal.id,
     ...(goal.standing ? { standing: true } : {}),
   };
   if (status === "paused") {
     const until = goal.stop?.resume_at ? Date.parse(goal.stop.resume_at) : NaN;
     shown.paused = {
-      by: pendingPause ? "agent" : pausedBy(goal.stop?.kind, goal.stop?.reason),
-      until: Number.isFinite(until) ? until : null,
+      by: pendingPause ? "pending" : pausedBy(goal.stop?.kind, goal.stop?.reason),
+      until: !pendingPause && Number.isFinite(until) ? until : null,
       reason: view.pending?.reason ?? goal.stop?.reason ?? null,
     };
   }

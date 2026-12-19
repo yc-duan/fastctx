@@ -81,6 +81,21 @@ async fn keep(node: &Arc<Node>, resident: &ResidentId, id: &str, facts: &RunFact
     .await
 }
 
-pub(crate) async fn receive(node: &Arc<Node>, resident: ResidentId, update: JobFacts) -> io::Result<()> {
-    work(node, move |node| storage::receive(node, &resident, &update)).await
+pub(crate) async fn receive(
+    node: &Arc<Node>,
+    resident: ResidentId,
+    update: JobFacts,
+    sender: Option<crate::job_assets::remote::Sender>,
+) -> io::Result<()> {
+    work(node, move |node| {
+        storage::receive(node, &resident, &update)?;
+        if let Some(sender) = sender
+            && (update.finished_at.is_some() || update.output.is_some())
+            && let Some(capture) = storage::capture(node, &resident, &update)?
+        {
+            crate::job_assets::remote::remember(node, sender, capture)?;
+        }
+        Ok(())
+    })
+    .await
 }

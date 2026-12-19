@@ -14,6 +14,8 @@ use fastctx_types::logins::ChangeEnd;
 use fastctx_types::{Call, Reply};
 
 mod homes;
+mod preview;
+mod remove;
 
 /// What `--target` selects: Codex, Claude Code, or one of the agents
 /// connected through their configuration alone (`fastctx_install::agents`).
@@ -58,12 +60,18 @@ pub struct ApplyArgs {
     /// asks its models.
     #[arg(long)]
     workbench: bool,
+    /// Preview the files, commands and permissions without making changes.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(Args)]
 pub struct UnapplyArgs {
     #[command(flatten)]
     homes: homes::Homes,
+    /// Show what will be restored and what will be left in place.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 /// Opens the workbench in each of `homes` by this machine's node, which
@@ -80,7 +88,12 @@ fn open_workbench(homes: &[(&str, PathBuf)], raise_output_limit: bool, take_back
 
 /// This machine, as its node names it.
 fn here() -> anyhow::Result<Written> {
-    let (_, machine) = crate::ask::call(Call::AgentLogins { machine: None, at_once: false })?;
+    let world = fastctx_types::layout::WorldDir::under(&fastctx_platform::fastctx_root()?);
+    let client = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(fastctx_client::Client::connect_or_start(&world, fastctx_client::command_peer()?))?;
+    let machine = client.machine;
     Ok(Written { name: machine, hub: None })
 }
 
@@ -108,7 +121,30 @@ fn change_login(
     };
     match crate::ask::call(call)?.0 {
         Reply::AgentLoginChanged(change) => match change.end {
-            Some(ChangeEnd::Done { .. }) => Ok(()),
+            Some(ChangeEnd::Done { kept, leftovers, workbench: effective, .. }) => {
+                for leftover in leftovers {
+                    eprintln!("could not clear: {leftover}");
+                }
+                for item in kept {
+                    println!("left {}: {}", item.location, item.reason);
+                }
+                for step in change.steps {
+                    if let fastctx_types::logins::StepState::Failed { reason } = step.state {
+                        let state = match effective.or(workbench) {
+                            Some(true) => "The workbench is open.",
+                            Some(false) => "The workbench is closed.",
+                            None => "Settings were saved.",
+                        };
+                        bail!("{state} The host check failed. {reason}");
+                    }
+                    if let fastctx_types::logins::Step::Files { changed } = step.step {
+                        for file in changed {
+                            println!("changed {}", shown(&file));
+                        }
+                    }
+                }
+                Ok(())
+            }
             Some(ChangeEnd::Failed { reason, .. }) => bail!("{reason}"),
             None => bail!("the node did not say how it ended"),
         },
@@ -126,6 +162,9 @@ pub fn apply(args: ApplyArgs) -> anyhow::Result<()> {
     }
     let approval = if args.raise_output_limit { Approval::RaiseOutputLimit } else { Approval::Require };
     let edits = if args.take_back { apply::Edits::TakeBack } else { apply::Edits::Keep };
+    if args.dry_run {
+        return preview::show(&places, &args.homes, true, args.workbench, args.take_back);
+    }
     let mut errors = Vec::new();
     let mut applied = Hosts { codex: false, claude: false };
     let mut homes = Vec::new();
@@ -187,14 +226,12 @@ pub fn apply(args: ApplyArgs) -> anyhow::Result<()> {
         );
     }
     if applied.claude {
-        println!(
-            "Claude Code sessions open now lose Bash, Grep and Glob at once and get the World's tools only when \
-             opened again; sessions opened from now on have them from the start."
-        );
+        println!("Reopen Claude Code to load run. The shell restriction can already affect open sessions.");
     }
     if !others.is_empty() {
-        println!("Sessions of {} opened from now on have the World's tools.", titles(&others));
+        println!("Reopen {} to load run.", titles(&others));
     }
+    println!("Check the MCP endpoint and a real command with fastctx doctor run [MACHINE].");
     Ok(())
 }
 
@@ -211,45 +248,10 @@ fn titles(homes: &[(&'static Agent, PathBuf)]) -> String {
 
 pub fn unapply(args: UnapplyArgs) -> anyhow::Result<()> {
     let places = Places::here()?;
-    let mut errors = Vec::new();
-    let mut changed = false;
-    // Another agent's login is taken out by this machine's node, as the app
-    // takes it out: the workbench in it is closed first, it leaves the list,
-    // and the change keeps step with the node's own checks of the login.
-    let others = args.homes.others()?;
-    if !others.is_empty() {
-        let machine = here()?;
-        for (agent, home) in &others {
-            match change_login(&machine, agent.name, home, false, false, false, None) {
-                Ok(()) => println!("{}: the World's tools are out of {}.", agent.title, shown(home)),
-                Err(error) => errors.push(format!("taking {} out of {}: {error}", agent.title, shown(home))),
-            }
-        }
+    if args.dry_run {
+        return preview::show(&places, &args.homes, false, false, false);
     }
-    for (places, hosts) in args.homes.places(&places, false)? {
-        match apply::unapply(&places, hosts) {
-            Ok(report) => {
-                changed |= !report.changed.is_empty()
-                    || !report.commands.is_empty()
-                    || !report.notices.is_empty()
-                    || !report.leftovers.is_empty();
-                say(&report);
-            }
-            Err(error) => errors.push(error.to_string()),
-        }
-    }
-    if !errors.is_empty() {
-        bail!("{}", errors.join("\n"));
-    }
-    if changed {
-        println!(
-            "New sessions use the resulting host configuration; Claude Code sessions open now get Bash, Grep and \
-             Glob back at once."
-        );
-    } else if others.is_empty() {
-        println!("Nothing of the World's was in place.");
-    }
-    Ok(())
+    remove::selected(&places, &args.homes)
 }
 
 /// The hosts asked for, or, for an apply, those installed here; an unapply

@@ -17,8 +17,10 @@ import type { HomeWords } from "../home/words";
 import type { ProjectWords } from "./words";
 import { agentName } from "../world/names";
 import { HistoryBrowser, type BrowserOptions } from "../history/browser";
-import type { SentinelPhase, SentinelSummary } from "../world/sentinels";
-import { hubOf } from "./hub-model";
+import { hubOf, routeOf, type Station } from "./hub-model";
+import { ProjectPlans } from "./plans";
+import type { PlanAccount } from "../world/plan";
+import { waiting } from "../app/waiting";
 import { hubPicture, type HubViewOptions } from "./hub-view";
 import "./hub.css";
 import { morph } from "../app/morph";
@@ -46,10 +48,8 @@ export interface ProjectOptions {
   asked?: View | undefined;
   /** A machine's own page. */
   machineLink(machine: string): string;
-  /** A watcher's own page. */
-  senseLink(sense: SentinelSummary): string;
-  /** How a sense stands, in a word. */
-  phase(phase: SentinelPhase): string;
+  devices: HubViewOptions["devices"];
+  planAccount?: (address: Address) => PlanAccount | null;
 }
 
 type Tab = "instructions" | "description" | "places";
@@ -92,11 +92,13 @@ export class ProjectPage {
   private view: View;
   private record: ProjectRecord | null = null;
   private drawn = "";
+  private reference: MapView | null = null;
+  private shared: string | null = null;
+  private readonly watching: ProjectPlans | null;
+  private unavailable: ReadonlySet<string> = new Set();
   private last: { map: MapView; who: WorldWho; now: Date } | null = null;
   /** Each conversation's plan as last read, by `resident@machine`. */
-  private plans: ReadonlyMap<string, string | null> = new Map();
-  /** The senses of the accounts here, as last listed. */
-  private senses: SentinelSummary[] = [];
+  private plans: ReadonlyMap<string, Station[] | null> = new Map();
 
   constructor(private readonly options: ProjectOptions) {
     this.element = document.createElement("div");
@@ -107,7 +109,7 @@ export class ProjectPage {
         `<button class="text-button revise" type="button" disabled>${glyph("edit", 16)}<span>${escape(options.edit)}</span></button><button class="text-button begin-here" type="button">${glyph("plus", 16)}<span>${escape(options.newTalk)}</span></button>${options.more ? `<button class="icon-button project-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${escape(options.more.label)}" title="${escape(options.more.label)}" hidden>${glyph("more", 18)}</button>` : ""}`,
       )}
       <header class="project-intro"></header>
-      <div class="tabs" role="tablist"><button class="tab" type="button" role="tab" data-view="now">${escape(options.words.nowTab)}</button><button class="tab" type="button" role="tab" data-view="reference">${escape(options.words.referenceTab)}</button><button class="tab" type="button" role="tab" data-view="notes" hidden>${escape(options.notes)}</button></div>
+      <div class="tabs page-choices segmented" role="tablist"><button class="tab segment" type="button" role="tab" data-view="now">${escape(options.words.nowTab)}</button><button class="tab segment" type="button" role="tab" data-view="reference">${escape(options.words.referenceTab)}</button><button class="tab segment" type="button" role="tab" data-view="notes" hidden>${escape(options.notes)}</button></div>
       <div class="project-board" role="tabpanel"></div>
       <div class="project-notes" role="tabpanel" hidden></div>`;
     this.title = this.element.querySelector<HTMLElement>(".page-title")!;
@@ -115,6 +117,12 @@ export class ProjectPage {
     this.intro = this.element.querySelector<HTMLElement>(".project-intro")!;
     this.tabs = this.element.querySelector<HTMLElement>(".tabs")!;
     this.board = this.element.querySelector<HTMLElement>(".project-board")!;
+    this.board.innerHTML = `<div class="ph-now">${waiting({label: options.words.overview,shape:"rows", rows:3})}</div><div class="ph-reference"></div>`;
+    this.watching = options.planAccount ? new ProjectPlans(this.board, options.planAccount, (plans, missing) => {
+      this.plans = plans;
+      this.unavailable = missing;
+      this.paint();
+    }) : null;
     this.notesPlace = this.element.querySelector<HTMLElement>(".project-notes")!;
     this.view = options.asked ?? storedView(options.town);
     if (options.asked) keepView(options.town, options.asked);
@@ -125,13 +133,15 @@ export class ProjectPage {
     this.element.querySelector(".revise")!.addEventListener("click", () => {
       if (this.record) options.revise(options.town, this.record);
     });
-    this.element.addEventListener("click", (event) => {
-      // A watcher's mark, in its conversation's row, opens its own page.
-      const sense = (event.target as HTMLElement).closest<HTMLElement>("[data-sense]");
-      if (sense) {
-        event.preventDefault();
-        location.hash = sense.dataset.sense!;
-      }
+    this.tabs.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      const tabs = [...this.tabs.querySelectorAll<HTMLButtonElement>("button[data-view]:not([hidden])")];
+      const at = tabs.findIndex((button) => button.getAttribute("aria-selected") === "true");
+      const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 :
+        (at + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+      event.preventDefault();
+      tabs[next]?.click();
+      tabs[next]?.focus();
     });
     this.tabs.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-view]");
@@ -147,6 +157,11 @@ export class ProjectPage {
       const machines = (row.dataset.machines ?? "").split(" ");
       for (const place of this.board.querySelectorAll<HTMLElement>(".ph-place")) place.classList.toggle("lit", on && machines.includes(place.dataset.machine ?? ""));
     };
+    this.board.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement;
+      if (target.closest("a") || event.defaultPrevented) return;
+      target.closest(".ph-row")?.querySelector<HTMLAnchorElement>(".ph-conversation")?.click();
+    });
     this.board.addEventListener("pointerover", (event) => light(event, true));
     this.board.addEventListener("pointerout", (event) => light(event, false));
     this.board.addEventListener("focusin", (event) => light(event, true));
@@ -166,39 +181,61 @@ export class ProjectPage {
   }
 
   leave(): void {
+    this.watching?.close();
     this.notes?.leave();
     this.notes = null;
   }
 
   /** The plans of its conversations, read again. */
   showPlans(plans: ReadonlyMap<string, string | null>): void {
-    this.plans = plans;
-    if (this.last) this.update(this.last.map, this.last.who, this.last.now);
-  }
-
-  /** The senses its conversations keep, listed again. */
-  showSenses(senses: SentinelSummary[]): void {
-    this.senses = senses;
-    if (this.last) this.update(this.last.map, this.last.who, this.last.now);
+    this.plans = new Map([...plans].map(([key,source]) => [key, routeOf(source)]));
+    this.paint();
   }
 
   update(map: MapView, who: WorldWho, now: Date): void {
     this.last = { map, who, now };
-    const { words } = this.options;
-    // Every conversation of the project, while it exists (walkthrough items 20, 22).
-    const residents = who.machines.flatMap((machine) => (machine.kind === "answered" ? machine.reply.residents : [])).filter((r) => !r.removed);
-    const jobs = who.machines.flatMap((machine) => (machine.kind === "answered" ? machine.reply.jobs : []));
-    const record = map.record;
-    this.record = record;
+    this.record = map.record;
     this.element.querySelector<HTMLButtonElement>(".revise")!.disabled = false;
     const more = this.element.querySelector<HTMLButtonElement>(".project-more");
     if (more) more.hidden = !this.options.more?.shown(map.town);
-    this.title.textContent = record.name;
+    if (this.title.textContent !== map.record.name) this.title.textContent = map.record.name;
+    this.paint();
+  }
+
+  reached(): void {
+    this.intro.replaceChildren();
+  }
+
+  private paint(): void {
+    const showing = this.board.dataset.view === "now" && !this.board.hidden;
+    if (!this.last || !showing) {
+      this.watching?.sync(false);
+      if (this.last && this.board.dataset.view === "reference") this.showReference(this.last.map);
+      return;
+    }
+    const {map, who, now} = this.last;
+    const residents = who.machines.flatMap((machine) => machine.kind === "answered" ? machine.reply.residents : []);
+    const jobs = who.machines.flatMap((machine) => machine.kind === "answered" ? machine.reply.jobs : []);
+    const hub = hubOf(residents, jobs, map.record.machines, this.plans);
+    const board = hubPicture(hub, map.town, this.hubView(now));
+    if (board !== this.drawn) {
+      this.drawn = board;
+      const target = this.board.querySelector<HTMLElement>(".ph-now")!;
+      redrawKeepingFocus(target, () => morph(target, board));
+    }
+    this.watching?.sync(true);
+  }
+
+  private showReference(map: MapView): void {
+    const { words } = this.options;
+    const record = map.record;
     const sharedBy = this.options.more?.sharedBy(map.town) ?? null;
+    if (this.reference === map && this.shared === sharedBy) return;
+    this.reference = map;
+    this.shared = sharedBy;
     const facts = `<p class="project-facts">${factRow(
       [...record.machines, words.opened(this.writer(map.opened.by), map.opened.on, words.day(new Date(map.opened.at))), ...(sharedBy ? [sharedBy] : [])].map(escape),
     )}</p>`;
-    const hub = hubOf(residents, jobs, record.machines, this.plans, this.senses);
     const sections: [Tab, string, string][] = [
       [
         "instructions",
@@ -221,27 +258,20 @@ export class ProjectPage {
     // What the project keeps: what it asks of everyone working in it on one
     // side, where its things are on the other.
     const first: Tab[] = ["instructions", "description"];
-    const reference = `<div class="ph-reference">${facts}<div class="board-column">${sections
+    const reference = `${facts}<div class="board-column">${sections
       .filter(([tab]) => first.includes(tab))
       .map(section)
       .join("")}</div><div class="board-column">${sections
       .filter(([tab]) => !first.includes(tab))
       .map(section)
-      .join("")}</div></div>`;
-    const board = `<div class="ph-now">${hubPicture(hub, map.town, this.hubView(now))}</div>${reference}`;
-    if (board !== this.drawn) {
-      this.drawn = board;
-      redrawKeepingFocus(this.element, () => {
-        this.intro.innerHTML = "";
-        morph(this.board, board);
-        this.choose();
-      });
-    }
+      .join("")}</div>`;
+    const target = this.board.querySelector<HTMLElement>(".ph-reference")!;
+    redrawKeepingFocus(target, () => morph(target, reference));
   }
 
   private hubView(now: Date): HubViewOptions {
-    const { words, home, someone, link, machineLink, senseLink, phase } = this.options;
-    return { words, home, someone, link, machineLink, senseLink, phase, now };
+    const { words, home, someone, link, machineLink } = this.options;
+    return { words, home, someone, link, machineLink, now, devices: this.options.devices, incomplete: this.unavailable };
   }
 
   /** The project could not be asked: said under its name, with what was
@@ -260,7 +290,9 @@ export class ProjectPage {
       const chosen = button.dataset.view === view;
       button.classList.toggle("chosen", chosen);
       button.setAttribute("aria-selected", String(chosen));
+      button.tabIndex = chosen ? 0 : -1;
     }
+    this.paint();
     if (view === "notes") this.notes?.shown();
   }
 

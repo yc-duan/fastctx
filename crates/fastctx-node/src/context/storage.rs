@@ -169,7 +169,19 @@ fn set_mode(
         let old = rows.get::<Block>(super::records::BLOCKS, &looking)?;
         Ok(old.as_ref().is_some_and(|old| unchanged.same_as(old)) || (old.is_none() && empty))
     })?;
-    if written && withdrawn {
+    // There can be no further migration of this family after prepare.
+    // If a scan fails, retain the normal durable intent and cleanup.
+    let remove_original = !withdrawn
+        && crate::record_migration::withdrawal::present(
+            world.path(),
+            id.as_str(),
+            &withdrawal.0.join(format!("{name}.json")),
+        )
+        .unwrap_or(true);
+    if written && !remove_original {
+        if !withdrawn {
+            remember_withdrawal(withdrawal);
+        }
         if let Some(bodies) = bodies {
             bodies.put_with_fact(id, name, &source, &text, &fact);
         }
@@ -186,20 +198,24 @@ fn set_mode(
             }
         },
         move |rows| {
-            if withdraw {
+            if remove_original {
                 super::archived::mark(rows, &key)?;
             }
             set_block(rows, &key, incoming, empty)
         },
     );
-    if committed.is_ok() && withdraw {
-        let mut withdrawn = WITHDRAWN.lock();
-        if withdrawn.len() >= WITHDRAWN_KEPT {
-            withdrawn.clear();
-        }
-        withdrawn.insert(withdrawal);
+    if committed.is_ok() && !withdrawn {
+        remember_withdrawal(withdrawal);
     }
     committed
+}
+
+fn remember_withdrawal(withdrawal: (PathBuf, String)) {
+    let mut withdrawn = WITHDRAWN.lock();
+    if withdrawn.len() >= WITHDRAWN_KEPT {
+        withdrawn.clear();
+    }
+    withdrawn.insert(withdrawal);
 }
 
 /// Blocks whose migration originals this process has withdrawn already. The
@@ -336,6 +352,9 @@ pub(super) fn collect(
     exists(world, &me.resident)?;
     super::records::read(world, &me.resident, |state, blocks| {
         let mut notes = Vec::new();
+        if state.compacted.as_deref() == Some("fork") && !state.settled {
+            notes.push(words::fork(&me.resident));
+        }
         let mut revisions = BTreeMap::new();
         let mut versions = BTreeMap::new();
         for (name, block) in with_bodies(&me.resident, blocks, bodies) {
@@ -353,6 +372,15 @@ pub(super) fn collect(
             let restoring =
                 state.compacted.is_some() && !state.settled && state.restored.get(&name) != Some(&state.epoch);
             if block.by.as_ref() == Some(me) && (!restoring || block.written_epoch == state.epoch) {
+                continue;
+            }
+            if !restoring
+                && block.full
+                && matches!(name.as_str(), "history" | "memory")
+                && let Some(&seen) = state.seen.get(&name)
+                && let Some(changes) = bodies.directory_changes(&me.resident, &name, seen, &block.text)
+            {
+                notes.push(words::heading(&name, &changes));
                 continue;
             }
             let fact = if restoring { words::restored(&name) } else { block.fact };

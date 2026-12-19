@@ -382,7 +382,7 @@ export class ProjectForm {
     const needs: [string, boolean][] = [
       ["name", !value("name")],
       ["what", !value("what")],
-      ["machines", !this.machines.length],
+      ["machines", !this.machines.length && !this.editing],
     ];
     for (const [need, missing] of needs) {
       const said = this.body.querySelector<HTMLElement>(`[data-need="${need}"]`);
@@ -393,20 +393,27 @@ export class ProjectForm {
       this.body.querySelector<HTMLElement>(first === "machines" ? ".pf-filter" : `[name="${first}"]`)?.focus();
       return;
     }
-    // The description the agents keep is sent only where it was changed here,
-    // so that what they wrote while the form was open is not written over.
+    const before = this.editing?.record;
     const description = value("description");
-    const fields: RecordFields = {
-      name: value("name"),
-      what: value("what"),
-      ...(description !== (this.editing?.record.description ?? "").trim() ? { description } : {}),
-      machines: [...this.machines],
-      // A place keeps its folder's name where its word was cleared.
-      places: this.places.map((place) => ({ what: place.what.trim() || folderName(place.path), machine: place.machine, path: place.path })),
-      // Where decisions are kept is project memory, not asked for until it
-      // is finished (`world-journals.md`); a record that names it keeps it.
-      canon: this.editing?.record.canon ?? null,
-    };
+    const places = this.places.map((place) => ({ what: place.what.trim() || folderName(place.path), machine: place.machine, path: place.path }));
+    const fields: RecordFields = {};
+    if (value("name") !== before?.name.trim()) fields.name = value("name");
+    if (value("what") !== before?.what.trim()) fields.what = value("what");
+    if (description !== (before?.description ?? "").trim()) fields.description = description;
+    if (!before || before.machines.length !== this.machines.length || this.machines.some((machine, i) => machine !== before.machines[i])) {
+      fields.machines = [...this.machines];
+    }
+    if (!before || before.places.length !== places.length || places.some((place, i) => {
+      const old = before.places[i]!;
+      return place.machine !== old.machine || place.path !== old.path || place.what !== old.what.trim();
+    })) fields.places = places;
+    if (before) {
+      if (!Object.keys(fields).length) {
+        this.close();
+        return;
+      }
+      fields.base = before.version;
+    }
     const note = this.body.querySelector<HTMLElement>(".sheet-note")!;
     const go = this.body.querySelector<HTMLButtonElement>(".sheet-go")!;
     this.busy = true;

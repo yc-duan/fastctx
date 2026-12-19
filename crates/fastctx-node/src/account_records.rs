@@ -22,7 +22,13 @@ pub(crate) async fn watch(
     mut writer: FrameWriter,
 ) -> std::io::Result<()> {
     let opening = (|| {
-        let (link, account) = crate::profile::scope(node, &caller::of(node, peer)?, hub.as_ref(), account.as_ref())?;
+        let user = caller::of(node, peer)?;
+        if (kind == fastctx_types::memories::KIND || fastctx_types::background::private_kind(&kind))
+            && !matches!(user, caller::Caller::User)
+        {
+            return Err(Failure::refused("personal memories are managed by the signed-in user"));
+        }
+        let (link, account) = crate::profile::scope(node, &user, hub.as_ref(), account.as_ref())?;
         let watch = link.watch_account_records(account.clone(), kind).map_err(Failure::new)?.for_plan(owner);
         Ok::<_, Failure>((link, account, watch))
     })();
@@ -30,7 +36,7 @@ pub(crate) async fn watch(
         Err(failure) => failure,
         Ok((link, account, mut watch)) => loop {
             let event = tokio::select! {
-                event = watch.next() => event.map_err(Failure::new),
+                event = watch.next_for_client() => event,
                 _ = reader.recv() => return Ok(()),
             };
             let event = match event {
@@ -44,6 +50,7 @@ pub(crate) async fn watch(
             }
             if shapes < 2
                 && match &event {
+                    fastctx_types::account_records::Watched::Reload => false,
                     fastctx_types::account_records::Watched::Current { entries } => {
                         entries.iter().any(|metadata| metadata.by.is_none())
                     }

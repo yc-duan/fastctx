@@ -15,7 +15,8 @@ impl Batch {
         let mut bytes = 0;
         for index in 0..16 {
             let Some((id, event)) = next(index) else { break };
-            let body = serde_json::to_vec(&event)?;
+            let body =
+                if matches!(event, HostEvent::Synchronized { .. }) { Vec::new() } else { serde_json::to_vec(&event)? };
             let size = id.len() + body.len() + 128;
             if !batch.items.is_empty() && bytes + size > 64 * 1024 {
                 break;

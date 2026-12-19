@@ -4,6 +4,9 @@
 //! history. Nodes do not share a clock. A query reads live files, not an atomic
 //! distributed snapshot, and does not create a cursor, cache, or event store.
 
+mod recent;
+pub use recent::Recent;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 

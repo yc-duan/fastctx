@@ -39,6 +39,7 @@ pub mod titles;
 mod tools;
 pub mod transcript;
 pub mod trust;
+mod user_prompts;
 
 pub use oldest::{OLDEST, supported};
 
@@ -92,7 +93,7 @@ const FRAME_V1: &str = "The fastctx plugin delivers a message from the World.";
 /// them beside a tool's result (`world.js`, `userFramed`).
 const USER_FRAME: &str = "The user sent a new message while you were working:";
 /// How the user's earlier words begin where several go in with the ones that
-/// start a turn, in the row just before them (`world.js`, `earlierFramed`).
+/// start a turn (`world.js`, `earlierFramed`).
 const EARLIER_FRAME: &str = "The user also sent this message, before the one that follows:";
 
 /// What the World's plugin puts before the user's words that begin with "/",
@@ -223,6 +224,7 @@ pub fn write_plugin(world: &Path) -> io::Result<PathBuf> {
         .replace("__FASTCTX_CHANNEL__", include_str!("channel.js"))
         .replace("__FASTCTX_COMMANDS__", include_str!("commands.js"))
         .replace("__FASTCTX_NATIVE_GOAL__", include_str!("native_goal.js"))
+        .replace("__FASTCTX_NATIVE_PROMPT__", include_str!("native_prompt.js"))
         .replace("__FASTCTX_COMMAND_CATALOG__", include_str!("command_catalog.json"))
         .replace("__FASTCTX_ASSISTED__", include_str!("assisted.js"))
         .replace("__FASTCTX_ACCOUNT_AGENTS__", include_str!("agent_config.js"))

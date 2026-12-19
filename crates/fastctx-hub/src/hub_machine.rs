@@ -37,6 +37,17 @@ pub(crate) fn protected(hub: &Hub, store: &crate::store::Snapshot, machine: &Mac
         || store.outgoing.as_ref().is_some_and(|moving| moving.pending() && directory.same(&moving.to, machine))
 }
 
+/// A transition of the reported host always takes the writer, so it
+/// orders after any concurrent share. Unrelated version reports only
+/// have to retry a revocation that is still visible in the catalog.
+pub(crate) fn has_shares(hub: &Hub) -> bool {
+    let store = hub.store();
+    let directory = &store.book.directory;
+    !directory.shares.is_empty()
+        && current(hub, &store)
+            .is_some_and(|machine| directory.shares.iter().any(|share| directory.same(&share.machine, &machine)))
+}
+
 /// Removes legacy shares in the same commit as their change records. The
 /// ordinary directory push delivers the revocation to every affected device.
 pub(crate) fn settle(hub: &Hub) -> Result<(), String> {

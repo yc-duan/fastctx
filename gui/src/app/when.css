@@ -19,7 +19,33 @@
   align-items: flex-start;
 }
 
+.when.folded {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "choice" "said";
+}
+
+.when.folded .when-choice {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.when.folded .when-pick,
+.when:not(.open) .when-expand {
+  display: none;
+}
+
+.when-expand {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+
+.when.folded .when-expand {
+  transform: none;
+}
+
 .when-choice .choice {
+  white-space: normal;
+  text-align: left;
   align-items: center;
 }
 
@@ -171,6 +197,7 @@
   }
 
   .when-choice {
+    flex-wrap: wrap;
     flex-direction: row;
   }
 

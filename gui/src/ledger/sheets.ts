@@ -5,11 +5,15 @@
 // expected to hold; its week's usage reset by hand; a day picked for an
 // assistance to end on.
 
+import { t } from "../labels";
 import { Sheet } from "../app/confirm";
+import { copyLabel } from "./clipboard";
+import { untilOf } from "./assist-controls";
+import "./sheets.css";
 import { glyph } from "../conversation/glyphs";
 import { strip } from "./charts";
 import { byId, daysOf, deeds, expectOf, familyName, grants, grantsOf, NOW, people, pinned, plateOf, sample, usable, weeksMiddle, WIDEST, type Login } from "./data";
-import { whole } from "./format";
+import { dated, whole } from "./format";
 import { rule } from "./marks";
 import { draw, goTo, on, say, state } from "./state";
 import { choices, dayPicker, escape, menu } from "./ui";
@@ -95,48 +99,54 @@ on("line-more", (anchor) => {
     anchor,
     login.who,
     [
-      ...(login.workbench ? [{ act: "usage", icon: "rows" as const, label: "用量与调用" }, { act: "talk", icon: "plus" as const, label: "新对话" }, { act: "reread", icon: "scan" as const, label: "重新读取额度" }] : []),
-      ...(login.family === "claude" && login.standing === "in" ? [{ act: "models", icon: "tune" as const, label: "模型…" }] : []),
-      ...(login.family === "antigravity" ? [{ act: "sign-in", icon: "key" as const, label: "登录 Google 账号…" }] : []),
-      { act: "copy", icon: "copy" as const, label: "复制目录" },
+      ...(login.workbench ? [{ act: "usage", icon: "rows" as const, label: t("用量与调用", "Usage and calls") }, { act: "talk", icon: "plus" as const, label: t("新对话", "New chat") }, { act: "reread", icon: "scan" as const, label: t("重新读取额度", "Refresh limits") }] : []),
+      ...(login.family === "claude" && login.standing === "in" ? [{ act: "models", icon: "tune" as const, label: t("模型…", "Models…") }] : []),
+      ...(login.family === "antigravity" ? [{ act: "sign-in", icon: "key" as const, label: t("登录 Google 账号…", "Sign in with Google…") }] : []),
+      { act: "copy", icon: "copy" as const, label: t("复制目录", "Copy folder path") },
       { rule: true as const },
-      { act: "detach", icon: "trash" as const, label: "移除", danger: true },
+      { act: "detach", icon: "trash" as const, label: t("移除", "Remove"), danger: true },
     ],
     (act) => {
       if (act === "usage") goTo({ kind: "login", id: login.id, tab: "usage" });
-      else if (act === "talk") (deeds ? deeds.newTalk(login) : say(`新对话：${login.who}（样品未实现）`));
-      else if (act === "reread") (deeds ? deeds.reread(login) : say("已请求重新读取额度"));
-      else if (act === "models") (deeds ? deeds.models(login) : say("模型（样品未实现）"));
-      else if (act === "sign-in") (deeds?.signIn ? deeds.signIn(login) : say("登录（样品未实现）"));
+      else if (act === "talk") (deeds ? deeds.newTalk(login) : say(t(`用 ${login.who} 开启新对话`, `New chat with ${login.who}`)));
+      else if (act === "reread") (deeds ? deeds.reread(login) : say(t("已请求重新读取额度", "Refreshing limits")));
+      else if (act === "models") (deeds ? deeds.models(login) : say(t("模型（样品未实现）", "Models are unavailable in the preview")));
+      else if (act === "sign-in") (deeds?.signIn ? deeds.signIn(login) : say(t("登录（样品未实现）", "Sign-in is unavailable in the preview")));
       else if (act === "copy") {
-        void navigator.clipboard?.writeText(login.dir).catch(() => {});
-        say("已复制目录");
+        void copyLabel(login.dir, t("已复制目录", "Folder path copied"));
       } else change(login, "detach");
     },
   );
 });
 
-const dayOf = (at: Date) => `${at.getMonth() + 1} 月 ${at.getDate()} 日`;
+const dayOf = (at: Date) => dated(at, false);
 const hours = ["09:00", "12:00", "18:00", "24:00"];
 
 /** Until when, in one line that never grows: no end, or a day and an hour,
  *  shown in a field beside the choice. The month to pick the day in opens
  *  over the sheet, under the field, so the sheet keeps its size. */
 const untilRow = () =>
-  `<div class="as-until">${choices("as-until", [["none", "不限期"], ["day", "截止日期"]], "none")}<button type="button" class="lg-field as-date off" data-act="as-date"></button></div>`;
+  `<div class="as-until">${choices("as-until", [["none", t("不限期", "No expiry")], ["day", t("截止日期", "End date")]], "none")}<button type="button" class="lg-field as-date off" data-act="as-date"></button></div>`;
 
-function wireUntil(sheet: Sheet, changed: (until: { said: string; at: Date } | null) => void): void {
+function wireUntil(sheet: Sheet, changed: (until: { said: string; at: Date } | null) => void, initial: Date | null = null, timed = false): void {
   const row = sheet.body.querySelector<HTMLElement>(".as-until")!;
   const field = row.querySelector<HTMLElement>(".as-date")!;
-  let ends = false;
-  let day = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 7);
-  let hour = "18:00";
+  let ends = timed;
+  let day = initial ? new Date(initial.getFullYear(),initial.getMonth(),initial.getDate()) : new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 7);
+  let hour = initial ? [initial.getHours(),initial.getMinutes()].map((n) => String(n).padStart(2,"0")).join(":") : "18:00";
+  let edited = false;
   let pop: HTMLElement | null = null;
   const tell = () => {
+    for (const choice of row.querySelectorAll<HTMLButtonElement>("[data-act='as-until']")) {
+      const active = (choice.dataset.value === "day") === ends;
+      choice.classList.toggle("chosen",active);
+      choice.setAttribute("aria-pressed",String(active));
+    }
     field.innerHTML = `${dayOf(day)} ${hour}${glyph("chevron", 12)}`;
     field.classList.toggle("off", !ends);
     const [hours, minutes] = hour.split(":").map(Number);
-    changed(ends ? { said: `${dayOf(day)} ${hour}`, at: new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours!, minutes!) } : null);
+    const at = initial && !edited ? initial : new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours!, minutes!);
+    changed(ends ? { said: `${dayOf(day)} ${hour}`, at } : null);
   };
   const close = () => {
     pop?.remove();
@@ -145,9 +155,10 @@ function wireUntil(sheet: Sheet, changed: (until: { said: string; at: Date } | n
   const open = () => {
     if (pop) return close();
     const made = document.createElement("div");
-    made.className = "lg-pop";
+    made.className = "lg-pop grant-time";
     made.append(dayPicker((picked) => {
       day = picked;
+      edited = true;
       tell();
     }, day));
     const times = document.createElement("div");
@@ -157,6 +168,7 @@ function wireUntil(sheet: Sheet, changed: (until: { said: string; at: Date } | n
       const picked = (event.target as HTMLElement).closest<HTMLElement>("[data-hour]");
       if (!picked) return;
       hour = picked.dataset.hour!;
+      edited = true;
       paint();
       tell();
     });
@@ -170,13 +182,16 @@ function wireUntil(sheet: Sheet, changed: (until: { said: string; at: Date } | n
     pop = made;
     // Kept on the screen: over the field where there is no room under it.
     const drawn = made.getBoundingClientRect();
-    if (drawn.bottom > innerHeight - 8) made.style.top = `${Math.round(Math.max(8, box.top - 6 - drawn.height))}px`;
+    const left = Math.max(8, Math.min(box.left,innerWidth - drawn.width - 8));
+    const top = drawn.bottom > innerHeight - 8 ? Math.max(8, box.top - 6 - drawn.height) : box.bottom + 6;
+    made.style.left = `${Math.round(left)}px`;
+    made.style.top = `${Math.round(top)}px`;
   };
+  sheet.body.addEventListener("scroll",close);
   row.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
     const choice = target.closest<HTMLElement>("[data-act='as-until']");
     if (choice) {
-      for (const one of choice.parentElement!.children) one.classList.toggle("chosen", one === choice);
       ends = choice.dataset.value === "day";
       close();
       tell();
@@ -218,28 +233,28 @@ on("add-grant", () => {
   /** A share typed that is none. */
   let unreadable = false;
   let until: { said: string; at: Date } | null = null;
-  sheet.body.innerHTML = `${sheet.head("添加协助", "关闭")}
+  sheet.body.innerHTML = `${sheet.head(t("添加协助", "Add person"), t("关闭", "Close"))}
     <p class="as-of">${escape(login.who)}　${escape(familyName(login.family))}　${escape(login.machine)}</p>
     <div class="as-form">
-      <span class="as-label">用户</span>
-      <div><input class="as-input" name="who" type="text" placeholder="账号名" autocomplete="off" spellcheck="false"><div class="as-names"></div></div>
-      <span class="as-label">额度</span>
+      <span class="as-label">${t("用户","Account")}</span>
+      <div><input class="as-input" name="who" type="text" aria-label="${t("账号名","Account name")}" placeholder="${t("账号名","Account name")}" autocomplete="off" spellcheck="false"><div class="as-names"></div></div>
+      <span class="as-label">${t("额度","Limits")}</span>
       <div>
         <div class="as-modes">
-          ${limitable ? `<button type="button" class="as-mode chosen" data-mode="limit"><b>份额</b><small>对方仅可见本人额度</small></button>` : ""}
-          <button type="button" class="as-mode${limitable ? "" : " chosen"}" data-mode="none"><b>${limitable ? "共管" : "不设上限"}</b><small>${limitable ? "可见整个号的额度，可调整各人份额" : "Codex 不按人计额度，可用通用限制里的 5 小时额度暂停协助"}</small></button>
+          ${limitable ? `<button type="button" class="as-mode chosen" data-mode="limit"><b>${t("份额","Set a share")}</b><small>${t("对方仅可见本人额度","Only their own allowance is visible")}</small></button>` : ""}
+          <button type="button" class="as-mode${limitable ? "" : " chosen"}" data-mode="none"><b>${limitable ? t("共管", "Manager") : t("不设上限", "No limit")}</b><small>${limitable ? t("可见整个号的额度，可调整各人份额", "View total usage and change everyone’s shares") : t("Codex 不按人计额度，可用通用限制里的 5 小时额度暂停协助", "Codex has a shared five-hour limit instead of individual allowances.")}</small></button>
         </div>
         <div class="as-swap">
           <div class="as-percent${limitable ? "" : " off"}"></div>
-          <p class="as-shared${limitable ? " off" : ""}">共用全部额度　本周 ${whole(plate)}${fable ? `　Fable 至多 ${whole(plate / 2)}` : ""}</p>
+          <p class="as-shared${limitable ? " off" : ""}">${t("共用全部额度　本周","Shared allowance this week")} ${whole(plate)}${fable ? `　${t("Fable 至多","Fable up to")} ${whole(plate / 2)}` : ""}</p>
         </div>
       </div>
-      <span class="as-label">期限</span>
+      <span class="as-label">${t("期限","Expiry")}</span>
       ${untilRow()}
-      ${login.ownMachine && login.allowsDirect ? `<span class="as-label">直连</span>${choices("as-direct", [["on", "允许"], ["off", "不允许"]], "on")}` : ""}
+      ${login.ownMachine && login.allowsDirect ? `<span class="as-label">${t("直连","Direct link")}</span>${choices("as-direct", [["on", t("允许", "Allow")], ["off", t("不允许", "Block")]], "on")}` : ""}
     </div>
-    <p class="as-warn">${glyph("shield", 16)}<span>使用此登录的订阅额度。任务在本机运行，可随时查看与停止。</span></p>
-    <footer class="cs-foot"><button type="button" class="sheet-go" data-do disabled>添加</button></footer>`;
+    <p class="as-warn">${glyph("shield", 16)}<span>${t(`使用此登录的订阅额度。任务在 ${escape(login.machine)} 上运行，可随时查看与停止。`,`Uses this login’s allowance. Tasks run on ${escape(login.machine)}. You can view and stop them.`)}</span></p>
+    <footer class="cs-foot"><button type="button" class="sheet-go" data-do disabled>${t("添加","Add")}</button></footer>`;
   wireUntil(sheet, (value) => (until = value));
   // Whether their machines link with this one directly, where it takes
   // direct connections: said not, they never learn where it is reached.
@@ -248,16 +263,16 @@ on("add-grant", () => {
   const names = sheet.body.querySelector<HTMLElement>(".as-names")!;
   const percents = sheet.body.querySelector<HTMLElement>(".as-percent")!;
   const go = sheet.body.querySelector<HTMLButtonElement>("[data-do]")!;
-  const comes = () => `本周 ${whole((plate * percent) / 100)}${fable ? `　Fable 至多 ${whole((plate * percent) / 200)}` : ""}`;
+  const comes = () => `${t("本周","This week")} ${whole((plate * percent) / 100)}${fable ? `　${t("Fable 至多","Fable up to")} ${whole((plate * percent) / 200)}` : ""}`;
   const paint = (keep = false) => {
-    if (!keep) percents.innerHTML = `<div class="as-limit">${choices("as-limit", [["10", "10%"], ["25", "25%"], ["50", "50%"]], custom ? "" : String(percent))}<label class="as-custom${custom ? " chosen" : ""}"><input type="text" inputmode="numeric" placeholder="自定" value="${escape(custom)}" aria-label="自定比例"><span>%</span></label><span class="as-comes"></span></div>`;
+    if (!keep) percents.innerHTML = `<div class="as-limit">${choices("as-limit", [["10", "10%"], ["25", "25%"], ["50", "50%"]], custom ? "" : String(percent))}<label class="as-custom${custom ? " chosen" : ""}"><input type="text" inputmode="numeric" placeholder="${t("自定","Other")}" value="${escape(custom)}" aria-label="${t("自定比例","Custom share")}" maxlength="4"><span>%</span></label><span class="as-comes"></span></div>`;
     percents.querySelector(".as-comes")!.textContent = comes();
   };
   const listed = () => {
     const typed = input.value.trim().toLowerCase();
     names.innerHTML = people
       .filter((name) => !taken.has(name) && typed && name.startsWith(typed) && name !== typed)
-      .map((name) => `<button type="button" data-name="${name}">${glyph("person", 14)}${name}</button>`)
+      .map((name) => `<button type="button" data-name="${escape(name)}">${glyph("person", 14)}${escape(name)}</button>`)
       .join("");
     go.disabled = !typed || taken.has(typed) || (people.length > 0 && !people.includes(typed)) || (limited && unreadable);
   };
@@ -298,7 +313,7 @@ on("add-grant", () => {
       unreadable = false;
       listed();
       paint();
-  percents.classList.toggle("off", !limited);
+      percents.classList.toggle("off", !limited);
     } else if (target.closest("[data-do]") && !go.disabled) {
       const person = input.value.trim().toLowerCase();
       if (deeds) {
@@ -313,7 +328,7 @@ on("add-grant", () => {
           (error: unknown) => {
             sheet.busy = false;
             go.disabled = false;
-            say(error instanceof Error ? error.message : "添加失败");
+            say(error instanceof Error ? error.message : t("添加失败", "Could not add"));
           },
         );
         return;
@@ -333,7 +348,7 @@ on("grant-until", (button) => {
   const grant = grantsOf(login).find((one) => one.person === button.dataset.person)!;
   const value = button.dataset.value!;
   const keep = (until: { said: string; at: Date } | null) => {
-    if (deeds) void deeds.assist(login, grant.person, grant.limit, until?.at ?? null, grant.manages).then(() => draw(), (error: unknown) => say(error instanceof Error ? error.message : "更改失败"));
+    if (deeds) void deeds.assist(login, grant.person, grant.limit, until?.at ?? null, grant.manages).then(() => draw(), (error: unknown) => say(error instanceof Error ? error.message : t("更改失败", "Change failed")));
     else {
       grant.until = until?.said ?? null;
       draw();
@@ -342,8 +357,8 @@ on("grant-until", (button) => {
   if (value !== "pick") return keep(null);
   const sheet = new Sheet("lg-assist");
   let until: { said: string; at: Date } | null = null;
-  sheet.body.innerHTML = `${sheet.head(`协助期限　${grant.person}`, "关闭")}<div class="as-form"><span class="as-label">期限</span>${untilRow()}</div><footer class="cs-foot"><button type="button" class="sheet-go" data-do>确定</button></footer>`;
-  wireUntil(sheet, (picked) => (until = picked));
+  sheet.body.innerHTML = `${sheet.head(t(`${grant.person} 的协助期限`, `Assistance expiry for ${grant.person}`), t("关闭", "Close"))}<div class="as-form"><span class="as-label">${t("期限","Expiry")}</span>${untilRow()}</div><footer class="cs-foot"><button type="button" class="sheet-go" data-do>${t("确定","Save")}</button></footer>`;
+  wireUntil(sheet, (picked) => (until = picked), untilOf(login,grant.person), true);
   sheet.body.querySelector("[data-do]")!.addEventListener("click", () => {
     sheet.close();
     keep(until);
@@ -361,20 +376,41 @@ on("grant-end", (button) => {
     // Bound to the assistance as it is shown now (codex-87c8bbd9).
     const shown = live.assistGrants(login, person);
     const sheet = new Sheet("lg-end-assist");
-    sheet.body.innerHTML = `${sheet.head(`结束对 ${person} 的协助`, "关闭")}<p class="confirm-what">结束后 ${person} 不能再用这个登录。${person} 借这个登录开过的会话，会从这台机器和中枢上删除，无法撤销。同事会话、和别人共用的会话会保留，并列出来供你处理。</p><footer class="cs-foot"><button type="button" class="sheet-go danger" data-do>结束并删除</button></footer>`;
+    const removal = t(
+      `${person} 将无法再使用这个登录。对方借用该登录创建的个人会话会从这台机器和中枢删除，无法撤销。同事会话和共享会话会保留。`,
+      `${person} will lose access. Their private conversations created with this login will be permanently deleted from this computer and the hub. Shared conversations and those with collaborators will be kept.`,
+    );
+    sheet.body.innerHTML = `${sheet.head(t(`结束对 ${person} 的协助`,`End assistance for ${person}`),t("关闭","Close"))}
+      <p class="confirm-what">${escape(removal)}</p>
+      <p class="sheet-note" hidden role="alert"></p>
+      <footer class="cs-foot"><button type="button" class="sheet-go danger" data-do>${t("结束并删除","End and delete")}</button></footer>`;
     sheet.body.querySelector("[data-do]")!.addEventListener("click", () => {
-      sheet.close();
+      if (sheet.busy) return;
       // Never unbound: one given again since is not taken for it.
       if (!shown.length) {
-        say("这里看不到这份协助的凭据，请刷新后再结束");
+        say(t("这里看不到这份协助的凭据，请刷新后再结束", "Refresh before ending this grant"));
         return;
       }
+      const button = sheet.body.querySelector<HTMLButtonElement>("[data-do]")!;
+      const note = sheet.body.querySelector<HTMLElement>("[role=alert]")!;
+      sheet.busy = true;
+      note.hidden = true;
+      button.disabled = true;
+      button.textContent = t("正在结束…", "Ending…");
       live.endAssist(login, person, shown).then(
         () => {
+          sheet.busy = false;
+          sheet.close();
           state.editing = null;
           draw();
         },
-        (error: unknown) => say(error instanceof Error ? error.message : "结束失败"),
+        (error: unknown) => {
+          sheet.busy = false;
+          button.disabled = false;
+          button.textContent = t("结束并删除", "End and delete");
+          note.textContent = error instanceof Error ? error.message : t("结束失败", "Could not end assistance");
+          note.hidden = false;
+        },
       );
     });
     sheet.show();
@@ -386,7 +422,7 @@ on("grant-end", (button) => {
     if (at >= 0) grants.splice(at, 1);
     state.editing = null;
     draw();
-    say(`已收回对 ${button.dataset.person} 的协助`);
+    say(t(`已收回对 ${button.dataset.person} 的协助`,`Ended assistance for ${button.dataset.person}`));
   }, 420);
 });
 
@@ -396,11 +432,11 @@ on("models", () => {
   const sheet = new Sheet("lg-models");
   const offered = [...(login.models ?? [])];
   const paint = () => {
-    sheet.body.innerHTML = `${sheet.head(`模型　${login.who}`, "关闭")}
+    sheet.body.innerHTML = `${sheet.head(`模型　${login.who}`, t("关闭", "Close"))}
       <p class="cs-lead">使用此登录的所有人从此清单中选择模型。</p>
       <ul class="lm-list">${offered.map((name) => `<li><span>${escape(name)}</span><button type="button" class="lg-word" data-drop="${escape(name)}"${offered.length === 1 ? " disabled" : ""}>移除</button></li>`).join("")}</ul>
       <div class="choice-row"><span class="choice-name">添加</span><input class="as-input" name="model" type="text" placeholder="模型 ID，如 claude-opus-5-6" autocomplete="off" spellcheck="false"></div>
-      <footer class="cs-foot"><button type="button" class="sheet-go" data-do>完成</button></footer>`;
+      <footer class="cs-foot"><button type="button" class="sheet-go" data-do>${t("完成","Done")}</button></footer>`;
     sheet.anew();
   };
   sheet.body.addEventListener("click", (event) => {
@@ -435,16 +471,16 @@ on("expect", () => {
   const login = current();
   const read = usable(daysOf(login))?.weeks ?? [];
   const sheet = new Sheet("lg-plate");
-  const weeks = read.map((week) => ({ value: week.value, said: `${week.start.getMonth() + 1}/${week.start.getDate()} 起一周　按读数实测 ${whole(week.value)}` }));
+  const weeks = read.map((week) => ({ value: week.value, said: `${week.start.getMonth() + 1}/${week.start.getDate()} ${t("起一周　按读数实测","week estimate")} ${whole(week.value)}` }));
   const set = { ...expectOf(login) };
   const middle = weeksMiddle(read.map((week) => week.value));
-  sheet.body.innerHTML = `${sheet.head(`周额度　${login.who}`, "关闭")}
-    <p class="cs-lead">每周开始时，按上周的读数与账本定出本周周额度，只在预期值的波动幅度内变动。</p>
-    <div class="choice-row"><span class="choice-name">预期</span><div><label class="as-custom as-dollars chosen"><span>$</span><input name="base" type="text" inputmode="numeric" value="${Math.round(set.base)}" autocomplete="off"></label></div></div>
-    <div class="choice-row"><span class="choice-name">波动幅度</span><div class="ps-swing"><label class="as-custom chosen"><span>±</span><input name="swing" type="text" inputmode="numeric" value="${set.swing}" autocomplete="off" aria-label="波动幅度"><span>%</span></label><span class="lg-soft">0 到 ${WIDEST}</span></div></div>
-    <div class="ps-strip" title="每个点是一周：账本记下的额度，除以官方读数的涨幅。拖动竖线调整预期值。"></div>
+  sheet.body.innerHTML = `${sheet.head(t(`${login.who} 的周额度`, `Weekly allowance for ${login.who}`), t("关闭", "Close"))}
+    <p class="cs-lead">${t("每周参考上周的读数与账本调整额度，调整范围由你设定。","Adjust the weekly allowance using last week’s readings and usage, within your chosen range.")}</p>
+    <div class="choice-row"><span class="choice-name">${t("预期","Expected")}</span><div><label class="as-custom as-dollars chosen"><span>$</span><input name="base" type="text" inputmode="numeric" value="${Math.round(set.base)}" autocomplete="off"></label></div></div>
+    <div class="choice-row"><span class="choice-name">${t("波动幅度","Range")}</span><div class="ps-swing"><label class="as-custom chosen"><span>±</span><input name="swing" type="text" inputmode="numeric" value="${set.swing}" autocomplete="off" aria-label="${t("波动幅度","Adjustment range")}"><span>%</span></label><span class="lg-soft">0 – ${WIDEST}%</span></div></div>
+    <div class="ps-strip" title="${t("每个点是一周的实测额度。拖动竖线可调整预期值。","Each point is a weekly measurement. Drag the line to adjust your estimate.")}"></div>
     <p class="ps-said"></p>
-    <footer class="cs-foot"><button type="button" class="sheet-go" data-do>完成</button></footer>`;
+    <footer class="cs-foot"><button type="button" class="sheet-go" data-do>${t("完成","Done")}</button></footer>`;
   const input = sheet.body.querySelector<HTMLInputElement>("input[name='base']")!;
   const swingInput = sheet.body.querySelector<HTMLInputElement>("input[name='swing']")!;
   const holder = sheet.body.querySelector<HTMLElement>(".ps-strip")!;
@@ -458,12 +494,12 @@ on("expect", () => {
   const said = () => {
     const line = sheet.body.querySelector<HTMLElement>(".ps-said")!;
     if (middle === null) {
-      line.textContent = "尚无完整一周的读数可供对照。";
+      line.textContent = t("尚无完整一周的读数可供对照。", "No complete week of readings yet.");
       return;
     }
     const side = pinned(read.map((week) => week.value), set);
     const off = Math.abs(middle - set.base) / set.base >= 0.03;
-    line.innerHTML = `近 ${read.length} 周实测居中 ${whole(middle)}${side ? `　<span class="lg-caution">近两周${side === "low" ? "低于下沿" : "高于上沿"}</span>` : ""}${off ? `　<button type="button" class="lg-word lg-accent" data-take>采用 ${whole(Math.round(middle / 10) * 10)}</button>` : ""}`;
+    line.innerHTML = `${t(`近 ${read.length} 周实测居中`,`Median over ${read.length} weeks`)} ${whole(middle)}${side ? `　<span class="lg-caution">${t("近两周","Last two weeks ")}${side === "low" ? t("低于下沿", "below range") : t("高于上沿", "above range")}</span>` : ""}${off ? `　<button type="button" class="lg-word lg-accent" data-take>${t("采用","Use")} ${whole(Math.round(middle / 10) * 10)}</button>` : ""}`;
   };
   const paint = () => {
     const drawn = strip(login.id, weeks, set, Math.floor(holder.clientWidth) || 500);
@@ -551,7 +587,7 @@ on("expect", () => {
         sheet.busy = true;
         deeds.expect(login, set).then(done, (error: unknown) => {
           sheet.busy = false;
-          say(error instanceof Error ? error.message : "保存失败");
+          say(error instanceof Error ? error.message : t("保存失败", "Could not save"));
         });
       } else {
         sample?.expect(login, set);
@@ -585,12 +621,12 @@ on("reset-usage", () => {
   const read = login.week && !login.week.reset && login.week.used < total - 1 ? login.week.used : null;
   let all = read === null;
   let typed = read === null ? "" : String(read);
-  sheet.body.innerHTML = `${sheet.head(`重置用量　${login.who}`, "关闭")}
-    <p class="cs-lead">厂商重置或部分重置额度后使用：所有人本周已用按同一比例折算。可在重置记录中撤回。</p>
-    <div class="choice-row"><span class="choice-name">重置为</span><div class="rs-to"></div></div>
+  sheet.body.innerHTML = `${sheet.head(t(`重置 ${login.who} 的用量`, `Reset usage for ${login.who}`), t("关闭", "Close"))}
+    <p class="cs-lead">${t("额度重置后，按相同比例调整所有人本周的用量。可在重置记录中撤回。","After a provider reset, scale everyone’s usage this week by the same factor. You can undo this from Resets.")}</p>
+    <div class="choice-row"><span class="choice-name">${t("重置为","Reset to")}</span><div class="rs-to"></div></div>
     <div class="rs-list"></div>
     <p class="rs-fable"></p>
-    <footer class="cs-foot"><button type="button" class="sheet-go" data-do>重置</button></footer>`;
+    <footer class="cs-foot"><button type="button" class="sheet-go" data-do>${t("重置","Reset")}</button></footer>`;
   const to = sheet.body.querySelector<HTMLElement>(".rs-to")!;
   const list = sheet.body.querySelector<HTMLElement>(".rs-list")!;
   const go = sheet.body.querySelector<HTMLButtonElement>("[data-do]")!;
@@ -603,18 +639,18 @@ on("reset-usage", () => {
   };
   const paint = (keep = false) => {
     if (!keep)
-      to.innerHTML = `<div class="as-limit">${choices("reset-to", [["all", "全部清零"], ["part", "指定比例"]], all ? "all" : "part")}<label class="as-custom${all ? "" : " chosen"}"><input type="text" inputmode="numeric" placeholder="比例" value="${escape(typed)}" aria-label="重置到的比例"><span>%</span></label><span class="as-comes">${read === null ? "" : `官方 7 天读数 ${read}%`}</span></div>`;
+      to.innerHTML = `<div class="as-limit">${choices("reset-to", [["all", t("全部清零", "Zero")], ["part", t("指定比例", "Set percentage")]], all ? "all" : "part")}<label class="as-custom${all ? "" : " chosen"}"><input type="text" inputmode="numeric" placeholder="${t("比例","Share")}" value="${escape(typed)}" aria-label="${t("重置到的比例","Reset percentage")}"><span>%</span></label><span class="as-comes">${read === null ? "" : `${t("官方 7 天读数","7-day reading")} ${read}%`}</span></div>`;
     const at = target();
     const scale = at === null ? 1 : total > 0 ? at / total : 0;
     const row = (name: string, before: string, after: string, more = "") => `<div class="rs-row${more}"><span>${name}</span><span>${before}</span><span class="lg-soft">→</span><span>${after}</span></div>`;
     list.innerHTML =
-      people.map((one) => row(one.name === null ? (login.lent ? escape(login.lent.by) : "我") : escape(one.name), whole(one.week), at === null ? "" : whole(one.week * scale))).join("") +
-      row("合计", `${Math.round(total)}%`, at === null ? "" : `${Math.round(at)}%`, " rs-sum");
+      people.map((one) => row(one.name === null ? (login.lent ? escape(login.lent.by) : t("我", "Me")) : escape(one.name), whole(one.week), at === null ? "" : whole(one.week * scale))).join("") +
+      row(t("合计", "Total"), `${Math.round(total)}%`, at === null ? "" : `${Math.round(at)}%`, " rs-sum");
     sheet.body.querySelector<HTMLElement>(".rs-fable")!.innerHTML =
       at === null
-        ? `<span class="lg-caution">须低于现有合计 ${Math.round(total)}%</span>`
+        ? `<span class="lg-caution">${t("须低于现有合计","Enter a value below")} ${Math.round(total)}%</span>`
         : login.family === "claude"
-          ? `Fable ${whole(fable)} → ${whole(fable * scale)}${login.fableHeld && (fable * scale) / plate < 0.5 ? "，恢复放行" : ""}。厂商是否同样返还 Fable，读数无法得知。`
+          ? `Fable ${whole(fable)} → ${whole(fable * scale)}${login.fableHeld && (fable * scale) / plate < 0.5 ? t("，恢复放行", ", access restored") : ""}${t("。官方读数无法确认 Fable 是否一并返还。",". The provider does not report whether Fable was also reset.")}`
           : "";
     go.disabled = at === null;
   };
@@ -646,7 +682,7 @@ on("reset-usage", () => {
         deeds.resetUsage(login, at, `${named}-${Math.round(at * 10)}`, looked).then(done, (error: unknown) => {
           go.disabled = false;
           sheet.busy = false;
-          say(error instanceof Error ? error.message : "重置失败");
+          say(error instanceof Error ? error.message : t("重置失败", "Reset failed"));
         });
       } else {
         sample?.resetUsage(login, at);
@@ -660,7 +696,7 @@ on("reset-usage", () => {
 
 on("undo-reset", () => {
   const login = current();
-  if (deeds) void deeds.undoReset(login).then(() => draw(), (error: unknown) => say(error instanceof Error ? error.message : "撤回失败"));
+  if (deeds) void deeds.undoReset(login).then(() => draw(), (error: unknown) => say(error instanceof Error ? error.message : t("撤回失败", "Could not undo")));
   else {
     sample?.undoReset(login);
     draw();

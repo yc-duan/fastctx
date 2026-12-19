@@ -18,9 +18,9 @@
   display: none;
 }
 
-.me-tabs {
+.me .me-tabs {
   margin-top: var(--space-6);
-  padding-top: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
 .me-tabs[hidden] {
@@ -28,6 +28,7 @@
 }
 
 .me {
+  position: relative;
   flex: 1;
   min-height: 0;
 }
@@ -128,15 +129,11 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--space-2);
+  gap: 2px var(--space-3);
   margin: 2px 0 0;
+  overflow-wrap: anywhere;
   font-size: var(--size-text);
   color: var(--text-3);
-}
-
-.me-facts > span + span::before {
-  content: "";
-  margin-right: var(--space-2);
 }
 
 .me-admin {
@@ -289,38 +286,6 @@
   height: 10px;
 }
 
-/* The people things are given to, in the hand of the page rather than the
-   code face the machines' chips use; how long and how much after the name. */
-.me .chip {
-  font-family: var(--font-reading);
-  font-variation-settings: normal;
-  gap: var(--space-2);
-  padding-left: 11px;
-  color: var(--text);
-  max-width: 100%;
-  white-space: nowrap;
-}
-
-/* A chip keeps to one line; a long name gives way first. */
-.me-chip-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.me .chip-more,
-.me .chip-x {
-  flex: none;
-}
-
-.me .chip-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-
 .me-leave {
   padding-top: var(--space-2);
 }
@@ -416,25 +381,59 @@
   }
 }
 
-/* An assisting login's chip begins with its agent's mark. Its name is
-   never cut short: where the row is too narrow for what follows it, until
-   when and how much go on a second line inside the chip. */
-.me-row .chip > .glyph:first-child {
-  flex: none;
-  color: var(--text-3);
+@media (max-width: 760px), (max-height: 620px) {
+  .me.st-room {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .me-top {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .me .me-tabs {
+    position: sticky;
+    top: 0;
+    outline: var(--space-1) solid var(--bg);
+    z-index: 1;
+  }
+
+  .me .me-tabs .st-tab {
+    padding: 0 clamp(8px, 3vw, 16px);
+    min-height: 44px;
+  }
+
+  .me.st-room > .st-sheet {
+    flex: none;
+    overflow: visible;
+  }
+
+  .me .me-arrivals {
+    margin-top: calc(-1 * var(--space-2));
+  }
 }
 
-.me-row .chip {
-  flex-wrap: wrap;
-  height: auto;
-  min-height: 24px;
-  max-width: 100%;
-  padding-top: 2px;
-  padding-bottom: 2px;
-  border-radius: 12px;
-}
+@media (max-width: 540px) {
+  .me-who {
+    display: contents;
+  }
 
-.me-row .me-chip-label {
-  flex: none;
-  max-width: 100%;
+  .me-card {
+    row-gap: var(--space-1);
+  }
+
+  .me-facts {
+    grid-area: 2 / 1 / 3 / 4;
+    margin: 0;
+    gap: 2px var(--space-3);
+  }
+
+  .me-password {
+    grid-area: 1 / 3;
+  }
+
+  .me-facts > span {
+    max-width: 100%;
+  }
 }

@@ -81,6 +81,7 @@ pub(super) async fn exercise(
         manages: None,
         direct: None,
         purge: false,
+        all_assists: false,
         shown: Vec::new(),
     };
     let choices = fastctx_types::agents::Choices { home: Some(home.to_path_buf()), ..Default::default() };

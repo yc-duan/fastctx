@@ -47,51 +47,6 @@
   margin-top: 2px;
 }
 
-.assist-window {
-  position: relative;
-  justify-self: end;
-  width: clamp(72px, 24vw, 168px);
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--hairline);
-}
-
-.assist-window-used {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: inherit;
-  background: var(--pen-clay);
-}
-
-.assist-window.over .assist-window-used {
-  background: var(--wrong);
-}
-
-.assist-window.unread {
-  height: 0;
-  background: none;
-  border-top: 1px dashed color-mix(in srgb, var(--text-3) 60%, transparent);
-}
-
-.assist-window.unread .assist-window-used {
-  display: none;
-}
-
-.assist-window-share {
-  position: absolute;
-  top: -5px;
-  bottom: -5px;
-  width: 2px;
-  margin-left: -1px;
-  border-radius: 1px;
-  background: var(--text-2);
-}
-
-.assist-window.unread .assist-window-share {
-  top: -6px;
-  bottom: -5px;
-}
-
 .assist-rows {
   list-style: none;
   margin: 0;
@@ -117,7 +72,9 @@
 }
 
 .assist-amounts-pill {
-  gap: 12px;
+  flex-wrap: wrap;
+  column-gap: var(--space-3);
+  row-gap: 2px;
 }
 
 .assist-row.editing {
@@ -293,19 +250,13 @@
 
   .assist-row.costs > .assist-until + .assist-until {
     grid-row: 3;
-    grid-column: 1;
+    grid-column: 1 / -1;
     justify-self: start;
   }
 }
 
 /* An account assisted, on a login's slip: whom to and the day it ends, pressed to change
    it; the cross beside takes it back. */
-.tag.assist-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 0;
-}
-
 .assist-tag-open {
   display: inline-flex;
   align-items: center;
@@ -327,19 +278,6 @@
   color: var(--text-3);
 }
 
-.assist-tag-x {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 20px;
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  color: var(--text-3);
-}
-
-.assist-tag-x:hover {
-  color: var(--text);
-}
-
 @media (max-width: 760px) {
   .assist-sheet .sheet-body {
     width: 100%;
@@ -355,6 +293,10 @@
 
   .assist-row > .assist-until {
     grid-row: 2;
+    grid-column: 1 / -1;
+    white-space: normal;
+    text-align: left;
+    min-height: 36px;
     justify-self: start;
   }
 
@@ -364,8 +306,28 @@
   }
 }
 
-/* The same, inside the drawing's tags and a machine's details. */
-.map-tag .assist-tag-open,
+@media (max-width: 420px) {
+  .assist-window-line .assist-edit {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .assist-window-line .assist-edit .assist-amount {
+    flex: 1;
+    min-width: 90px;
+  }
+
+  .assist-window-line {
+    column-gap: var(--space-1);
+    grid-template-columns: minmax(0, 1fr) 0 auto;
+  }
+
+  .assist-row > .text-button,
+  .assist-edit-acts button {
+    min-height: 40px;
+  }
+}
+
 .chip .assist-tag-open {
   padding: 0 2px 0 0;
   border-radius: 0;

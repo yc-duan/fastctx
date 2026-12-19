@@ -30,7 +30,9 @@ fn keep_unsent(
     stays: &dyn Fn(&str) -> bool,
 ) -> fastctx_storage::Result<()> {
     let streams: Vec<(i64, String)> = {
-        let mut statement = db.prepare_cached("SELECT id, name FROM streams WHERE scope = ?1 AND (?2 IS NULL OR id = ?2) ORDER BY name")?;
+        let mut statement = db.prepare_cached(
+            "SELECT id, name FROM streams WHERE scope = ?1 AND (?2 IS NULL OR id = ?2) ORDER BY name",
+        )?;
         let rows = statement.query_map(params![scope_id, only], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect::<std::result::Result<_, _>>()?
     };
@@ -38,8 +40,11 @@ fn keep_unsent(
         if stays(&name) {
             continue;
         }
-        let uploaded: i64 =
-            db.prepare_cached("SELECT uploaded FROM outbox WHERE stream = ?1")?.query_row([stream], |row| row.get(0)).optional()?.unwrap_or(0);
+        let uploaded: i64 = db
+            .prepare_cached("SELECT uploaded FROM outbox WHERE stream = ?1")?
+            .query_row([stream], |row| row.get(0))
+            .optional()?
+            .unwrap_or(0);
         // From the tail back, while the frames are this device's and the hub
         // has not taken them.
         let (mut start, mut below) = (None, i64::MAX);
@@ -49,7 +54,9 @@ fn keep_unsent(
                     "SELECT first, header FROM frames WHERE stream = ?1 AND holding = ?2 AND first >= ?3 AND first < ?4
                      ORDER BY first DESC LIMIT ?5",
                 )?;
-                let rows = statement.query_map(params![stream, holding, uploaded, below, FRAMES_AT_ONCE], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                let rows = statement.query_map(params![stream, holding, uploaded, below, FRAMES_AT_ONCE], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
                 rows.collect::<std::result::Result<_, _>>()?
             };
             if frames.is_empty() {
@@ -89,13 +96,16 @@ impl Library {
     pub fn withhold(&self, scope: &str, stream: &str, device: &[u8; 32]) -> Result<()> {
         let (scope, stream, device) = (scope.to_string(), stream.to_string(), *device);
         self.database().write_now_at(Priority::Normal, 1 << 20, move |db| {
-            let Some((scope_id, _, Some(holding))) = held(db, &scope)? else { return Err(invalid("the scope is not held here")) };
+            let Some((scope_id, _, Some(holding))) = held(db, &scope)? else {
+                return Err(invalid("the scope is not held here"));
+            };
             // A stream not begun here yet is begun withheld: a commit on its
             // way finds it so (T04).
             let (stream_id, ..) = super::commit::stream_of(db, scope_id, &stream)?;
             keep_unsent(db, scope_id, holding, &device, Some(stream_id), &|_| false)?;
             super::window::truncate_in(db, scope_id, holding, stream_id, None)?;
-            db.prepare_cached("INSERT OR IGNORE INTO withheld (stream, holding) VALUES (?1, ?2)")?.execute(params![stream_id, holding])?;
+            db.prepare_cached("INSERT OR IGNORE INTO withheld (stream, holding) VALUES (?1, ?2)")?
+                .execute(params![stream_id, holding])?;
             Ok(())
         })?;
         self.wrote();
@@ -110,21 +120,16 @@ impl Library {
     pub fn drop_cached(&self, scope: &str, stream: &str, device: &[u8; 32]) -> Result<()> {
         let (scope, stream, device) = (scope.to_string(), stream.to_string(), *device);
         self.database().write_now_at(Priority::Normal, 1 << 20, move |db| {
-            let Some((scope_id, _, Some(holding))) = held(db, &scope)? else { return Err(invalid("the scope is not held here")) };
+            let Some((scope_id, _, Some(holding))) = held(db, &scope)? else {
+                return Err(invalid("the scope is not held here"));
+            };
             let found: Option<i64> = db
                 .prepare_cached("SELECT id FROM streams WHERE scope = ?1 AND name = ?2")?
                 .query_row(params![scope_id, stream], |row| row.get(0))
                 .optional()?;
             let Some(stream_id) = found else { return Ok(()) };
             keep_unsent(db, scope_id, holding, &device, Some(stream_id), &|_| false)?;
-            super::window::truncate_in(db, scope_id, holding, stream_id, None)?;
-            db.prepare_cached("DELETE FROM coverage WHERE stream = ?1 AND holding = ?2")?.execute(params![stream_id, holding])?;
-            for table in ["installing", "backfills", "retention"] {
-                db.prepare_cached(&format!("DELETE FROM {table} WHERE stream = ?1"))?.execute([stream_id])?;
-            }
-            let at = super::items::next_write(db)?;
-            db.prepare_cached("UPDATE streams SET reclaimed = ?2 WHERE id = ?1")?.execute(params![stream_id, at])?;
-            super::view::rebased(db, stream_id)?;
+            discard_cached(db, scope_id, holding, stream_id)?;
             Ok(())
         })?;
         self.wrote();
@@ -136,8 +141,9 @@ impl Library {
         let scope = scope.to_string();
         Ok(self.database().read_now(move |db| {
             let Some((scope_id, _, Some(holding))) = held(db, &scope)? else { return Ok(Default::default()) };
-            let mut statement =
-                db.prepare_cached("SELECT s.name FROM withheld w JOIN streams s ON s.id = w.stream WHERE s.scope = ?1 AND w.holding = ?2")?;
+            let mut statement = db.prepare_cached(
+                "SELECT s.name FROM withheld w JOIN streams s ON s.id = w.stream WHERE s.scope = ?1 AND w.holding = ?2",
+            )?;
             let rows = statement.query_map(params![scope_id, holding], |row| row.get(0))?;
             Ok(rows.collect::<std::result::Result<_, _>>()?)
         })?)
@@ -149,7 +155,9 @@ impl Library {
     /// next one's (T05).
     pub fn hold_again(&self, scope: &str, holding: i64, streams: Vec<String>) -> Result<()> {
         let scope = scope.to_string();
-        let any: bool = self.database().read_now(|db| Ok(db.prepare_cached("SELECT 1 FROM withheld LIMIT 1")?.query_row([], |_| Ok(())).optional()?.is_some()))?;
+        let any: bool = self.database().read_now(|db| {
+            Ok(db.prepare_cached("SELECT 1 FROM withheld LIMIT 1")?.query_row([], |_| Ok(())).optional()?.is_some())
+        })?;
         if !any {
             return Ok(());
         }
@@ -186,9 +194,15 @@ impl Library {
     /// them, the hub taking none. None of theirs was ever on its way
     /// anywhere, so none is unsent: what the device held of them ends with
     /// the period, and where they stand in their order stays as it is.
-    pub fn revoke_keeping_but(&self, scope: &str, device: &[u8; 32], stays: impl Fn(&str) -> bool + Send + 'static) -> Result<()> {
+    pub fn revoke_keeping_but(
+        &self,
+        scope: &str,
+        device: &[u8; 32],
+        stays: impl Fn(&str) -> bool + Send + 'static,
+    ) -> Result<()> {
         let (scope, device) = (scope.to_string(), *device);
-        self.database().write_now_at(Priority::Control, 1 << 20, move |db| revoke_keeping_in(db, &scope, &device, &stays))?;
+        self.database()
+            .write_now_at(Priority::Control, 1 << 20, move |db| revoke_keeping_in(db, &scope, &device, &stays))?;
         self.wrote();
         Ok(())
     }
@@ -205,4 +219,24 @@ pub(super) fn revoke_keeping_in(
         keep_unsent(db, scope_id, holding, device, None, stays)?;
     }
     super::scopes::revoke_in(db, scope)
+}
+
+/// Truncate a replica and invalidate all earlier coverage and backfill
+/// coordinates. The caller has preserved or ruled out local writes.
+pub(super) fn discard_cached(
+    db: &Connection,
+    scope_id: i64,
+    holding: i64,
+    stream_id: i64,
+) -> fastctx_storage::Result<()> {
+    super::window::truncate_in(db, scope_id, holding, stream_id, None)?;
+    db.prepare_cached("DELETE FROM coverage WHERE stream = ?1 AND holding = ?2")?
+        .execute(params![stream_id, holding])?;
+    for table in ["installing", "backfills", "retention"] {
+        db.prepare_cached(&format!("DELETE FROM {table} WHERE stream = ?1"))?.execute([stream_id])?;
+    }
+    let at = super::items::next_write(db)?;
+    db.prepare_cached("UPDATE streams SET reclaimed = ?2 WHERE id = ?1")?.execute(params![stream_id, at])?;
+    super::view::rebased(db, stream_id)?;
+    Ok(())
 }

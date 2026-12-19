@@ -39,6 +39,15 @@ impl TalkPage {
             let named = offer.and_then(|model| model.service_tiers.iter().find(|one| one.id == tier));
             more.push(named.map_or_else(|| tier.to_string(), |named| named.name.clone()));
         }
+        if let Some(engine) = offers.compaction_model.as_deref()
+            && offers
+                .model
+                .as_deref()
+                .is_some_and(|model| engine.trim_end_matches("[1m]") != model.trim_end_matches("[1m]"))
+        {
+            let label = offers.models.iter().find(|m| m.id == engine).and_then(|m| m.name.as_deref()).unwrap_or(engine);
+            more.push(words.model_compaction(label));
+        }
         if more.is_empty() { name } else { format!("{name} · {}", more.join(" · ")) }
     }
 

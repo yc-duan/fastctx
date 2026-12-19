@@ -1,186 +1,248 @@
-<p align="center">
-  <img src="docs/readme/mark.png" width="96" alt="Fastctx">
-</p>
+<p align="center"><img src="docs/readme/mark.png" width="84" alt="Fastctx"></p>
 
 <h1 align="center">Fastctx</h1>
 
-<p align="center">让你已经在用的 AI 智能体，在你的每一台机器上工作。</p>
+<p align="center">让你已经在用的智能体，在你指定的机器上工作。</p>
 
-<p align="center">
-  <a href="#安装">下载</a> · <a href="README.md">English</a> · <a href="LICENSE-APACHE">Apache-2.0</a>
-</p>
+<p align="center"><a href="#安装与更新">安装</a> · <a href="#先接入一台电脑">快速上手</a> · <a href="README.md">English</a> · <a href="LICENSE-APACHE">Apache-2.0</a></p>
+
+你在笔记本上和 Codex 说话，代码在另一台 Linux 机器 `builder` 上。让它去那里跑测试，它可以调用 Fastctx 提供的 MCP 工具 `run`，把命令写成 `on builder cargo test`。程序在 `builder` 上执行，结果回到原来的对话。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/hero-dark.png">
-  <img src="docs/readme/zh/hero-light.png" alt="你的智能体多了一个工具 run，通达台式机、笔记本和服务器；它做的事都记在「活动」里" width="100%">
+  <img src="docs/readme/zh/hero-light.png" alt="笔记本上的智能体调用 run，在 builder 上执行 uname -s，拿到 Linux" width="100%">
 </picture>
 
-## Fastctx 是什么
+**只接入**就可以在原来的智能体里用 `run`。单机可用，连起几台机器后还能跨机读写、复制和跑后台作业。需要在桌面、手机或终端里继续同一段对话时，再给相应的登录打开[工作台](#工作台)。
 
-Fastctx 是一个 MCP 工具。把它接进你已经在用的智能体（共支持 23 款，包括 Claude Code、Codex 与 Cursor），智能体就多了一个工具 `run`：在你的任意一台机器上执行命令、查看与修改文件，在机器之间复制文件，把耗时的任务留在后台继续运行。
+## 先接入一台电脑
 
-- 你照常在原来的智能体里工作，不用换工具，也不用改习惯。
-- 你的机器经你自己的中枢服务器连成一个网络，Windows、macOS、Linux 都可以加入，不需要公网地址。
-- 智能体经 Fastctx 在某台机器上做的每件事，都记在那台机器的「活动」里。
-- 提供桌面应用（Windows、macOS、Linux）、安卓应用和命令行。
-- 机器之间的数据只经过你自己的中枢服务器（或机器之间直连），不经过任何第三方服务器。
+从 [GitHub Releases](https://github.com/yc-duan/fastctx/releases) 下载 1.x 测试版。本文介绍当前源码，已发布的版本可能缺少部分功能。使用 Windows 请先安装 Git for Windows。
+
+打开 **智能体 → 接入**，找到要用的登录。点「接入」会先显示改动预览。确认后，点「检查 run」验证，再在原来的智能体里新开一段对话。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/agents-dark.png">
-  <img src="docs/readme/zh/agents-light.png" alt="智能体页：这台电脑上找到的智能体与它们的登录，以及它们够得着的机器" width="100%">
+  <img src="docs/readme/zh/agents-light.png" alt="智能体页按电脑和登录列出接入状态、工作台开关和检查 run 的入口" width="100%">
 </picture>
 
-## 接入一个智能体
+只安装命令行也可以。下面以 Codex 为例，换成 `claude` 即可接入 Claude Code。
 
-打开 Fastctx，它会找出这台电脑上装着的智能体和它们的登录。按下 **接入** 之前，先弹出一个窗口说明要改什么：每一项改动一张卡片，卡片下面是对应文件的 diff。
+```bash
+fastctx apply --target codex --dry-run
+fastctx apply --target codex
+fastctx doctor run
+fastctx nodes
+```
 
-接入只做三件事：
+`doctor run` 会启动本机的 MCP 服务、列出工具、实际跑一条检查命令。检查本身不向模型厂商发请求。用 `nodes` 找到这台机器的名字，再请智能体用 `run` 运行 `on 机器名 pwd`，确认结果的首行写着预期的机器。
 
-1. **新增工具 `run`**：把 Fastctx 的 MCP 服务登记进智能体的配置文件，例如 Codex 的 `config.toml`、Claude Code 的 `.claude.json`。
-2. **写入使用说明**：在智能体的全局说明文件（例如 `AGENTS.md`、`CLAUDE.md`）里写一小段，说明什么时候用 `run`。
-3. **停用自带的 shell**：命令改由 `run` 执行。有 10 款智能体的自带 shell 无法停用（见下表），它们会两种都用，只有经 `run` 执行的命令记入活动。
+### 接入会改什么
 
-- **移除**：只拿走 Fastctx 写入的内容，还原改过的值；文件里你自己的内容不动。
-- **升级**：Fastctx 升级后，会把它写入的内容换成新版本的写法；这几处若被人改过，替换之前先把文件原样留一份。
-- **边界**：Fastctx 不唤醒智能体，不代它向厂商发出请求，也不读取它的对话、额度和用量。它只读登录目录里记着的账号，用来分清一台电脑上的几个登录。
+Fastctx 按登录目录登记自己的 MCP 服务。依据智能体支持的配置，还会写一段工具说明、调整输出上限、停用自带 shell，或安装插件。指定非默认目录时，把 `--home` 放在对应的 `--target` 后面。请在预览里核对具体文件、改动和权限。接入后，`run` 调用可以免去逐次确认。智能体能以命令执行账号的权限读写文件。
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/connect-dark.png">
-    <img src="docs/readme/zh/connect-light.png" alt="接入 Claude Code 之前的窗口：每项改动一张卡片，写明改哪个文件、增删几行" width="560">
+    <img src="docs/readme/zh/connect-light.png" alt="接入前可逐项检查文件改动和权限" width="570">
   </picture>
 </p>
 
-| 自带的 shell | 智能体 |
+| 接入后自带的 shell | 智能体 |
 |---|---|
-| 停用 | Claude Code、Codex、Antigravity（App 与 CLI）、OpenCode、Qwen Code、Cursor、Cline、Zed、Kiro、Auggie、Devin（Desktop 与 Local）、Qoder CLI、Amp |
-| 无法停用 | GitHub Copilot CLI、Copilot（VS Code）、Roo Code（VS Code）、Trae、Continue、Claude Desktop、Qoder IDE、ZCode、DeepSeek Harness、Goose |
+| 停用 | Codex、Claude Code、Antigravity（App 与 CLI）、OpenCode、Qwen Code、Cursor、Cline、Zed、Kiro、Auggie、Devin（Desktop 与 Local）、Qoder CLI、Amp |
+| 保留 | GitHub Copilot CLI、Copilot（VS Code）、Roo Code（VS Code）、Trae、Continue、Claude Desktop、Qoder IDE、ZCode、DeepSeek Harness、Goose |
 
-## 一个工具：`run`
+只接入时，Fastctx 读取本机登录信息来区分目录。原生工具仍可用的智能体可能自行选用它们，只有经 Fastctx 做的操作进入 Fastctx 的记录。接入不会自动开启工作台。
 
-`run` 接收一段 bash 脚本。每段脚本用 `on <机器名>` 写明在哪台机器上运行：
+撤回前用 `fastctx --version` 确认正在运行 1.x。若显示 0.x，先按下文「从 0.x 升级或恢复混装」迁移，旧版撤回可能删除整个数据目录。确认版本后，先看 `fastctx unapply --target codex --dry-run`，再去掉 `--dry-run` 执行。Fastctx 按接入记录撤回自己写入的内容，已被你另行修改的部分会保留并说明。更新时如果需要改回被别的程序修改的接入项，会先保存副本。
 
-```bash
-on laptop cargo test --release
-```
+## 在第二台机器上工作
 
-```bash
-on server <<'EOF'
-cd /srv/app && tail -n 200 app.log | grep ERROR
-EOF
-```
+选一台其他设备都能连到的电脑作为中枢。打开「机器」页，在这台电脑上新建网络，也可以从应用经 SSH 在服务器上建。普通节点主动连向中枢，无需各自拥有公网地址。
 
-`on` 也是脚本里的一条普通命令，可以放进管道、循环和条件里：
+用终端建网时，在中枢机器上运行第一行，将示例地址换成实际可达的 IP 和端口。按提示设置管理员密码。在要加入的电脑上运行第二行并登录。
 
 ```bash
-on laptop <<'RUN'
-for m in desktop server; do on "$m" df -h / & done; wait
-diff <(cat ~/app/app.ini) <(on server cat /srv/app/app.ini)
-RUN
+fastctx hub init --name lab --admin owner --public 192.0.2.20:7443 --service
+fastctx login 192.0.2.20:7443 owner
 ```
 
-- **查看文件**：`fastctx view` 一次可以看多个文件。文本带行号；图片直接交给模型看；PDF 按页取文字或页面图像；Word、PowerPoint、Excel 取出内容。
-- **修改文件**：`edit` 用 SEARCH/REPLACE 块改一处，`write` 整份写入。脚本交给 bash 之前，Fastctx 先把整段解析一遍；有一处解析不通，就一条都不运行。
-- **在机器之间复制**：`fastctx copy laptop:/data/run.log server:/srv/logs/`。文件的字节不经过模型的上下文，内容相同的文件不重发。
-- **长任务**：一次调用默认等 15 秒，最长 10 分钟（600 秒；写 `0` 直接转到后台）。没跑完的任务转到后台，留在那台机器上继续运行，关掉对话、合上笔记本都不影响。`fastctx w` 列出正在运行的任务，`fastctx wait` 等它结束，`fastctx stop` 停掉它。
-- **写明位置**：每次回答的第一行写着它在哪台机器上运行。
-- **环境**：每次调用都在目标机器上开一个全新的登录 shell，从家目录开始。Windows 上用 Git for Windows 的 bash，macOS 优先用 Homebrew 的 bash，Linux 用系统的 bash。`rg` 随 Fastctx 一起提供。
-
-## 机器与中枢服务器
-
-一个网络由一台中枢服务器和你的机器组成。中枢服务器认出每台设备，管着哪个账号能用哪台机器，机器之间的话经它转达。
-
-- **中枢服务器放在哪**：可以是这台电脑，也可以在应用里经 SSH 让一台服务器来当。在那台机器上直接用终端，运行 `fastctx hub init --service` 也能建好。
-- **机器怎样连上**：每台机器主动经 HTTPS 与 WebSocket 连向中枢服务器，不需要公网地址；断网、重启、休眠之后自动重新连上。
-- **账号**：分超级管理员（一个中枢服务器只有一个）、成员和访客三种。
-  - 一台机器可以整台共享给别的账号。
-  - 一个智能体的登录也可以单独去协助别的账号，机器本身不交出去。
-- **加入一台服务器**：用 `fastctx token new` 或在「机器」页生成入网码，再在 Linux 服务器上运行 `fastctx server install <入网码>`。
-- **直连**：管理员可以让一台有公网地址的机器接受直连，两台机器之间的话不再经过中枢服务器。
-- **安全**：中枢服务器看得见经过它的内容，要像保护最重要的那台机器一样保护它。
-- **厂商请求**：智能体向厂商（例如 OpenAI、Anthropic）发出的每个请求，都直接从智能体所在的机器、经那台机器自己的网络发出。Fastctx 从不转发、代理这些请求，也不为它们建隧道。
+- 建网中途停下时，可以给第一行加 `--resume`。只有网络、地址和管理员相符时才能继续。
+- 在已登录的设备上点「机器 → 添加设备」或运行 `fastctx token new owner --hub lab` 生成入网码。另一台电脑可用 `fastctx login --token <入网码>`。把入网码只交给目标设备。
+- 想装到一台 Linux 服务器，可用 `fastctx token new owner --hub lab --for server` 生成安装命令，按提示在那台机器上执行。
+- 在发起操作的电脑上运行 `fastctx nodes`，确认第二台在线，再试 `fastctx doctor run builder`。下文中的机器名和路径都要换成你的。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/network-dark.png">
-  <img src="docs/readme/zh/network-light.png" alt="连到同一台中枢服务器的机器组成一个网络：交给 gpu 的任务在那里运行，文件在机器之间传递，一台机器共享给了别的账号" width="100%">
+  <img src="docs/readme/zh/network-light.png" alt="笔记本、台式机和服务器加入同一网络，权限允许的设备可以直接传文件" width="100%">
 </picture>
 
-## 活动
+中枢管理网络、账号和权限，可以看到经它转发的内容。请选择你信任的机器和管理员。整机共享让对方在那台电脑上工作，协助只提供选定登录的能力。每次向模型厂商发请求的都是运行智能体的那台机器，走它自己的网络。使用共享或协助前，请确认机器、账号和服务条款允许这种用途。
 
-每台机器都有自己的活动记录，回答一个问题：我的智能体经 Fastctx 在我的机器上做了什么。
+### 写给智能体的脚本
 
-- **记录什么**：
-  - 哪段会话、哪个智能体、什么时候、在哪台机器上运行了什么命令。
-  - 结果：完成、失败、被停下或失去联系，连同退出码。
-  - 输出多大。
-  - 改了哪些文件。经 Fastctx 的写命令与复制命令改的，直接记下；脚本里别的程序改的，在脚本进入过的 git 仓库里比对得出。
-- **保留多久**：明细保留 90 天，之后折成每小时的汇总，保留一年。都存在那台机器自己的数据库里。
-- **谁能看**：别的账号只看得到在你的机器上替它做的那部分，其余只有你自己看得到。
+`run` 接收一段 Bash 脚本，开头用一个 `on` 指定起点。每次调用从目标用户的家目录开始。下面让智能体在 `builder` 上运行测试，并把日志复制回笔记本，测试失败时也能取回日志。
+
+```bash
+on builder <<'TASK'
+cd /srv/app || exit 1
+cargo test >test.log 2>&1
+result=$?
+fastctx copy /srv/app/test.log laptop:/home/me/test.log || exit 1
+exit "$result"
+TASK
+```
+
+脚本里面可以继续用 `on`。管道直接传递数据，下面只有比较结果需要回到模型。
+
+```bash
+on laptop <<'TASK'
+diff -u /home/me/app.ini <(on builder cat /srv/app/app.ini)
+TASK
+```
+
+- `fastctx view` 可以看带行号的文本、图片、PDF 页面和 Office 文件。`edit` 替换指定块，`write` 写整份。文件命令使用绝对路径。Windows 路径可写成 `C:/work/app.ini`。
+- Windows 用 Git Bash。原生程序接收以 `/` 开头的参数时，若被自动改写成路径，可对这条命令用 `MSYS_NO_PATHCONV=1`。
+- `run` 的 `wait` 参数默认 15 秒，最长 600 秒，设成 0 立即转后台。时间到仍在运行的作业会继续，前提是执行机还在工作。用 `fastctx w` 查看，`fastctx wait <作业号>` 等待，`fastctx stop <作业号>` 停止。
+
+## 看改动和管理数据
+
+打开「活动」看智能体改过的文件，按对话或电脑分组，展开文件查看每次改动和保留下来的差异。直接写入和复制会记账。普通脚本中其他程序改的文件，能在相关 Git 仓库比较出来时才会出现。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/activity-dark.png">
-  <img src="docs/readme/zh/activity-light.png" alt="活动：每台机器此刻在运行什么，以及刚才运行过的命令、结果、机器与时间" width="100%">
+  <img src="docs/readme/zh/activity-light.png" alt="活动页按对话列出文件改动、增删行数和可展开的历史" width="100%">
 </picture>
 
-## 工作台（Claude Code 与 Codex）
+执行机保存作业摘要、结果和改动明细。**90 天是活动页的筛选范围。** 明细没有按天自动清除的期限，删除相应会话或账号时清理可归属的记录。完整命令输出单独管理。执行机默认在回答送达七天后检查能否清理临时日志，跨机时还需确认会话所在机器收齐。可在「存储与同步 → 本机空间」调整。
 
-在接入的 Claude Code 或 Codex 登录上，还可以另外打开工作台：点进这个智能体，在那个登录上打开开关，每个登录各自决定。打开之前，同样有一个窗口写明它要做的改动。
+## 工作台
 
-- **对话**：在 Fastctx 的桌面应用和安卓应用里与智能体对话。
-- **叫醒**：智能体等着的事情发生时（例如后台任务结束），Fastctx 叫醒它接着做，你不在时也一样。
-- **额度**：显示这个登录的额度与用量。
-- **模型协作**：一段对话可以把局部任务交给另一个模型（例如 Claude 交给 Codex），同时进行的数量可以设置。
-- **对话设置**：提示词、技能、MCP、模型与模型协作的设置，都在侧栏工作台下的「对话设置」里，只作用于工作台里的对话。
-- **互不干扰**：你直接在 Claude Code、Codex 里开的会话不受影响。
-- **随时关闭**：工作台随时可以关掉，对话和数据都留着。
-- **花谁的额度**：对话花的是这个登录自己的额度。
+要在 Fastctx 里和智能体对话，在「智能体」页为一个 Codex、Claude Code 或 Antigravity CLI 登录打开工作台。终端用户可用 `fastctx apply --target codex --workbench --dry-run` 先看增加的配置和权限，确认后去掉 `--dry-run` 执行，再运行 `fastctx ui`。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/workbench-dark.png">
-  <img src="docs/readme/zh/workbench-light.png" alt="工作台：电脑上一段对话的每一步画得清清楚楚，别的电脑上的智能体在这里打开，同一段对话在手机上等你批准" width="100%">
+  <img src="docs/readme/zh/workbench-light.png" alt="工作台里的阅读器示例。对话中有一张图文概览，右侧是完整计划。" width="100%">
 </picture>
 
-## 安装
+工作台会按需启动官方程序、读取这些对话和宿主提供的额度与用量。后台作业完成或同事交回答复时，对话可以继续工作。模型调用使用所选登录的额度。关闭工作台会保留现有对话和数据。
 
-Fastctx 1.0 目前是测试版，发布在 [GitHub Releases](https://github.com/yc-duan/fastctx/releases) 的预发布里。npm 上的 `fastctx`（与 `codex-fastctx`）仍是 `0.2.6`（早先的一组工具），1.0 不发布到 npm。
+- **项目与协作**　把跨电脑的文件夹和对话归在同一个项目里。主代理在计划中保留交接材料，也可以请其他模型参与。
+- **命令**　点开命令可以在只读窗口里查看输入和输出。运行中的输出会跟到最新一行，向上滚动可停在原处阅读。长行可以横向滚动。
+- **目标**　点输入框旁的小旗或输入 `/goal` 设定目标。在目标页查看进展、暂停或继续。需要等命令完成时，可以让智能体用后台 `run`。
+- **音视频**　开启 Codex 工作台后，`read_media` 能在文件所在机器用 `ffmpeg` 和 `ffprobe` 取画面和声音。音频还需模型支持。使用 Code Mode 时，请保留完整 Codex 安装中的 `codex-code-mode-host`。
 
-| 平台 | 桌面与手机应用 | 命令行 |
-|---|---|---|
-| Windows x64 | `Fastctx_<版本>_x64-setup.exe` | `fastctx-x86_64-pc-windows-msvc.zip` |
-| Windows ARM64 | `Fastctx_<版本>_arm64-setup.exe` | — |
-| macOS（Apple 芯片） | `Fastctx_<版本>_aarch64.dmg` | `fastctx-aarch64-apple-darwin.tar.gz` |
-| macOS（Intel） | `Fastctx_<版本>_x64.dmg` | `fastctx-x86_64-apple-darwin.tar.gz` |
-| Linux x86_64 | `.AppImage`、`.deb` | `fastctx-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux ARM64 | — | `fastctx-aarch64-unknown-linux-gnu.tar.gz` |
-| Android | `Fastctx_<版本>_arm64-v8a.apk`（大多数手机）；另有 `_armeabi-v7a`、`_x86`、`_x86_64`，`_universal` 适用全部 | — |
+### 在终端工作
 
-- **校验**：每个版本都附带 `SHA256SUMS`。
-- **Windows**：需要先装 Git for Windows（`run` 用它的 bash）。
-- **macOS**：安装包没有经过苹果公证。第一次打开时，到 **系统设置 → 隐私与安全性** 里点 **仍要打开**。
-- **第一次打开**：直接进入「智能体」页，一台电脑就能用。要连起多台机器，到「机器」页新建网络或加入网络。
-- **更新**：桌面应用自动更新。命令行运行 `fastctx update`（加 `--check` 只检查有没有新版，加 `--auto` 设为自动更新）。
+运行 `fastctx ui`，用 `Tab` 或数字键切换页面。首页可以回到最近的对话。按 `n` 开新对话，按 `Tab` 选登录、项目、机器和附件。选择登录时再按 `Tab` 切换 Codex、Claude Code 和 Antigravity。宽屏右侧列出登录目录和可用的额度读数。
 
-## 命令行
+在对话里按 `↑` 进入记录，选中命令按 `Enter`。用 `Tab` 切换输入、留存的完整输出和当时返回给模型的文字。`←` `→` 横移，`/` 搜索，`n` 和 `N` 跳到下一处和上一处，`:` 按行号跳转，`G` 回到末尾继续跟随。`Esc` 回到原位置。
 
-| 命令 | 作用 |
+| 要做的事 | 命令行示例 |
 |---|---|
-| `fastctx` | 在终端里打开文字界面 |
-| `fastctx apply` / `fastctx unapply` | 为这台电脑上的 Codex、Claude Code 接入或移除 Fastctx；`--target` 可以指定别的智能体，如 `antigravity` |
-| `fastctx login` | 把这台电脑登录到中枢服务器上的一个账号 |
-| `fastctx hub init --service` | 在这台机器上建中枢服务器，并作为系统服务运行 |
-| `fastctx token new` | 生成入网码，让别的设备加入 |
-| `fastctx server install <入网码>` | 在 Linux 服务器上安装 Fastctx 并加入网络 |
-| `fastctx nodes` | 列出机器：哪些在线、各是什么样 |
-| `fastctx share` / `fastctx assist` | 共享一台机器 / 让一个智能体的登录协助别的账号 |
-| `fastctx update` | 更新到本通道的最新版 |
-| `fastctx uninstall` | 预览或执行卸载 |
+| 附上两个本地文件 | `fastctx talk --file notes.txt --file chart.png codex-72bc@builder "核对图表"` |
+| 查看队列、调整先后 | `fastctx conversation queue codex-72bc@builder --json`，再加 `--move ID --before OTHER_ID` |
+| 查看这段对话改了哪些文件 | `fastctx conversation files codex-72bc@builder` |
+| 看后台命令最后 30 行，接着跟随 | `fastctx output j-ab12cd@builder --tail 30 --follow` |
+| 查等待交给对话的远端通知 | `fastctx conversation notices codex-72bc@builder` |
+| 读取计划版本，按版本写入 | `fastctx plan read codex-72bc@builder --json`，再用 `fastctx plan write codex-72bc@builder --expected 42 --file plan.md` |
+| 设定目标、查决策记录 | `fastctx goal --of codex-72bc@builder set "核对图表"`、`fastctx goal --of codex-72bc@builder history` |
+| 查近期整理与第一处引文 | `fastctx memory activity --all --changes`、`fastctx memory search '#p42' --source 1` |
 
-## 使用条款
+把示例里的编号、机器名和版本号换成实际值。计划已有更新时，重新读取再合并。给已有对话发消息时，若提示送达未确认，先查看对话。确认需要重试时，在原电脑用同一条命令和提示里的 `--request-id`，保留原文字和文件顺序。新消息用新编号，或省略编号自动生成。
 
-Codex 与 Claude Code 各自带着厂商的使用条款，规定谁可以使用一份订阅、怎样使用。Fastctx 只启动官方程序，不做任何修改，登录的是在那台机器上登录的人；智能体向厂商发出的每个请求，都从它所在的机器、经那台机器自己的网络发出，Fastctx 从不转发、代理这些请求，也不为它们建隧道。把一台机器上的智能体借给别的账号是否符合这些条款，由你自己判断；我们请每一位使用 Fastctx 的人遵守它们。
+执行失败的作业仍会报告退出结果。执行机的登记被移除，导致结果无法送达时，空闲对话保留通知，下次开口时一起收到。正在等待这项作业的目标会立即收到提醒。
 
-## 状态与许可
+### 计划概览与目标复核
 
-- Fastctx 1.0 处于测试阶段。macOS 与 ARM64 上的系统服务还没有在真机上验证过。
-- 以 Apache License 2.0 发布，见 [`LICENSE-APACHE`](LICENSE-APACHE) 与 [`NOTICE`](NOTICE)；第三方组件的许可见 [`THIRD_PARTY_LICENSES.md`](dist/THIRD_PARTY_LICENSES.md)。
-- 感谢 linux.do 社区。
+在「对话设置 → 目标与计划」里配置这两项。也可以在对话右上角打开侧面板，手机上点「⋯ → 概览」。**计划概览和目标复核都默认关闭，开启后分别适用于当前网络账号下的对话。** 每项单独选择自己的电脑、已开工作台的 Codex 登录、GPT 型号和推理强度。所选电脑会把相应材料发给模型服务商，使用该登录的额度。
+
+- 开启「计划概览」后，从下次保存计划起，Codex 会用最多五个步骤概括进度和接下来的安排。关掉「绘制插图」就只生成文字，省去绘图请求。需要插图时，可以沿用原图，或在文字就位后补上新图。每段对话只保留最新一张卡片，标明计划保存时间。长计划分段阅读、绘图和修正会增加用量。
+- 在「目标」里开启「目标复核」。工作意外停下或智能体提出阻碍时，Codex 会查看目标、可用的计划和近期工作记录，判断还能做什么。你和智能体都可以暂停或恢复目标。暂停直接生效，无需复核。设置目标无需启用复核或记忆。
+
+每个对话的概览由单独的上下文处理。短时间内连续修改时可以沿用提炼线程，每次都提供新版计划。改了步骤但还在做同一件事时，也能沿用正在绘制的插图。
+
+终端里用 `fastctx plan summary configure --help` 和 `fastctx goal reviewer --help` 查看选项。配置计划概览时，`--illustrations off` 只生成文字，`--illustrations on` 允许绘制插图。省略时保留已有选择，首次配置默认配图。
+
+### 记忆
+
+记忆默认关闭。在工作台侧栏打开「记忆」，选择自己的电脑、已开启工作台的 Codex 登录、GPT 型号和推理强度。每日上限按 UTC 日期计算整理轮次，一轮可能包含多次模型请求。整理电脑离线时，前台可以继续工作。
+
+**已有经典笔记时，要先选择是否迁移。** 你可以照常使用经典笔记，也可以关闭两项功能。选择「迁移到记忆」后，先核对资料、选择执行电脑和登录。点「开始迁移」才会切换，之后无法切回经典笔记。原件保留，可单独导出。其他项目成员各自选择。
+
+迁移期间，Codex 先整理有权读取的笔记和计划。进度页列出已检查的原件、跳过的资料和等待原因。你可以离开页面、暂停或继续。完成前，两项功能都不会向主代理提供内容，也不会启动日常整理。
+
+从未使用经典笔记、也没有存量的新账号只看到记忆。启用后仍可随时关闭记忆，经典笔记不会重新出现。终端里先用 `fastctx memory status` 和 `fastctx memory logins` 核对账号与可用登录，再用 `fastctx memory configure --help` 查看配置和 `--migrate` 选项。
+
+收到新消息、保存计划或一轮工作结束时，Fastctx 会把私人工作台对话的新增材料交给整理智能体。材料包括你的原话、主代理的公开进度汇报、最后答复和已保存的计划。会话所在电脑先筛选文本，排除工具调用、命令输出、内部推理和附件本体。**选中的文字由整理电脑发给模型服务商**，其中可能有消息里转述的文件或命令内容。协助对话和整机共享的电脑不参与。
+
+- 在「记忆档案」里按项目和分类查找文章、阅读原话或纠正内容。查看原对话后，点页头「返回记忆」回到刚才的文章。
+- 「整理活动」按日期列出最近的改动。点日期查看当天的记录，点篇名打开相应文章。在「设置」里更换登录或调整每日上限。迁移和日常整理都使用所选登录的额度。
+- 后台整理者维护带出处的主题文章。主代理看到个人和当前项目的目录，自己决定读哪篇。目录较长时会精简为标题或分类。难以重现的重要发现可以用 `fastctx memory note "一句发现"` 补记。
+- 运行 `fastctx memory search` 浏览目录，加 `--page 2` 翻页，或用 `fastctx memory search 关键词` 搜正文和引文。在工作台对话里，`fastctx memory search '#p42'` 读个人文章，`'#t42'` 读当前项目文章。加 `--source 1` 可以在原对话仍可访问时查看第一处引文附近的原话。主代理明确指定 `--project 项目名` 后，也能查其他仍有权访问的项目。查阅本身不调用模型。
+- 自动整理可能有误。你可以核对出处、修订、固定或删除。关闭后停止整理和智能体查阅，已有条目保留。重新开启时跳过关闭期间的对话。删除记忆不会删除原对话、笔记或计划，也不能撤回已经送进对话的文字。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/memory-dark.png">
+  <img src="docs/readme/zh/memory-light.png" alt="记忆档案的目录和正文。展开「来源」核对采访整理偏好的原话。" width="100%">
+</picture>
+
+### 存储与同步
+
+电脑发送的文件原件默认留在发送电脑，也可指定自有电脑保存。手机直接上传到选定的存储电脑。获准且能连通时设备间直传，必要时经中枢转发。更改默认位置影响之后的上传，已有原件可以单独移动。
+
+每台设备可以按需读对话、保留近期或全部历史，也可以指定一台电脑长期保留全部可读历史。笔记和计划自动同步，附件原件不会随历史复制到所有设备。**删除最后一段引用某份原件的对话时，原件也会被回收。** 需要留用的先选「单独保留」，或另存到 Fastctx 之外。只想腾出本机空间时用清理缓存。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zh/storage-dark.png">
+  <img src="docs/readme/zh/storage-light.png" alt="设置原件位置、对话历史范围与本机空间" width="100%">
+</picture>
+
+| 要做的事 | 命令行示例 |
+|---|---|
+| 看存储设置、列出文件原件 | `fastctx data storage`、`fastctx data storage files` |
+| 导出项目资料或当前笔记 | `fastctx project export --out project.zip`、`fastctx history export --out notes.zip` |
+| 查自动记忆、导出个人条目 | `fastctx memory status`、`fastctx memory export memory.json` |
+| 导出可见调用明细 | `fastctx agent calls builder --agent codex --home /home/me/.codex --csv calls.csv` |
+| 诊断本机 | `fastctx doctor report --out report.json` |
+| 查全部命令 | `fastctx --help`、`fastctx <命令> --help` |
+
+## 安装与更新
+
+应用和命令行可独立下载，见 [GitHub Releases](https://github.com/yc-duan/fastctx/releases)。测试版只在 GitHub 预发布。正式版才同步到 npm 的 `fastctx` 和 `codex-fastctx`，两者都提供 `fastctx` 命令，选一个安装即可。npm 上的 0.2.x 是旧版工具集。
+
+| 平台 | 应用 | 1.x 测试版命令行压缩包 |
+|---|---|---|
+| Windows x64 | `_x64-setup.exe` | `fastctx-x86_64-pc-windows-msvc.zip` |
+| Windows ARM64 | `_arm64-setup.exe` | 可运行 x64 版 |
+| macOS Apple 芯片 | `_aarch64.dmg` | `fastctx-aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `_x64.dmg` | `fastctx-x86_64-apple-darwin.tar.gz` |
+| Linux x86_64 | `.AppImage` 或 `.deb` | `fastctx-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux ARM64 | — | `fastctx-aarch64-unknown-linux-gnu.tar.gz` |
+| Android | `_arm64-v8a.apk` 等，无法确认架构时选 `_universal.apk` | — |
+
+应用列按文件名后缀选。命令行压缩包可对照同版 `SHA256SUMS` 校验，解压后把程序所在目录加入 `PATH`。Windows 请保留旁边的签名文件。macOS 安装包未经公证，请先核实下载来源。
+
+安装包优先从 GitHub 下载。使用 beta.33 及以后版本取包时，即使直连仍有进度，持续过慢也会同时向支持分发的中枢取包。先完成且验签通过的一份生效。中枢换版前会给传输留出时间，意外断开时客户端可从同一中枢续传。
+
+**中枢升级前**，先把电脑和手机更新到 1.0.1-beta.31 或更高。自 beta.33 起，中枢拒绝更早的客户端连接，已有成员身份仍保留。无法访问 GitHub 的设备请趁旧中枢还在线时先升级。离线设备回来后可在本机安装新版再连接。更新页中的版本提醒不改变这条下限。
+
+用 `fastctx update --check` 查看当前通道的新版本，用 `fastctx update` 更新。`fastctx update --auto on` 开启自动更新。从 GitHub 压缩包安装的 0.2.4–0.2.6 可在正式版发布后用原升级器更新。早于 0.2.4 的压缩包用户请直接安装新版本，保留数据目录。要试用测试版，请从 GitHub 下载并用新版本处理迁移。**不要运行 0.x 的 `fastctx unapply`**，它可能移除整个 `.fastctx` 目录，包括新版已经保存的数据。
+
+### 从 0.x 升级或恢复混装
+
+1. 保留旧数据目录。关闭仍在使用旧工具的编辑器，安装并打开新版应用。只用命令行时，在刚解压的目录运行 `./fastctx nodes`，Windows 用 `.\fastctx.exe nodes`。这样即使终端还记着旧入口，也能先运行新版。
+2. 若提示「使用的是另一份 fastctx」，打开「设置 → 本机 → 版本 → 更新…」。识别出旧入口时，在「本机服务」旁选「修复终端命令」。重新打开终端和编辑器，运行 `fastctx --version` 核对。若终端仍选中其他程序，Windows 用 `where.exe fastctx`，macOS 或 Linux 用 `type -a fastctx` 查看实际路径，将新版目录放在前面。
+3. 只启用过文件工具的登录，自动迁移后仍只提供文件工具。主动接入或更新接入可能会授予 `run` 命令权限。配置改过时，请在「智能体 → 接入」里核对差异。命令行可用新版 `fastctx apply --target codex --take-back --dry-run` 预览，只有同意开启命令执行时才去掉 `--dry-run` 执行。接管手改过的旧版登记前，Fastctx 会把原配置、说明和登记备份到数据目录的 `kept` 下。其他程序占用同名配置时保留原状。
+4. 在「设置 → 本机 → 旧版作业」查看保留的作业，或用 `fastctx data legacy` 列出记录。运行 `fastctx data legacy 作业标识 --output 新文件` 另存输出。只有部分内容时会明确提示。
+
+### 卸载
+
+**卸载应用**可在「设置 → 本机」查看清单，选择保留数据或彻底移除。命令行用 `fastctx uninstall plan` 预览，`fastctx uninstall run` 执行。两条命令都加 `--everything` 才对应彻底移除。彻底移除会连同本机托管的中枢数据一起删除，请先处理该网络和需要保留的资料。接入更新前留存的个人设置备份可能包含私人信息，卸载时会列出并保留，请单独核对。npm 安装的入口需另用 npm 移除。
+
+## 源码和许可
+
+从 [工具入口](crates/fastctx-serve/src/tools.rs)、[跨机脚本](crates/fastctx-hands/src)、[节点](crates/fastctx-node/src)、[中枢](crates/fastctx-hub/src)、[图形界面](gui/src) 或 [终端](crates/fastctx-tui/src) 开始阅读。1.x 仍在测试，macOS 与 ARM64 的开机服务缺少真机验证。
+
+采用 [Apache License 2.0](LICENSE-APACHE)。另见 [NOTICE](NOTICE) 和 [第三方声明](dist/THIRD_PARTY_LICENSES.md)。感谢 linux.do 社区。

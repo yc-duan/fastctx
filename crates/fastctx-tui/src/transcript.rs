@@ -10,6 +10,8 @@
 
 pub mod commands;
 pub mod ended;
+mod last_words;
+mod plan;
 mod step;
 pub mod told;
 mod words;
@@ -615,20 +617,7 @@ impl Transcript {
             }
             Happened::Context { used, window } => self.context = Some((used, window)),
             Happened::Titled { title } => self.title = Some(title),
-            Happened::TurnEnded { turn, end } => {
-                if self.items.iter().any(|item| matches!(item, Item::Ended { turn: ended, .. } if *ended == turn)) {
-                    return;
-                }
-                for item in &mut self.items {
-                    match item {
-                        Item::Tool { turn: t, ended: ended @ None, .. } if *t == turn => *ended = Some((at, Use::Cut)),
-                        Item::Prose { turn: t, writing, .. } if *t == turn => *writing = false,
-                        _ => {}
-                    }
-                }
-                self.changed();
-                self.push(Item::Ended { turn, end });
-            }
+            Happened::TurnEnded { turn, end } => self.ended(turn, end, at),
             Happened::DeliveryUncertain { .. } => {
                 self.push(Item::Uncertain);
             }
@@ -701,6 +690,12 @@ impl Transcript {
             self.renamed(&turn, draft, &id);
         }
         let what = native.what;
+        if let What::Message { text } = &what
+            && self.replaces_end(&turn, &id, text)
+            && id.is_empty()
+        {
+            return;
+        }
         let prose = |kind, text: String, took: Option<u64>| Item::Prose {
             item: id.clone(),
             turn: turn.clone(),

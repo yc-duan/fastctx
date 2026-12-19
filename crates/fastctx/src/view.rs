@@ -15,6 +15,9 @@ use fastctx_types::{Address, Call, TownName};
 /// Look at files: numbered text, images, PDF pages, and Office content.
 #[derive(Args)]
 pub struct ViewArgs {
+    /// An attachment id supplied with the user's words.
+    #[arg(long, value_name = "ID")]
+    attachment: Vec<fastctx_types::NoticeId>,
     /// Only lines FIRST-LAST (or one line), counting from 1, of every file.
     #[arg(long, value_name = "FIRST-LAST")]
     lines: Option<String>,
@@ -51,6 +54,9 @@ pub struct ViewArgs {
 
 pub fn run(args: ViewArgs) -> anyhow::Result<std::process::ExitCode> {
     let mut paths = args.paths;
+    for id in args.attachment {
+        paths.push(PathBuf::from(fetch(id)?));
+    }
     if let Some(list) = &args.files0_from {
         let mut bytes = Vec::new();
         if list.as_os_str() == "-" {
@@ -83,6 +89,7 @@ pub fn run(args: ViewArgs) -> anyhow::Result<std::process::ExitCode> {
         .and_then(|address| address.parse::<Address>().ok())
         .map_or(Allowance::STANDARD, |address| Allowance::of_resident(&address.resident));
     let options = Options {
+        paged: false,
         lines,
         chars,
         pages,
@@ -163,5 +170,23 @@ fn record(world: &WorldDir, seen: Vec<fastctx_types::residents::Seen>) -> anyhow
     if let Err(error) = recorded {
         eprintln!("fastctx view: what you saw could not be recorded, so a later write cannot check it: {error:#}");
     }
+    Ok(())
+}
+
+#[derive(clap::Subcommand)]
+pub enum Attachment {
+    /// Put an attachment in this conversation's scratch and print its absolute path.
+    Fetch { id: fastctx_types::NoticeId },
+}
+
+fn fetch(id: fastctx_types::NoticeId) -> anyhow::Result<String> {
+    let (fastctx_types::Reply::AttachmentFetched { path }, _) = crate::ask::call(Call::FetchAttachment { id })? else {
+        bail!("the node did not return an attachment path");
+    };
+    Ok(path)
+}
+
+pub fn attachment(Attachment::Fetch { id }: Attachment) -> anyhow::Result<()> {
+    println!("{}", fetch(id)?);
     Ok(())
 }

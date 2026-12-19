@@ -31,6 +31,7 @@ pub fn fixtures() -> Fixtures {
     let file =
         UploadFile { name: "截图.png".into(), media_type: "image/png".into(), size: 3145728, sha256: "a".repeat(64) };
     let attachment = Attachment {
+        original: None,
         id: "attachment-ab12".parse().unwrap(),
         owner: owner.clone(),
         conversation: Some(Box::new(Address { machine: "desktop".parse().unwrap(), resident: owner.resident.clone() })),
@@ -169,12 +170,13 @@ pub fn fixtures() -> Fixtures {
                 max: 96,
             },
             RemoteCall::ReserveAttachment {
+                origin: None,
                 target: target.clone(),
                 file: file.clone(),
                 operation: "upload-1".into(),
                 composer: None,
             },
-            RemoteCall::CommitAttachment { attachment: attachment.clone(), preview: None },
+            RemoteCall::CommitAttachment { sender: None, attachment: attachment.clone(), preview: None },
             RemoteCall::Upload { target, file, composer: None, resumes: false },
             RemoteCall::Talk {
                 to: owner.resident.clone(),

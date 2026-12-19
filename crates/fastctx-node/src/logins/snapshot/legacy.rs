@@ -49,6 +49,9 @@ pub(super) fn overlay(value: &MachineLogins, prior: Option<&AgentsReply>) -> Age
         rows.extend(side.listed.iter().chain(&side.candidates).map(|login| ((agent, walk::key(&login.dir)), login)));
     }
     for facts in &mut reply.agents {
+        if facts.agent.as_str() == crate::antigravity::HOST {
+            facts.limits = Fact::unavailable("no current usage reading");
+        }
         let Some(home) = &facts.home else { continue };
         if let Some(login) = rows.get(&(facts.agent.as_str(), walk::key(&home.dir))) {
             let (identity, account) = agents::identity_facts(login);

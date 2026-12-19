@@ -53,7 +53,7 @@ pub(crate) fn remember(node: &Node, owner: &Address, reply: &RunReply) -> io::Re
     }
     let directory = prepare(node, &owner.resident)?;
     let (key, receipt) = (key(&reply.machine, &reply.job), Receipt { output: reply.output.log.clone(), ids });
-    let bytes = serde_json::to_vec(&receipt)?.len();
+    let bytes = fastctx_types::json_size(&receipt)?;
     records::write_at(&directory, fastctx_storage::Priority::Normal, bytes, move |rows| {
         rows.put_until(
             "run-receipts",

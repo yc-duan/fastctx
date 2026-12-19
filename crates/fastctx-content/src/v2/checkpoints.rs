@@ -5,6 +5,8 @@
 //! and an epoch that moves whenever what was kept is let go from beside the
 //! producer, so that one that read before cannot keep after.
 
+mod window;
+
 use super::Library;
 use crate::Result;
 use fastctx_storage::Priority;
@@ -42,8 +44,7 @@ impl Library {
     pub fn keep_checkpoint(&self, name: &str, state: Vec<u8>) -> Result<()> {
         let name = name.to_string();
         Ok(self.database().write_now_at(Priority::Normal, 64 + state.len(), move |db| {
-            db.prepare_cached("INSERT INTO checkpoints (name, state) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET state = excluded.state")?
-                .execute(params![name, state])?;
+            set(db, &name, &state)?;
             Ok(())
         })?)
     }
@@ -56,8 +57,7 @@ impl Library {
     pub fn keep_checkpoint_settled(&self, name: &str, state: Vec<u8>) -> Result<()> {
         let name = name.to_string();
         Ok(self.database().write_now_settled_at(Priority::Normal, 64 + state.len(), move |db| {
-            db.prepare_cached("INSERT INTO checkpoints (name, state) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET state = excluded.state")?
-                .execute(params![name, state])?;
+            set(db, &name, &state)?;
             Ok(())
         })?)
     }
@@ -71,8 +71,7 @@ impl Library {
             if self::epoch(db, &name)? != epoch {
                 return Ok(false);
             }
-            db.prepare_cached("INSERT INTO checkpoints (name, state) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET state = excluded.state")?
-                .execute(params![name, state])?;
+            set(db, &name, &state)?;
             Ok(true)
         })?)
     }
@@ -102,11 +101,7 @@ impl Library {
         }
         let name = name.to_string();
         Ok(self.database().write_now_settled_at(Priority::Normal, 64 + items.len() * 40, move |db| {
-            let mut insert = db.prepare_cached("INSERT OR IGNORE INTO checkpoint_held (name, generation, second, nanos, key) VALUES (?1, ?2, ?3, ?4, ?5)")?;
-            for (second, nanos, key) in items {
-                insert.execute(params![name, generation as i64, second, nanos, key.to_be_bytes().as_slice()])?;
-            }
-            Ok(())
+            insert_window(db, &name, generation, &items)
         })?)
     }
 
@@ -122,11 +117,7 @@ impl Library {
             for (second, nanos, key) in gone {
                 delete.execute(params![name, generation as i64, second, nanos, key.to_be_bytes().as_slice()])?;
             }
-            let mut insert = db.prepare_cached("INSERT OR IGNORE INTO checkpoint_held (name, generation, second, nanos, key) VALUES (?1, ?2, ?3, ?4, ?5)")?;
-            for (second, nanos, key) in kept {
-                insert.execute(params![name, generation as i64, second, nanos, key.to_be_bytes().as_slice()])?;
-            }
-            Ok(())
+            insert_window(db, &name, generation, &kept)
         })?)
     }
 
@@ -246,6 +237,23 @@ impl Library {
             }
         }
     }
+}
+
+fn set(db: &Connection, name: &str, state: &[u8]) -> fastctx_storage::Result<()> {
+    db.prepare_cached(
+        "INSERT INTO checkpoints (name, state) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET state = excluded.state",
+    )?.execute(params![name, state])?;
+    Ok(())
+}
+
+fn insert_window(db: &Connection, name: &str, generation: u64, items: &[HeldItem]) -> fastctx_storage::Result<()> {
+    let mut insert = db.prepare_cached(
+        "INSERT OR IGNORE INTO checkpoint_held (name, generation, second, nanos, key) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (second,nanos,key) in items {
+        insert.execute(params![name, generation as i64, second, nanos, key.to_be_bytes().as_slice()])?;
+    }
+    Ok(())
 }
 
 /// How many rows of what a producer held go in one transaction.

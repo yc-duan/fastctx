@@ -28,6 +28,10 @@ pub struct CodexPlan {
 }
 
 impl CodexPlan {
+    pub(crate) fn files_only(&self) -> bool {
+        self.args.iter().any(|arg| arg == "--files-only")
+    }
+
     pub fn new(fastctx: &Path) -> Self {
         Self {
             command: fastctx.to_path_buf(),

@@ -70,6 +70,12 @@ impl Link {
         .await
         .map_err(|late| late.to_string())?
         .ok_or_else(|| words::disconnected(self.inner.not_connected()))?;
+        if fastctx_types::background::private_kind(request.kind()) && !self.view().background_codex {
+            return Err(fastctx_types::background::UPGRADE.into());
+        }
+        if request.kind() == fastctx_types::memories::KIND && !self.view().automatic_memory {
+            return Err(fastctx_types::memories::UPGRADE.into());
+        }
         if !self.view().account_records {
             return Err(words::old_hub(self.hub_name()));
         }
@@ -97,12 +103,14 @@ pub struct RecordWatch {
     link: Link,
     account: AccountName,
     kind: String,
+    opened: Option<jiff::Timestamp>,
     changes: tokio::sync::broadcast::Receiver<Option<Changed>>,
     status: tokio::sync::watch::Receiver<super::Status>,
     first: bool,
+    summary_settings: Option<u64>,
     owner: Option<fastctx_types::ResidentId>,
     conversation: Option<fastctx_types::Address>,
-    watch: fastctx_types::NoticeId,
+    watch: Option<fastctx_types::NoticeId>,
 }
 
 impl Link {
@@ -110,26 +118,35 @@ impl Link {
         fastctx_types::account_records::validate_kind(&kind)?;
         Ok(RecordWatch {
             link: self.clone(),
+            opened: if kind == fastctx_types::memories::KIND || fastctx_types::background::private_kind(&kind) {
+                self.view().account(&account).map(|a| a.opened)
+            } else {
+                None
+            },
             account,
             kind,
             changes: self.record_changes(),
             status: self.subscribe(),
             first: true,
+            summary_settings: None,
             owner: None,
             conversation: None,
-            watch: format!(
-                "{:032x}",
-                u128::from_be_bytes(crate::sign::random::<16>().map_err(|error| error.to_string())?)
-            )
-            .parse()
-            .expect("hex identity"),
+            watch: None,
         })
     }
 }
 
 impl RecordWatch {
+    /// The single selected worker subscribes before asking for missing
+    /// plan revisions. No page of settled conversations crosses this link.
+    pub fn for_summaries(mut self, settings: u64) -> Self {
+        self.summary_settings = Some(settings);
+        self
+    }
+
     pub fn for_plan(mut self, owner: Option<fastctx_types::ResidentId>) -> Self {
-        self.owner = owner.filter(|_| self.kind == fastctx_types::plan::KIND);
+        self.owner = owner
+            .filter(|_| matches!(self.kind.as_str(), fastctx_types::plan::KIND | fastctx_types::background::BRIEF));
         self
     }
 
@@ -167,17 +184,61 @@ impl RecordWatch {
         Ok(fastctx_types::account_records::Watched::Current { entries: metadata.into_iter().collect() })
     }
 
+    /// A lost grant ends the reader. An unreachable hub only interrupts
+    /// the stream. Recheck after the await, even if the hub itself could
+    /// not deliver its reply.
+    pub async fn next_for_client(
+        &mut self,
+    ) -> Result<fastctx_types::account_records::Watched, fastctx_types::ipc::Failure> {
+        self.check_reader()?;
+        let event = self.next().await;
+        self.check_reader()?;
+        event.map_err(fastctx_types::ipc::Failure::new)
+    }
+
+    fn check_reader(&self) -> Result<(), fastctx_types::ipc::Failure> {
+        use fastctx_types::ipc::Failure;
+        if (self.kind == fastctx_types::memories::KIND || fastctx_types::background::private_kind(&self.kind))
+            && self.link.view_current()
+        {
+            let view = self.link.view();
+            if !crate::memories::private(&view, &self.account, &view.me)
+                || view
+                    .account(&self.account)
+                    .is_none_or(|a| a.locked || self.opened.is_some_and(|opened| opened != a.opened))
+            {
+                return Err(Failure::refused("use a private device signed in to this account to manage memories"));
+            }
+        }
+        Ok(())
+    }
+
     /// Receives the initial list, later invalidations, or a fresh list after lag.
     pub async fn next(&mut self) -> Result<fastctx_types::account_records::Watched, String> {
         use fastctx_types::account_records::Watched;
-        if self.owner.is_some() && self.link.view().shared_records {
+        if self.kind == fastctx_types::plan::KIND && self.owner.is_some() && self.link.view().shared_records {
             return self.plan_next().await;
         }
         if !std::mem::take(&mut self.first) {
             loop {
                 tokio::select! {
                     changed = self.changes.recv() => match changed {
-                        Ok(Some(change)) if change.account == self.account && change.metadata.kind == self.kind => {
+                        // Removing a source also changes which citations
+                        // the hub can return, without editing the directory.
+                        Ok(Some(change)) if self.kind == fastctx_types::memories::KIND
+                            && change.account == self.account
+                            && change.metadata.kind == fastctx_types::owned_records::KIND
+                            && change.metadata.deleted => return Ok(Watched::Reload),
+                        Ok(Some(change)) if self.kind == fastctx_types::background::BRIEF
+                            && change.account == self.account
+                            && ((change.metadata.kind == fastctx_types::background::SETTINGS
+                                && change.metadata.key == fastctx_types::background::Role::Plan.key())
+                                || (change.metadata.kind == fastctx_types::plan::KIND
+                                    || change.metadata.kind == fastctx_types::owned_records::KIND && change.metadata.deleted)
+                                    && self.owner.as_ref().is_some_and(|id|id.as_str()==change.metadata.key))
+                            => return Ok(Watched::Reload),
+                        Ok(Some(change)) if change.account == self.account && change.metadata.kind == self.kind
+                            && self.owner.as_ref().is_none_or(|id|id.as_str()==change.metadata.key) => {
                             let view = self.link.view();
                             view.authorize(&self.account, crate::authorization::Action::ActFor(&view.me)).map_err(|error| error.to_string())?;
                             return Ok(Watched::Changed { metadata: change.metadata });
@@ -194,7 +255,28 @@ impl RecordWatch {
                 }
             }
         }
-        self.link.watch_records(&self.account, &self.kind, self.watch.as_str(), true).await?;
+        if self.link.view().record_keys && fastctx_types::account_records::selective(&self.kind) {
+            if self.watch.is_none() {
+                let id = u128::from_be_bytes(crate::sign::random::<16>().map_err(|error| error.to_string())?);
+                self.watch = Some(format!("{id:032x}").parse().expect("hex identity"));
+            }
+            let watch = self.watch.as_ref().expect("a listing id");
+            self.link.watch_records(&self.account, &self.kind, watch.as_str(), self.owner.as_ref(), true).await?;
+        }
+        if let Some(settings) = self.summary_settings {
+            let entries = crate::background::missing(&self.link, &self.account, settings).await?;
+            return Ok(Watched::Current { entries });
+        }
+        if self.kind == fastctx_types::background::BRIEF && self.owner.is_some() {
+            return Ok(Watched::Reload);
+        }
+        if self.kind == fastctx_types::storage::FILE_KIND && self.link.view().storage {
+            let view = self.link.view();
+            if !view.logged_in(&view.me, &self.account) {
+                return Err("this account is no longer signed in".into());
+            }
+            return Ok(Watched::Reload);
+        }
         match self.link.account_records(&self.account, Request::List { kind: self.kind.clone() }).await? {
             Response::Listed { entries } => Ok(Watched::Current { entries }),
             _ => Err(words::HUB_LIST.into()),
@@ -208,6 +290,7 @@ impl Link {
         account: &AccountName,
         kind: &str,
         watch: &str,
+        owner: Option<&fastctx_types::ResidentId>,
         following: bool,
     ) -> Result<(), String> {
         if !self.view().record_keys {
@@ -222,6 +305,7 @@ impl Link {
                     account: account.clone(),
                     record_kind: kind.into(),
                     watch: watch.into(),
+                    owner: owner.filter(|_| kind == fastctx_types::background::BRIEF).cloned(),
                     following,
                 },
             )
@@ -235,14 +319,14 @@ impl Link {
 }
 impl Drop for RecordWatch {
     fn drop(&mut self) {
-        if !self.link.view().record_keys {
-            return;
-        }
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            let (link, account, kind, watch) =
-                (self.link.clone(), self.account.clone(), self.kind.clone(), self.watch.clone());
+        let Some(watch) = self.watch.take() else { return };
+        if self.link.view().record_keys
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let (link, account, kind, owner) =
+                (self.link.clone(), self.account.clone(), self.kind.clone(), self.owner.clone());
             fastctx_platform::task::spawn_on(&runtime, async move {
-                let _ = link.watch_records(&account, &kind, watch.as_str(), false).await;
+                let _ = link.watch_records(&account, &kind, watch.as_str(), owner.as_ref(), false).await;
             });
         }
     }

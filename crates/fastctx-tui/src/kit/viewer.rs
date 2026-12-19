@@ -4,6 +4,8 @@
 //! under the view; words are found in it and a line is gone to by its
 //! number. A file, a note, a plan, a command's output are all read with it.
 
+mod window;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
@@ -113,6 +115,10 @@ impl Viewer {
     /// From its line `from` on (counted from none in the whole text), the
     /// text is `lines` now: what a text still being written tells.
     pub fn grow(&mut self, from: usize, lines: Vec<String>) {
+        if from < self.first || from > self.first + self.lines.len() {
+            self.lines.clear();
+            self.first = from;
+        }
         self.lines.truncate(from.saturating_sub(self.first));
         self.lines.extend(lines.into_iter().map(|line| widened(&line)));
         self.found = None;
@@ -136,7 +142,8 @@ impl Viewer {
 
     /// Goes to the text's end.
     pub fn end(&mut self, ctx: &Ctx) {
-        self.top = (self.lines.len().saturating_sub(1), 0);
+        let last = self.lines.len().saturating_sub(1);
+        self.top = (last, self.height_of(ctx, last).saturating_sub(1));
         self.settle(ctx);
     }
 
@@ -149,9 +156,54 @@ impl Viewer {
         self.asking.is_some()
     }
 
+    /// A remote owner can search and jump outside this window. The same
+    /// editor still handles Unicode input, paste and cancellation.
+    pub(crate) fn submitted(&mut self) -> Option<(bool, String)> {
+        match self.asking.take()? {
+            Asking::Find(editor) => Some((false, editor.text().to_owned())),
+            Asking::Line(editor) => Some((true, editor.text().trim().to_owned())),
+        }
+    }
+
+    pub(crate) fn at_foot(&self, ctx: &Ctx) -> bool {
+        if !self.wrap {
+            return self.top.0.saturating_add(self.height) >= self.lines.len();
+        }
+        let mut left = self.height.saturating_add(self.top.1);
+        for line in self.top.0..self.lines.len() {
+            let rows = self.height_of(ctx, line);
+            if rows > left {
+                return false;
+            }
+            left -= rows;
+        }
+        true
+    }
+
+    pub(crate) fn locate(&mut self, ctx: &Ctx, line: usize, query: Option<(String, usize)>) {
+        let at = line.saturating_sub(self.first);
+        if at >= self.lines.len() {
+            return;
+        }
+        self.show(ctx, at);
+        self.left = 0;
+        self.found = None;
+        if let Some((words, skip)) = query {
+            if !self.wrap {
+                self.left = skip.saturating_sub(self.width / 3);
+            }
+            self.found = Some((words, vec![at]));
+        }
+    }
+
     /// The whole text, as it was given.
     pub fn text(&self) -> String {
         self.lines.join("\n")
+    }
+
+    pub(crate) fn measure(&mut self, area: Rect) {
+        self.height = (area.height as usize).saturating_sub(1).max(1);
+        self.width = (area.width as usize).saturating_sub(self.gutter()).max(1);
     }
 
     fn gutter(&self) -> usize {
@@ -161,6 +213,16 @@ impl Viewer {
     /// One line as the rows it takes in `width` cells.
     fn rows(&self, ctx: &Ctx, line: usize, width: usize) -> Vec<Line<'static>> {
         let look = &ctx.look;
+        if !self.wrap && self.pieces.is_none() {
+            let span = Span::styled(self.lines[line].as_str(), look.text(Role::Text));
+            let mut visible = slid(&[span], self.left, width);
+            if let Some((words, lines)) = &self.found
+                && lines.binary_search(&line).is_ok()
+            {
+                visible = marked(visible, words);
+            }
+            return vec![Line::from(visible)];
+        }
         let spans: Vec<Span<'static>> = match self.pieces.as_ref().and_then(|pieces| pieces.get(line)) {
             Some(pieces) => pieces.iter().map(|(role, run)| Span::styled(run.clone(), look.text(*role))).collect(),
             None => vec![Span::styled(self.lines[line].clone(), look.text(Role::Text))],
@@ -179,7 +241,7 @@ impl Viewer {
 
     /// How many rows `line` takes.
     fn height_of(&self, ctx: &Ctx, line: usize) -> usize {
-        if self.wrap { self.rows(ctx, line, self.width).len() } else { 1 }
+        if self.wrap && line < self.lines.len() { self.rows(ctx, line, self.width).len() } else { 1 }
     }
 
     fn down(&mut self, ctx: &Ctx, rows: usize) {
@@ -216,7 +278,7 @@ impl Viewer {
         let (mut line, mut row) = self.top;
         while below < self.height {
             let rows = self.height_of(ctx, line);
-            below += rows - row;
+            below += rows.saturating_sub(row);
             row = 0;
             line += 1;
             if line >= self.lines.len() {
@@ -314,12 +376,20 @@ impl Viewer {
             KeyCode::PageUp | KeyCode::Char('b') => self.up(ctx, page),
             KeyCode::PageDown | KeyCode::Char(' ') => self.down(ctx, page),
             KeyCode::Home | KeyCode::Char('g') => self.top = (0, 0),
-            KeyCode::End | KeyCode::Char('G') => {
-                self.top = (self.lines.len().saturating_sub(1), 0);
-                self.settle(ctx);
-            }
+            KeyCode::End | KeyCode::Char('G') => self.end(ctx),
             KeyCode::Left if !self.wrap => self.left = self.left.saturating_sub(8),
-            KeyCode::Right if !self.wrap => self.left += 8,
+            KeyCode::Right if !self.wrap => {
+                let right = self
+                    .lines
+                    .iter()
+                    .skip(self.top.0)
+                    .take(self.height)
+                    .map(|line| text::width(line))
+                    .max()
+                    .unwrap_or(0)
+                    .saturating_sub(self.width);
+                self.left = self.left.saturating_add(8).min(right.max(self.left));
+            }
             KeyCode::Char('w') => {
                 self.wrap = !self.wrap;
                 self.left = 0;
@@ -357,8 +427,7 @@ impl Viewer {
     pub fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
         let look = &ctx.look;
         let gutter = self.gutter();
-        self.height = (area.height as usize).saturating_sub(1).max(1);
-        self.width = (area.width as usize).saturating_sub(gutter).max(1);
+        self.measure(area);
         if self.top.0 >= self.lines.len() {
             self.top = (self.lines.len().saturating_sub(1), 0);
         }
@@ -415,7 +484,7 @@ impl Viewer {
 
 /// A line as it is shown: its tabs widened, and no character in it that
 /// would move the terminal's caret.
-fn widened(line: &str) -> String {
+pub(crate) fn widened(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.trim_end_matches('\r').chars().peekable();
     while let Some(c) = chars.next() {
@@ -480,7 +549,7 @@ fn marked(spans: Vec<Span<'static>>, words: &str) -> Vec<Span<'static>> {
 
 /// The spans from `left` cells in, as far as `width` cells: a line slid
 /// under a view narrower than it.
-fn slid(spans: &[Span<'static>], left: usize, width: usize) -> Vec<Span<'static>> {
+fn slid(spans: &[Span<'_>], left: usize, width: usize) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     let mut column = 0;
     for span in spans {

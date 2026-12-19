@@ -19,6 +19,7 @@ use crate::wire::Up;
 #[derive(Default)]
 pub(crate) struct Afoots {
     here: Mutex<Here>,
+    changes: std::sync::OnceLock<tokio::sync::broadcast::Sender<(MachineName, Option<fastctx_types::ResidentId>)>>,
     elsewhere: Mutex<BTreeMap<MachineName, Elsewhere>>,
     /// The connection that last told of each machine: one told of only on
     /// an earlier one, and not again (its assets sealed, or no longer seen
@@ -46,6 +47,35 @@ struct Here {
 pub struct Elsewhere {
     pub seen: AfootSeen,
     pub busy: Option<u32>,
+}
+
+impl super::Link {
+    /// Local notifications over the status feed already kept for this link.
+    /// A missing id requests just the changed computer's snapshot.
+    pub fn activity_changes(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<(MachineName, Option<fastctx_types::ResidentId>)> {
+        self.inner.afoots.changes.get_or_init(|| tokio::sync::broadcast::channel(512).0).subscribe()
+    }
+
+    pub fn activity_on(&self, machine: &MachineName) -> Vec<ResidentNow> {
+        let Some(generation) = self.inner.connection().map(|v| v.generation) else { return Vec::new() };
+        let elsewhere = self.inner.afoots.elsewhere.lock();
+        if self.inner.afoots.told.lock().get(machine) != Some(&generation) {
+            return Vec::new();
+        }
+        elsewhere.get(machine).map(|a| a.seen.residents.values().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Look up one changed resident without cloning every machine's jobs.
+    pub fn activity_of(&self, address: &fastctx_types::Address) -> Option<ResidentNow> {
+        let generation = self.inner.connection()?.generation;
+        let elsewhere = self.inner.afoots.elsewhere.lock();
+        if self.inner.afoots.told.lock().get(&address.machine) != Some(&generation) {
+            return None;
+        }
+        elsewhere.get(&address.machine)?.seen.residents.get(&address.resident).cloned()
+    }
 }
 
 impl Inner {
@@ -166,6 +196,38 @@ impl Inner {
             // the same lock: none reads the one without the other.
             let mut elsewhere = self.afoots.elsewhere.lock();
             let afoot = elsewhere.entry(machine.clone()).or_default();
+            if let Some(signals) = self.afoots.changes.get().filter(|s| s.receiver_count() > 0) {
+                if change.anew || change.residents.len() + change.residents_gone.len() > 128 {
+                    let _ = signals.send((machine.clone(), None));
+                } else {
+                    let changed = change
+                        .residents
+                        .iter()
+                        .filter(|row| {
+                            let Some(old) = afoot.seen.residents.get(&row.about.id) else { return true };
+                            old.entered_at != row.entered_at
+                                || old.town != row.town
+                                || old.removed != row.removed
+                                || old.stopped != row.stopped
+                                || old.sealed != row.sealed
+                                || old.benched != row.benched
+                                || old.moved != row.moved
+                                || match (&old.now, &row.now) {
+                                    (Some(old), Some(new)) => {
+                                        old.latest_input != new.latest_input
+                                            || old.last_turn != new.last_turn
+                                            || old.turn != new.turn
+                                    }
+                                    (None, None) => false,
+                                    _ => true,
+                                }
+                        })
+                        .map(|r| &r.about.id);
+                    for id in changed.chain(&change.residents_gone) {
+                        let _ = signals.send((machine.clone(), Some(id.clone())));
+                    }
+                }
+            }
             afoot.seen.apply(change);
             afoot.busy = busy;
             self.afoots.told.lock().insert(machine, generation);
@@ -173,18 +235,44 @@ impl Inner {
         self.node.afoot_changed();
     }
 
-    /// Forgets what was told of machines this machine's view no longer has.
-    pub(super) fn prune_afoot(&self) {
-        let view = self.view();
-        self.afoots.told.lock().retain(|machine, _| view.machines().any(|member| member.name == *machine));
-        let pruned = {
+    /// A computer can return with identical conversations. In that case
+    /// presence is the only new information the hub needs to send.
+    pub(super) fn activity_route(&self, machine: &MachineName) {
+        if let Some(signals) = self.afoots.changes.get().filter(|s| s.receiver_count() > 0) {
+            let _ = signals.send((machine.clone(), None));
+        }
+    }
+
+    /// Forget departed machines. Reconcile reachability here as well as in
+    /// the incremental presence handler, using the view we actually replaced.
+    pub(super) fn prune_afoot(&self, previous: &crate::directory::View, view: &crate::directory::View) {
+        let machines: BTreeMap<_, _> = view.machines().map(|m| (&m.name, m.online)).collect();
+        self.afoots.told.lock().retain(|machine, _| machines.contains_key(machine));
+        let departed = {
             let mut elsewhere = self.afoots.elsewhere.lock();
-            let before = elsewhere.len();
-            elsewhere.retain(|machine, _| view.machines().any(|member| member.name == *machine));
-            elsewhere.len() != before
+            let mut gone = Vec::new();
+            elsewhere.retain(|machine, _| {
+                let keep = machines.contains_key(machine);
+                if !keep {
+                    gone.push(machine.clone());
+                }
+                keep
+            });
+            gone
         };
-        if pruned {
+        if !departed.is_empty() {
             self.node.afoot_changed();
+        }
+        if self.afoots.changes.get().is_some_and(|s| s.receiver_count() > 0) {
+            let mut before: BTreeMap<_, _> = previous.machines().map(|m| (&m.name, m.online)).collect();
+            for (name, online) in machines {
+                if before.remove(name) != Some(online) {
+                    self.activity_route(name);
+                }
+            }
+            for name in departed {
+                self.activity_route(&name);
+            }
         }
     }
 

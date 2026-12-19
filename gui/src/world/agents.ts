@@ -2,6 +2,7 @@
 // JSON form of `fastctx_types::agents::WorldAgents`. What is not known is
 // said so, never taken for a no.
 
+import type { InventoryObservation } from "./world";
 import type { AgentName, MachineName, Timestamp } from "./wire";
 
 export type Fact<T> = { kind: "known"; value: T } | { kind: "unavailable"; reason: string } | { kind: "failed"; reason: string };
@@ -11,13 +12,13 @@ export interface WorldAgents {
   machines: MachineAgents[];
 }
 
-export type MachineAgents =
+export type MachineAgents = { observation?: InventoryObservation } & (
   | { kind: "answered"; reply: AgentsReply }
   | { kind: "offline"; machine: MachineName; since: Timestamp | null }
   | { kind: "no_answer"; machine: MachineName; reason: string }
   /** Not heard from lately and asked now, told so to a reader that takes
    *  what is known at once: the logins topic moves once it answered. */
-  | { kind: "asking"; machine: MachineName };
+  | { kind: "asking"; machine: MachineName });
 
 export interface AgentsReply {
   machine: MachineName;

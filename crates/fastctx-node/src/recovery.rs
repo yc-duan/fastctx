@@ -38,32 +38,8 @@ pub(crate) fn prepare(world: &WorldDir, log: &Log) {
 /// Each worker finishes a pass before waiting. A successful deletion scan
 /// does not retire its worker: a later request can leave a new intent.
 pub(crate) fn start(node: &Arc<Node>, jobs_reconciled: bool) {
-    let sentinels = node.clone();
-    fastctx_platform::lasting::spawn(move || {
-        let sentinels = sentinels.clone();
-        async move {
-            let mut previous = Vec::new();
-            let mut ways = sentinels.ways.subscribe();
-            loop {
-                let (errors, left) = crate::sentinels::deletion::recover(&sentinels).await;
-                for error in &errors {
-                    if !previous.contains(error) {
-                        sentinels.log.line(error);
-                    }
-                }
-                previous = errors;
-                // With nothing left to do this sleeps until a deletion leaves a
-                // removal, a way to a hub changes, or the hourly safety net that
-                // lets go of markers whose tombstones have since gone.
-                let wait = if left { Duration::from_secs(30) } else { Duration::from_secs(60 * 60) };
-                tokio::select! {
-                    () = crate::sentinels::deletion::asked() => {}
-                    changed = ways.changed() => if changed.is_err() { return },
-                    () = tokio::time::sleep(wait) => {}
-                }
-            }
-        }
-    });
+    crate::attachments::cleanup::start(node);
+    crate::attachments::releases::start(node);
     let deleting = node.clone();
     fastctx_platform::lasting::spawn(move || {
         let deleting = deleting.clone();

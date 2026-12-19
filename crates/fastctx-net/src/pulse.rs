@@ -45,6 +45,7 @@ fn at(millis: u64) -> Instant {
 pub struct Pulse {
     read: AtomicU64,
     written: AtomicU64,
+    sent: AtomicU64,
     /// How many bytes came in, in all.
     taken: AtomicU64,
     /// The most the other end said it took of what this end sent, and when
@@ -60,6 +61,7 @@ impl Pulse {
         Arc::new(Self {
             read: AtomicU64::new(at),
             written: AtomicU64::new(at),
+            sent: AtomicU64::new(0),
             taken: AtomicU64::new(0),
             told: AtomicU64::new(0),
             told_grew: AtomicU64::new(at),
@@ -81,6 +83,12 @@ impl Pulse {
     /// took.
     pub fn taken(&self) -> u64 {
         self.taken.load(Ordering::Relaxed)
+    }
+
+    /// Bytes accepted by this socket above the last total the peer reported.
+    /// This is an upper bound, not a measure of the current TCP send queue.
+    pub(crate) fn unconfirmed(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed).saturating_sub(self.told.load(Ordering::Relaxed))
     }
 
     /// The other end says it took `bytes` of what this end sent.
@@ -167,8 +175,25 @@ impl<S> Pulsing<S> {
         Self { inner, pulse: Pulse::new() }
     }
 
+    pub(crate) fn transport(&self) -> &S {
+        &self.inner
+    }
+
     pub fn pulse(&self) -> Arc<Pulse> {
         self.pulse.clone()
+    }
+}
+
+/// Control packets share one ordered stream. Bound the bytes queued in the
+/// kernel ahead of a heartbeat. Independent data streams keep TCP auto-tuning.
+pub(crate) fn control_buffer(tcp: &tokio::net::TcpStream) {
+    let _ = socket2::SockRef::from(tcp).set_send_buffer_size(96 * 1024);
+}
+
+impl Pulsing<tokio::net::TcpStream> {
+    /// Bound the write-ahead on an accepted hub control connection.
+    pub fn control(&self) {
+        control_buffer(self.transport());
     }
 }
 
@@ -190,7 +215,10 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Pulsing<S> {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
         let written = Pin::new(&mut this.inner).poll_write(cx, buf);
-        if matches!(written, Poll::Ready(Ok(count)) if count > 0) {
+        if let Poll::Ready(Ok(count)) = &written
+            && *count > 0
+        {
+            this.pulse.sent.fetch_add(*count as u64, Ordering::Relaxed);
             this.pulse.written.store(now(), Ordering::Relaxed);
         }
         written

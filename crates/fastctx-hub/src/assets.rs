@@ -9,6 +9,7 @@ pub(crate) mod apart;
 pub(crate) mod bodies;
 pub(crate) mod brought;
 pub(crate) mod chain;
+mod changes;
 pub(crate) mod deleted;
 #[cfg(test)]
 pub(crate) mod drill_kinds;
@@ -35,10 +36,12 @@ mod renewals;
 pub(crate) mod restores;
 mod retired;
 mod scopes;
+mod seal;
 mod sentinel_homes;
 pub(crate) mod serve;
 pub(crate) mod skill_trees;
 pub(crate) mod standing;
+mod tops;
 mod whole_bytes;
 pub(crate) mod witness;
 
@@ -178,7 +181,7 @@ pub(crate) struct Assets {
     pub(crate) control: Database,
     /// Why every asset is sealed, when the hub found it was put back
     /// (design §17): nothing is read or taken until recovery ends.
-    sealed: Mutex<Option<String>>,
+    sealed: seal::Seal,
     /// Set as the hub seals, for work already handed to the database's
     /// writer to see when it runs (AD02).
     sealing: Arc<std::sync::atomic::AtomicBool>,
@@ -199,10 +202,7 @@ pub(crate) struct Assets {
     /// One checkpoint written at a time: the round's, or one a window asks
     /// for (II08).
     checkpointing: Mutex<()>,
-    /// How many witness writes failed, and how many of those `catch_up` has
-    /// made good: nothing is owed while the two agree, and the chain's head
-    /// is not read for nothing every round (codex-570f5b89).
-    witness_failed: std::sync::atomic::AtomicU64,
+    /// The last failure covered by a successful check of the chain head.
     witness_made_good: std::sync::atomic::AtomicU64,
     /// What every machine's listing of the scopes stands at besides new ones
     /// (`Reply::Holdings::epoch`): this run of the hub, and how many times a
@@ -275,7 +275,7 @@ impl Assets {
             owners,
             witness,
             control: control.clone(),
-            sealed: Mutex::new(None),
+            sealed: seal::Seal::default(),
             sealing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             on_seal: std::sync::OnceLock::new(),
             changed: Mutex::new(BTreeMap::new()),
@@ -283,8 +283,6 @@ impl Assets {
             turn: Mutex::new(None),
             scope_turns: Mutex::new(BTreeMap::new()),
             checkpointing: Mutex::new(()),
-            // Owed from the start: a write may have failed before the last stop.
-            witness_failed: std::sync::atomic::AtomicU64::new(1),
             witness_made_good: std::sync::atomic::AtomicU64::new(0),
             listing_run: {
                 let started = std::time::SystemTime::now()
@@ -313,7 +311,7 @@ impl Assets {
             // (§29, 2.2).
             assets.keep_seal(&why)?;
             assets.witness.freeze();
-            *assets.sealed.lock() = Some(why);
+            *assets.sealed.change() = Some(why);
             return Ok(assets);
         }
         // Found put back before a stop, it stays sealed for its recovery
@@ -328,7 +326,7 @@ impl Assets {
             .map_err(io::Error::other)?;
         if let Some(why) = kept {
             assets.witness.freeze();
-            *assets.sealed.lock() = Some(why);
+            *assets.sealed.change() = Some(why);
             return Ok(assets);
         }
         // What was brought and kept, the seal it showed not yet written as
@@ -336,7 +334,7 @@ impl Assets {
         if let Some(why) = brought::put_back(&assets)? {
             assets.keep_seal(&why)?;
             assets.witness.freeze();
-            *assets.sealed.lock() = Some(why);
+            *assets.sealed.change() = Some(why);
             return Ok(assets);
         }
         assets.catch_up()?;
@@ -551,7 +549,7 @@ impl Assets {
             return Ok(false);
         }
         let Some((seq, head)) = begun? else { return Ok(false) };
-        self.witness_advanced(seq, &head)?;
+        self.witness.advanced(seq, &head)?;
         drop(seal);
         Ok(true)
     }
@@ -664,13 +662,11 @@ impl Assets {
     /// The chain's latest head reaches the witness, if it had not.
     pub(crate) fn catch_up(&self) -> io::Result<()> {
         use std::sync::atomic::Ordering;
-        let failed = self.witness_failed.load(Ordering::Acquire);
+        let failed = self.witness.failures();
         if self.witness_made_good.load(Ordering::Acquire) >= failed {
             return Ok(());
         }
-        if let Some((seq, head)) = self.control.read_now(chain::latest).map_err(io::Error::other)? {
-            self.witness_advanced(seq, &head)?;
-        }
+        self.witness.follow(&self.control)?;
         self.witness_made_good.fetch_max(failed, Ordering::AcqRel);
         Ok(())
     }
@@ -684,16 +680,6 @@ impl Assets {
     /// listed it lists all again (`listing_epoch`).
     pub(crate) fn listing_moved(&self) {
         self.listing_moves.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    }
-
-    /// The witness is told the chain stands at `seq` with `head`; a write
-    /// that fails is owed, and the next `catch_up` makes it good.
-    pub(crate) fn witness_advanced(&self, seq: u64, head: &[u8; 32]) -> io::Result<()> {
-        let advanced = self.witness.advanced(seq, head);
-        if advanced.is_err() {
-            self.witness_failed.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        }
-        advanced
     }
 
     /// The owner whose library is at `path` under the hub's directory.
@@ -1151,7 +1137,7 @@ impl Assets {
                 Ok((seq, head))
             })
             .map_err(io::Error::other)?;
-        self.witness_advanced(seq, &head)
+        self.witness.advanced(seq, &head)
     }
 
     /// An epoch the hub just opened in `scope` of `owner`'s library goes into
@@ -1178,7 +1164,7 @@ impl Assets {
                 Ok((seq, head))
             })
             .map_err(io::Error::other)?;
-        self.witness_advanced(seq, &head)
+        self.witness.advanced(seq, &head)
     }
 
     /// Seals every asset from now on (design §17): the hub found it was put
@@ -1186,7 +1172,7 @@ impl Assets {
     pub(crate) fn seal(&self, why: &str) {
         // The witness is frozen under the seal: a grant that holds it while
         // it commits is witnessed before anything seals.
-        let mut sealed = self.sealed.lock();
+        let mut sealed = self.sealed.change();
         self.sealing.store(true, std::sync::atomic::Ordering::SeqCst);
         // Sealed for its recovery from now on, kept so across a restart
         // (AK01): a seal for a recovery already there stays as it is.
@@ -1276,13 +1262,23 @@ impl Assets {
 
     /// The seal, held: nothing seals the hub while a grant that checked it
     /// commits (design §17).
-    pub(crate) fn seal_held(&self) -> std::sync::MutexGuard<'_, Option<String>> {
-        self.sealed.lock()
+    pub(crate) fn seal_held(&self) -> seal::Held<'_> {
+        self.sealed.hold()
+    }
+
+    /// Only for a quota adjustment whose effects are rechecked under
+    /// the catalog writer before committing.
+    pub(crate) fn limit_edit(&self) -> seal::Held<'_> {
+        self.sealed.limits()
+    }
+
+    pub(crate) fn opening(&self) -> std::sync::RwLockWriteGuard<'_, Option<String>> {
+        self.sealed.change()
     }
 
     /// Why every asset is sealed, if it is.
     pub(crate) fn sealed(&self) -> Option<String> {
-        self.sealed.lock().clone()
+        self.sealed.current()
     }
 
     /// The least number the hub's sources hand out now (§29, 2.2).
@@ -1313,7 +1309,7 @@ impl Assets {
     /// no asset is given or taken until the super administrator opens them
     /// (`Change::OpenAssets`, with `openable`). A seal already there stays.
     pub(crate) fn seal_at_start(&self) {
-        let mut sealed = self.sealed.lock();
+        let mut sealed = self.sealed.change();
         if sealed.is_none() {
             *sealed = Some(SEALED_AT_START.to_string());
         }
@@ -1631,7 +1627,7 @@ impl Assets {
             Ok((seq, head))
         });
         let (seq, head) = written.map_err(io::Error::other)?;
-        self.witness_advanced(seq, &head)?;
+        self.witness.advanced(seq, &head)?;
         // Frozen as the hub sealed, the witness holds less than the chain: no
         // device is told a receipt is covered by what the witness does not
         // hold, and lets go of it (AM03).

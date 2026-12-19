@@ -168,20 +168,18 @@ fn found(name: &str, admin: &str, password: &str, public: &[SocketAddr]) -> Resu
     use std::io::Write as _;
     let places = crate::setup::places()?;
     if !places.installed().is_file() {
-        crate::setup::place()?;
+        crate::setup::place_initial()?;
     }
     let dir = places.root.join("hub");
-    // A hub made here before, by an attempt whose service was declined, is
-    // taken up again when it has this name; the login that follows checks
-    // the password. One of a network dissolved here, still telling the
-    // machines that were away, is ended first (`world-network.md`, 解散网络).
-    match made_here(&places.installed(), &dir)? {
-        Some(Made { dissolved: true, .. }) => retire(&places.installed(), &dir)?,
-        Some(Made { name: made, .. }) if made == name => return Ok(dir),
-        Some(Made { name: made, .. }) => {
-            return Err(format!("this computer is already the hub of the World {made}, in {}", dir.display()));
-        }
-        None => {}
+    use fastctx_hub::founding::{Setup, setup};
+    let first = public.first().ok_or("enter an address for the hub")?;
+    let listen = SocketAddr::from(([0, 0, 0, 0], first.port()));
+    let network = fastctx_types::HubName::try_from(name).map_err(|error| error.to_string())?;
+    let owner = fastctx_types::AccountName::try_from(admin).map_err(|error| error.to_string())?;
+    match setup(&dir, &network, &owner, public, listen).map_err(|error| error.to_string())? {
+        Setup::Existing => return Ok(dir),
+        Setup::Dissolved => retire(&places.installed(), &dir)?,
+        Setup::New => {}
     }
     let mut command = std::process::Command::new(places.installed());
     command.args(["hub", "init", "--name", name, "--admin", admin, "--dir"]).arg(&dir);
@@ -210,13 +208,6 @@ fn found(name: &str, admin: &str, password: &str, public: &[SocketAddr]) -> Resu
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     Ok(dir)
-}
-
-/// A hub kept on this computer: its name, and whether its network was
-/// dissolved.
-struct Made {
-    name: String,
-    dissolved: bool,
 }
 
 /// Ends the hub of a network dissolved here with the rights it takes, asked
@@ -264,31 +255,4 @@ fn retire(fastctx: &std::path::Path, dir: &std::path::Path) -> Result<(), String
         }
     };
     ended
-}
-
-/// The hub kept in `dir`, if there is one.
-fn made_here(fastctx: &std::path::Path, dir: &std::path::Path) -> Result<Option<Made>, String> {
-    if !dir.is_dir() {
-        return Ok(None);
-    }
-    let mut command = std::process::Command::new(fastctx);
-    command.args(["hub", "show", "--dir"]).arg(dir);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.creation_flags(0x08000000);
-    }
-    let output = command.output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    // "hub NAME (ID)" on the first line; "dissolved by …" on one of its own.
-    let text = String::from_utf8_lossy(&output.stdout);
-    let dissolved = text.lines().any(|line| line.starts_with("dissolved "));
-    Ok(text
-        .lines()
-        .next()
-        .and_then(|line| line.strip_prefix("hub "))
-        .and_then(|rest| rest.split_whitespace().next())
-        .map(|name| Made { name: name.to_string(), dissolved }))
 }

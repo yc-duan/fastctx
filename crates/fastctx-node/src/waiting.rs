@@ -51,13 +51,12 @@ pub async fn wait(
     })
     .await
     .map_err(|error| Failure::new(error.to_string()))??;
-    let mut held = Held { node: node.clone(), jobs: Vec::new(), followers: Vec::new(), _readers: readers, done: false };
+    let mut held = Held { node: node.clone(), jobs: Vec::new(), _readers: readers, done: false };
     for (job, path) in jobs.iter().zip(&paths) {
         let _delivery = node.job_ends.lock(path).await;
         let record = crate::jobs::read(path).await?;
         if caller.as_ref().is_some_and(|caller| record.owner.resident() == Some(caller)) {
             hold(node, path);
-            held.jobs.push((job.clone(), path.clone()));
             let owner = caller.as_ref().expect("checked owner");
             let origin = fastctx_types::on::OnOrigin {
                 turn: record.turn.clone(),
@@ -70,7 +69,7 @@ pub async fn wait(
             };
             let mut follower = crate::on_delivery::Following::start(node, &origin, &record.machine);
             follower.started(job);
-            held.followers.push((job.clone(), follower));
+            held.jobs.push((job.clone(), path.clone(), follower));
             if node.is_me(&owner.machine) {
                 let gate = node.residents.management(&owner.resident)?;
                 let _claiming = gate.write().await;
@@ -174,8 +173,7 @@ fn release(node: &Node, record: &Path) {
 /// answers, handed back when it is left before.
 struct Held {
     node: Arc<Node>,
-    jobs: Vec<(JobId, PathBuf)>,
-    followers: Vec<(JobId, crate::on_delivery::Following)>,
+    jobs: Vec<(JobId, PathBuf, crate::on_delivery::Following)>,
     _readers: Vec<crate::job_reader::Lease>,
     done: bool,
 }
@@ -186,70 +184,47 @@ impl Held {
     /// cannot tell it too.
     async fn take(mut self) -> Result<(), Failure> {
         let mut failed = None;
-        for (job, path) in &self.jobs {
+        for (job, path, follower) in &self.jobs {
             let cleared = async {
                 let _delivery = self.node.job_ends.lock(path).await;
                 let record = crate::jobs::read(path).await?;
-                crate::job_metadata::put_raw(
-                    &path.with_extension("wait-taken"),
-                    crate::inbox::job_notice_id(&record).as_str().as_bytes(),
-                )
+                let receipt = follower.receipt_path(job);
+                let writing = path.clone();
+                let record = fastctx_platform::task::blocking(move || -> std::io::Result<_> {
+                    let metadata = crate::job_metadata::Job::of(&writing, &record)?;
+                    metadata.record_wait(&receipt, &crate::inbox::job_notice_id(&record))?;
+                    Ok(record)
+                })
+                .await
                 .map_err(|error| Failure::new(error.to_string()))?;
-                for (followed, follower) in &self.followers {
-                    if followed == job {
-                        follower.taken(job).map_err(|error| Failure::new(error.to_string()))?;
-                    }
-                }
                 if let Some(owner) = record.owner.resident().filter(|owner| self.node.is_me(&owner.machine)) {
                     let gate = self.node.residents.management(&owner.resident)?;
                     let _taking = gate.write().await;
                     let directory = self.node.world.conversation(&owner.resident);
                     crate::inbox::consume(&directory, &crate::inbox::job_notice_id(&record))
                         .map_err(|error| Failure::new(error.to_string()))?;
-                } else if let Some(owner) = record.owner.resident() {
-                    let end = record.end.as_ref().expect("a wait takes ended jobs");
-                    let id = crate::speech::fixed_id("wait-taken", &[crate::inbox::job_notice_id(&record).as_str()]);
-                    let notice = fastctx_types::residents::Notice::JobEnded {
-                        taken: true,
-                        consumed: Vec::new(),
-                        follower_unconfirmed: false,
-                        job: record.id.clone(),
-                        machine: record.machine.clone(),
-                        request: record.on.as_ref().and_then(|on| on.request.clone()),
-                        follower: None,
-                        how: end.how.clone(),
-                        status: record.exit.map(|exit| exit.status),
-                        at: end.at,
-                        output: record.output.clone(),
-                        stderr: record.stderr.clone(),
-                        last: None,
-                        stop: record.stop.as_ref().map(|stop| Box::new(stop.request.clone())),
-                        scratch: crate::scratch::jobs::locations(path, &record.machine)
-                            .map_err(|error| Failure::new(error.to_string()))?,
-                    };
-                    let account =
-                        record.on.as_ref().and_then(|on| on.account.clone()).or_else(|| record.account.clone());
-                    let acting = account
-                        .map(|account| fastctx_types::access::Acting::one(account.hub, account.account))
-                        .unwrap_or_default();
-                    crate::job_receipts::consumed(&self.node, owner, &acting, id, notice)
-                        .map_err(|error| Failure::new(error.to_string()))?;
+                } else {
+                    let (node, path) = (self.node.clone(), path.clone());
+                    fastctx_platform::task::blocking(move || {
+                        remote_receipt(&node, &path, &record)?;
+                        crate::completion_debt::paid(&path)
+                    })
+                    .await
+                    .map_err(|error| Failure::new(error.to_string()))?;
+                    return Ok(());
                 }
-                let owed = self.node.world.job_owner(&self.node.names(), &record.owner).job_owed(job);
-                match tokio::fs::remove_file(&owed).await {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                        Err(Failure::new(format!("{}: {error}", owed.display())))
-                    }
-                    _ => Ok(()),
-                }
+                crate::completion_debt::paid(path).map_err(|error| Failure::new(error.to_string()))
             }
             .await;
             if let Err(failure) = cleared {
                 failed.get_or_insert(failure);
             }
         }
-        for (_, path) in &self.jobs {
+        for (_, path, _) in &self.jobs {
             release(&self.node, path);
+            if failed.is_some() {
+                crate::inbox::retry_job(&self.node, path);
+            }
         }
         self.done = true;
         failed.map_or(Ok(()), Err)
@@ -263,9 +238,41 @@ impl Drop for Held {
         }
         // Left before the end: whatever ended meanwhile is told as usual,
         // retried as an `on`'s follower that leaves retries it.
-        for (_, path) in &self.jobs {
+        for (_, path, _) in &self.jobs {
             release(&self.node, path);
             crate::inbox::retry_job(&self.node, path);
         }
     }
+}
+
+/// Recreate the same receipt after a stop between recording wait-taken
+/// and handing the proof to the durable forwarding queue.
+pub(crate) fn remote_receipt(node: &Node, path: &Path, record: &JobRecord) -> std::io::Result<()> {
+    let Some(owner) = record.owner.resident() else { return Ok(()) };
+    if node.is_me(&owner.machine) {
+        return Ok(());
+    }
+    let end = record.end.as_ref().expect("a wait takes ended jobs");
+    let id = crate::speech::fixed_id("wait-taken", &[crate::inbox::job_notice_id(record).as_str()]);
+    let notice = fastctx_types::residents::Notice::JobEnded {
+        taken: true,
+        consumed: Vec::new(),
+        follower_unconfirmed: false,
+        job: record.id.clone(),
+        machine: record.machine.clone(),
+        request: record.on.as_ref().and_then(|on| on.request.clone()),
+        follower: None,
+        how: end.how.clone(),
+        status: record.exit.map(|exit| exit.status),
+        at: end.at,
+        output: record.output.clone(),
+        stderr: record.stderr.clone(),
+        last: None,
+        stop: record.stop.as_ref().map(|stop| Box::new(stop.request.clone())),
+        scratch: crate::scratch::jobs::locations(path, &record.machine)?,
+    };
+    let account = record.on.as_ref().and_then(|on| on.account.clone()).or_else(|| record.account.clone());
+    let acting =
+        account.map(|account| fastctx_types::access::Acting::one(account.hub, account.account)).unwrap_or_default();
+    crate::job_receipts::consumed(node, owner, &acting, id, notice)
 }

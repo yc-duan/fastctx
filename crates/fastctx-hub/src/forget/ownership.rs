@@ -5,7 +5,7 @@ use fastctx_types::owned_records::Conversation;
 pub(super) fn resolve(hub: &Hub, actor: &AccountName, address: &Address) -> Option<Conversation> {
     let store = hub.store();
     let directory = &store.book.directory;
-    if let Ok((conversation, _)) = hub.account_records.owners.lock().resolve(directory, actor, address) {
+    if let Ok((conversation, _)) = hub.account_records.owners.lock().resolve(&store.indexed(), actor, address) {
         return Some(conversation);
     }
     store

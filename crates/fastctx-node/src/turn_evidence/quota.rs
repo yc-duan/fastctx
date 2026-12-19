@@ -8,6 +8,30 @@ use jiff::Timestamp;
 use serde_json::Value;
 use std::sync::Arc;
 
+/// The stopped session to which a reading belongs. Neither a different login
+/// nor a different turn can use a result that arrived after a new start.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Source {
+    about: fastctx_types::residents::About,
+    last: Option<String>,
+}
+
+impl Source {
+    pub(crate) fn stopped(node: &Node, resident: &ResidentId) -> Option<Self> {
+        node.residents.active(resident).ok()?;
+        let now = node.residents.now(resident)?;
+        if now.turn.is_some() || node.residents.is_deleting(resident) || node.residents.removed(resident).is_some() {
+            return None;
+        }
+        let (about, _) = node.residents.about(resident)?;
+        Some(Self { about, last: now.last_turn })
+    }
+
+    pub(crate) fn still(&self, node: &Node, resident: &ResidentId) -> bool {
+        Self::stopped(node, resident).as_ref() == Some(self)
+    }
+}
+
 pub(crate) async fn read(node: &Arc<Node>, resident: &ResidentId) -> Quota {
     let observed_at = Timestamp::now();
     let result = async {

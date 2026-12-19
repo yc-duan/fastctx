@@ -1,15 +1,6 @@
-// The World's front page: what the reader finds on coming back
-// (`world-gui.md`, 回来时), in two views. Now: the drawing of the World as
-// it is, each machine on it a way to its page, and under it what needs the
-// reader, each conversation by what it asks, answered here where it offers
-// its answers. Lately: what came back while the reader was
-// away, a line a conversation by what it last said, along a line of the
-// time away, and beside it what is at work now, the conversations and the
-// commands running. A part with nothing in it is not drawn. Every line is a
-// fact the World holds; nothing is summarised by a model.
+// The current network and requests, or recent outcomes and running work.
 
 import type { VersionMismatch } from "../world/renewal";
-import { fileLink } from "../app/places";
 import { agentGlyph, glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { redrawKeepingFocus } from "../app/focus";
@@ -22,6 +13,7 @@ import type { Happening, WorldState } from "./model";
 import type { HomeWords } from "./words";
 import { agentName, titleOf } from "../world/names";
 import { morph } from "../app/morph";
+import { t } from "../labels";
 
 export interface HomeOptions {
   words: HomeWords;
@@ -36,10 +28,13 @@ export interface HomeOptions {
   /** The drawing of the World, kept up by whoever made it. */
   drawing: HTMLElement;
   /** Stops a running command, on the machine it runs on, whoever started it. */
+  openJob(job: RunningJob): void;
   stopJob?(job: string, machine: string): Promise<void>;
   /** Opens this device's updates, where the World's program here is put
    *  up to the interface's. */
   updates?(): void;
+  choose?(lately: boolean): void;
+  retry?(): void;
 }
 
 type Glyph = Parameters<typeof glyph>[0];
@@ -103,6 +98,12 @@ export class HomePage {
   private stopping = new Set<string>();
   private readonly notStopped = new Map<string, string>();
   private view: View = storedView();
+  private readonly named = new Map<string, ResidentNow>();
+  private readonly machines = new Map<string, "desktop" | "laptop" | "server">();
+  private readonly projects = new Map<string, string>();
+  private waiting: ResidentNow[] = [];
+  private results = 40;
+  private timer: number;
   /** Whether there is a network to draw. */
   private drawable = true;
 
@@ -117,16 +118,31 @@ export class HomePage {
     this.element = document.createElement("div");
     this.element.className = "front-page";
     this.element.innerHTML = `${options.head}<div class="front-body"><div class="front-map"></div><div class="front-board arriving" role="tabpanel"></div></div>`;
-    // The two views are chosen in the head, where the page has no title.
     const views = document.createElement("div");
-    views.className = "front-views";
+    views.className = "front-views page-choices segmented";
     views.setAttribute("role", "tablist");
-    views.innerHTML = `<button class="tab" type="button" role="tab" data-view="now">${escape(options.words.nowView)}</button><button class="tab" type="button" role="tab" data-view="lately">${escape(options.words.latelyView)}</button>`;
-    this.element.querySelector(".page-head-title")!.append(views);
+    views.innerHTML = `<button class="tab segment" type="button" role="tab" data-view="now">${escape(options.words.nowView)}</button><button class="tab segment" type="button" role="tab" data-view="lately">${escape(options.words.latelyView)}</button>`;
+    const title = document.createElement("h1");
+    title.className = "page-title";
+    title.textContent = options.words.world;
+    this.element.querySelector(".page-head-title")!.append(title);
+    views.setAttribute("aria-label", title.textContent);
+    this.element.querySelector(".front-body")!.before(views);
+    views.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const to = event.key === "Home" || (event.key !== "End" && this.view !== "now") ? "now" : "lately";
+      const tab = views.querySelector<HTMLButtonElement>(`[data-view="${to}"]`)!;
+      tab.click();
+      tab.focus();
+    });
     views.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLElement>("[data-view]");
       if (!button) return;
+      if (this.view === button.dataset.view) return;
       this.view = button.dataset.view as View;
+      body.scrollTop = this.board.scrollTop = 0;
+      this.results = 40;
       keepView(this.view);
       this.choose();
       this.redraw();
@@ -147,6 +163,21 @@ export class HomePage {
         options.updates?.();
         return;
       }
+      if (target.closest("[data-front-retry]")) return options.retry?.();
+      if (target.closest("[data-front-more]")) {
+        const was = this.results;
+        this.results += 40;
+        this.redraw();
+        this.board.querySelector<HTMLElement>(`.front-result:nth-child(${was + 1}) > a`)?.focus({ preventScroll: true });
+        return;
+      }
+      const opened = target.closest<HTMLElement>("[data-running]");
+      if (opened && this.world) {
+        const job = this.world.machines.flatMap((m) => m.kind === "answered" ? m.reply.jobs : [])
+          .find((one) => this.key(one) === opened.dataset.running);
+        if (job) options.openJob(job);
+        return;
+      }
       const stop = target.closest<HTMLElement>("[data-job]");
       if (stop) void this.stopJob(stop);
     });
@@ -163,8 +194,12 @@ export class HomePage {
     this.board.addEventListener("pointerout", (event) => light(event, false));
     // What is on the board rises into place when the page opens, and only
     // then: later changes appear where they are.
-    setTimeout(() => this.board.classList.remove("arriving"), 1600);
+    this.timer = window.setTimeout(() => this.board.classList.remove("arriving"), 1600);
     this.choose();
+  }
+
+  dispose(): void {
+    clearTimeout(this.timer);
   }
 
   private choose(): void {
@@ -172,17 +207,37 @@ export class HomePage {
       const chosen = button.dataset.view === this.view;
       button.classList.toggle("chosen", chosen);
       button.setAttribute("aria-selected", String(chosen));
+      button.tabIndex = chosen ? 0 : -1;
     }
     this.element.querySelector<HTMLElement>(".front-map")!.hidden = !this.drawable || this.view !== "now";
+    this.options.choose?.(this.view === "lately");
   }
 
   /** Shows the World as it now stands; when nothing shown has changed, the
    *  page is left as it is. */
   update(world: WorldState, now: Date): void {
-    this.world = world;
+    if (world !== this.world) {
+      this.world = world;
+      this.named.clear();
+      for (const r of world.known) this.named.set(keyOf(addressOf(r)), r);
+      this.projects.clear();
+      for (const town of world.towns) this.projects.set(town.town, town.record.name);
+      this.machines.clear();
+      for (const node of world.nodes) {
+        const form = node.facts.Ok?.form ?? "desktop";
+        this.machines.set(node.name, form);
+        this.machines.set(node.written, form);
+      }
+      this.waiting = this.residents().filter((r) => r.now?.waiting_for_user || r.now?.asked).sort((a, b) => waited(a) - waited(b));
+    }
     this.now = now;
+    const asking = this.waiting;
+    if (this.view === "now") {
+      const needs = asking.length ? this.asks(asking) : `<p class="front-quiet front-calm">${escape(this.options.words.nothingNeeds)}</p>`;
+      this.draw(`<div class="front-column">${needs}</div>`, false);
+      return;
+    }
     const residents = this.residents();
-    const asking = residents.filter((r) => r.now?.waiting_for_user || r.now?.asked).sort((a, b) => waited(a) - waited(b));
     const asks = new Set(asking.map((r) => keyOf(addressOf(r))));
     const busy = residents
       .filter((r) => r.now?.activity === "busy" && !asks.has(keyOf(addressOf(r))))
@@ -192,12 +247,6 @@ export class HomePage {
       .sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at));
     const came = this.came(asks);
 
-    if (this.view === "now") {
-      // Nothing waits: the drawing alone, and a line that says so.
-      const needs = asking.length ? this.asks(asking) : `<p class="front-quiet front-calm">${escape(this.options.words.nothingNeeds)}</p>`;
-      this.draw(`<div class="front-column">${needs}</div>`, false);
-      return;
-    }
     const first = this.away(came);
     const second = this.working(busy, jobs);
     const html = first ? `<div class="front-column">${first}</div><div class="front-column">${second}</div>` : `<div class="front-column">${second}</div>`;
@@ -230,7 +279,7 @@ export class HomePage {
   }
 
   private knownAt(address: Address): ResidentNow | undefined {
-    return this.world?.known.find((r) => r.about.id === address.resident && r.about.machine === address.machine);
+    return this.named.get(keyOf(address));
   }
 
   /** What it is called: its conversation's name, or who it is. */
@@ -250,7 +299,7 @@ export class HomePage {
     if (!r) return name;
     const { words } = this.options;
     const who = this.someone(r);
-    const project = r.town ? (this.world?.towns.find((town) => town.town === r.town)?.record.name ?? r.town) : "";
+    const project = r.town ? (this.projects.get(r.town) ?? r.town) : "";
     const called = r.about.origin.kind === "colleague" ? words.colleagueOf(this.nameOf(r.about.origin.asked_by)) : "";
     return [name, who === name ? "" : who, project, called].filter(Boolean).join("\n");
   }
@@ -276,8 +325,7 @@ export class HomePage {
   private device(machine: string): string {
     const owner = this.world?.assisting.get(machine);
     if (owner !== undefined) return `<span class="front-device" title="${escape(this.options.words.assistAgents(owner))}">${glyph("colleague", 16)}</span>`;
-    const node = this.world?.nodes.find((one) => one.name === machine);
-    const form = node && "Ok" in node.facts ? (node.facts.Ok.form ?? "desktop") : "desktop";
+    const form = this.machines.get(machine) ?? "desktop";
     return `<span class="front-device" title="${escape(machine)}">${glyph(form, 16)}</span>`;
   }
 
@@ -350,7 +398,7 @@ export class HomePage {
     const words = this.options.words;
     const said = failed
       ? words.failed(event.reason ?? event.how)
-      : (event.said ?? (r?.now?.last_compacted ? words.compacted : r?.now?.last_said) ?? "");
+      : event.compacted ? words.compacted : event.said ?? "";
     return { key, address: event.who, at: new Date(event.at), failed, said, r };
   }
 
@@ -362,15 +410,19 @@ export class HomePage {
     // there is nothing in that for the user to do. Only one that is there
     // and could not answer is.
     const unanswered = away.unasked.filter((u) => !u.offline);
+    const retry = this.options.retry ? `<button type="button" class="front-begin-link" data-front-retry>${t("重试", "Retry")}</button>` : "";
     const missing = away.trouble
-      ? `<p class="front-missing wrong" title="${escape(away.trouble)}">${escape(words.awayTrouble(away.trouble))}</p>`
+      ? `<p class="front-missing wrong" title="${escape(away.trouble)}">${escape(words.awayTrouble(away.trouble))} ${retry}</p>`
       : unanswered.length
-        ? `<p class="front-missing" title="${escape(unanswered.map((u) => (u.why ? `${u.machine}: ${u.why}` : u.machine)).join("\n"))}">${escape(words.unasked(unanswered.map((u) => u.machine).join(words.listSeparator)))}</p>`
+        ? `<p class="front-missing" title="${escape(unanswered.map((u) => (u.why ? `${u.machine}: ${u.why}` : u.machine)).join("\n"))}">${escape(words.unasked(unanswered.map((u) => u.machine).join(words.listSeparator)))} ${retry}</p>`
         : "";
     const span = words.lasted(Math.max(0, this.now.getTime() - lastVisit.getTime()));
+    const more = Math.max(0, came.length - this.results);
+    const rest = more ? `<button class="front-more" type="button" data-front-more>${t(`还有 ${more} 段对话`, `${more} more conversations`)} ${glyph("chevron", 14)}</button>` : "";
+    const waiting = away.pending ? `<p class="front-quiet" role="status">${t("正在读取早期记录…", "Reading earlier results…")}</p>` : "";
     const list = came.length
-      ? `<ol class="front-results">${came.map((one) => this.result(one)).join("")}</ol>`
-      : `<p class="front-quiet">${escape(words.nothingAway)}</p>`;
+      ? `<ol class="front-results">${came.slice(0, this.results).map((one) => this.result(one)).join("")}</ol>${rest}${waiting}`
+      : waiting || (missing ? "" : `<p class="front-quiet">${escape(words.nothingAway)}</p>`);
     // The line of the time away is drawn where something came back along it.
     const line = came.length ? this.timeline(came, lastVisit) : "";
     return `<section class="front-part front-away"><h2 class="front-title"><span>${escape(words.away)}</span><span class="front-count">${escape(span)}</span></h2>${line}${list}${missing}</section>`;
@@ -385,7 +437,7 @@ export class HomePage {
     const span = Math.max(1, this.now.getTime() - start);
     const random = seeded(`away:${start}`);
     const line = ruled([2, 6], [998, 6], 1.6, random);
-    const marks = came
+    const marks = came.slice(0, this.results)
       .map((one) => {
         const left = Math.min(100, Math.max(0, ((one.at.getTime() - start) / span) * 100));
         const name = this.nameOf(one.address);
@@ -414,8 +466,10 @@ export class HomePage {
     const top: ResidentNow[] = [];
     for (const r of busy) {
       const asker = r.about.origin.kind === "colleague" ? keyOf(r.about.origin.asked_by) : null;
-      if (asker && keys.has(asker)) under.set(asker, [...(under.get(asker) ?? []), r]);
-      else top.push(r);
+      if (asker && keys.has(asker)) {
+        if (!under.has(asker)) under.set(asker, []);
+        under.get(asker)!.push(r);
+      } else top.push(r);
     }
     const rows = top.length
       ? `<ul class="front-rows">${top.map((r) => this.row(r, under.get(keyOf(addressOf(r))) ?? [])).join("")}</ul>`
@@ -460,6 +514,11 @@ export class HomePage {
       }
     }
     this.redraw();
+    if (act === "ask") this.board.querySelector(".front-jobs .jobs-confirm")?.scrollIntoView({ block: "nearest" });
+  }
+
+  private key(job: RunningJob): string {
+    return JSON.stringify([job.machine, job.job, job.started_at]);
   }
 
   private job(job: RunningJob): string {
@@ -468,7 +527,7 @@ export class HomePage {
     const by = owner ? this.nameOf(owner) : words.aPage("page" in job.owner ? job.owner.page.page : "");
     const whose = worksFor(this.world?.others, job.machine, job.job);
     const lasted = words.lasted(Math.max(0, this.now.getTime() - Date.parse(job.started_at)));
-    const first = job.command.split("\n")[0] ?? "";
+    const first = job.command.split("\n", 1)[0] ?? "";
     const about = [job.command, words.startedBy(by), whose ? words.forAccounts(whose) : ""].filter(Boolean).join("\n");
     const key = escape(`${job.machine}\n${job.job}`);
     const stop = this.options.stopJob
@@ -478,11 +537,12 @@ export class HomePage {
     const busy = this.stopping.has(`${job.machine}\n${job.job}`) ? " disabled" : "";
     const asking =
       this.confirming === `${job.machine}\n${job.job}`
-        ? `<div class="jobs-confirm"><span${why ? ` title="${escape(why)}"` : ""}>${escape(why ? words.jobNotStopped : words.stopJobAsk)}</span><button class="ask-button" type="button" data-job="${key}" data-act="cancel">${escape(words.cancel)}</button><button class="ask-button ask-primary" type="button" data-job="${key}" data-act="stop"${busy}>${escape(words.stopJob)}</button></div>`
+        ? `<div class="jobs-confirm"><span role="status">${escape(why ? `${words.jobNotStopped} ${why}` : busy ? t("正在停止…", "Stopping…") : words.stopJobAsk)}</span><button class="ask-button" type="button" data-job="${key}" data-act="cancel"${busy}>${escape(words.cancel)}</button><button class="ask-button ask-primary" type="button" data-job="${key}" data-act="stop"${busy}>${escape(words.stopJob)}</button></div>`
         : "";
-    return `<li><div class="front-job-line"><a class="front-job" href="${escape(fileLink(job.machine, job.output, true))}" title="${escape(about)}">
-      <span class="front-job-glyph" aria-hidden="true">${glyph("command", 16)}</span><code class="front-command">${escape(first)}</code>${whose ? `<span class="front-whose">${glyph("person", 12)}<span>${escape(whose)}</span></span>` : ""}${this.device(job.machine)}<span class="front-for">${escape(lasted)}</span>
-    </a>${stop}</div>${asking}</li>`;
+    return `<li><div class="front-job-line"><button type="button" aria-haspopup="dialog" class="front-job" data-running="${escape(this.key(job))}" title="${escape(about)}">
+      <span class="front-job-glyph" aria-hidden="true">${glyph("terminal", 16)}</span><code class="front-command">${escape(first)}</code>
+      <span class="front-job-meta">${this.device(job.machine)}<span>${escape(job.machine)}</span>${whose ? `<span>${escape(whose)}</span>` : ""}<span>${escape(lasted)}</span></span>
+    </button>${stop}</div>${asking}</li>`;
   }
 }
 

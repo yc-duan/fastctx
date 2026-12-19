@@ -10,18 +10,41 @@
 use crate::Node;
 use crate::attachments::kept_here::Passing;
 use fastctx_content::v2::{JobFacts, JobOutput, Kind as _};
-use fastctx_types::JobId;
 use fastctx_types::access::Written;
+use fastctx_types::{JobId, ResidentId, run_facts::OutputNoteMatch};
 use std::sync::Arc;
 
 /// The bytes of one part of a job's output most read out at a time.
 const READ: u32 = 1 << 20;
 
-/// The output at `path` of `job`, run on `written` (of the network it
-/// names, where it names one), from the copy here, and whether it is whole:
-/// whole, or what came of it while the machine is away; none otherwise, the
-/// machine itself asked then.
-pub(crate) async fn output(node: &Arc<Node>, written: &Written, job: &JobId, path: &str) -> Option<(Passing, bool)> {
+pub(super) struct Copy {
+    pub file: Passing,
+    pub whole: bool,
+    pub notes: Vec<OutputNoteMatch>,
+}
+
+// The path is only an index hint. Ownership, job and path are checked
+// against the actual retained record below.
+fn conversation(path: &str) -> Option<ResidentId> {
+    let mut parts = path.rsplit(['/', '\\']);
+    parts.next()?;
+    if parts.next()? != "out" {
+        return None;
+    }
+    let dir = parts.next()?;
+    if parts.next()? != "conversations" {
+        return None;
+    }
+    dir.split('_').next()?.parse().ok()
+}
+
+pub(super) async fn output(
+    node: &Arc<Node>,
+    written: &Written,
+    job: &JobId,
+    path: &str,
+    serving: Option<ResidentId>,
+) -> Option<Copy> {
     let library = node.assets.as_ref()?.library.clone();
     let machine = written.name.clone();
     let away = crate::timeline::copy::away(node, &machine);
@@ -32,13 +55,28 @@ pub(crate) async fn output(node: &Arc<Node>, written: &Written, job: &JobId, pat
     let asking = node.clone();
     let (job, path) = (job.clone(), path.to_string());
     let folder = node.world.path().join("passing");
-    fastctx_platform::task::blocking(move || -> Option<(Passing, bool)> {
+    fastctx_platform::task::blocking(move || -> Option<Copy> {
         // The one scope read here that holds the job: two that do say
         // nothing of which (as the record's own copy does, §28.34). Its
         // conversation's, or the records of the account it ran for (§28.58).
-        let held: Vec<_> = crate::timeline::copy::job_facts(&asking, &job)
+        let scope = match &serving {
+            Some(resident) => Some(crate::timeline::scope_of(&asking, resident).ok()??.1),
+            None => None,
+        };
+        let id = serving.or_else(|| conversation(&path));
+        let held: Vec<_> = crate::timeline::copy::job_facts(&asking, &job, id.as_ref(), scope.as_deref())
             .into_iter()
             .filter(|(scope, _, _, _)| hub.as_ref().is_none_or(|hub| scope.hub.as_deref() == Some(hub.as_str())))
+            .filter(|(scope, _, _, entry)| {
+                let Ok(record) = serde_json::from_slice::<serde_json::Value>(&entry.body) else { return false };
+                let Some(name) = record["machine"].as_str() else { return false };
+                let same = name == machine.as_str()
+                    || asking.links().iter().any(|link| {
+                        scope.hub.as_deref() == Some(link.hub().as_str())
+                            && name.parse().is_ok_and(|recorded| link.view().same(&recorded, &machine))
+                    });
+                same && (record["output"].as_str() == Some(&path) || record["stderr"].as_str() == Some(&path))
+            })
             .collect();
         let [(scope, facts, named, entry)] = held.try_into().ok()?;
         let output = format!("{}{}", JobOutput::STREAM, facts.strip_prefix(JobFacts::STREAM).unwrap_or_default());
@@ -46,11 +84,9 @@ pub(crate) async fn output(node: &Arc<Node>, written: &Written, job: &JobId, pat
         if !crate::assets::lazy::held(&asking, &scope, &output) {
             return None;
         }
+        let holding = scope.holding;
         let scope = scope.key;
         let record: serde_json::Value = serde_json::from_slice(&entry.body).ok()?;
-        if record.get("machine").and_then(serde_json::Value::as_str) != Some(machine.as_str()) {
-            return None;
-        }
         let part = if record.get("output").and_then(serde_json::Value::as_str) == Some(path.as_str()) {
             "output"
         } else if record.get("stderr").and_then(serde_json::Value::as_str) == Some(path.as_str()) {
@@ -67,7 +103,13 @@ pub(crate) async fn output(node: &Arc<Node>, written: &Written, job: &JobId, pat
                 .get("missing")
                 .and_then(serde_json::Value::as_array)
                 .is_some_and(|missing| missing.iter().any(|lost| lost.as_str() == Some(part)));
-            (!lost).then(|| end.get(part).and_then(serde_json::Value::as_u64)).flatten()
+            let bytes = end.get(part)?.as_u64()?;
+            // An executor that ran out of space may have closed a shorter
+            // log. All of that retained prefix is immutable, just as when
+            // reading it directly. A missing archive block is different.
+            let loss = if part == "output" { "output_lost" } else { "stderr_lost" };
+            let retained = record.get(loss).and_then(|loss| loss["kept_bytes"].as_u64());
+            (!lost || retained == Some(bytes)).then_some(bytes)
         });
         if length.is_none() && !away {
             return None;
@@ -120,7 +162,29 @@ pub(crate) async fn output(node: &Arc<Node>, written: &Written, job: &JobId, pat
         if (!whole && !away) || (at == 0 && length.is_none()) {
             return None;
         }
-        Some((passing, whole))
+        if library.holding(&scope).ok()? != Some(holding) {
+            return None;
+        }
+        let notes = if part == "output"
+            && let Some(owner) = record
+                .get("owner")
+                .and_then(|value| serde_json::from_value::<fastctx_types::Address>(value.clone()).ok())
+            && asking.is_me(&owner.machine)
+            && let Some(call) = record["call_id"].as_str()
+            && let Some(executor) = record["machine"].as_str().and_then(|name| name.parse().ok())
+            && crate::timeline::scope_of(&asking, &owner.resident).ok().flatten().is_some_and(|(_, name)| name == scope)
+        {
+            crate::run_facts::storage::archived_notes(
+                &asking.world.conversation(&owner.resident),
+                call,
+                &executor,
+                &job,
+            )
+            .ok()?
+        } else {
+            Vec::new()
+        };
+        Some(Copy { file: passing, whole, notes })
     })
     .await
 }

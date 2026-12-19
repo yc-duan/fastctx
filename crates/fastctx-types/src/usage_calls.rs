@@ -99,7 +99,10 @@ impl UsageCallsQuery {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageCallsSum {
     pub usd: Usd,
-    /// Of `usd`, what went on Fable models.
+    /// The subset charged against separate usage credits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<Usd>,
+    /// Of `usd`, what went on Fable models within the subscription.
     #[serde(default)]
     pub fable_usd: Usd,
     /// New input, read from the cache and written to it.
@@ -116,8 +119,20 @@ pub struct CallPerson {
     pub with_machine: bool,
 }
 
+/// Fast mode is observed on the individual request. Its funding source
+/// depends on the login that was active when its host process started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FastBilling {
+    Credits,
+    Api,
+    Unknown,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageCall {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast: Option<FastBilling>,
     pub cursor: CallCursor,
     pub who: Option<HubAccount>,
     /// Claude's unobserved auxiliary requests have neither model nor tokens.

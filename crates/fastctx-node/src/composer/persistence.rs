@@ -78,6 +78,8 @@ pub(super) struct Prepared {
     deleted: Vec<documents::Key>,
     records: Vec<Record>,
     pub bytes: usize,
+    pub discarded: HashSet<fastctx_types::NoticeId>,
+    returned: Vec<fastctx_types::NoticeId>,
 }
 
 pub(super) fn prepare(id: &ResidentId, state: &mut Stored) -> Result<Prepared, Failure> {
@@ -157,7 +159,32 @@ pub(super) fn prepare(id: &ResidentId, state: &mut Stored) -> Result<Prepared, F
         + texts.iter().map(TextWrite::bytes).sum::<usize>()
         + deleted.iter().map(documents::Key::bytes).sum::<usize>()
         + records.iter().map(|record| record.name.len() + record.content.len()).sum::<usize>();
-    Ok(Prepared { owner, previous, revision: state.revision, content, texts, deleted, records, bytes })
+    let mut discarded = std::mem::take(&mut state.discarded);
+    if !discarded.is_empty() {
+        for file in state.documents().flat_map(|document| document.attachments.iter()) {
+            discarded.remove(&file.id);
+        }
+        for flight in state.sending.iter().chain(&state.pending) {
+            if let fastctx_types::residents::Notice::Attached { message, .. } = &flight.delivery.notice {
+                for file in &message.attachments {
+                    discarded.remove(&file.id);
+                }
+            }
+        }
+    }
+    let returned = std::mem::take(&mut state.returned);
+    Ok(Prepared {
+        owner,
+        previous,
+        revision: state.revision,
+        content,
+        texts,
+        deleted,
+        records,
+        bytes,
+        discarded,
+        returned,
+    })
 }
 
 impl Prepared {
@@ -186,6 +213,13 @@ impl Prepared {
                 "INSERT INTO composers(owner,revision,content) VALUES(?1,?2,?3)",
                 params![self.owner, revision, self.content],
             )?;
+        }
+        let rows = crate::records::Rows::in_transaction(transaction, &self.owner);
+        for id in self.returned {
+            crate::codex::steering::resolved(&rows, id.as_str())?;
+        }
+        for id in self.discarded {
+            crate::attachments::index::detach(&rows, &id)?;
         }
         for text in self.texts {
             text.commit(transaction)?;

@@ -20,7 +20,7 @@ pub(super) fn run(directory: &ConversationDir) -> io::Result<()> {
                 Ok(Some((value, at)))
             })?;
             let Some((old, at)) = old else { break };
-            handovers::put(directory, old.clone(), at)?;
+            handovers::put(directory, old.clone(), handovers::Publication::Import(at))?;
             let imported = records::read_background(directory, |rows| {
                 handovers::get(rows, &old.id)?
                     .ok_or_else(|| fastctx_storage::Error::new("imported handover is missing"))

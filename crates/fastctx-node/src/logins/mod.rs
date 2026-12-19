@@ -27,6 +27,7 @@ mod search_progress;
 mod sign_in;
 pub(crate) mod sign_in_refresh;
 mod snapshot;
+pub(crate) use snapshot::claude_billing;
 pub(crate) mod submitted;
 pub(crate) mod watch;
 pub(crate) mod workbench;
@@ -40,9 +41,9 @@ use std::sync::atomic::AtomicBool;
 use fastctx_hosts::inventory::walk;
 use fastctx_install::apply::{self, Host, Standing};
 use fastctx_types::AgentName;
-use fastctx_types::agents::{AgentHome, AgentLimits, Fact, HomeFound, Integration};
+use fastctx_types::agents::{AgentHome, HomeFound, Integration};
 use fastctx_types::ipc::Failure;
-use fastctx_types::logins::{Found, LoginChange, MachineLogins};
+use fastctx_types::logins::{Found, MachineLogins};
 
 use crate::Node;
 
@@ -57,9 +58,6 @@ pub(crate) struct Logins {
     scanning: AtomicBool,
     /// The searches of the chosen folders under way.
     searches: folders::Searches,
-    /// The change running in each login, or the last one since the node
-    /// started: its agent, directory and steps.
-    changes: Mutex<Vec<(AgentName, PathBuf, LoginChange)>>,
     /// Changes of the list happen one at a time, as `fastctx apply` does.
     changing: crate::ranked::LoginChanges,
     /// The listed logins whose tools were not brought up to date by
@@ -263,16 +261,6 @@ fn owner<'a>(homes: &'a [AgentHome], transcript: &Path) -> Option<&'a Path> {
     crate::homes::limits_home(homes, transcript).map(|home| home.dir.as_path())
 }
 
-/// The limits of the Claude login `dir` as its sessions last read them:
-/// Claude Code reads them only in a session at work, and its usage ledger
-/// keeps the last reading past that session and its conversation.
-fn claude_limits(node: &Node, dir: &Path) -> Fact<AgentLimits> {
-    match crate::usage::last_limits(node, "claude", dir) {
-        Some(limits) => Fact::known(limits),
-        None => Fact::unavailable("no session in this login has read its limits yet"),
-    }
-}
-
 /// Turns the automatic naming of new conversations in a Codex login here on
 /// or off. Known only for Codex; a login the scan does not yet list is added
 /// to the record so the setting is kept.
@@ -324,10 +312,9 @@ pub(crate) fn set_week(
     Ok(())
 }
 
-/// What is paused on some login here changed (`crate::risk`): the login
-/// list, which tells each login's pauses, is worked out again.
+/// Notify readers of the pause overlay without rescanning host installations.
 pub(crate) fn pauses_changed(node: &Node) {
-    snapshot::ask(node);
+    changed(node);
 }
 
 /// Resets what everyone has used of this week of the Claude Code login `dir`

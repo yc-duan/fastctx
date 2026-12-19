@@ -1,5 +1,7 @@
 // Figures as a ledger writes them: short, and the same width in a column.
 
+import { english, t } from "../labels";
+
 export function tokens(count: number): string {
   if (count < 1000) return String(count);
   if (count < 1e6) return `${(count / 1000).toFixed(count < 1e4 ? 1 : 0)}k`;
@@ -15,7 +17,8 @@ export function dollars(amount: number): string {
 }
 
 export function seconds(amount: number): string {
-  if (amount >= 60) return `${Math.floor(amount / 60)}m ${String(Math.round(amount % 60)).padStart(2, "0")}s`;
+  const rounded = Math.round(amount);
+  if (rounded >= 60) return `${Math.floor(rounded / 60)}m ${String(rounded % 60).padStart(2, "0")}s`;
   return `${amount.toFixed(amount < 10 ? 1 : 0)}s`;
 }
 
@@ -32,13 +35,15 @@ export function clock(at: Date): string {
  *  weekday. */
 export function resetsSaid(at: Date, now: Date): string {
   const left = at.getTime() - now.getTime();
-  if (left <= 0) return "已重置";
+  if (left <= 0) return t("已重置","Reset");
   if (left < 86400000) {
-    const minutes = Math.round(left / 60000);
+    const minutes = Math.max(1,Math.round(left / 60000));
     const hours = Math.floor(minutes / 60);
+    if (english()) return hours ? `${hours}h ${two(minutes % 60)}m` : `${minutes}m`;
     return hours ? `${hours} 小时 ${two(minutes % 60)} 分后` : `${minutes} 分后`;
   }
   const hours = Math.round(left / 3600000);
+  if (english()) return hours % 24 ? `${Math.floor(hours/24)}d ${hours%24}h` : `${hours/24}d`;
   return hours % 24 ? `${Math.floor(hours / 24)} 天 ${hours % 24} 小时后` : `${hours / 24} 天后`;
 }
 
@@ -46,7 +51,8 @@ export function resetsSaid(at: Date, now: Date): string {
  *  hour, in hours within the day, else in days. */
 export function agoSaid(at: number, now: number): string {
   const minutes = Math.max(0, Math.round((now - at) / 60000));
-  if (minutes < 1) return "刚才";
+  if (minutes < 1) return t("刚才","Just now");
+  if (english()) return minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
   if (minutes < 60) return `${minutes} 分钟前`;
   const hours = Math.round(minutes / 60);
   return hours < 24 ? `${hours} 小时前` : `${Math.round(hours / 24)} 天前`;
@@ -55,11 +61,13 @@ export function agoSaid(at: number, now: number): string {
 const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 /** A day as a person says it: the month, the day, the weekday. */
 export function dated(at: Date, weekday = true): string {
+  if (document.documentElement.lang === "en") return at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(weekday ? { weekday: "short" } : {}) });
   return `${at.getMonth() + 1} 月 ${at.getDate()} 日${weekday ? `　${weekdays[at.getDay()]}` : ""}`;
 }
 /** A moment as a row says it: the month, the day and the time, the year
  *  before them where it is not this one. */
 export function moment(at: Date, now: Date): string {
+  if (english()) return `${at.toLocaleDateString("en-US",{month:"short",day:"numeric",...(at.getFullYear()!==now.getFullYear()?{year:"numeric"}:{})})} ${two(at.getHours())}:${two(at.getMinutes())}`;
   const year = at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()} 年 `;
   return `${year}${at.getMonth() + 1} 月 ${at.getDate()} 日 ${two(at.getHours())}:${two(at.getMinutes())}`;
 }

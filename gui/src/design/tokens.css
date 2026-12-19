@@ -21,8 +21,6 @@
   --body-size: 16px;
   --font-reading: "Reading", "IBM Plex Serif", "Noto Sans SC", "Microsoft YaHei UI", serif;
   --font-emphasis: "Emphasis", var(--font-reading);
-  /* Titles of 20px and more: a page's name, a conversation's. */
-  --font-display: "Display", var(--font-emphasis);
   --font-code: "Rec Mono Linear", "Cascadia Mono", "Reading", "Noto Sans SC", monospace;
   --code-axes: "MONO" 1, "CASL" 0, "slnt" 0;
 
@@ -63,6 +61,9 @@
   --column: calc(var(--body-size) * 48);
   --gutter-wide: clamp(16px, 4.5vw, 36px);
   --gutter: var(--gutter-wide);
+  --page-measure: 64rem;
+  --page-width: min(calc(100% - 2 * var(--gutter)), var(--page-measure));
+  --page-chapter-gap: clamp(36px, 6cqi, 92px);
 
   /* Space, on a 4px step. */
   --space-1: 4px;
@@ -222,7 +223,7 @@
   --text: #f8f8f6;
   --text-strong: #f5f2e8;
   --text-2: #bcbcb9;
-  --text-3: #989898;
+  --text-3: #a3a29f;
   --text-quote: #c3c2b7;
 
   --accent: #d97757;
@@ -291,7 +292,7 @@
   --text: #fbfbfc;
   --text-strong: #fbfbfc;
   --text-2: #aaaaab;
-  --text-3: #838484;
+  --text-3: #939494;
   --text-quote: #c7c6c7;
 
   --accent: #c2c4c7;
@@ -349,9 +350,9 @@
 
   --text: #0d0d0d;
   --text-strong: #0d0d0d;
-  --text-2: #797569;
-  --text-3: #9a968b;
-  --text-quote: #797569;
+  --text-2: #605d54;
+  --text-3: #736f65;
+  --text-quote: #605d54;
 
   --accent: #bf5d3a;
   --accent-bright: #8f452b;

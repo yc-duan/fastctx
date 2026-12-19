@@ -34,6 +34,12 @@ fn resident(resident: &mut ResidentNow) {
         optional(&mut now.title);
         optional(&mut now.first_words);
         optional(&mut now.last_said);
+        if let Some(end) = &mut now.last_end {
+            optional(&mut end.reason);
+            if let fastctx_types::session::TurnHow::Other(name) = &mut end.how {
+                shorten(name, TEXT);
+            }
+        }
         if let Some(trouble) = &mut now.trouble {
             shorten(&mut trouble.text, TEXT);
         }

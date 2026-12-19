@@ -156,17 +156,22 @@ export class TalkActs {
   /** Deletes `r`; `announced` when the asking already said it waits for its
    *  machine to come back. */
   delete(r: ResidentNow, announced = false): void {
+    void this.deleteConfirmed(r,announced).catch(()=>{});
+  }
+
+  /** Resolves only when the World has acknowledged or durably queued the request. */
+  deleteConfirmed(r:ResidentNow,announced=false):Promise<Forgetting>{
     this.show(r, { deleting: true });
-    const address = addressOf(r);
-    this.chain(address, async () => {
-      try {
-        // Its machine gone offline since it was asked, it is deleted there
-        // once it is back: said, unless the asking said so already.
-        const done = await within(this.options.forget(address));
+    const address=addressOf(r);
+    return this.chain(address,async()=>{
+      try{
+        const outcome=await within(this.options.forget(address));
         letGo(address);
-        if (done === "queued" && !announced) this.options.say(this.options.words.deleteAway(address.machine));
-      } catch (error) {
-        this.undo(address, "deleting", this.notDone(error, this.options.words.notDeleted), String(error instanceof Error ? error.message : error));
+        if(outcome==="queued"&&!announced)this.options.say(this.options.words.deleteAway(address.machine));
+        return outcome;
+      }catch(error){
+        this.undo(address,"deleting",this.notDone(error,this.options.words.notDeleted),String(error instanceof Error?error.message:error));
+        throw error;
       }
     });
   }
@@ -212,10 +217,11 @@ export class TalkActs {
     this.options.say(said, { detail });
   }
 
-  private chain(address: Address, act: () => Promise<void>): void {
+  private chain<T>(address: Address, act: () => Promise<T>): Promise<T> {
     const key = keyOf(address);
     this.pending.set(key, (this.pending.get(key) ?? 0) + 1);
-    const next = (this.chains.get(key) ?? Promise.resolve()).then(act).finally(() => {
+    const done=(this.chains.get(key)??Promise.resolve()).then(act);
+    const next=done.then(()=>{},()=>{}).finally(()=>{
       const left = (this.pending.get(key) ?? 1) - 1;
       if (left) this.pending.set(key, left);
       else this.pending.delete(key);
@@ -223,5 +229,6 @@ export class TalkActs {
       this.options.refresh();
     });
     this.chains.set(key, next);
+    return done;
   }
 }

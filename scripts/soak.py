@@ -4,8 +4,8 @@ A real node held to a small server: two cores, two gigabytes, and a disk of its 
 hundred operations a second, slowed further and hung now and then. Its World and its Codex home
 are on that disk, a sparse ext4 file on a loop device; it runs in a slice of its own, while its
 hub, the patrol machine, the drill and the model mock run on the other cores. The drill
-(`crates/fastctx-hub/tests/soak_drill`) loads it, makes things go wrong, and holds what it measured
-to the foundation's numbers.
+(`crates/fastctx-hub/tests/soak_drill`) checks delivery, liveness and recovery, and reports
+performance under these conditions separately in soak-result.json.
 
     sudo python3 scripts/soak.py --kernel K --drill D --codex C [--minutes 30] [--scale ci|full] [--root DIR]
 
@@ -120,11 +120,12 @@ def main():
     mock = Mock(keep=200)
     passed = False
     with Disk(root) as disk:
-        # The node's user's home is on its disk, its World where a release keeps it there and
-        # Codex's home beside it, as on a server: so whatever its Codex starts of the World's finds
-        # this World, as it would there.
+        # Codex starts its tools without the drill's FASTCTX_HOME. Use
+        # the same default as the binary under test so those tools rejoin
+        # this node instead of opening a second installation.
         home = disk.mount / "home"
-        world = home / ".fastctx"
+        version = subprocess.check_output([args.kernel, "--version"], text=True, timeout=30)
+        world = home / (".fastctx-dev" if "(development build)" in version else ".fastctx")
         codex_home = home / ".codex"
         try:
             codex_home.mkdir(parents=True)

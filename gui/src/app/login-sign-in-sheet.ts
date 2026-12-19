@@ -156,9 +156,9 @@ export class LoginSignInSheet {
       const typed = sheet.body.querySelector<HTMLInputElement>("input[name=code]")?.value ?? "";
       sheet.body.innerHTML = `${head}
         <p class="si-lead">在任一设备的浏览器中打开下面的链接，选择 Google 账号。页面随后显示授权码；将授权码，或该页面的网址，粘贴到下方。</p>
-        <div class="code-box code-line si-link"><code class="mono" title="${escape(stage.url)}">${escape(stage.url)}</code>${copyButton(stage.url, "复制链接")}</div>
+        <div class="code-box code-line si-link"><code title="${escape(stage.url)}">${escape(stage.url)}</code>${copyButton(stage.url, "复制链接")}</div>
         <button class="quiet-button si-open" type="button" data-open-link>在浏览器中打开</button>
-        <label class="field"><span class="field-label">授权码或网址</span><input name="code" class="mono" type="text" autocomplete="off" spellcheck="false" autocapitalize="off"${off}><span class="field-hint">链接 ${stage.minutes} 分钟内有效。授权码只交给这台机器上的登录程序，不予保存。</span></label>
+        <label class="field"><span class="field-label">授权码或网址</span><input name="code" type="text" autocomplete="off" spellcheck="false" autocapitalize="off"${off}><span class="field-hint">链接 ${stage.minutes} 分钟内有效。授权码只交给这台机器上的登录程序，不予保存。</span></label>
         <p class="sheet-note" role="alert"${stage.why ? "" : " hidden"}>${escape(stage.why ?? "")}</p>
         <footer class="sheet-foot"><span></span><button class="sheet-go" type="button" data-finish${off}>${stage.finishing ? "正在登录…" : "完成登录"}</button></footer>`;
       // What was typed stays while the reader is told what to change in

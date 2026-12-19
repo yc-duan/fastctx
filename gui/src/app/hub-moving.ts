@@ -6,6 +6,7 @@
 // switched, say who has not followed yet, with the old place's forwarding
 // stopped and its data deleted from there.
 
+import { hostOf, withPort } from "./address";
 import { copyButton, copyFrom } from "./copy-button";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -126,7 +127,7 @@ export class HubMoving {
     const seen = target.seen ? [hostOf(target.seen)] : [];
     const cards = (target.interfaces ?? []).map((one) => one.address).filter((address) => !seen.includes(address));
     const choice = (host: string, note: string, checked: boolean) =>
-      `<label class="choice map-card-choice"><input type="checkbox" name="host" value="${escape(host)}"${checked ? " checked" : ""}><span class="mono">${escape(host)}</span><span class="choice-note">${escape(note)}</span></label>`;
+      `<label class="choice map-card-choice"><input type="checkbox" name="host" value="${escape(host)}"${checked ? " checked" : ""}><span>${escape(host)}</span><span class="choice-note">${escape(note)}</span></label>`;
     const confirm = this.options.confirm;
     confirm.ask({
       title: words.moveTitle(machine),
@@ -137,7 +138,7 @@ export class HubMoving {
           ...seen.map((host) => choice(host, words.directSeen, true)),
           ...cards.map((host) => choice(host, words.directCard, !seen.length)),
         ].join("")}</div></fieldset>
-        <label class="field map-card-port"><span class="field-label">${escape(words.directPort)}</span><input class="mono" name="port" inputmode="numeric" value="${choosing.port ?? HUB_PORT}" autocomplete="off" spellcheck="false" required></label>
+        <label class="field map-card-port"><span class="field-label">${escape(words.directPort)}</span><input name="port" inputmode="numeric" value="${choosing.port ?? HUB_PORT}" autocomplete="off" spellcheck="false" required></label>
         ${typedName(words.typeName(choosing.hub.name))}`,
       go: words.moveGo,
       act: async () => {
@@ -276,7 +277,7 @@ export class HubMoving {
       move.waiting?.kind === "service" && !move.error
         ? move.to === here
           ? `<p class="panel-said">${escape(words.moveInstallHere)}</p><div class="move-acts">${button("arrive", words.moveInstall)}</div>`
-          : `<p class="panel-said">${escape(words.moveInstallThere(move.to))}</p><p class="move-command"><code class="mono">${escape(words.moveInstallCommand(move.waiting.os))}</code>${copyButton(words.moveInstallCommand(move.waiting.os), words.moveCopy, `data-move-act="copy"`)}</p>`
+          : `<p class="panel-said">${escape(words.moveInstallThere(move.to))}</p><p class="move-command"><code>${escape(words.moveInstallCommand(move.waiting.os))}</code>${copyButton(words.moveInstallCommand(move.waiting.os), words.moveCopy, `data-move-act="copy"`)}</p>`
         : "";
     const following = move.following;
     const old = following
@@ -355,17 +356,6 @@ export class HubMoving {
 
 function button(act: string, label: string, extra = ""): string {
   return `<button class="text-button quiet-button" type="button" data-move-act="${act}"${extra ? ` ${extra}` : ""}><span>${escape(label)}</span></button>`;
-}
-
-/** The host of an address that may carry a port. */
-function hostOf(address: string): string {
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(address);
-  if (bracketed) return bracketed[1]!;
-  return /^[^:]+:\d+$/.test(address) ? address.slice(0, address.lastIndexOf(":")) : address;
-}
-
-function withPort(host: string, port: number): string {
-  return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
 /** Whether `host` is an IP address rather than a name. */

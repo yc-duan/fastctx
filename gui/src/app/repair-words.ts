@@ -3,7 +3,7 @@
 // update view.
 
 /** The layers a repair goes through, as the repair names them. */
-export type RepairLayer = "package" | "controller" | "records" | "program" | "service" | "application" | "node" | "reopen";
+export type RepairLayer = "package" | "controller" | "records" | "program" | "terminal" | "service" | "application" | "node" | "reopen";
 
 export interface RepairWords {
   repair: string;
@@ -35,6 +35,7 @@ export const zhRepair: RepairWords = {
     controller: "准备修复",
     records: "记录",
     program: "程序",
+    terminal: "终端命令",
     service: "后台服务",
     application: "应用",
     node: "连接",
@@ -59,6 +60,7 @@ export const enRepair: RepairWords = {
     controller: "Preparing",
     records: "Records",
     program: "Program",
+    terminal: "Terminal command",
     service: "Background service",
     application: "Application",
     node: "Connection",

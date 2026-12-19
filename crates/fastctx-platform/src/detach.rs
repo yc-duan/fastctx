@@ -29,6 +29,13 @@ pub struct DetachedProcess {
     pub ends_with_starters_job: bool,
 }
 
+#[cfg(unix)]
+mod supervisor;
+#[cfg(windows)]
+pub use spawn_detached as spawn_supervisor;
+#[cfg(unix)]
+pub use supervisor::spawn_supervisor;
+
 /// Starts `program` with `args` in `cwd` with exactly the environment `env`,
 /// and returns once it is running on its own. `program` and `cwd` must be
 /// absolute; no search path is consulted.
@@ -38,14 +45,18 @@ pub fn spawn_detached(
     cwd: &Path,
     env: &[(OsString, OsString)],
 ) -> io::Result<DetachedProcess> {
+    check_launch(program, cwd, env)?;
+    imp::spawn_detached(program, args, cwd, env)
+}
+
+fn check_launch(program: &Path, cwd: &Path, env: &[(OsString, OsString)]) -> io::Result<()> {
     if !program.is_absolute() || !cwd.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "program and working directory must be absolute paths",
         ));
     }
-    check_environment(env)?;
-    imp::spawn_detached(program, args, cwd, env)
+    check_environment(env)
 }
 
 /// Rejects what the system would misread: an empty name, a name holding `=`
@@ -72,13 +83,27 @@ pub(crate) fn check_environment(env: &[(OsString, OsString)]) -> io::Result<()> 
 }
 
 #[cfg(unix)]
+fn command(program: &Path, args: &[&OsStr], cwd: &Path, env: &[(OsString, OsString)]) -> std::process::Command {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .envs(env.iter().map(|(name, value)| (name, value)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+#[cfg(unix)]
 mod imp {
     use std::ffi::{OsStr, OsString};
     use std::io::{self, Read as _};
     use std::os::fd::AsRawFd as _;
     use std::os::unix::process::CommandExt as _;
     use std::path::Path;
-    use std::process::{Command, Stdio};
 
     use super::DetachedProcess;
     use crate::identity::identity_of;
@@ -94,15 +119,7 @@ mod imp {
         // this pipe; both ends close on exec.
         let (mut pid_reader, pid_writer) = io::pipe()?;
         let pid_fd = pid_writer.as_raw_fd();
-        let mut command = Command::new(program);
-        command
-            .args(args)
-            .current_dir(cwd)
-            .env_clear()
-            .envs(env.iter().map(|(name, value)| (name, value)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        let mut command = super::command(program, args, cwd, env);
         // SAFETY: only async-signal-safe calls between fork and exec. The
         // first child starts a new session, forks once more, reports the new
         // PID and exits, so the process that execs belongs to init, not to

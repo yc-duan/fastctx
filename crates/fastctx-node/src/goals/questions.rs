@@ -67,7 +67,7 @@ pub(crate) async fn route(node: &Arc<Node>, id: &ResidentId, item: &Item, at: Ti
     let (node, id, runtime) = (node.clone(), id.clone(), tokio::runtime::Handle::current());
     fastctx_platform::task::spawn_blocking(move || -> io::Result<()> {
         crate::inbox::storage::initialize(&directory)?;
-        let bytes = serde_json::to_vec(&owing)?.len();
+        let bytes = fastctx_types::json_size(&owing)?;
         let paying = directory.clone();
         crate::records::write_then_at(
             &directory,

@@ -226,6 +226,13 @@ impl Words {
         self.pick("正在开启对话…", "Opening the conversation…")
     }
 
+    pub(crate) fn new_unconfirmed(&self) -> &'static str {
+        self.pick(
+            "新对话可能已经创建。请先查看最近的对话，再决定是否重发。",
+            "The conversation may have opened. Check recent conversations before sending again.",
+        )
+    }
+
     pub(crate) fn new_failed(&self) -> &'static str {
         self.pick("未能开启对话", "The conversation could not be opened")
     }
@@ -518,6 +525,18 @@ impl Words {
         self.pick("按电脑", "by computer")
     }
 
+    pub(crate) fn activity_more(&self) -> &'static str {
+        self.pick("更早改动", "Earlier changes")
+    }
+
+    pub(crate) fn activity_retry(&self) -> &'static str {
+        self.pick("重试", "Retry")
+    }
+
+    pub(crate) fn activity_partial(&self) -> &'static str {
+        self.pick("仅统计已读取的改动", "Only loaded changes are included")
+    }
+
     pub(crate) fn activity_quiet(&self) -> &'static str {
         self.pick("此时段没有文件改动", "No file was changed in this span")
     }
@@ -561,6 +580,10 @@ impl Words {
             Lang::En if count == 1 => "1 command".to_string(),
             Lang::En => format!("{count} commands"),
         }
+    }
+
+    pub(crate) fn activity_browse(&self) -> &'static str {
+        self.pick("浏览文件", "Browse files")
     }
 
     pub(crate) fn activity_open_file(&self) -> &'static str {

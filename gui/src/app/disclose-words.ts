@@ -73,45 +73,45 @@ export const zhDisclose: DiscloseWords = {
   remove: (agent) => `移除 ${agent}`,
   where: (machine, who) => `${machine}，${who}`,
   what: "关于接入",
-  about: (agent) => `你仍在自己的 ${agent} 中工作，它经由 Fastctx 通达你的每一台机器；所做之事，尽在「活动」中。`,
+  about: (agent) => `你仍在自己的 ${agent} 中工作，它可以通过 run 操作其他机器。经 run 执行的命令会记入「活动」。`,
   film: (agent) => ({
-    captions: [`你仍在自己的 ${agent} 中工作。`, "接入之后，它多了一个工具 run，经由 Fastctx 通达你的每一台机器。", "它经 run 所做之事，尽在「活动」中。"],
+    captions: [`你仍在自己的 ${agent} 中工作。`, "接入后，它可以用 run 操作你的各台机器。", "你可以在「活动」中查看它用 run 做了什么。"],
     activity: "活动",
   }),
   into: {
     tools: { title: "新增工具 run", line: "在你的各台机器上执行命令、读写文件，并在机器之间传送文件。" },
-    shell: { title: "停用自带的 shell", line: "命令改由 run 执行；Fastctx 未运行时，无法执行命令。" },
-    guidance: { title: "写入使用说明", line: "说明何时使用 run；原有内容不变。" },
-    limits: { title: "放宽输出上限", line: "单次工具输出不再截断，run 的结果完整送达。" },
-    plugin: { title: "安装 Fastctx 插件", line: "经 Claude Code 自身的命令安装；Fastctx 发起的对话借此收发消息、接受唤醒。" },
-    consent: { title: "免除逐项审批", line: "仅限 Fastctx 发起的对话；你自行开启的会话仍逐项请求批准。" },
-    legacy: { title: "接管旧版配置", line: "早期版本写入的配置，替换为当前版本。" },
+    shell: { title: "停用自带的 shell", line: "命令改由 run 执行。Fastctx 停止运行时，智能体也无法执行命令。" },
+    guidance: { title: "写入使用说明", line: "补充何时使用 run 的说明，保留原有内容。" },
+    limits: { title: "放宽输出上限", line: "提高单次工具输出上限。过长的命令输出可从文件继续读取。" },
+    plugin: { title: "安装 Fastctx 插件", line: "通过 Claude Code 安装。Fastctx 用它收发消息、唤醒对话。" },
+    consent: { title: "免除逐项审批", line: "仅限 Fastctx 发起的对话。你自己开的会话仍需逐项批准。" },
+    legacy: { title: "接管旧版配置", line: "用当前版本的设置替换旧版写入的内容。" },
   },
   out: {
     tools: { title: "移除工具 run", line: "此后不能再经 Fastctx 访问其他机器。" },
     shell: { title: "恢复自带的 shell", line: "重新以自带的 shell 执行命令。" },
     guidance: { title: "移除使用说明", line: "原有内容不变。" },
-    limits: { title: "还原输出上限", line: "恢复接入前的设置；此后你改动的值予以保留。" },
+    limits: { title: "还原输出上限", line: "恢复接入前的设置，保留你后来改过的值。" },
     plugin: { title: "卸载 Fastctx 插件", line: "经 Claude Code 自身的命令卸载。" },
     consent: { title: "撤回审批豁免", line: "Fastctx 发起的对话同样需逐项批准。" },
     legacy: { title: "清理旧版配置", line: "早期版本写入的配置一并移除。" },
   },
-  raised: (current, requested) => `你设定的上限 ${current.toLocaleString("zh-CN")} 将调至 ${requested.toLocaleString("zh-CN")}；此上限由所有工具共用。`,
+  raised: (current, requested) => `所有工具共用的上限将从 ${current.toLocaleString("zh-CN")} 调至 ${requested.toLocaleString("zh-CN")}。`,
   unasked: "调用 run 无需逐次批准。",
   never: { title: "边界", line: "Fastctx 不唤醒它，不代它向厂商发出请求，也不读取它的对话。" },
-  keepsShell: { title: "自带的 shell 无法停用", line: "它会两种都用；只有经 run 执行的命令记入「活动」。" },
+  keepsShell: { title: "自带的 shell 无法停用", line: "智能体仍可用自带的 shell。只有经 run 执行的命令记入「活动」。" },
   benchOpen: (agent) => `打开 ${agent} 的工作台`,
   benchClose: (agent) => `关闭 ${agent} 的工作台`,
   benchTools: (agent, open) =>
     agent === "codex"
       ? open
-        ? { title: "放宽协作工具的输出上限", line: "对话之间相互请托时，结果完整送达。" }
+        ? { title: "放宽协作工具的输出上限", line: "让智能体能读取更长的协作结果。" }
         : { title: "还原协作工具的输出上限", line: "移除为协作工具写入的上限。" }
       : open
         ? { title: "run 改由插件提供", line: "撤下 .claude.json 中的登记，以免重复。" }
         : { title: "run 改由登记提供", line: "在 .claude.json 中登记 Fastctx 的工具。" },
-  bench: { title: "工作台", line: "Fastctx 以此登录开启对话，在其等待之事发生时唤醒它；读取额度与用量，并为对话命名。你自行开启的会话不受影响。" },
-  benchClosed: { title: "关闭之后", line: "不再开启新对话，已有对话在本轮结束后暂停；记录与数据均保留。" },
+  bench: { title: "工作台", line: "Fastctx 可以用这个登录开启和唤醒对话、为对话命名、读取额度与用量。你自己开的会话不受影响。" },
+  benchClosed: { title: "关闭之后", line: "不再开启新对话。已有对话在本轮结束后暂停，记录与数据保留。" },
   benchGo: "打开",
   benchStop: "关闭",
   benchUndo: "可随时关闭。",
@@ -121,11 +121,11 @@ export const zhDisclose: DiscloseWords = {
   sessions: (agent, name, into) =>
     into
       ? agent === "claude"
-        ? "已开启的 Claude Code 会话即刻停用自带的 Bash，重新打开后方可使用 run。"
-        : `已开启的 ${name} 会话需重新打开，方可使用 run。`
-      : "已开启的会话需重新打开，方可恢复自带的工具。",
+        ? "已打开的 Claude Code 会话会立即停用自带的 Bash。重新打开会话后即可使用 run。"
+        : `请重新打开已有的 ${name} 会话以使用 run。`
+      : "重新打开已有会话后，自带的工具就会恢复。",
   takeBack: "你改动过的 Fastctx 配置将恢复为当前版本的写法，文件其余部分不变。",
-  undo: "可随时撤回，届时仅移除上述改动。",
+  undo: "可随时撤回，只移除上述改动。",
   undone: "仅移除 Fastctx 写入的内容，原有内容不变。",
   apply: "接入",
   take: "移除",
@@ -139,45 +139,45 @@ export const enDisclose: DiscloseWords = {
   remove: (agent) => `Remove ${agent}`,
   where: (machine, who) => `${machine}, ${who}`,
   what: "About connecting",
-  about: (agent) => `You keep working in your own ${agent}; through Fastctx it reaches every one of your machines, and all it does is recorded in Activity.`,
+  about: (agent) => `Keep working in ${agent}. It can use run on your machines. You can review those commands in Activity.`,
   film: (agent) => ({
-    captions: [`You keep working in your own ${agent}.`, "Connected, it has one more tool, run, that reaches every one of your machines through Fastctx.", "All it does through run is recorded in Activity."],
+    captions: [`You keep working in your own ${agent}.`, "The run tool lets it work on any of your machines.", "All it does through run is recorded in Activity."],
     activity: "Activity",
   }),
   into: {
-    tools: { title: "Adds the run tool", line: "Runs commands and reads and writes files on each of your machines, and moves files between them." },
-    shell: { title: "Turns off its own shell", line: "Commands run through run instead; while Fastctx is not running, none can run." },
-    guidance: { title: "Adds usage instructions", line: "They say when to use run; your existing text stays unchanged." },
-    limits: { title: "Raises the output limit", line: "A single tool answer is no longer cut short, so run's results arrive in full." },
-    plugin: { title: "Installs the Fastctx plugin", line: "Installed with Claude Code's own commands; conversations Fastctx starts exchange messages and are woken through it." },
-    consent: { title: "Exempts step-by-step approval", line: "Only for conversations Fastctx starts; sessions you open still ask for approval at each step." },
+    tools: { title: "Adds the run tool", line: "Runs commands and reads, writes and transfers files across your machines." },
+    shell: { title: "Turns off its own shell", line: "Commands now go through run and require Fastctx to be running." },
+    guidance: { title: "Adds usage instructions", line: "Explains when to use run. Keeps your existing text." },
+    limits: { title: "Raises the output limit", line: "Tools can return more text. Longer results are saved to a file." },
+    plugin: { title: "Installs the Fastctx plugin", line: "Claude Code installs the plugin so Fastctx can send messages and wake conversations." },
+    consent: { title: "Skips individual approvals", line: "Only for conversations started by Fastctx. Your own sessions still ask for approval." },
     legacy: { title: "Takes over earlier settings", line: "Settings an earlier version wrote are replaced with this version's." },
   },
   out: {
     tools: { title: "Removes the run tool", line: "It can no longer reach your other machines through Fastctx." },
     shell: { title: "Restores its own shell", line: "Commands run in its own shell again." },
     guidance: { title: "Removes the usage instructions", line: "Your existing text stays unchanged." },
-    limits: { title: "Restores the output limit", line: "Settings return to how they were before connecting; values you changed since are kept." },
+    limits: { title: "Restores the output limit", line: "Restores the original limit unless you changed it later." },
     plugin: { title: "Uninstalls the Fastctx plugin", line: "Uninstalled with Claude Code's own commands." },
     consent: { title: "Withdraws the approval exemption", line: "Conversations Fastctx starts ask for approval at each step too." },
     legacy: { title: "Clears earlier settings", line: "Settings an earlier version wrote are removed as well." },
   },
-  raised: (current, requested) => `Your limit of ${current.toLocaleString("en")} is raised to ${requested.toLocaleString("en")}; every tool shares this limit.`,
-  unasked: "Calls to run no longer wait for your approval.",
-  never: { title: "Boundaries", line: "Fastctx does not wake it, sends no request to its vendor on its behalf, and does not read its conversations." },
-  keepsShell: { title: "Its own shell stays on", line: "It will use both; only what runs through run is in Activity." },
+  raised: (current, requested) => `The shared limit for all tools rises from ${current.toLocaleString("en")} to ${requested.toLocaleString("en")}.`,
+  unasked: "The agent can use run without asking each time.",
+  never: { title: "Boundaries", line: "Fastctx won’t wake the agent, contact its provider for it or read its chats." },
+  keepsShell: { title: "Its own shell stays on", line: "The agent can still use its shell. Activity records only commands sent through run." },
   benchOpen: (agent) => `Open the workbench in ${agent}`,
   benchClose: (agent) => `Close the workbench in ${agent}`,
   benchTools: (agent, open) =>
     agent === "codex"
       ? open
-        ? { title: "Raise the colleague tools' output limits", line: "When conversations ask each other, the answers arrive whole." }
+        ? { title: "Raise the colleague tools' output limits", line: "Agents can read longer replies from colleagues." }
         : { title: "Restore the colleague tools' output limits", line: "The limits written for the colleague tools are taken out." }
       : open
         ? { title: "run comes from the plugin", line: "The entry in .claude.json is taken out, so that it is not there twice." }
         : { title: "run comes from an entry", line: "Fastctx's tools are entered in .claude.json." },
-  bench: { title: "Workbench", line: "Fastctx starts conversations with this login and wakes it when what it waits for happens; it reads its limits and usage and names its conversations. Sessions you open yourself stay as they are." },
-  benchClosed: { title: "After closing", line: "No new conversations start, and those under way pause once their turn ends; their record and data are kept." },
+  bench: { title: "Workbench", line: "Fastctx can start, wake and name conversations with this login, and read its limits and usage. Sessions you open yourself stay as they are." },
+  benchClosed: { title: "After closing", line: "New conversations are disabled. Active ones pause after the current turn. History and data are kept." },
   benchGo: "Open",
   benchStop: "Close",
   benchUndo: "You can close it at any time.",
@@ -187,15 +187,15 @@ export const enDisclose: DiscloseWords = {
   sessions: (agent, name, into) =>
     into
       ? agent === "claude"
-        ? "Claude Code sessions already open lose their own Bash at once; reopen them to use run."
-        : `${name} sessions already open must be reopened to use run.`
-      : "Sessions already open must be reopened to restore their own tools.",
-  takeBack: "Fastctx settings you changed return to how this version writes them; the rest of each file stays unchanged.",
-  undo: "This can be undone at any time; only the changes above are removed.",
-  undone: "Only what Fastctx wrote is removed; your existing content stays unchanged.",
+        ? "Open Claude Code sessions lose Bash immediately. Reopen them to use run."
+        : `Reopen existing ${name} sessions to use run.`
+      : "Reopen existing sessions to restore their built-in tools.",
+  takeBack: "This resets the Fastctx settings you edited and keeps the rest of each file intact.",
+  undo: "You can undo just these changes at any time.",
+  undone: "Only Fastctx additions are removed. Your content stays intact.",
   apply: "Connect",
   take: "Remove",
   lines: (added, removed) => [added ? `${added} added` : "", removed ? `${removed} removed` : ""].filter(Boolean).join(", "),
   more: (n) => `${n.toLocaleString("en")} more lines not shown`,
-  moved: "The files have changed; below is the change worked out again.",
+  moved: "The files changed. Review the updated preview below.",
 };

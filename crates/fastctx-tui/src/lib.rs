@@ -23,6 +23,7 @@ pub mod pages;
 pub mod paint;
 pub mod places;
 pub mod plain;
+mod plan_brief;
 pub mod presence;
 #[cfg(feature = "preview")]
 pub mod preview;

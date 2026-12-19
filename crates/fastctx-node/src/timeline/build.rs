@@ -70,14 +70,15 @@ pub(crate) async fn build(node: &Arc<Node>, resident: &ResidentId) -> Result<Bui
     if current {
         return Ok(Built { events: 0, written: 0, gone: 0, unread: false });
     }
-    let crate::talk::HistoryRead { history, unread, .. } = crate::talk::history_quietly(node, resident).await?;
+    let history = super::source::read(node, resident).await?;
+    let unread = history.unread;
     let stream = super::stream(resident);
     // A reading that missed a record is not the version's history.
     let checkpoint = (!unread).then(|| Checkpoint { name, state: version.clone().unwrap_or_default() });
     let held = building.clone();
     let mut built = fastctx_platform::task::blocking(move || {
         let _held = held;
-        write(&content, &stream, &history, unread, checkpoint)
+        write(&content, &stream, history, unread, checkpoint)
     })
     .await?;
     built.unread = unread;
@@ -87,7 +88,7 @@ pub(crate) async fn build(node: &Arc<Node>, resident: &ResidentId) -> Result<Bui
 fn write(
     content: &Content,
     stream: &StreamKey,
-    history: &[SessionEvent],
+    mut history: super::source::History,
     unread: bool,
     checkpoint: Option<Checkpoint>,
 ) -> Result<Built, Failure> {
@@ -103,13 +104,11 @@ fn write(
     // A reading that missed some record is not the history as its files hold
     // it: what the timeline holds of it stays, until one reads it whole.
     if unread && !had.is_empty() {
-        return Ok(Built { events: history.len(), written: 0, gone: 0, unread: false });
+        return Ok(Built { events: history.ids.len(), written: 0, gone: 0, unread: false });
     }
-    let encoded: Vec<Vec<u8>> = history.iter().map(serde_json::to_vec).collect::<Result<_, _>>().map_err(failure)?;
-    let identities = identity::identities(history, &encoded);
-    let kept: Vec<Option<u64>> = identities.iter().map(|identity| had.get(identity).copied()).collect();
+    let kept: Vec<Option<u64>> = history.ids.iter().map(|identity| had.get(identity).copied()).collect();
     let keys = order::assign(&kept);
-    let now: HashSet<&Identity> = identities.iter().collect();
+    let now: HashSet<&Identity> = history.ids.iter().collect();
 
     let mut pending = Pending { content, stream, records: Vec::new(), bytes: 0 };
     let mut gone = 0;
@@ -119,32 +118,39 @@ fn write(
             gone += 1;
         }
     }
+    drop(now);
     let mut written = 0;
-    for (index, (event, encoded)) in history.iter().zip(encoded).enumerate() {
-        if kept[index] == Some(keys[index]) {
-            continue;
+    let mut index = 0;
+    while index < keys.len() {
+        for row in history.next_encoded()? {
+            let slot = index;
+            index += 1;
+            if kept[slot] == Some(keys[slot]) {
+                continue;
+            }
+            let state = state(content, row.record)?;
+            pending.push(Record { item: row.identity, order: keys[slot].to_be_bytes().to_vec(), state })?;
+            written += 1;
         }
-        let state = state(content, event, encoded)?;
-        pending.push(Record { item: identities[index].to_vec(), order: keys[index].to_be_bytes().to_vec(), state })?;
-        written += 1;
     }
     pending.flush(checkpoint)?;
-    Ok(Built { events: history.len(), written, gone, unread: false })
+    Ok(Built { events: history.ids.len(), written, gone, unread: false })
 }
 
 /// An event as its record holds it: itself, or when it is too large for a
 /// record, an object and what is shown in its place.
-fn state(content: &Content, event: &SessionEvent, encoded: Vec<u8>) -> Result<State, Failure> {
+fn state(content: &Content, encoded: Vec<u8>) -> Result<State, Failure> {
     if encoded.len() < RECORD_BYTES {
         let mut body = Vec::with_capacity(encoded.len() + 1);
         body.push(EVENT);
         body.extend_from_slice(&encoded);
         return Ok(State::Is { body, objects: Vec::new() });
     }
+    let event: SessionEvent = serde_json::from_slice(&encoded).map_err(failure)?;
     let object = content.objects().put(&encoded).map_err(failure)?;
     let mut body = vec![OVERSIZED];
     body.extend_from_slice(
-        &serde_json::to_vec(&serde_json::json!({ "bytes": encoded.len(), "slim": super::preview::preview(event), "likeness": identity::likeness(event, &encoded) }))
+        &serde_json::to_vec(&serde_json::json!({ "bytes": encoded.len(), "slim": super::preview::preview(&event), "likeness": identity::likeness(&event, &encoded) }))
             .map_err(failure)?,
     );
     Ok(State::Is { body, objects: vec![object] })

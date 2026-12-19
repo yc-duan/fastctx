@@ -1,0 +1,90 @@
+.fm-scale {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+}
+.fm-scale legend {
+  padding: 0;
+  color: var(--text);
+  font-family: var(--font-emphasis);
+  margin-bottom: var(--space-1);
+}
+.fm-scale > div {
+  display: flex;
+}
+.fm-scale label {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+}
+.fm-scale input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.fm-scale label > span {
+  min-height: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  position: relative;
+  padding-block: 4px;
+  border-radius: var(--radius-s);
+  gap: 4px;
+  transition: background var(--hover) var(--ease);
+}
+.fm-scale input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.fm-scale label:hover > span {
+  background: var(--fill);
+}
+.fm-scale .fm-point {
+  z-index: 1;
+  width: 22px;
+}
+.fm-scale .fm-selected {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    transform var(--fold) var(--ease-out),
+    opacity var(--hover);
+}
+.fm-scale .fm-rail {
+  position: absolute;
+  width: 100%;
+  height: 14px;
+  top: 8px;
+  opacity: 0.45;
+}
+.fm-scale label:first-child .fm-rail {
+  clip-path: inset(0 0 0 50%);
+}
+.fm-scale label:last-child .fm-rail {
+  clip-path: inset(0 50% 0 0);
+}
+.fm-scale input:checked + span .fm-selected {
+  opacity: 1;
+  transform: none;
+}
+.fm-scale input:checked + span {
+  color: var(--accent-bright);
+  font-family: var(--font-emphasis);
+}
+.fm-scale label:has(~ label input:checked) .fl-graphite {
+  fill: var(--pen-clay);
+}
+.fm-scale label:has(~ label input:checked) .fm-rail {
+  opacity: 0.85;
+}

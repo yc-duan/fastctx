@@ -86,17 +86,6 @@ impl Library {
         })
     }
 
-    /// Takes back entry `seq` of `town`, kept and never yet read: what let it
-    /// in changed as it was written (`fastctx_hub::ledger::write_as`).
-    pub fn ledger_withdraw(&self, town: &str, seq: u64) -> Result<()> {
-        let (town, seq) = (town.to_string(), number(seq)?);
-        self.database().write_now_settled_at(Priority::Normal, 64 + town.len(), move |db| {
-            db.prepare_cached("DELETE FROM ledger_entries WHERE town = ?1 AND seq = ?2")?
-                .execute(params![town, seq])?;
-            Ok(())
-        })
-    }
-
     /// Lets the deleted project `town`'s entries go.
     pub fn ledger_forget(&self, town: &str) -> Result<()> {
         let town = town.to_string();

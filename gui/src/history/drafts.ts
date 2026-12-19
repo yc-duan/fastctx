@@ -4,6 +4,28 @@
 // and one out of view gives its place to another. The sheet made in its
 // place opens its fields as they were left.
 
+import { loginsOf, type Login } from "../world/accounts";
+import type { WorldNow } from "../world/bridge";
+import type { HistoryScope } from "../world/history";
+import { belongs, loginIdentity } from "../app/account-id";
+
+/** The same project name can occur on more than one network. */
+export function historyKey(world: WorldNow | null, scope: HistoryScope): string {
+  const hub = world?.accounts.hubs[0];
+  const owners = world ? loginsOf(world.accounts).map((one) => loginIdentity(world, one)).sort() : [];
+  const project = scope.kind === "project" ? hub?.projects.find((one) => one.name === scope.project)?.id : null;
+  return JSON.stringify([hub?.hub, owners, scope, project]);
+}
+
+export function clearHistoryDrafts(login: Login): void {
+  for (const key of drafts.keys()) {
+    const prefix = key.slice(0, key.indexOf("\n"));
+    if (!prefix.startsWith("[")) continue;
+    const [hub, owners] = JSON.parse(prefix) as [string, string[]];
+    if (hub === login.hub && owners.some((owner) => belongs(owner, login))) drafts.delete(key);
+  }
+}
+
 /** The fields of a sheet as they were left. */
 export interface Draft {
   /** A new document's name; empty for one that has its name already. */

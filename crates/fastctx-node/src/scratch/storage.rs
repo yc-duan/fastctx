@@ -56,7 +56,7 @@ pub(crate) fn prepare(world: &WorldDir, id: &ResidentId) -> io::Result<Conversat
             for (machine, entry) in page {
                 let seen = records::read(&directory, |rows| rows.get::<u64>("scratch-seen", &machine))?.unwrap_or(0);
                 if seen < entry.revision {
-                    let bytes = serde_json::to_vec(&entry)?.len();
+                    let bytes = fastctx_types::json_size(&entry)?;
                     records::write_at(
                         &directory,
                         crate::record_migration::scheduler::priority(),
@@ -84,7 +84,7 @@ pub(super) fn observe(world: &WorldDir, id: &ResidentId, paths: Descriptions, de
         if group.is_empty() {
             break;
         }
-        let bytes = serde_json::to_vec(&group)?.len();
+        let bytes = fastctx_types::json_size(&group)?;
         records::write_at(&directory, fastctx_storage::Priority::Normal, bytes, move |rows| {
             for (machine, path) in group {
                 let prior = rows.get::<Entry>("scratch-known", &machine)?;

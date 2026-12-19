@@ -70,6 +70,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model_mock import Mock  # noqa: E402
 from drill_processes import WindowsScope  # noqa: E402
+import drill_program  # noqa: E402
 
 RESULTS = []
 PRINTING = threading.Lock()
@@ -424,18 +425,27 @@ class Lab:
             except ProcessLookupError:
                 pass
 
-    def swap(self):
-        """Puts the other program in the lab's place. The one there is moved aside first: a
-        command of it still running keeps its file."""
-        if len(self.programs) < 2:
+    def alternate(self, other):
+        """Start both releases at the installed path inside this isolated lab.
+        A delivery executable would forward to the previously installed copy.
+        No package renewal may compete with an intentional test rollback."""
+        self.programs.append(Path(other))
+        installed = self.home / "bin" / self.program.name
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(self.program, installed)
+        self.program = installed
+
+    def swap(self, incoming):
+        if incoming is None:
             return
         self.swaps += 1
         self.programs.reverse()
-        incoming = self.root / f"fastctx.incoming{self.program.suffix}"
-        shutil.copy2(self.programs[0], incoming)
-        incoming.chmod(0o755)
-        os.replace(self.program, self.root / f"fastctx.aside-{self.swaps}{self.program.suffix}")
-        os.replace(incoming, self.program)
+        drill_program.publish(incoming, self.program, self.swaps)
+
+    def verify_program(self):
+        if len(self.programs) >= 2:
+            identity = drill_program.verify(self.node, self.program, self.programs[0])
+            say(f"  node build {identity} verified at restart {self.swaps}")
 
     def end_node(self):
         """Ends the node at once, as a power cut or a crash would."""
@@ -455,16 +465,17 @@ class Lab:
             self.generation += 1
             try:
                 deadline = time.monotonic() + 120
-                swapped = False
+                incoming = drill_program.stage(self.programs[-1], self.program) if len(self.programs) > 1 else None
                 while True:
                     self.end_node()
-                    if not swapped:
-                        self.swap()
-                        swapped = True
+                    if incoming is not None:
+                        self.swap(incoming)
+                        incoming = None
                     began = time.monotonic()
                     started = self.start_node()
                     took = time.monotonic() - began
                     if started and self.settled():
+                        self.verify_program()
                         self.restart_seconds.append(took)
                         break
                     if time.monotonic() >= deadline:
@@ -956,37 +967,6 @@ def halfway(lab):
                   if present(directory / "deleting") or present(directory / "host-deleted"))
 
 
-# A node ended between writing a command's record and starting its
-# supervisor holds that command, and its conversation's deletion, until the
-# machine restarts (history `conversation-deletion`): known for one such
-# command in a run, a failure for two.
-HALF_STARTED = "its supervisor was gone when the node started"
-
-
-def half_started(lab, undeleted):
-    """The deletions whose last refusal says nothing but one reason, a command a node ended as it
-    started it, and the line closing every refusal, with the commands that were."""
-    known, commands = [], set()
-    for entry in undeleted:
-        name = entry[0]
-        lines = [line.rstrip("\r") for line in str(entry[-1]).splitlines() if line.strip()]
-        lines = [line for line in lines if line != "fastctx: not everything named was deleted"]
-        found = re.fullmatch(rf"{re.escape(name)}: not deleted: (j-\w+), a command it started, still runs here; "
-                             r"stop it first \(fastctx stop \1\)", lines[0]) if len(lines) == 1 else None
-        if not found:
-            continue
-        record = lab.home / "world" / "conversations" / name / "jobs" / f"{found.group(1)}.json"
-        try:
-            job = json.loads(record.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        how = (job.get("end") or {}).get("how") or {}
-        if job.get("supervisor") is None and job.get("pid") is None and how.get("reason") == HALF_STARTED:
-            known.append(entry)
-            commands.add((name, found.group(1)))
-    return known, commands
-
-
 def left_running(lab, deleted):
     """The commands the drill left running that ended, in the conversations kept: (conversation, job)."""
     ended = []
@@ -1087,14 +1067,15 @@ def main():
             (lab.home / "world" / "earlier-ways.json").write_text(
                 json.dumps(json.loads(args.earlier_ways)), encoding="utf-8")
             say(f"  earlier ways: {args.earlier_ways}")
-        if args.swap:
-            lab.programs.append(Path(args.swap))
         if args.faults:
             faults = Faults(lab, args.clock)
             faults.prepare()
             lab.faults = faults
+        if args.swap:
+            lab.alternate(args.swap)
         if not lab.start_node():
             raise RuntimeError("this lab's node did not take its World")
+        lab.verify_program()
         code, out = lab.run("apply", "--target", "codex", "--home", str(lab.codex_home), "--workbench", timeout=180)
         if not check("the Codex login gets the World's tools", code == 0, out):
             return 1
@@ -1137,12 +1118,8 @@ def main():
             ends = sum(1 for request in mock.requests if ENDED.search(json.dumps(request)))
             check("commands left running ended and their ends went in as notices", ends > 0, f"{ends} ends heard")
         check("deletion was actually attempted while a conversation was working", drill.deleted_while_busy > 0)
-        known, commands = half_started(lab, drill.undeleted)
-        for name, command in sorted(commands):
-            say(f"KNOWN {name} is not deleted: a node ended as it started its command {command}")
-        undeleted = [entry for entry in drill.undeleted if entry not in known] + (known if len(commands) > 1 else [])
         check("every deletion went through within two minutes of stopping what its conversation ran",
-              bool(drill.deleted) and not undeleted, undeleted[:5] or "no deletion completed")
+              bool(drill.deleted) and not drill.undeleted, drill.undeleted[:5] or "no deletion completed")
         if args.restarts:
             check("the node was restarted", any(outcome[0] == "restarted" for outcome in drill.outcomes))
             say(f"  restarts answered again after {', '.join(f'{seconds:.1f}' for seconds in lab.restart_seconds)} s")

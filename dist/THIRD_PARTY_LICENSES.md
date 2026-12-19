@@ -9922,7 +9922,6 @@ limitations under the License.
 Used by:
 
 - fastctx 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-agent 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-bench 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-client 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-content 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
@@ -9939,7 +9938,6 @@ Used by:
 - fastctx-pdf 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-platform 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-ripgrep 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
-- fastctx-sentinel 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-serve 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-storage 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
 - fastctx-sync 1.0.1-beta.33 (https://github.com/yc-duan/fastctx)
@@ -12003,6 +12001,7 @@ SOFTWARE.
 Used by:
 
 - minisign-verify 0.2.5 (https://github.com/jedisct1/rust-minisign-verify)
+- qrcodegen 1.8.0 (https://github.com/nayuki/QR-Code-generator)
 - taffy 0.14.0 (https://github.com/DioxusLabs/taffy)
 - uuid-simd 0.8.0 (https://github.com/Nugine/simd)
 - vsimd 0.8.0 (https://github.com/Nugine/simd)
@@ -86878,6 +86877,7 @@ Source archives for the crates.io dependencies recorded by this build follow. Ea
 - psm 0.1.32: https://static.crates.io/crates/psm/psm-0.1.32.crate
 - pulldown-cmark 0.13.4: https://static.crates.io/crates/pulldown-cmark/pulldown-cmark-0.13.4.crate
 - pxfm 0.1.30: https://static.crates.io/crates/pxfm/pxfm-0.1.30.crate
+- qrcodegen 1.8.0: https://static.crates.io/crates/qrcodegen/qrcodegen-1.8.0.crate
 - quick-error 2.0.1: https://static.crates.io/crates/quick-error/quick-error-2.0.1.crate
 - quick-xml 0.42.0: https://static.crates.io/crates/quick-xml/quick-xml-0.42.0.crate
 - quote 1.0.47: https://static.crates.io/crates/quote/quote-1.0.47.crate
@@ -87107,4 +87107,4 @@ Source archives for the crates.io dependencies recorded by this build follow. Ea
 - zvariant_derive 5.15.0: https://static.crates.io/crates/zvariant_derive/zvariant_derive-5.15.0.crate
 - zvariant_utils 4.2.0: https://static.crates.io/crates/zvariant_utils/zvariant_utils-4.2.0.crate
 
-<!-- fastctx-notices-inputs: a4efc75856e398b1217e983b01eb9a059c3c540a1e53c640eb8e429f129e5ff8 -->
+<!-- fastctx-notices-inputs: addecc2dd300313b7c2074f7e5dae7e1189743d9839371272d0a8d16c40b46e7 -->

@@ -31,6 +31,7 @@ const LISTENER_TARGET: &str = "codex_app_server_transport::transport::unix_socke
 const LISTENING: &str = "app-server control socket listening";
 
 pub struct Transport {
+    pub address: String,
     pub child: Arc<Child>,
     pub outgoing: mpsc::UnboundedSender<Message>,
     /// Sent only after the process ended and the connection finished routing.
@@ -47,9 +48,11 @@ pub fn spawn(
 ) -> io::Result<Transport> {
     fastctx_platform::private::ensure_user_only_dir(cwd)?;
     let socket = std::path::absolute(cwd)?.join("app-server.sock");
+    #[cfg(windows)]
+    let (socket, temporary) = super::windows_socket::choose(cwd, socket)?;
     let address = format!("unix://{}", socket.to_str().ok_or_else(|| io::Error::other("socket path is not UTF-8"))?);
     let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    args.extend(["--listen".into(), address.into()]);
+    args.extend(["--listen".into(), OsString::from(&address)]);
     let mut server_env = env.to_vec();
     let filter = server_env.iter().find(|(name, _)| name.eq_ignore_ascii_case("RUST_LOG"));
     let mut filter = filter.map(|(_, value)| value.clone()).unwrap_or_default();
@@ -76,6 +79,8 @@ pub fn spawn(
         read_log(stderr, "app-server", log.clone(), Some(ready))?;
         let (child, log) = (child.clone(), log.clone());
         std::thread::Builder::new().name("app-server exit".into()).spawn(move || {
+            #[cfg(windows)]
+            let _directory = temporary;
             let status = child.wait();
             kill(&child, "app-server", &log);
             let _ = stopped.send(true);
@@ -193,7 +198,7 @@ pub fn spawn(
         let why = exited.await.unwrap_or_else(|_| "its exit watcher stopped".into());
         let _ = finished.send(why);
     });
-    Ok(Transport { child, outgoing, exited: drained })
+    Ok(Transport { address, child, outgoing, exited: drained })
 }
 
 fn kill(child: &Child, name: &str, log: &Log) {

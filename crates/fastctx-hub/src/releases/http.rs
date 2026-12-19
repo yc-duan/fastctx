@@ -193,7 +193,7 @@ async fn respond(
     let kind = match name {
         SUMS => "text/plain; charset=utf-8",
         X86_64_ARCHIVE | AARCH64_ARCHIVE | DARWIN_AARCH64_ARCHIVE | DARWIN_X86_64_ARCHIVE => "application/gzip",
-        WINDOWS_X86_64_ARCHIVE => "application/zip",
+        WINDOWS_X86_64_ARCHIVE | super::SIGNED_WINDOWS => "application/zip",
         _ => return Ok(text(StatusCode::NOT_FOUND, "Not found")),
     };
     let (version, name) = (version.to_owned(), name.to_owned());
@@ -251,7 +251,13 @@ async fn respond(
         if file.seek(SeekFrom::Start(start)).is_err() {
             return Ok(text(StatusCode::INTERNAL_SERVER_ERROR, "Reading release failed"));
         }
-        let stream = ReaderStream::new(tokio::fs::File::from_std(file).take(sending)).map_ok(Frame::data);
+        let Ok(Some(transfer)) = hub.packages.begin() else {
+            return Ok(text(StatusCode::SERVICE_UNAVAILABLE, "The hub is restarting"));
+        };
+        let stream = ReaderStream::new(tokio::fs::File::from_std(file).take(sending)).map_ok(move |data| {
+            let _held = &transfer;
+            Frame::data(data)
+        });
         StreamBody::new(stream).boxed_unsync()
     };
     let mut response = Response::builder()

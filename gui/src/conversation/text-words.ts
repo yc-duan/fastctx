@@ -14,6 +14,7 @@ export interface TextWords {
   changedCopied: string;
   changedRescue: string;
   changedText: string;
+  excerpt: string;
 }
 
 export const zhText: TextWords = {
@@ -30,6 +31,7 @@ export const zhText: TextWords = {
   changedCopied: "草稿已在别处修改，未提交的全文已复制到剪贴板",
   changedRescue: "请复制未提交的全文，复制后可继续编辑",
   changedText: "未提交的文字",
+  excerpt: "仅预览前 1 MiB，发送时包含全文",
 };
 
 export const enText: TextWords = {
@@ -46,4 +48,5 @@ export const enText: TextWords = {
   changedCopied: "The draft changed elsewhere; your full unsent text was copied to the clipboard",
   changedRescue: "Copy and keep the full unsent text to continue editing",
   changedText: "Unsent text",
+  excerpt: "Preview of the first 1 MiB. The entire file will be sent.",
 };

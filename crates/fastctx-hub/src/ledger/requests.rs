@@ -43,17 +43,20 @@ pub(crate) fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, out: &Outq, id: 
         _ => unreachable!("only project reads"),
     };
     let body = wanted.is_some();
+    let actor = from.acting(hub, &account);
     let (hub, from, out) = (hub.clone(), from.clone(), out.clone());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(55);
     fastctx_platform::task::spawn(async move {
-        let permit = match crate::readers::account(&hub, &from, &account, &out, deadline).await {
+        let kind = if body { crate::readers::Kind::Document } else { crate::readers::Kind::Catalog };
+        let permit = match crate::readers::account(&hub, &from, &account, &out, deadline, kind).await {
             Ok(permit) => permit,
             Err(why) => {
                 let _ = out.send(Out::Frame(Down::Told { id, answer: Err(why) }));
                 return;
             }
         };
-        let answer = crate::readers::run(permit, &out, deadline, async {
+        let answer = crate::readers::run(permit.clone(), &out, deadline, async {
+            actor.check(&hub)?;
             let prepare = || {
                 let store = hub.store();
                 authorize(&store.book.directory, &from, &account, &town, body)?;
@@ -99,7 +102,7 @@ pub(crate) fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, out: &Outq, id: 
             // Told as the asking machine's account may know it: the machines
             // it names only where that account may work, or this machine
             // (M09, §29 2.4).
-            let usable = super::for_reader::usable(&hub.store().book.directory, &account, Some(&from.name));
+            let usable = hub.store().indexed().ledger_machines(&account, &from.name);
             let (project, signing, asking) = (town.clone(), hub.assets.clone(), from.name.clone());
             crate::readers::blocking(move || {
                 let usable = |machine: &fastctx_types::MachineName| usable.contains(machine);
@@ -109,8 +112,11 @@ pub(crate) fn ask(hub: &Arc<Hub>, from: &crate::origin::Origin, out: &Outq, id: 
             .map_err(|error| format!("reading project memory: {error}"))?
         })
         .await;
-        let answer = authorize(&hub.store().book.directory, &from, &account, &town, body).and(answer);
-        let _ = out.send(Out::Frame(Down::Told { id, answer }));
+        let answer = actor
+            .check(&hub)
+            .and_then(|()| authorize(&hub.store().book.directory, &from, &account, &town, body))
+            .and(answer);
+        crate::readers::finish(&out, id, answer, Some(permit)).await;
     });
 }
 

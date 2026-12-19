@@ -639,7 +639,7 @@ button.dd-opener-line:hover {
   margin: 0;
 }
 
-.dd-fan .fan-tile:not(.troubled):not([aria-pressed="true"]) {
+.dd-fan .fan-tile:not(.troubled) {
   background: var(--surface-code-2);
 }
 

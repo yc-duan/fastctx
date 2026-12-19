@@ -5,7 +5,6 @@
 import { MemoryLines } from "../longview";
 import type { Removing } from "../app/removal";
 import type { PhoneSeam } from "../app/phone";
-import type { CopySeam, CopyTier } from "../app/phone-copy";
 import type { RenewalStatus } from "../world/renewal";
 import type { RemovalItem, RemovalPlan, Setup } from "../world/bridge";
 import type { TokenPeek } from "../world/accounts";
@@ -13,7 +12,7 @@ import type { FileRange } from "../world/file-read";
 import type { TextRead } from "../app/reader";
 import type { Offers } from "../world/control";
 import type { Attachment, UploadTarget } from "../world/attachments";
-import type { AttachSource } from "../conversation/attach";
+import type { NewFile } from "../conversation/attach";
 
 /** What a specimen conversation offers, so its menus can be looked at. */
 export const specimenOffers: Offers = {
@@ -207,7 +206,7 @@ export async function specimenRead(machine: string, path: string, range: FileRan
   await new Promise((resolve) => setTimeout(resolve, 150));
   const modified = "2026-10-04T13:20:00Z";
   if (range.kind === "tail") {
-    const lines = Array.from({ length: 400 }, (_, n) => `epoch ${n + 1}/400  loss ${(0.9 * Math.exp(-n / 120) + 0.04).toFixed(4)}  overshoot ${(0.31 * Math.exp(-n / 90) + 0.02).toFixed(3)}  step ${(n + 1) * 250}`);
+    const lines = Array.from({ length: 400 }, (_, n) => epoch(n));
     const text = `${lines.join("\n")}\n`;
     const size = 5_812_224;
     return { info: { machine, path, file: { size, modified }, offset: size - text.length, length: text.length }, text };
@@ -238,7 +237,7 @@ export async function specimenRead(machine: string, path: string, range: FileRan
 export function specimenUpload(
   machine: string,
   target: UploadTarget,
-  source: AttachSource,
+  source: NewFile,
   progress: (sent: number) => void,
 ): Promise<Attachment> {
   const name = source.kind === "bytes" ? source.file.name : (source.path.split(/[\/]/).pop() ?? source.path);
@@ -288,15 +287,6 @@ export const specimenPhone: PhoneSeam = {
   open: () => Promise.reject(new Error("this is a specimen")),
 };
 
-/** A specimen phone keeping recent content; a change is kept for the page. */
-let specimenTier: CopyTier = "light";
-export const specimenCopy: CopySeam = {
-  tier: async () => specimenTier,
-  setTier: async (tier) => {
-    specimenTier = tier;
-  },
-};
-
 /** What removing fastctx from a specimen computer would take: one that is
  *  also the hub of a World, with an npm fastctx on its PATH; its steps
  *  tick off one by one, one of them failing. */
@@ -322,12 +312,13 @@ function specimenRemoving(): Removing {
   });
   return {
     plan: (everything) => new Promise((resolve) => setTimeout(() => resolve(plan(everything)), 500)),
-    run: async (everything, onEvent) => {
-      for (const step of plan(everything).steps) {
+    run: async (reviewed, onEvent) => {
+      for (const step of reviewed.steps) {
         await new Promise((resolve) => setTimeout(resolve, 420));
         onEvent(step.id === "claude" ? { step: step.id, result: "failed", why: "settings.json changed while it was being read" } : { step: step.id, result: step.id === "task" ? "skipped" : "done", why: null });
       }
       onEvent({ left: [{ kind: "claude", what: "In Claude Code", where: "C:/Users/me/.claude/settings.json", why: "it changed while it was being read" }] });
+      return { ready: false, error: null };
     },
     finish: () => Promise.reject(new Error("this is a specimen")),
   };
@@ -378,16 +369,26 @@ export function specimenPicture(name: string, max: number): string {
   return canvas.toDataURL("image/png");
 }
 
-/** A specimen job's output, growing a line a second while it is read. */
+function epoch(n: number): string {
+  return `epoch ${n + 1}/400  loss ${(0.9 * Math.exp(-n / 120) + 0.04).toFixed(4)}  overshoot ${(0.31 * Math.exp(-n / 90) + 0.02).toFixed(3)}  step ${(n + 1) * 250}`;
+}
+
+/** A finite specimen stream with the same completion signal as the shell. */
 export function specimenOutput(command: string): MemoryLines & { close(): Promise<void> } {
-  const lines = [`$ ${command}`, "   Compiling mark50 v0.4.2 (/home/me/mark50)", "    Finished `test` profile [unoptimized + debuginfo] target(s) in 41.07s", "     Running unittests src/lib.rs"];
+  const training = command.includes("train.py");
+  const progress = (n: number) => epoch(n)
+    + `  val_loss ${(0.93 * Math.exp(-n / 120) + 0.052).toFixed(4)}  learning_rate 0.00015  batch_size 64  samples ${((n + 1) * 16000).toLocaleString("en-US")}`;
+  const lines = training ? Array.from({ length: 360 }, (_, n) => progress(n))
+    : ["   Compiling mark50 v0.4.2 (/home/me/mark50)", "     Running unittests src/lib.rs"];
   const source = new MemoryLines(lines, false);
   let n = 0;
   const timer = window.setInterval(() => {
-    n += 1;
-    lines.push(`test ctrl::fixed::step_response_${String(n).padStart(3, "0")} ... ok`);
-    source.replace([...lines], false, lines.length - 1);
-  }, 1000);
+    n++;
+    lines.push(training ? progress(lines.length) : `test ctrl::fixed::step_response_${String(n).padStart(3, "0")} ... ok`);
+    const complete = n >= 40;
+    source.replace([...lines], complete, lines.length - 1);
+    if (complete) clearInterval(timer);
+  }, 850);
   return Object.assign(source, {
     close: async () => {
       clearInterval(timer);

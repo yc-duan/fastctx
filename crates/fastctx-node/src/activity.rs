@@ -46,6 +46,7 @@ fn recorded(world: &WorldDir) -> io::Result<(Vec<crate::residents::OnRecord>, Ve
         }
         let now = crate::residents::read_now(directory)?;
         residents.push(crate::residents::OnRecord {
+            entered_at: places.stays.last().map(|stay| stay.from),
             removed: crate::residents::read_removed(directory)?,
             sealed: crate::residents::read_sealed(directory)?,
             stopped: crate::residents::read_stopped(directory)?,

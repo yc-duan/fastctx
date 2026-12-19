@@ -21,6 +21,7 @@ base64 = "0.22"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 crossterm = "0.29"
 fastctx-client = { path = "../fastctx-client" }
+fastctx-draft = { path = "../fastctx-draft" }
 fastctx-install = { path = "../fastctx-install" }
 fastctx-types = { path = "../fastctx-types" }
 jiff.workspace = true

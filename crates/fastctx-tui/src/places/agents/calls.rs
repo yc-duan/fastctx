@@ -14,6 +14,10 @@ use super::Key;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
 use crate::kit::panel::{Chose, Item, Menu};
+use crate::kit::{
+    fields::{Form, Formed},
+    save,
+};
 use crate::pages::{List, Page, Sheet, quiet, sheet, talk, wrong};
 use crate::paint::Row;
 use crate::view::{Ask, Got, View};
@@ -23,7 +27,8 @@ use crate::{text, who};
 /// How many requests a page holds.
 const PAGE: u32 = 50;
 
-struct Came(u32, Result<Box<UsageCallsPage>, String>);
+struct Came(UsageCallsQuery, Result<Box<UsageCallsPage>, String>);
+struct Saved(Result<std::path::PathBuf, String>);
 
 /// What the requests are narrowed by.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +50,8 @@ pub struct CallsPage {
     failed: Option<String>,
     list: List,
     over: Option<Menu<Narrowing>>,
+    saving: Option<Form>,
+    saved: Option<String>,
 }
 
 impl CallsPage {
@@ -62,13 +69,13 @@ impl CallsPage {
             failed: None,
             list: List::default(),
             over: None,
+            saving: None,
+            saved: None,
         }
     }
 
-    fn read(&self) -> Ask {
-        let key = self.key.clone();
-        let page = self.page;
-        let mut query = UsageCallsQuery { page: Some(page), size: Some(PAGE), ..Default::default() };
+    fn query(&self) -> UsageCallsQuery {
+        let mut query = UsageCallsQuery { page: Some(self.page), size: Some(PAGE), ..Default::default() };
         if let Some((conversation, turn)) = &self.of {
             query.conversation = Some(conversation.clone());
             query.turn = Some(turn.clone());
@@ -78,9 +85,15 @@ impl CallsPage {
             Narrowing::Source(source) => query.source = Some(source),
             Narrowing::Outcome(outcome) => query.outcome = Some(outcome),
         }
+        query
+    }
+
+    fn read(&self) -> Ask {
+        let key = self.key.clone();
+        let query = self.query();
         Ask::new(move |world| async move {
             Came(
-                page,
+                query.clone(),
                 world
                     .agent_calls(key.written(), key.agent, key.dir, query)
                     .await
@@ -102,6 +115,8 @@ impl CallsPage {
 
     fn turn_to(&mut self, page: u32) -> Act {
         self.page = page;
+        self.calls = None;
+        self.failed = None;
         self.list.selected = 0;
         Act::Ask(self.read())
     }
@@ -113,13 +128,36 @@ impl View for CallsPage {
     }
 
     fn typing(&self) -> bool {
-        self.over.is_some()
+        self.over.is_some() || self.saving.is_some()
     }
 
-    fn got(&mut self, _ctx: &Ctx, got: Got) -> Act {
+    fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
+        if let Some(form) = &mut self.saving {
+            form.paste(&pasted);
+        }
+        Act::Stay
+    }
+
+    fn got(&mut self, ctx: &Ctx, got: Got) -> Act {
+        let got = match got.downcast::<Saved>() {
+            Ok(saved) => {
+                match saved.0 {
+                    Ok(path) => {
+                        self.saving = None;
+                        self.saved = Some(ctx.words.talk_exported(&path.to_string_lossy()));
+                    }
+                    Err(error) => {
+                        if let Some(form) = &mut self.saving {
+                            form.failed(error);
+                        }
+                    }
+                }
+                return Act::Stay;
+            }
+            Err(got) => got,
+        };
         let Ok(came) = got.downcast::<Came>() else { return Act::Stay };
-        // An answer for a page no longer shown is dropped.
-        if came.0 == self.page {
+        if came.0 == self.query() {
             match came.1 {
                 Ok(calls) => {
                     self.calls = Some(calls);
@@ -133,6 +171,27 @@ impl View for CallsPage {
 
     fn key(&mut self, ctx: &Ctx, key: KeyEvent) -> Act {
         let words = &ctx.words;
+        if let Some(form) = &mut self.saving {
+            match form.key(ctx, &key) {
+                Formed::Nothing => {}
+                Formed::Left => self.saving = None,
+                Formed::Send => {
+                    let path = save::whole_path(&form.text("path"));
+                    form.working(ctx);
+                    let key = self.key.clone();
+                    let query = self.query();
+                    return Act::Ask(Ask::new(move |world| async move {
+                        Saved(
+                            fastctx_client::calls_csv::save(&world, key.written(), key.agent, key.dir, query, &path)
+                                .await
+                                .map(|_| path)
+                                .map_err(|e| e.to_string()),
+                        )
+                    }));
+                }
+            }
+            return Act::Stay;
+        }
         if let Some(menu) = &mut self.over {
             match menu.key(&key) {
                 Chose::Nothing => {}
@@ -160,6 +219,19 @@ impl View for CallsPage {
                 if more { self.turn_to(self.page + 1) } else { Act::Stay }
             }
             KeyCode::Char('[') | KeyCode::Left if self.page > 0 => self.turn_to(self.page - 1),
+            KeyCode::Char('e') if self.calls.is_some() => {
+                self.saving = Some(save::form(
+                    ctx,
+                    "calls",
+                    "csv",
+                    words.pick("导出调用记录", "Export calls"),
+                    words.pick(
+                        "导出最近 30 天内符合当前筛选条件的全部记录。",
+                        "All matching calls available in the last 30 days.",
+                    ),
+                ));
+                Act::Stay
+            }
             KeyCode::Char('f') => {
                 let chosen = self.narrowing;
                 let items = vec![
@@ -227,6 +299,18 @@ impl View for CallsPage {
             }
             // What it was for, where it was not the conversation's own turn.
             let mut said = Vec::new();
+            if let Some(fast) = call.fast {
+                said.push(
+                    match fast {
+                        fastctx_types::usage_calls::FastBilling::Credits => {
+                            words.pick("快速 · 额外用量", "Fast · credits")
+                        }
+                        fastctx_types::usage_calls::FastBilling::Api => "Fast · API",
+                        fastctx_types::usage_calls::FastBilling::Unknown => "Fast",
+                    }
+                    .to_string(),
+                );
+            }
             match call.purpose.as_deref().map(|purpose| words.calls_purpose(purpose)) {
                 // The conversation's own turn needs no saying.
                 Some(purpose) if purpose.is_empty() => {}
@@ -267,12 +351,19 @@ impl View for CallsPage {
         if self.rows_of().get(self.list.selected).is_some_and(|call| call.conversation.is_some()) {
             keys.insert(0, ("Enter", words.key_talk()));
         }
+        if self.calls.is_some() {
+            keys.push(("e", words.pick("导出 CSV", "Export CSV")));
+        }
         keys.push(("Esc", words.kit_back()));
         let right = Line::from(Span::styled(facts.join("  ·  "), muted));
-        let page = Sheet { place: None, crumbs, right, rows, keys, note: None };
+        let note = self.saved.as_ref().map(|s| quiet(ctx, s.clone()));
+        let page = Sheet { place: None, crumbs, right, rows, keys, note };
         sheet(ctx, frame, area, &page, &mut self.list);
         if let Some(menu) = &mut self.over {
             menu.draw(ctx, frame, area);
+        }
+        if let Some(form) = &mut self.saving {
+            form.draw_panel(ctx, frame, area, None);
         }
     }
 }

@@ -419,9 +419,20 @@ pub fn marked(mut told: TimelineTold) -> TimelineTold {
 /// class only those logged in hold. Whether one logged in here reads it now
 /// is `read_by`'s to say.
 pub fn conversation_copy(scope: &HeldScope) -> bool {
-    let conversation = scope.key.starts_with("c/") || (scope.key.starts_with("b/") && !scope.key.ends_with("/log"));
-    conversation
-        && scope.pulled == Some(scope.holding)
+    conversation_grant(scope) && (scope.pulled == Some(scope.holding) || scope.pulled == Some(-scope.holding))
+}
+
+/// A verified latest window can be read before its first complete pull.
+/// The caller still checks the account against the current directory.
+pub fn recent_copy(library: &Library, scope: &HeldScope) -> bool {
+    conversation_grant(scope)
+        && library
+            .coverage(&scope.key, Timeline::STREAM)
+            .is_ok_and(|ranges| ranges.iter().any(|range| range.high.is_none()))
+}
+
+pub(crate) fn conversation_grant(scope: &HeldScope) -> bool {
+    fastctx_types::assets::of_conversation(&scope.key)
         && scope.allowed.as_deref().is_some_and(|allowed| {
             allowed.lines().any(|class| {
                 conversation_classes().iter().any(|logged| logged.holders == Holders::Logged && logged.prefix == class)
@@ -577,13 +588,19 @@ pub fn listed<'a>(
         // Where it lives now, as a list says of each conversation.
         about["machine"] = serde_json::Value::String(machine.to_string());
         let archived = item("archived").and_then(|archived| archived.get("at").cloned());
-        let since = archived.clone().or_else(|| about.get("born_at").cloned()).unwrap_or(serde_json::Value::Null);
+        let since = place["active_ms"]
+            .as_i64()
+            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+            .and_then(|t| serde_json::to_value(t).ok())
+            .or(archived.clone())
+            .or_else(|| about.get("born_at").cloned())
+            .unwrap_or(serde_json::Value::Null);
         let title = item("title").and_then(|title| title.get("title").cloned()).unwrap_or(serde_json::Value::Null);
         let now = serde_json::json!({
             "about": about,
             "town": place.get("project").cloned().unwrap_or(serde_json::Value::Null),
             "here": false,
-            "now": { "activity": "idle", "since": since, "turn": null, "answering": [], "trouble": null, "title": title },
+            "now": { "activity": "idle", "since": since, "turn": null, "answering": [], "trouble": null, "title": title, "first_words":place.get("first_words") },
             "last_action": null,
             "removed": archived,
         });

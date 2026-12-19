@@ -3,20 +3,10 @@
    twisty, an icon and a name, and has the same columns down the whole list;
    a row is not boxed, only washed when pointed at or when its details are
    open. Whether a machine is there is its icon and name in ink or in grey.
-   The choice between drawing and list sits in the page's head as one small
-   segmented fill. */
+   All views share one permanent selector above the canvas. */
 
-.ml-views {
-  display: flex;
-  gap: 2px;
-  margin-right: var(--space-3);
-  padding: 3px;
-  border-radius: var(--radius-m);
-  background: var(--fill);
-}
-
-.ml-views[hidden] {
-  display: none;
+.machines-page > .ml-views {
+  margin-bottom: var(--space-3);
 }
 
 .ml-view {
@@ -28,14 +18,14 @@
   border: 0;
   border-radius: 8px;
   background: none;
-  color: var(--text-3);
+  color: var(--text-2);
   font: inherit;
   font-size: var(--size-text);
   transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
 }
 
 .ml-view:hover {
-  color: var(--text-2);
+  color: var(--text);
 }
 
 .ml-view.chosen {
@@ -59,12 +49,14 @@
 .ml-list {
   position: absolute;
   inset: 0;
+  margin-inline: auto;
+  max-width: calc(var(--page-measure) + 2 * var(--space-2));
   overflow-y: auto;
   padding: var(--space-2) var(--space-2) var(--space-8);
   container: ml / inline-size;
   /* The tree's measures. A level in is one icon and its gap less the
      glyph's own margin, so a child's icon stands under its parent's name. */
-  --ml-twisty: 14px;
+  --ml-twisty: calc(12px * var(--icon-scale));
   --ml-icon: calc(15px * var(--icon-scale));
   --ml-step: calc(var(--ml-icon) + var(--space-2) - 3px);
 }
@@ -87,7 +79,7 @@
 
 .ml-hubs,
 .ml-group {
-  max-width: 1080px;
+  max-width: var(--page-measure);
 }
 
 .ml-group {
@@ -544,32 +536,51 @@
   user-select: none;
 }
 
-/* On a phone the head keeps the page's name, finding and adding, and the
+/* Below a wide page the head keeps the name, search and add controls. The
    views are a row of their own under it, as wide as the page: four of them
    and the rest do not fit on one line of a narrow phone. */
-@media (max-width: 760px) {
-  .machines-page .page-head {
-    flex-wrap: wrap;
-    row-gap: var(--space-2);
+@container machines (max-width: 45em) {
+  .machines-page .ml-views {
+    width: var(--page-width);
+    margin-block: var(--space-2) var(--space-3);
   }
-
-  .machines-page .page-head-actions {
-    display: contents;
-  }
-
-  .ml-views {
-    order: 1;
-    flex: 1 0 100%;
-    margin-right: 0;
-  }
-
   .ml-view {
-    flex: 1;
+    flex: 1 1 auto;
     justify-content: center;
     gap: 4px;
     min-width: 0;
-    min-height: 36px;
-    padding: 0 4px;
+    min-height: 40px;
+    padding: 0 5px;
     white-space: nowrap;
   }
+}
+
+.ml-view-count {
+  font-size: var(--size-fine);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.ml-view.chosen .ml-view-count { color: inherit; }
+
+@container machines (max-width: 30em) {
+  .ml-view .glyph { display: none; }
+  .ml-view { color: var(--text-2); }
+}
+
+@container machines (max-width: 23em) {
+  .ml-view {
+    padding-inline: 2px;
+    font-size: min(4.65cqi, var(--body-size));
+    gap: 3px;
+  }
+  .ml-view-count { font-size: .86em; }
+}
+
+@container machines (max-width: 20em) {
+  .ml-view-count:not([hidden]) {
+    display: inline-block;
+    font-size: .83em;
+    line-height: 1.1;
+  }
+  .ml-view { gap: 2px; }
 }

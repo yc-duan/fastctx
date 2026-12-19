@@ -130,6 +130,11 @@ export interface ShareSeen {
   pending?: number;
 }
 
+/** A legacy Claude grant with no personal limits had manager rights. */
+export function managesOf(assist: AssistSeen): boolean {
+  return assist.agent === "claude" && (assist.manages ?? (!assist.share && !assist.weekly && !assist.daily));
+}
+
 /** One login of an agent on a machine, assisting an account. */
 export interface AssistSeen {
   /** Every grant the assistance is: what ending it for good is bound to as
@@ -192,6 +197,7 @@ export interface ActingSeen {
 }
 
 export interface ProjectSeen {
+  id?: string;
   name: TownName;
   owner: AccountName;
   granted: AccountName[];
@@ -322,6 +328,9 @@ export interface TokenPeek {
 export type Unfit = { why: "network" } | { why: "conversations" } | { why: "integrated" } | { why: "unknown"; detail: string };
 
 export interface HubAccounts {
+  assist_edits?: boolean;
+  automatic_memory?: boolean;
+  background_codex?: boolean;
   hub: HubId;
   name: HubName;
   /** The hub's own addresses, as it publishes them. */
@@ -426,7 +435,7 @@ export interface Dissolution {
 /** A change made as an account (`fastctx_types::accounts::AccountChange`). */
 export type AccountChange =
   | { change: "share"; machine: MachineName; to: AccountName; shared: boolean; jobs?: number }
-  | { change: "assist"; machine: MachineName; to: AccountName; agent: string; home?: string; assisting: boolean; until?: Timestamp; weekly?: number; daily?: number; five_hour?: number; turns?: number; share?: number; manages?: boolean; direct?: boolean; purge?: boolean; shown?: string[] }
+  | { change: "assist"; machine: MachineName; to: AccountName; agent: string; home?: string; assisting: boolean; until?: Timestamp; weekly?: number; daily?: number; five_hour?: number; turns?: number; share?: number; manages?: boolean; direct?: boolean; purge?: boolean; shown?: string[]; all_assists?: boolean }
   | { change: "plan"; machine: MachineName; agent: string; home?: string; plan: PlanLabel | null; ultra?: boolean }
   | { change: "stop_acting"; machine: MachineName }
   /** The administrator's change: the server checks it reaches the machine

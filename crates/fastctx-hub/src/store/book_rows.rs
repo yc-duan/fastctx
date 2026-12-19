@@ -1,6 +1,7 @@
 //! The last committed rows of the book, sharing unchanged entries with it.
 use super::{
     Book, BookEdit,
+    control::Failure,
     rows::{Changes, Listed, Mapped},
     shelf::Shelf,
 };
@@ -111,15 +112,22 @@ impl BookRows {
         Ok((book, state))
     }
 
+    /// Recovery must also refresh related body memberships and pin
+    /// authorization, even if the next request only appends an audit.
+    pub(super) fn effective(&self, edit: BookEdit) -> BookEdit {
+        if self.uncertain { BookEdit::Full } else { edit }
+    }
+
     pub(super) fn save_with(
         &mut self,
         shelf: &Shelf,
+        witness: Option<&crate::assets::Witness>,
         book: &mut Book,
         mut changes: Changes,
         edit: &BookEdit,
-    ) -> io::Result<BookEdit> {
-        let edit = if self.uncertain { BookEdit::Full } else { edit.clone() };
+    ) -> Result<(), Failure> {
         if self.uncertain {
+            debug_assert!(edit.is_full());
             changes.log_after = Some(self.log_next);
         }
         changes.control = true;
@@ -161,7 +169,13 @@ impl BookRows {
             changes.meta("purges.last", super::rows::body(&book.purges.last)?);
         }
         book.machine_log.changes(&mut changes)?;
-        if let Err(error) = shelf.write(changes) {
+        // A directory commit has two durable effects. Until both succeed,
+        // a refusal must restore the full last published state on disk.
+        let saved = shelf.write(changes).map_err(Failure::Write).and_then(|()| match witness {
+            Some(witness) => witness.follow(&shelf.0).map_err(Failure::Witness),
+            None => Ok(()),
+        });
+        if let Err(error) = saved {
             self.uncertain = true;
             self.accounts.lost();
             self.members.lost();
@@ -203,6 +217,6 @@ impl BookRows {
         self.account_forgetting_last = book.account_forgetting.last;
         self.purges_last = book.purges.last;
         book.machine_log.committed();
-        Ok(edit)
+        Ok(())
     }
 }

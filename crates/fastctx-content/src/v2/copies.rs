@@ -13,7 +13,8 @@ use fastctx_storage::rusqlite::{Connection, OptionalExtension, params};
 pub struct HeldScope {
     pub key: String,
     pub holding: i64,
-    /// The holding period its first pull was done in, when it was.
+    /// A positive holding confirms a complete pull. Its negative keeps
+    /// the old pages readable while a change of selection catches up.
     pub pulled: Option<i64>,
     /// The classes of its streams the hub lets this device hold, one
     /// prefix a line.
@@ -50,7 +51,12 @@ pub enum Dropped {
 /// was signed by `device`, a write of `device`'s waits in it to be sent again
 /// or is kept for its user, or it keeps aside what a stream of it held before
 /// it went another way (`evidence`) — perhaps the one copy of that anywhere.
-fn kept_why(db: &Connection, scope: &str, holding: i64, device: &[u8; 32]) -> fastctx_storage::Result<Option<String>> {
+pub(super) fn kept_why(
+    db: &Connection,
+    scope: &str,
+    holding: i64,
+    device: &[u8; 32],
+) -> fastctx_storage::Result<Option<String>> {
     let Some((id, _, Some(current))) = super::scopes::held(db, scope)? else {
         return Ok(Some("it is not held here".into()));
     };
@@ -66,18 +72,22 @@ fn kept_why(db: &Connection, scope: &str, holding: i64, device: &[u8; 32]) -> fa
     if waiting > 0 {
         return Ok(Some("writes of this machine wait in it to be sent again".into()));
     }
-    let ops: i64 = db.prepare_cached("SELECT COUNT(*) FROM op_records WHERE scope = ?1")?.query_row([id], |row| row.get(0))?;
+    let ops: i64 =
+        db.prepare_cached("SELECT COUNT(*) FROM op_records WHERE scope = ?1")?.query_row([id], |row| row.get(0))?;
     if ops > 0 {
         return Ok(Some("it holds writes this machine made".into()));
     }
     let aside: i64 = db
-        .prepare_cached("SELECT COUNT(*) FROM evidence e JOIN streams s ON s.id = e.stream WHERE s.scope = ?1 AND e.holding = ?2")?
+        .prepare_cached(
+            "SELECT COUNT(*) FROM evidence e JOIN streams s ON s.id = e.stream WHERE s.scope = ?1 AND e.holding = ?2",
+        )?
         .query_row(params![id, holding], |row| row.get(0))?;
     if aside > 0 {
         return Ok(Some("it keeps aside what a stream of it held before it went another way".into()));
     }
-    let mut frames = db
-        .prepare_cached("SELECT f.header FROM frames f JOIN streams s ON s.id = f.stream WHERE s.scope = ?1 AND f.holding = ?2")?;
+    let mut frames = db.prepare_cached(
+        "SELECT f.header FROM frames f JOIN streams s ON s.id = f.stream WHERE s.scope = ?1 AND f.holding = ?2",
+    )?;
     let mut rows = frames.query(params![id, holding])?;
     while let Some(row) = rows.next()? {
         let header: Vec<u8> = row.get(0)?;
@@ -119,7 +129,8 @@ impl Library {
                      (SELECT DISTINCT fo.hash FROM frame_objects fo JOIN streams s ON s.id = fo.stream
                       WHERE s.scope = ?1 AND fo.holding = ?2)",
                 )?;
-                let rows = statement.query_map(params![id, holding], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)))?;
+                let rows = statement
+                    .query_map(params![id, holding], |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, i64>(1)?)))?;
                 for row in rows {
                     let (hash, size) = row?;
                     if counted.insert(hash) {
@@ -222,7 +233,9 @@ impl Library {
     pub fn has_key(&self, key: &str) -> Result<bool> {
         let key = key.to_string();
         Ok(self.database().read_now(move |db| {
-            Ok(db.prepare_cached("SELECT EXISTS (SELECT 1 FROM scopes WHERE key = ?1)")?.query_row(params![key], |row| row.get(0))?)
+            Ok(db
+                .prepare_cached("SELECT EXISTS (SELECT 1 FROM scopes WHERE key = ?1)")?
+                .query_row(params![key], |row| row.get(0))?)
         })?)
     }
 
@@ -252,6 +265,31 @@ impl Library {
     /// Every live scope held here.
     pub fn held_scopes(&self) -> Result<Vec<HeldScope>> {
         self.scopes_ending("")
+    }
+
+    /// A bounded directory read by stable key, independent of the
+    /// number of conversations a device has seen.
+    pub fn held_page(&self, hub: &str, after: &str, limit: usize) -> Result<Vec<HeldScope>> {
+        let (hub, after) = (hub.to_owned(), after.to_owned());
+        Ok(self.database().read_now(move |db| {
+            let mut statement = db.prepare_cached(
+                "SELECT key,holding,pulled,allowed,hub,description,readers FROM scopes
+                WHERE state='live' AND holding IS NOT NULL AND hub=?1 AND key>?2
+                AND (key LIKE 'c/%' OR key LIKE 'b/%') ORDER BY key LIMIT ?3",
+            )?;
+            let rows = statement.query_map(params![hub, after, limit.min(256) as i64], |row| {
+                Ok(HeldScope {
+                    key: row.get(0)?,
+                    holding: row.get(1)?,
+                    pulled: row.get(2)?,
+                    allowed: row.get(3)?,
+                    hub: row.get(4)?,
+                    description: row.get(5)?,
+                    readers: row.get(6)?,
+                })
+            })?;
+            Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+        })?)
     }
 
     /// The live scopes held here whose key ends with `tail`.

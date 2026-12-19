@@ -77,7 +77,9 @@ pub(crate) async fn settle_terminal_locked(
         if current && matches!(end.how, TurnHow::Interrupted) {
             working.raise_for(&working.interrupts, &working.machine(), &resident);
         }
-        working.residents.take_owed(&working.world, &resident, &key, &working.own_names(), trouble, heard_user)?;
+        let at = header.ended_at.unwrap_or(header.at);
+        let outcome = crate::residents::Outcome::new(at, &end, trouble, heard_user);
+        working.residents.take_owed(&working.world, &resident, &key, &working.own_names(), outcome)?;
         if current {
             crate::turn_slots::ended(&working, &resident, &identity, &end);
         }
@@ -88,10 +90,7 @@ pub(crate) async fn settle_terminal_locked(
                 inputs.push(input.delivery.id);
             }
         }
-        let event = SessionEvent {
-            at: header.ended_at.unwrap_or(header.at),
-            happened: Happened::TurnEnded { turn: key.clone(), end: end.clone() },
-        };
+        let event = SessionEvent { at, happened: Happened::TurnEnded { turn: key.clone(), end: end.clone() } };
         let recorded = delivery::event(&directory, &format!("ended:{key}"), &event)?;
         if first {
             crate::codex_title::maybe(&working, &resident, &identity);
@@ -181,7 +180,7 @@ pub(crate) async fn settle_terminal_locked(
             },
         );
     }
-    let settled = crate::composer::turn_ended(node, id, turn, &end.how, header.settles_queue, header.queue_order).await;
+    let settled = crate::composer::turn_ended(node, id, turn, &end.how, &header).await;
     crate::control_queue::schedule(node, id);
     settled.map_err(io::Error::other)?;
     let (settling, working) = (directory.clone(), node.clone());

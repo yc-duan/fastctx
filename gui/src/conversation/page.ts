@@ -2,6 +2,7 @@
 // conversation itself in a region that scrolls on its own, and the words
 // the user is about to send, always at the foot.
 
+import { FailedDeliveries } from "./failed-deliveries";
 import { keepChoice } from "../app/model-memory";
 import { layerOpened } from "../app/back";
 import type { ComposerWords } from "../app/words";
@@ -10,6 +11,7 @@ import type { Control, Controlled, Offers } from "../world/control";
 import type { Attachment } from "../world/attachments";
 import type { AttachmentSource } from "../world/files";
 import type { Decoding } from "../world/remote-lines";
+import { pickFiles } from "./file-picker";
 import { AttachTray, type AttachSeam, type AttachWords, type Attached } from "./attach";
 import { wireAttach } from "./attach-way";
 import { SendQueue, type Queued } from "./queue";
@@ -18,7 +20,8 @@ import type { ComposerSnapshot, ComposerUpdated } from "../world/composer";
 import { NodeQueue } from "./node-queue";
 import { ControlQueue, controlName } from "./control-queue";
 import type { PendingControl } from "../world/control";
-import { NodeTray, type AssistantFiles } from "./node-tray";
+import type { PickStored } from "../storage/picker";
+import { NodeTray } from "./node-tray";
 import { Menu, commandFor, commandRow, commandTyped, commandsOf, isSkill, usageOf, type MenuCommand } from "./commands";
 import { ModelPanel, enModelPanel, zhModelPanel } from "./model-panel";
 import { effortLabel } from "./effort-slider";
@@ -31,12 +34,16 @@ import type { DiffLine, WriteFact } from "../world/run-facts";
 import { TalkChanges } from "./changed";
 import { wholeDiff } from "./diff-lines";
 import { whyOf } from "../world/again";
-import { JobsPanel, type Job, type OutputLines } from "./jobs-panel";
+import { unconfirmed } from "./opening";
+import { JobsPanel } from "./jobs-panel";
+import type { OpenedLines } from "./run-output";
+import type { Job } from "../terminal/job";
+import type { Terminal } from "../terminal/dialog";
 import { SideParts } from "../side/parts";
 import type { Address } from "../world/wire";
 import type { SideSeams } from "../side/seams";
 import type { ForkFrom } from "./fork-card";
-import type { AgentActivity, MachineName, Tool } from "../world/events";
+import type { AgentActivity, AgentWindow, MachineName, Tool } from "../world/events";
 import { Pictures, type PictureSeams } from "./pictures";
 import type { HeldRead } from "../world/reads";
 import { glyph } from "./glyphs";
@@ -57,6 +64,7 @@ import { ConversationView, gone, modelName } from "./view";
 import { glideSent, type Glide } from "./sent-glide";
 import { detailOf } from "../app/problem";
 import { standsUnder } from "./landing";
+import { QueueShelf } from "./queue-shelf";
 import { DraftFit } from "./fit-draft";
 import { Popover } from "./popover";
 import { Steady } from "../app/steady";
@@ -66,7 +74,7 @@ import { missingCharacter, recoverable } from "./composer/errors";
 import { textareaText } from "./composer/characters";
 import { attachText, copyRejectedText, showTextNotice } from "./text-attachment";
 import { enText, zhText } from "./text-words";
-import { sayWaiting, waitingInline } from "../app/waiting";
+import { sayWaiting, waitingElement, waitingInline } from "../app/waiting";
 
 /** How many events the page holds at most, and how many its latest part
  *  holds before what comes before its newest turns is let go, down to how
@@ -94,7 +102,7 @@ const markOf = (agent: string) => (/claude/i.test(agent) ? "claude" : /antigravi
 
 /** The lines of a write, read where its machine keeps them: a record to a
  *  line, no more of them than a change is drawn to. */
-async function keptLines(lines: (machine: string, path: string, decoding: Decoding) => Promise<OutputLines>, write: WriteFact): Promise<DiffLine[] | null> {
+async function keptLines(lines: (machine: string, path: string, decoding: Decoding) => Promise<OpenedLines>, write: WriteFact): Promise<DiffLine[] | null> {
   const diff = write.diff;
   if (!diff) return null;
   const raw = (await wholeDiff(diff)) ?? (await lines(diff.machine, diff.path, { kind: "file", encoding: "utf-8" }));
@@ -203,9 +211,7 @@ export interface PageOptions {
     /** Files dropped onto the window, by path, where the shell gives
      *  them so; returns how to stop listening. */
     drops?(on: { over(over: boolean): void; dropped(paths: string[]): void }): () => void;
-    /** For an agent assisting the user, which has no machine it works on:
-     *  the machine of the user's its files other than images go to. */
-    filesOn?: AssistantFiles;
+    stored?: PickStored;
   };
   /** Files on the agent's machine, found as the user types `@` and a few
    *  letters; the one chosen goes into the words as its path. */
@@ -218,7 +224,7 @@ export interface PageOptions {
   };
   /** Sends the user's words, and what arrived of what was attached;
    *  resolves with what came of them. */
-  send(text: string, attached: { refs: unknown[]; shown: Attached[]; filesOn?: string | null }): Promise<Sent> | void;
+  send(text: string, attached: { refs: unknown[]; shown: Attached[] }): Promise<Sent> | void;
   /** Asks the agent to stop the turn shown running (`null` while only words
    *  are on their way: then `words`, the ids of those words, when known);
    *  resolves whether a turn was running to stop. */
@@ -227,15 +233,13 @@ export interface PageOptions {
   stopJob?: ((job: string, machine: string) => Promise<void>) | undefined;
   /** A job's output as lines from the machine running it, read as it
    *  grows. */
-  jobOutput?: ((job: Job) => Promise<OutputLines>) | undefined;
-  /** The address of a watcher's own page, for its row among the jobs. */
-  watchLink?: ((job: Job) => string) | undefined;
+  openJob?: ((job: Job) => Terminal) | undefined;
   /** Lines of a file or a job's output on the machine holding them: what a
    *  write changed, a command's whole output. */
-  lines?: ((machine: string, path: string, decoding: Decoding) => Promise<OutputLines>) | undefined;
+  lines?: ((machine: string, path: string, decoding: Decoding) => Promise<OpenedLines>) | undefined;
   /** One of the host's own agents' own record, read from the
    *  conversation's machine as its box opens. */
-  agentRecord?: ((agent: string) => Promise<AgentActivity>) | undefined;
+  agentRecord?: ((agent: string, window?: AgentWindow) => Promise<AgentActivity>) | undefined;
   /** A turn's requests one by one, on its login's usage page. */
   calls?: ((turn: string) => void) | undefined;
   /** The panel beside the conversation: its plan, its goal, and who works
@@ -306,8 +310,11 @@ export class ConversationPage {
   private usageDrawn = "";
   private input: HTMLTextAreaElement;
   private fitter: DraftFit;
+  private readonly queueShelf: QueueShelf;
   private action: HTMLButtonElement;
   private scroller: HTMLElement;
+  private readonly firstPage: HTMLElement;
+  private readonly keepLatest: ResizeObserver;
   private name: HTMLElement;
   /** Whether the view keeps the newest in sight as it comes. Only when the
    *  conversation opens, until the reader moves the view, and after they
@@ -357,6 +364,7 @@ export class ConversationPage {
   private pickedEpoch: number | null = null;
   /** The note says what a command typed wants: typing again takes it away. */
   private hinting = false;
+  private readonly failures: FailedDeliveries;
   private modelPanel: ModelPanel | null = null;
   private fileMenu: Menu<FoundFile> | null = null;
   /** The latest `@` question; an answer to an earlier one is not shown. */
@@ -377,7 +385,7 @@ export class ConversationPage {
   /** Ctrl+F finds in the conversation while its page is shown and in
    *  focus on the desk. */
   private readonly findKey = (event: KeyboardEvent) => {
-    if (!this.element.isConnected || !this.active || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || event.altKey) return;
+    if (event.defaultPrevented || !this.element.isConnected || !this.active || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || event.altKey) return;
     event.preventDefault();
     this.finder.show();
   };
@@ -405,7 +413,7 @@ export class ConversationPage {
         <div class="steps-back" hidden><button class="steps-back-go" type="button">${glyph("chevron", 14)}<span></span></button><button class="steps-back-x" type="button">${glyph("close", 12)}</button></div>
         <p class="composer-gone" hidden></p>
         <p class="composer-paused" hidden></p>
-        <div class="composer-queue"></div>
+        <div class="composer-extras"><div class="queue-shelf"><div class="queue-content"><div class="composer-queue"></div></div></div></div>
         <form class="composer">
           <div class="composer-menus"><div class="composer-menu usage-pop" hidden></div><div class="composer-menu said-pop" role="dialog" hidden></div><div class="jobs-pop" role="dialog" hidden></div></div>
           <div class="composer-confirm" hidden></div>
@@ -420,8 +428,12 @@ export class ConversationPage {
           </div>
         </form>
       </footer>`;
+    this.failures = new FailedDeliveries(this.element.querySelector<HTMLElement>(".composer-dock")!, words.english);
     this.scroller = this.element.querySelector<HTMLElement>(".talk-scroller")!;
     this.room = this.element.querySelector<HTMLElement>(".talk-room")!;
+    this.firstPage = waitingElement({ label: words.english ? "Opening conversation…" : "正在打开对话…", rows: 4 });
+    this.firstPage.classList.add("talk-opening");
+    this.scroller.append(this.firstPage);
     const transcript = this.element.querySelector<HTMLElement>(".conversation")!;
     const owner = this;
     this.finder = new Finder(
@@ -540,6 +552,7 @@ export class ConversationPage {
     this.note.addEventListener("pointerover", () => {
       if (this.noteDetail) this.note.title = this.noteDetail();
     });
+    this.queueShelf = new QueueShelf(this.element.querySelector(".queue-shelf")!, words.queue, words.english);
     this.queue = new SendQueue(options.draftKey ?? "", words.queue, {
       now: (item) => this.sendQueued(item, true),
       changed: () => this.drawAction(),
@@ -626,6 +639,7 @@ export class ConversationPage {
           : undefined,
       named: options.named,
     });
+    this.view.watchOpening(false);
     // The card at a fork's head goes back to where it came from.
     main.addEventListener("click", (event) => {
       const target = event.target as Element;
@@ -663,6 +677,10 @@ export class ConversationPage {
       this.side = new SideParts(this.element, {
         host: markOf(someone.agent) === "claude" ? "claude" : "codex",
         seams: options.side,
+        english: words.english,
+        brief: (item) => {
+          if (this.view.setBrief(item) && !this.left && this.element.isConnected) this.update();
+        },
         ...(reading ? { reading } : {}),
         say: (text, detail) => this.say(text, detail ?? ""),
         // Answers go in at once, into the turn if one runs.
@@ -800,11 +818,12 @@ export class ConversationPage {
     // being answered) keeps the newest in view while the reader follows.
     // The region itself shrinks when the composer grows (an attachment, a
     // longer draft): the same holds.
-    const keep = new ResizeObserver(() => {
+    this.keepLatest = new ResizeObserver(() => {
+      if (this.suspended || !this.scroller.clientHeight) return;
       if (this.following && !this.reading() && !this.glide) this.scroller.scrollTop = this.scroller.scrollHeight;
     });
-    keep.observe(main);
-    keep.observe(this.scroller);
+    this.keepLatest.observe(main);
+    this.keepLatest.observe(this.scroller);
     // A wheel, a finger, a key or the scroll bar moving the view says the
     // reader scrolls: upward, they stop following at once, and for a moment
     // after any of them nothing pulls the view back to the foot. While words
@@ -816,6 +835,8 @@ export class ConversationPage {
       this.glide?.stop();
     };
     const up = () => {
+      // A gesture over the loading surface has no reading position to preserve.
+      if (this.suspended || !this.view.hasRows() || this.scroller.scrollHeight <= this.scroller.clientHeight) return;
       reading();
       this.following = false;
       this.drawLatest();
@@ -842,9 +863,19 @@ export class ConversationPage {
       { passive: true },
     );
     let wheelAt = -Infinity;
-    this.scroller.addEventListener("touchmove", () => {
-      this.view.readerMoved();
+    let touch: { x: number; y: number } | null = null;
+    this.scroller.addEventListener("touchstart", (event) => {
+      const point = event.touches[0];
+      touch = event.touches.length === 1 && point && this.view.hasRows() ? { x: point.clientX, y: point.clientY } : null;
+    }, { passive: true });
+    this.scroller.addEventListener("touchmove", (event) => {
+      const point = event.touches[0];
+      if (!touch || !point || event.touches.length !== 1) return;
+      const dy = point.clientY - touch.y;
+      if (Math.abs(dy) < Math.max(4, Math.abs(point.clientX - touch.x))) return;
+      if (dy > 0 && scrollsUpWithin(event.target as Element, this.scroller)) return;
       moved();
+      this.view.readerMoved();
     }, { passive: true });
     // The reader's own wheel, finger, key or pointer lets a view held still
     // over a reading of their place again go at once: they move on from
@@ -934,6 +965,7 @@ export class ConversationPage {
     let steeredAt = -Infinity;
     this.scroller.addEventListener("scroll", () => {
       const { scrollTop, clientHeight, scrollHeight } = this.scroller;
+      if (!clientHeight || this.suspended) return;
       this.element.classList.toggle("scrolled", scrollTop > 0);
       const resized = clientHeight !== sized.client || scrollHeight !== sized.content;
       const went = scrollTop - sized.top;
@@ -1042,32 +1074,33 @@ export class ConversationPage {
   private steering = false;
   /** What listens for the end of that steering outside the view. */
   private steered: AbortController | null = null;
-  private paging = false;
-  private async fillGap(gap: Gap, side: "end" | "start", _explicit = false, into?: import("./conversation").Into): Promise<void> {
-    // One part read at a time: what the view is in by then is asked next.
-    if (gap.paged && (this.paging || this.restoringPosition || this.findingPosition)) {
+  private paging: string | null = null;
+  private async fillGap(gap: Gap, side: "end" | "start", explicit = false, into?: import("./conversation").Into): Promise<void> {
+    const conversation = this.options.conversation;
+    const epoch = conversation.readEpoch;
+    // A replacement source can serve a new request before the old one finishes.
+    if (gap.paged && (this.paging === epoch || this.restoringPosition || this.findingPosition)) {
       this.view.retryGap(gap.key);
       return;
     }
-    const conversation = this.options.conversation;
-    const epoch = conversation.readEpoch;
     // A gap whose reads filled none of it waits its turn to be read again,
     // however often the reader's moving asks for it meanwhile
     // (codex-0fe83e04's look at 2277448d1).
     const tried = this.gapTries.get(gap.key);
-    if (tried && tried.epoch === epoch && Date.now() < tried.next) {
+    if (explicit && tried) {
+      window.clearTimeout(tried.timer);
+      this.gapTries.delete(gap.key);
+    }
+    if (!explicit && tried && tried.epoch === epoch && Date.now() < tried.next) {
       this.waitGap(gap.key);
       return;
     }
-    this.paging = gap.paged === true;
+    if (gap.paged) this.paging = epoch;
     try { await conversation.fill(gap, side, into); }
-    finally { this.paging = false; }
+    finally { if (this.paging === epoch) this.paging = null; }
     // A read finished under a timeline since read anew says nothing of the
     // gap of that name now.
-    if (conversation.readEpoch !== epoch) {
-      this.update({ read: true });
-      return;
-    }
+    if (conversation.readEpoch !== epoch || this.left) return;
     // A read that filled none of the gap, its answer empty, of a reading
     // since replaced, or failed, left the gap asked for good: the view stood
     // empty where the reader was until they went to the newest
@@ -1264,6 +1297,7 @@ export class ConversationPage {
     if (!this.element.isConnected || this.holdingView) return;
     const follow = this.following;
     this.view.update(this.read);
+    this.firstPage.hidden = !this.options.conversation.openingPage || this.view.hasRows() || !!this.gone || !!this.away;
     this.read = false;
     this.drawAgents();
     this.drawChanged();
@@ -1321,7 +1355,9 @@ export class ConversationPage {
   /** The page goes out of view and stays alive, its conversation still
    *  followed. */
   suspend(): void {
+    this.queueShelf.close();
     this.letGo();
+    this.view.stopOpening();
     this.suspended = true;
     if (this.element.isConnected) this.place = this.following ? null : this.view.anchor();
   }
@@ -1335,6 +1371,7 @@ export class ConversationPage {
    *  它里面内容一会马上出来…最简单的一个逻辑就是进入之后直接到最下面"). */
   resume(): void {
     if (this.suspended) {
+      this.view.watchOpening(true);
       this.suspended = false;
       void this.askOffers();
     }
@@ -1365,6 +1402,7 @@ export class ConversationPage {
       if (this.wantedTurn) this.bringTurn();
       return;
     }
+    this.forgetGaps();
     const place = this.following ? null : this.view.anchor();
     const turn = place ? this.turnOf(place.key) : null;
     const position = place ? this.options.conversation.positionOf(place.key) : null;
@@ -1535,10 +1573,13 @@ export class ConversationPage {
     clearTimeout(this.stopWatch);
     this.changes?.close();
     cancelAnimationFrame(this.frame);
+    this.keepLatest.disconnect();
     this.view.destroy();
     this.badge?.dispose();
     // What hears presses anywhere in the window goes with the page: it
     // would hold the page, and all it holds, for as long as the window.
+    this.fitter.stop();
+    this.queueShelf.dispose();
     this.usagePopover?.dispose();
     this.modelPanel?.dispose();
     this.jobs?.dispose();
@@ -1550,6 +1591,7 @@ export class ConversationPage {
     window.clearTimeout(this.holdingView);
     document.removeEventListener("keydown", this.findKey);
     document.fonts.removeEventListener("loadingdone", this.facesCame);
+    this.storedPicker?.close();
     this.stopDrops?.();
     this.unlimit();
     this.unbindShared?.();
@@ -1627,8 +1669,7 @@ export class ConversationPage {
     // What could not be done to waiting words is said in the interface's
     // words, the node's own on the pointer's rest.
     const say = (why: string, said?: string) => this.say(said ?? this.options.words.notDone(why), why, true);
-    const assistantFiles = this.options.attach?.filesOn ?? null;
-    this.nodeQueue = new NodeQueue(this.options.words.queue, this.options.attach?.words ?? null, session, say, assistantFiles, (id, text, attachments, sending) => {
+    this.nodeQueue = new NodeQueue(this.options.words.queue, this.options.attach?.words ?? null, session, say, this.options.attach?.stored??null, (id, text, attachments, sending) => {
       // Sent now, they are said at once; the node takes them into the turn.
       this.onItsWay(id, text, attachments);
       this.update();
@@ -1648,7 +1689,7 @@ export class ConversationPage {
       this.syncControls();
     }
     if (this.options.attach && this.tray) {
-      this.nodeTray = new NodeTray(this.options.attach.words, session, session.draft, say, assistantFiles, () => this.drawAction(), (file) => this.openTextAttachment(file));
+      this.nodeTray = new NodeTray(this.options.attach.words, session, session.draft, say, () => this.drawAction(), (file) => this.openTextAttachment(file));
       const held = this.tray.release();
       this.tray.element.replaceWith(this.nodeTray.element);
       this.nodeTray.adopt(held);
@@ -1670,9 +1711,6 @@ export class ConversationPage {
         void Promise.resolve().then(() => session.recoverText(document, (text) => changed ? copyRejectedText(text, words, this.textNote) : attachText(text, words,
           async (file) => {
             if (document === session.draft && this.nodeTray) { await this.nodeTray.addText(file); return; }
-            if (this.imagesOnly()) throw new Error(this.imagesOnly()!);
-            const filesOn = this.options.attach?.filesOn;
-            if (filesOn?.assisting() && document.filesOn === null) await session.setFilesOn(filesOn.place(), document);
             const added = await session.attachFile(file, document);
             if ("Err" in added.updated) throw new Error(added.updated.Err);
           }, this.textNote))).catch(() => {}).finally(() => { this.rescued.delete(document); });
@@ -1765,8 +1803,13 @@ export class ConversationPage {
         if (mine !== this.stopsAsked) return;
         this.calledOff();
         this.options.conversation.unhalt();
-        const why = error instanceof Error ? error.message : String(error);
-        this.say(this.options.words.turnNotStopped(why), why, true);
+        const words = this.options.words;
+        if (unconfirmed(error)) {
+          this.say(words.stopUnconfirmed, error.message, true);
+        } else {
+          const why = error instanceof Error ? error.message : String(error);
+          this.say(words.turnNotStopped(why), why, true);
+        }
         this.update();
       },
     );
@@ -1871,7 +1914,7 @@ export class ConversationPage {
     else throw new Error("the conversation cannot receive attachments");
   }
 
-  private attachFiles(files: Iterable<File>): void {
+  private attachFiles(files: Iterable<import("../world/page-upload").SelectedFile>): void {
     if (this.nodeTray) this.nodeTray.addFiles(files);
     else this.tray?.addFiles(files);
   }
@@ -1951,7 +1994,7 @@ export class ConversationPage {
     this.follow(() => key, sent);
   }
 
-  /** Words shown below the turn's line while on their way: where they
+  /** Words shown while on their way: where they
    *  landed, or that they failed, as the node answers. */
   private follow(shown: () => string | null, sending: Promise<ComposerUpdated | null>): void {
     const { conversation } = this.options;
@@ -2037,15 +2080,7 @@ export class ConversationPage {
       return;
     }
     const session = this.session;
-    const files = session ? (this.nodeTray?.files ?? 0) : (this.tray?.files ?? 0);
-    const assistant = this.options.attach?.filesOn;
-    const placing = !!assistant && files > 0 && assistant.assisting();
-    const filesOn = !placing ? null : this.nodeTray ? this.nodeTray.chosen : assistant!.place();
-    if (placing && !filesOn) {
-      this.say(assistant!.nowhere);
-      return;
-    }
-    const attached = !session && this.tray?.count ? { ...this.tray.take(), filesOn } : { refs: [], shown: [], filesOn: null };
+    const attached = !session && this.tray?.count ? this.tray.take() : { refs: [], shown: [] };
     if (!text && !attached.refs.length && !(session && this.nodeTray?.count)) {
       if (this.underWay()) this.stop();
       return;
@@ -2060,7 +2095,6 @@ export class ConversationPage {
       if (skill) this.setWords(text);
       this.commandMenu?.hide();
       this.fileMenu?.hide();
-      this.nodeTray?.settle();
       this.sendShared(session, text);
       return;
     }
@@ -2131,14 +2165,6 @@ export class ConversationPage {
    *  "⋯" came to. */
   notify(text: string, refused = false, detail = ""): void {
     this.say(text, detail, refused);
-  }
-
-  /** Why only images can be attached now: an agent of another's assists
-   *  the user here, and no machine of theirs can take a file; null when any
-   *  file can (`world-run.md`, 受协助的人附的文件). */
-  private imagesOnly(): string | null {
-    const files = this.options.attach?.filesOn;
-    return files?.assisting() && !files.place() ? this.options.attach!.words.imagesOnly : null;
   }
 
   /** A file the conversation names, pressed: one that reads as text opens
@@ -2406,6 +2432,7 @@ export class ConversationPage {
   /** The last queued words were not taken, or went where their turn's end
    *  will not be seen: the rest wait for the user. */
   private failed: "not_taken" | "unsure" | null = null;
+  private storedPicker?:ReturnType<PickStored>;
   private stopDrops: (() => void) | null = null;
 
   /** Files come with the words: picked with the paperclip, pasted, or
@@ -2413,18 +2440,15 @@ export class ConversationPage {
   private attaching(attach: NonNullable<PageOptions["attach"]>): void {
     this.openingComposer = !!this.options.composer;
     const tray = new AttachTray(attach.words, attach.seam, () => this.drawAction(), this.openingComposer);
-    tray.onlyImages(() => this.imagesOnly(), (why) => this.say(why, "", true));
     this.tray = tray;
     this.element.querySelector(".composer-tray")!.replaceWith(tray.element);
     const pick = this.element.querySelector<HTMLInputElement>(".composer-pick")!;
     const shot = this.element.querySelector<HTMLInputElement>(".composer-shot")!;
     wireAttach(this.element, this.element.querySelector<HTMLButtonElement>(".composer-attach")!, this.element.querySelector<HTMLElement>(".composer-menus")!, attach.words, {
-      // Where no machine of the user's can take a file, the picker offers
-      // images alone.
-      files: () => {
-        pick.accept = this.imagesOnly() ? "image/*" : "";
-        pick.click();
-      },
+      files: () => pickFiles(pick, (files) => this.attachFiles(files), (why) => this.say(why, "", true)),
+      stored: attach.stored ? () => {
+        this.storedPicker=attach.stored!(selected=>(this.nodeTray??this.tray)?.addStored(selected));
+      }:undefined,
       photo: () => shot.click(),
     });
     for (const input of [pick, shot]) {
@@ -3008,22 +3032,12 @@ export class ConversationPage {
         title: words.stillRunning,
         stop: words.stop,
         stopAsk: words.stopJobAsk,
-        withdraw: words.withdrawSentinel,
-        withdrawAsk: words.withdrawSentinelAsk,
         notStopped: words.notStopped,
         cancel: this.options.controls?.words.never ?? words.cancel,
-        wakeAt: words.sentinelWakeAt,
-        wakes: words.sentinelWakes,
-        output: words.jobOutput,
-        loading: words.jobOutputLoading,
-        failed: words.jobOutputFailed,
-        interrupted: words.watchInterrupted(null),
-        ended: words.jobOver,
         lasted: (ms) => lasted(ms, words),
       },
       stop: this.options.stopJob,
-      output: this.options.jobOutput,
-      watch: this.options.watchLink,
+      open: this.options.openJob,
       detail: detailOf,
     });
     this.jobs.update(jobs, now);
@@ -3364,6 +3378,7 @@ export class ConversationPage {
       this.nameHint();
     }
     // Archived or deleted, it is not said to work or wait.
+    this.failures.show(this.gone || this.away || this.interrupted ? [] : conversation.pendingFailures());
     const waiting = !this.gone && this.away === null && conversation.waiting();
     // Working for the whole of a turn, not only while something shows; a
     // turn asked to stop has ended here (`stop`).
@@ -3409,6 +3424,7 @@ export class ConversationPage {
     // where the head has no room for its machine, a long press says it.
     const lives = someone.assistFrom ? this.options.words.assistFrom(someone.assistFrom) : someone.machine;
     who.title = [someone.agent, lives, now, model].filter(Boolean).join("　");
+    if (this.gone || this.away) this.firstPage.hidden = true;
     const preparing = conversation.preparing;
     const trouble = this.away !== null ? now : this.gone ?? (preparing ? (words.english ? "Preparing history…" : "正在整理历史…") : null);
     this.state.hidden = !trouble;

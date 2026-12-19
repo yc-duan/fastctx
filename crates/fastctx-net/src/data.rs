@@ -117,6 +117,7 @@ pub enum Endpoint {
 
 /// One end of a paired data connection.
 pub struct Stream {
+    direct: bool,
     line: Line,
     /// Bytes received and not yet taken.
     pending: Vec<u8>,
@@ -127,8 +128,13 @@ pub struct Stream {
 }
 
 impl Stream {
-    fn over(socket: HubSocket, cut: Option<watch::Receiver<Option<String>>>) -> Self {
-        Self { line: Line::new(socket, cut.clone()), pending: Vec::new(), pace: Pace::default(), cut }
+    /// Whether this stream opened on the authenticated peer connection.
+    pub fn direct(&self) -> bool {
+        self.direct
+    }
+
+    fn over(socket: HubSocket, cut: Option<watch::Receiver<Option<String>>>, direct: bool) -> Self {
+        Self { direct, line: Line::new(socket, cut.clone()), pending: Vec::new(), pace: Pace::default(), cut }
     }
 
     /// Opens this machine's end of the transfer `stream` and waits for the
@@ -142,7 +148,7 @@ impl Stream {
                 Endpoint::Hub { upstreams, hub, cert } => (upstreams, hub, *cert),
                 Endpoint::Peer(way) => {
                     let socket = way.open(stream, end).await?;
-                    return Ok(Self::over(socket, way.cut()));
+                    return Ok(Self::over(socket, way.cut(), true));
                 }
             };
             Self::dial_hub(upstreams, hub, cert, &key, |key, proof| Intent::Data { key, proof, stream, end }).await
@@ -202,7 +208,7 @@ impl Stream {
             .await
             .map_err(|_| format!("the hub paired nothing within {} s", PAIRED_WITHIN.as_secs()))??;
         match paired {
-            Some(Down::Paired) => Ok(Self::over(socket, None)),
+            Some(Down::Paired) => Ok(Self::over(socket, None, false)),
             Some(Down::Refused { reason }) => Err(reason.to_string()),
             Some(_) => Err("the hub answered something other than a pairing".to_string()),
             None => Err("the hub closed the connection".to_string()),

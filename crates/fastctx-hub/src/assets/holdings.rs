@@ -4,8 +4,11 @@
 //! bounded number of scopes, so a machine that holds few of many never makes
 //! one answer go through them all.
 
-use super::Assets;
 use super::scopes;
+use super::{
+    Assets,
+    bodies::{Membership, Snapshot},
+};
 use fastctx_net::directory_index::Indexed;
 use fastctx_storage::rusqlite::params;
 use fastctx_types::MachineName;
@@ -40,37 +43,34 @@ pub(crate) fn list(
         .map_err(|error| error.to_string())?;
     let looked = rows.len() as i64;
     let (mut scopes, mut through) = (Vec::new(), None);
-    for (key, seq) in rows {
-        let at = HoldingsAt { seq: seq.max(0) as u64, scope: key.clone() };
-        if let Some(scope) = scopes::scope(assets, &key)?.filter(|scope| !super::retired::whole(scope)) {
-            // Whether the machine may hold it cannot be told now: the whole
-            // listing is asked again, not passed by it (AD06).
-            if let (Readers::Body { body, .. }, Some(bodies)) = (&scope.descriptor.readers, &scope.bodies)
-                && let Err(error) = bodies.members(directory.all, body)
-            {
-                return Err(format!("who may hold {key} cannot be told now: {error}"));
+    'listing: for batch in rows.chunks(scopes::Page::BATCH) {
+        let page = scopes::Page::read(assets, batch.iter().map(|(key, _)| key.as_str()))?;
+        for (key, seq) in batch {
+            through = Some(HoldingsAt { seq: (*seq).max(0) as u64, scope: key.clone() });
+            let Some(scope) = page.get(assets, key).filter(|scope| !super::retired::whole(scope)) else { continue };
+            if let Readers::Body { body, .. } = &scope.descriptor.readers {
+                page.bodies
+                    .members(directory, body)
+                    .map_err(|error| format!("who may hold {key} cannot be told now: {error}"))?;
             }
-            if scopes::may_hold_known(directory, machine, &scope)
-                .map_err(|error| format!("who may hold {key} cannot be told now: {error}"))?
-            {
-                assets.holds(&key, machine);
-                let holds = scope
-                    .descriptor
-                    .classes
-                    .iter()
-                    .filter(|class| {
-                        !super::retired::class(&scope, class) && scopes::holds_class(directory, machine, &scope, class)
-                    })
-                    .map(|class| class.prefix.clone())
-                    .collect();
-                let readers = readers_here(directory, machine, &scope);
-                let frozen = frozen(directory, &scope);
-                scopes.push(Held { scope: key, descriptor: scope.fact.clone(), holds, readers, frozen });
+            let access = page.access(directory, machine, scope)?;
+            if !access.readable() {
+                continue;
             }
-        }
-        through = Some(at);
-        if scopes.len() >= GIVEN_AT_ONCE {
-            break;
+            assets.holds(key, machine);
+            let holds = scope
+                .descriptor
+                .classes
+                .iter()
+                .filter(|class| access.class(class))
+                .map(|class| class.prefix.clone())
+                .collect();
+            let readers = readers_here(directory, machine, scope, &page.bodies);
+            let frozen = frozen(directory, scope, &page.bodies);
+            scopes.push(Held { scope: key.clone(), descriptor: scope.fact.clone(), holds, readers, frozen });
+            if scopes.len() >= GIVEN_AT_ONCE {
+                break 'listing;
+            }
         }
     }
     let next = if looked == LOOKED_AT_ONCE || scopes.len() >= GIVEN_AT_ONCE { through.clone() } else { None };
@@ -81,7 +81,12 @@ pub(crate) fn list(
 /// `account@opened`: the machine reads its copy only for them, as they stay
 /// (AV01, AV02, AV09). None for a scope no class of which only those logged
 /// in hold.
-fn readers_here(directory: &Indexed<'_>, machine: &MachineName, scope: &scopes::Scope) -> Vec<String> {
+fn readers_here(
+    directory: &Indexed<'_>,
+    machine: &MachineName,
+    scope: &scopes::Scope,
+    bodies: &Snapshot,
+) -> Vec<String> {
     let descriptor = &scope.descriptor;
     if !descriptor.classes.iter().any(|class| class.holders == Holders::Logged) {
         return Vec::new();
@@ -90,9 +95,7 @@ fn readers_here(directory: &Indexed<'_>, machine: &MachineName, scope: &scopes::
     member
         .logins
         .iter()
-        .filter(|account| {
-            scopes::reads(directory, account, &descriptor.readers, &descriptor.born, scope.bodies.as_deref())
-        })
+        .filter(|account| scopes::reads(directory, account, &descriptor.readers, &descriptor.born, Some(bodies)))
         .filter_map(|account| {
             directory.account(account).map(|found| format!("{account}@{}", found.opened.as_millisecond()))
         })
@@ -101,16 +104,10 @@ fn readers_here(directory: &Indexed<'_>, machine: &MachineName, scope: &scopes::
 
 /// Whether `scope` is a body's whose machine is gone from the network now, its
 /// members as they were frozen.
-fn frozen(directory: &Indexed<'_>, scope: &scopes::Scope) -> bool {
-    let (Readers::Body { body, .. }, Some(bodies)) = (&scope.descriptor.readers, &scope.bodies) else { return false };
-    match bodies.machine(body) {
-        Ok(Some(machine)) => directory
-            .all
-            .member(&machine)
-            .is_none_or(|member| directory.all.body_of(&member.name).as_deref() != Some(body.as_str())),
-        Ok(None) => true,
-        Err(_) => false,
-    }
+fn frozen(directory: &Indexed<'_>, scope: &scopes::Scope, bodies: &Snapshot) -> bool {
+    let Readers::Body { body, .. } = &scope.descriptor.readers else { return false };
+    let Some(machine) = bodies.machine(body) else { return false };
+    directory.member(&machine).is_none_or(|member| directory.body_of(&member.name).as_deref() != Some(body.as_str()))
 }
 
 /// An answer of what `machine` may hold, made by the directory as it stood
@@ -133,15 +130,24 @@ pub(crate) fn recheck(
     let Reply::Holdings { scopes, next, through, basis, epoch } = reply else { return Ok(reply) };
     let basis = if basis == now { basis } else { String::new() };
     let mut kept = Vec::with_capacity(scopes.len());
-    for held in scopes {
-        let holds = match scopes::scope(assets, &held.scope)? {
-            Some(scope) => scopes::may_hold_known(directory, machine, &scope)
-                .map_err(|error| format!("who may hold {} cannot be told now: {error}", held.scope))?,
-            None => false,
-        };
-        if holds {
-            kept.push(held);
-        } else {
+    let mut pending = scopes.into_iter();
+    while !pending.as_slice().is_empty() {
+        let size = pending.len().min(scopes::Page::BATCH);
+        let page = scopes::Page::read(assets, pending.as_slice()[..size].iter().map(|row| row.scope.as_str()))?;
+        for mut held in pending.by_ref().take(size) {
+            if let Some(scope) = page.get(assets, &held.scope).filter(|scope| !super::retired::whole(scope)) {
+                let access = page.access(directory, machine, scope)?;
+                if access.readable() {
+                    held.holds.retain(|prefix| {
+                        scope.descriptor.classes.iter().any(|class| class.prefix == *prefix && access.class(class))
+                    });
+                    let readers = readers_here(directory, machine, scope, &page.bodies);
+                    held.readers.retain(|reader| readers.contains(reader));
+                    held.frozen &= frozen(directory, scope, &page.bodies);
+                    kept.push(held);
+                    continue;
+                }
+            }
             assets.gone(&held.scope, machine);
         }
     }

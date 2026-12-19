@@ -145,10 +145,14 @@ pub(super) fn publish_at<'a>(
         let revision = next.revision;
         let busy = super::idle::busy(&next);
         let (weak, published_id, runtime) = (Arc::downgrade(node), id.clone(), tokio::runtime::Handle::current());
+        let discarded = !prepared.discarded.is_empty();
         let bytes = prepared.bytes;
         let write = move |transaction: &fastctx_storage::rusqlite::Connection| prepared.commit(transaction);
         let after = move |_: &_| {
             documents.committed();
+            if discarded {
+                crate::attachments::releases::wake();
+            }
             if let Some(node) = weak.upgrade() {
                 if compact_due {
                     node.durable_jobs.stir(compaction::KIND);

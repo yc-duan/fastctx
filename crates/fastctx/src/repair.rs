@@ -268,6 +268,16 @@ fn run_inner(args: RepairArgs) -> anyhow::Result<()> {
             journal.finish()?;
             bail!("{}", journal.report.error.unwrap_or_default());
         }
+        if fastctx_platform::RELEASED && fastctx_install::upgrade::is_legacy_root(&root)? {
+            journal.begin("terminal")?;
+            let bin = store::installed(&root);
+            let result = fastctx_install::terminal_path::add(bin.parent().context("kernel directory")?)
+                .map_err(anyhow::Error::msg);
+            if matches!(result, Ok(fastctx_install::terminal_path::Added::Added)) {
+                journal.action(format!("placed the terminal command at {}", bin.display()))?;
+            }
+            journal.end(result.map(|added| format!("user command path: {added:?}")))?;
+        }
         journal.begin("service")?;
         let service = service::run(&root, &build, &runtime, &mut journal);
         journal.end(service)?;

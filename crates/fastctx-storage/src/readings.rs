@@ -16,6 +16,14 @@ pub(crate) struct Readings {
     pub write: &'static Timing,
     /// A batch's commit, its flush to disk included.
     pub commit: &'static Timing,
+    /// The same commits split by the connection's actual synchronous mode.
+    pub commit_full: &'static Timing,
+    pub commit_relaxed: &'static Timing,
+    /// The background fold, the writer's fold inside a commit, and the
+    /// writer's idle truncation block different parts of the write path.
+    pub checkpoint: &'static Timing,
+    pub checkpoint_inline: &'static Timing,
+    pub checkpoint_idle: &'static Timing,
     /// A read on its connection.
     pub read: &'static Timing,
     /// A read's wait for a connection, given one or not.
@@ -72,6 +80,11 @@ impl Readings {
             name: interned(format!("storage.{file}")),
             write: timing(name("write")),
             commit: timing(name("commit")),
+            commit_full: timing(name("commit_full")),
+            commit_relaxed: timing(name("commit_relaxed")),
+            checkpoint: timing(name("checkpoint")),
+            checkpoint_inline: timing(name("checkpoint_inline")),
+            checkpoint_idle: timing(name("checkpoint_idle")),
             read: timing(name("read")),
             read_wait: timing(name("read_wait")),
             operations: counter(name("operations")),

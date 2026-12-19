@@ -1,9 +1,6 @@
-//! Files the user attaches to their words, carried to the agent's machine
-//! as the core's upload streams them: a file named by its path on this
-//! computer (dropped on the window), or bytes the page holds (pasted). The
-//! far end verifies the size and the digest it is told, so both are taken
-//! first; a file that changes in between fails there, as it should.
+//! Stream a file path through the same verified client as the terminal.
 
+use fastctx_client::attachments::media_type_of;
 use fastctx_types::access::Written;
 use std::path::Path;
 use std::pin::Pin;
@@ -45,34 +42,6 @@ pub async fn from_path(
     }
 }
 
-/// Uploads bytes the page holds, under the name and type it gives.
-pub async fn from_bytes(
-    world: &World,
-    target: UploadTarget,
-    node: Option<Written>,
-    name: String,
-    media_type: String,
-    bytes: Vec<u8>,
-) -> Result<Attachment, String> {
-    let upload = UploadFile {
-        media_type: if media_type.is_empty() { media_type_of(&name).to_string() } else { media_type },
-        name,
-        size: bytes.len() as u64,
-        sha256: hex(&Sha256::digest(&bytes)),
-    };
-    let mut again = fastctx_client::Again::default();
-    loop {
-        match world.upload(target.clone(), node.clone(), upload.clone(), bytes.as_slice()).await {
-            Ok(attachment) => return Ok(attachment),
-            Err(error) if matches!(target, UploadTarget::Sent { .. }) && World::unanswered(&error) => {
-                again.broke(error.to_string());
-                again.pause(world, node.as_ref()).await;
-            }
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-}
-
 async fn digest(path: &Path) -> std::io::Result<(u64, String)> {
     let mut file = tokio::fs::File::open(path).await?;
     let mut hasher = Sha256::new();
@@ -92,7 +61,7 @@ async fn digest(path: &Path) -> std::io::Result<(u64, String)> {
 /// answer came, so the page asks again under the same operation and the
 /// node answers with what became of it (an attachment already made is not
 /// made twice); otherwise the upload failed.
-fn not_uploaded(error: fastctx_client::Error) -> crate::NotSaid {
+pub(crate) fn not_uploaded(error: fastctx_client::Error) -> crate::NotSaid {
     crate::NotSaid { again: World::unanswered(&error) || World::busy(&error), message: error.to_string() }
 }
 
@@ -115,50 +84,14 @@ pub async fn composer_path(
     let (size, sha256) = digest(path).await.map_err(|error| refused(format!("{}: {error}", path.display())))?;
     let file = tokio::fs::File::open(path).await.map_err(|error| refused(format!("{}: {error}", path.display())))?;
     let upload = UploadFile { media_type: media_type_of(&name).to_string(), name, size, sha256 };
-    world.upload_composer(resident, node, upload, scope, Counted { inner: file, sent, total: 0 }).await.map_err(not_uploaded)
-}
-
-pub async fn composer_bytes(
-    world: &World,
-    resident: fastctx_types::ResidentId,
-    node: Option<Written>,
-    scope: fastctx_types::composer::UploadScope,
-    name: String,
-    media_type: String,
-    bytes: Vec<u8>,
-) -> Result<fastctx_types::composer::UploadResult, crate::NotSaid> {
-    let upload = UploadFile {
-        media_type: if media_type.is_empty() { media_type_of(&name).to_string() } else { media_type },
-        name,
-        size: bytes.len() as u64,
-        sha256: hex(&Sha256::digest(&bytes)),
-    };
-    world.upload_composer(resident, node, upload, scope, bytes.as_slice()).await.map_err(not_uploaded)
+    world
+        .upload_composer(resident, node, upload, scope, Counted { inner: file, sent, total: 0 })
+        .await
+        .map_err(not_uploaded)
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// The type a file's name says it is; what the name does not say is bytes.
-fn media_type_of(name: &str) -> &'static str {
-    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase()).unwrap_or_default();
-    match ending.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        "avif" => "image/avif",
-        "svg" => "image/svg+xml",
-        "pdf" => "application/pdf",
-        "txt" | "log" => "text/plain",
-        "md" | "markdown" => "text/markdown",
-        "csv" => "text/csv",
-        "json" => "application/json",
-        "html" | "htm" => "text/html",
-        _ => "application/octet-stream",
-    }
 }
 
 /// A reader that says how many bytes have been read through it.

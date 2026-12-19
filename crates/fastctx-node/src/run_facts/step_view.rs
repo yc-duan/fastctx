@@ -55,7 +55,7 @@ pub(super) fn refresh_locked(record: &Path) -> io::Result<()> {
         let count = steps.len().div_ceil(16).max(1);
         for index in 0..count {
             let steps = steps.iter().skip(index * 16).take(16).cloned().collect::<Vec<_>>();
-            let bytes = serde_json::to_vec(&steps)?.len();
+            let bytes = fastctx_types::json_size(&steps)?;
             let cursor_family = job.family(CURSOR);
             let committed = (index + 1 == count).then(|| cursor.clone());
             job.change(VIEW, bytes + 128, move |rows, family| {

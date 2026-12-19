@@ -14,7 +14,15 @@ use super::allowance::Allowance;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
     Text(String),
-    Image { mime: String, base64: String },
+    Image {
+        mime: String,
+        base64: String,
+    },
+    /// One indivisible part of a paged media answer.
+    Sample {
+        mime: &'static str,
+        base64: String,
+    },
 }
 
 pub fn present(reply: &RunReply) -> Vec<Content> {

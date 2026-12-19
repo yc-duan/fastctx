@@ -1,13 +1,8 @@
-// The copies a machine holds of the conversations living on other machines,
-// in its page's 「管理」, for its owner (`design-3`, 4.3): each account's,
-// all of them kept or only those read there, by itself — the application
-// having come to the front there within thirty days — or as the owner
-// pinned it; how many are kept and not followed, and about how much room
-// they take; pinning, letting the pin go, counting what may be let go and
-// letting it go. What is let go lives on where its conversation lives, and
-// is taken whole again once it is read there; its room comes back once the
-// machine's library is compacted there.
+// An owner can clear unused history on a remote machine. Newer peers
+// report their exact selection and link to the shared account settings.
+// Earlier peers still offer their own two-position control.
 
+import { link } from "./places";
 import { bytesSaid } from "../bytes";
 import { escape } from "../conversation/prose";
 import type { Cleared, CopiesAnswer, CopiesAsk, CopiesOf } from "../world/data";
@@ -20,6 +15,11 @@ export interface CopiesWords {
   title: string;
   /** The setting, of the one account or of each when there are several. */
   takeIn: string;
+  configure: string;
+  onDemand: string;
+  recent(days:number):string;
+  pins(count:number):string;
+  archive:string;
   takeInOf(account: string): string;
   /** What the copies are, and why a server goes without them. */
   what: string;
@@ -140,15 +140,19 @@ export class CopiesBlock {
     const rows = this.accounts.map((one, index) => {
       const data = `data-hub="${escape(one.hub)}" data-account="${escape(one.account)}" data-on="${one.on ? "true" : "false"}"`;
       const button = (act: string, label: string) => `<button class="text-button quiet-button" type="button" data-act="${act}" ${data}${disabled}>${escape(label)}</button>`;
-      const name = several ? words.takeInOf(hubs ? `${one.account} · ${one.hub}` : one.account) : words.takeIn;
+      const name = several ? words.takeInOf(hubs ? `${one.account}@${one.hub}` : one.account) : words.takeIn;
+      const choice=one.selection;
       const pinned = one.source === "owner";
-      const state = `<span>${escape(one.on ? words.takenIn : words.paused)}</span><span class="fx-quiet">${escape(pinned ? words.pinned : words.auto)}</span>`;
+      const state = choice ?
+        escape(choice.archive?words.archive:choice.history.mode==="recent"?words.recent(choice.history.days):choice.history.mode==="all"?words.takenIn:words.onDemand)
+        : `<span>${escape(one.on ? words.takenIn : words.paused)}</span><span class="fx-quiet">${escape(pinned ? words.pinned : words.auto)}</span>`;
       // What the copies are, said once, under the first.
-      const what = index === 0 ? escape(words.what) : "";
-      const acts = `${one.on ? button("cp-pause", words.pause) : button("cp-on", words.resume)}${pinned ? button("cp-auto", words.unpin) : ""}`;
+      const what = choice?(choice.pinned?escape(words.pins(choice.pinned)):""):index===0?escape(words.what):"";
+      const acts = choice ? `<a class="text-button quiet-button" href="${link({kind:"storage",tab:"history",target:{hub:one.hub,account:one.account,device:choice.device}})}">${escape(words.configure)}</a>`
+        : `${one.on ? button("cp-pause", words.pause) : button("cp-on", words.resume)}${pinned ? button("cp-auto", words.unpin) : ""}`;
       const parts = [setRow(escape(name), what, `${state}${acts}`)];
       const outcome = this.outcome.get(CopiesBlock.key(one.hub, one.account));
-      if (!one.on && one.paused_scopes && !outcome?.applied) {
+      if (!one.on && one.paused_scopes && (!choice||one.paused_bytes) && !outcome?.applied) {
         const counted = outcome && !outcome.scopes;
         const end = counted ? `<span class="fx-quiet">${escape(words.none)}</span>` : button("cp-clear", words.clear);
         parts.push(setRow(escape(words.held), escape(words.heldSize(one.paused_scopes, bytesSaid(one.paused_bytes ?? 0))), end));

@@ -1,88 +1,100 @@
-//! What the World keeps on this machine, and deleting it: the requests the
-//! settings page 本机数据, the TUI and `fastctx data` make (`DataCall`). They
-//! are answered here and never go to another machine: each machine manages
-//! only its own data.
+//! Account storage, device inventory and explicit cleanup actions.
 
+mod catalog;
 pub(crate) mod delete;
 pub(crate) mod host;
+mod inventory;
+mod paths;
 pub(crate) mod places;
-mod space;
+mod recordings;
+mod scratch;
+pub(crate) use inventory::Inventory;
 
-use fastctx_platform::sync::Mutex;
 use std::sync::Arc;
 
-use fastctx_types::data::{DataCall, DataReply, Space};
+use fastctx_types::data::{DataCall, DataReply};
 use fastctx_types::ipc::Failure;
 
 use crate::Node;
 
-/// What was last measured here, for a page to show at once while it asks
-/// again (`DataCall::List` with `kept`); and the one measure under way,
-/// which those asking meanwhile wait for rather than walking everything
-/// again beside it. Kept while the node runs, and in its cache for the
-/// next run (`kept_file`): the page says when it was measured.
-#[derive(Default)]
-pub(crate) struct Measured {
-    /// The last measure, with when it began.
-    last: Mutex<Option<(jiff::Timestamp, Space)>>,
-    measuring: tokio::sync::Mutex<()>,
-}
-
-impl Measured {
-    fn last(&self) -> Option<(jiff::Timestamp, Space)> {
-        self.last.lock().clone()
-    }
-}
-
-/// Where the last measure stays between the node's runs: in its cache,
-/// which clearing it empties as it does whatever else is made again.
-fn kept_file(node: &Node) -> std::path::PathBuf {
-    node.root.join("cache").join("data-space.json")
-}
-
 pub(crate) async fn answer(node: &Arc<Node>, call: DataCall) -> Result<DataReply, Failure> {
     match call {
-        DataCall::List { kept: true } => {
-            if let Some((_, space)) = node.data_space.last() {
-                return Ok(DataReply::Listed(Box::new(space)));
-            }
-            // Not measured yet in this run of the node: as the last left it.
-            let file = kept_file(node);
-            let kept = fastctx_platform::task::spawn_blocking(move || {
-                fastctx_platform::disk::read(&file).ok().and_then(|bytes| serde_json::from_slice::<Space>(&bytes).ok())
+        DataCall::LocateFile { original, file } => {
+            let link = crate::attachments::originals::link(node, &original)?;
+            fastctx_net::storage::files::stored(&link, &original, &file).await
+        }
+        DataCall::Histories { hub, account, after } => {
+            let (link, account) =
+                crate::profile::scope(node, &crate::town::caller::Caller::User, hub.as_ref(), account.as_ref())?;
+            let node = node.clone();
+            let page = fastctx_platform::task::blocking(move || {
+                let Some(assets) = &node.assets else { return Err("the local library is unavailable".to_string()) };
+                let paused = assets.copies.paused_now();
+                fastctx_client::history_index::page(
+                    &assets.library,
+                    &link,
+                    &account,
+                    after,
+                    |s| paused.contains(&s.key),
+                    |_| false,
+                )
             })
             .await
-            .ok()
-            .flatten();
-            Ok(kept.map_or(DataReply::Unmeasured, |space| DataReply::Listed(Box::new(space))))
+            .map_err(Failure::new)?;
+            Ok(DataReply::Histories { page })
         }
-        DataCall::List { kept: false } => {
-            let asked = jiff::Timestamp::now();
-            let _turn = node.data_space.measuring.lock().await;
-            // Begun after this asked, while it waited for its turn: what it
-            // asked for. One begun before, deletions since may have missed.
-            if let Some((_, space)) = node.data_space.last().filter(|(began, _)| *began >= asked) {
-                return Ok(DataReply::Listed(Box::new(space)));
-            }
-            let began = jiff::Timestamp::now();
-            let measuring = node.clone();
-            let space = fastctx_platform::task::spawn_blocking(move || space::measure(&measuring))
-                .await
-                .map_err(|error| Failure::new(error.to_string()))?
-                .map_err(|error| Failure::new(format!("measuring what is kept here: {error}")))?;
-            *node.data_space.last.lock() = Some((began, space.clone()));
-            let (file, keeping, log) = (kept_file(node), space.clone(), node.log.clone());
-            // Written behind the answer: the page waits for nothing of it.
-            drop(fastctx_platform::task::spawn_blocking(move || {
-                let kept = serde_json::to_vec(&keeping).map_err(std::io::Error::other).and_then(|bytes| {
-                    fastctx_platform::disk::create_dir_all(file.parent().expect("in the cache"))?;
-                    fastctx_platform::publish(&file, &bytes, fastctx_platform::Permissions::Private)
-                });
-                if let Err(error) = kept {
-                    log.line(format_args!("keeping what was measured here for the next run: {error}"));
+        DataCall::Storage { hub, account, request } => {
+            let (link, account) =
+                crate::profile::scope(node, &crate::town::caller::Caller::User, hub.as_ref(), account.as_ref())?;
+            let earlier = match *request {
+                fastctx_types::storage::Request::Save { .. } => {
+                    node.assets.as_ref().and_then(|assets| assets.copies.earlier(&link, &account))
                 }
-            }));
-            Ok(DataReply::Listed(Box::new(space)))
+                _ => None,
+            };
+            let mut answer = match *request {
+                fastctx_types::storage::Request::Transfer { transfer }
+                    if link.view().me().is_some_and(|me| fastctx_net::storage::id(me) == transfer.computer) =>
+                {
+                    let original = fastctx_net::storage::files::key(&link, &account, transfer.id.clone())
+                        .map_err(Failure::refused)?;
+                    crate::attachments::transfers::run(
+                        node,
+                        &link,
+                        &node.machine(),
+                        &account,
+                        original.opened,
+                        *transfer,
+                    )
+                    .await?
+                }
+                request => fastctx_net::storage::answer(&link, &account, request).await.map_err(Failure::new)?,
+            };
+            if let fastctx_types::storage::Answer::Settings { view } = &mut answer
+                && view.supported
+                && let Some(assets) = &node.assets
+            {
+                if let Some(old) = earlier {
+                    // An explicit reset must survive the next restart.
+                    let saving = node.clone();
+                    fastctx_platform::task::blocking(move || {
+                        if let Some(assets) = &saving.assets
+                            && let Err(error) = assets.copies.retire(&old)
+                        {
+                            saving.log.line(format_args!("retiring a history choice: {error}"));
+                        }
+                    })
+                    .await;
+                } else {
+                    assets.copies.include_earlier(&link, view);
+                }
+            }
+            Ok(DataReply::Storage { answer: Box::new(answer) })
+        }
+        DataCall::List { kept: true } => Ok(DataReply::Unmeasured),
+        DataCall::List { kept: false } => inventory::inspect(node).await,
+        DataCall::ClearScratch { rooms } => {
+            Ok(DataReply::ScratchCleared { results: scratch::clear(node, rooms).await })
         }
         DataCall::Delete { names } => Ok(DataReply::Deleted { deletions: delete::delete(node, names).await }),
         DataCall::ClearCache => {
@@ -90,14 +102,14 @@ pub(crate) async fn answer(node: &Arc<Node>, call: DataCall) -> Result<DataReply
             let bytes = fastctx_platform::task::spawn_blocking(move || -> std::io::Result<u64> {
                 let viewed = root.join("viewed");
                 let mut turn = fastctx_platform::viewed_cache::Turn::acquire(&viewed)?;
-                let before = space::tally(&root)?.bytes;
+                let before = paths::tally(&root)?;
                 turn.clear()?;
-                for path in space::entries(&root)? {
+                for path in paths::entries(&root)? {
                     if path != viewed {
                         fastctx_platform::owned_directory::delete(&path)?;
                     }
                 }
-                Ok(before.saturating_sub(space::tally(&root)?.bytes))
+                Ok(before.saturating_sub(paths::tally(&root)?))
             })
             .await
             .map_err(|error| Failure::new(error.to_string()))?
@@ -151,13 +163,17 @@ pub(crate) async fn answer(node: &Arc<Node>, call: DataCall) -> Result<DataReply
                 .map_err(|error| Failure::new(error.to_string()))?;
             Ok(DataReply::Copies { accounts })
         }
-        DataCall::AppOpened { .. } => {
-            let setting = node.clone();
-            fastctx_platform::task::spawn_blocking(move || crate::assets::copies::in_front(&setting))
+        // Older frontends announce focus. Only an explicit choice changes a replica.
+        DataCall::AppOpened { .. } => Ok(DataReply::Copies { accounts: Vec::new() }),
+        DataCall::GuestDays { days } => {
+            if days != 0 && !fastctx_types::data::OUTPUT_DAYS.contains(&days) {
+                return Err(Failure::not_run("choose a supported retention period"));
+            }
+            let world = node.world.clone();
+            fastctx_platform::task::blocking(move || crate::retention::set_guest_days(&world, days))
                 .await
-                .map_err(|error| Failure::new(error.to_string()))?
-                .map_err(Failure::not_run)?;
-            Ok(DataReply::Copies { accounts: Vec::new() })
+                .map_err(|e| Failure::new(e.to_string()))?;
+            Ok(DataReply::GuestDays { days })
         }
         DataCall::OutputDays { days } => {
             let world = node.world.clone();

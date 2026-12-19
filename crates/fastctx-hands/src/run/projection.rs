@@ -23,7 +23,7 @@ struct Portion {
 /// are absolute; callers assemble fragments into their own indexed rows and UTF-16 ranges.
 pub struct CapturedNotes {
     matches: super::write_notes::Matches,
-    matcher: super::write_notes::Matcher,
+    matcher: Option<super::write_notes::Matcher>,
 }
 
 impl CapturedNotes {
@@ -44,7 +44,25 @@ impl CapturedNotes {
         let mut matcher = super::write_notes::Matcher::new(writes)?;
         matcher.append(path, bytes, cancelled)?;
         let matches = matcher.selected(cancelled)?;
-        Ok(Self { matches, matcher })
+        Ok(Self { matches, matcher: Some(matcher) })
+    }
+
+    /// Restore the exact byte ranges published with a completed job. They
+    /// are meaningful only for this immutable version of its output.
+    pub fn archived(bytes: u64, notes: Vec<fastctx_types::run_facts::OutputNoteMatch>) -> io::Result<Self> {
+        let mut matches =
+            super::write_notes::Matches { ranges: Vec::with_capacity(notes.len()), notes: BTreeMap::new() };
+        let mut end = 0;
+        for item in notes {
+            if item.from < end || item.to <= item.from || item.to > bytes {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid stored output annotation"));
+            }
+            let tag = matches.notes.len() as u64 + 1;
+            matches.ranges.push((item.from..item.to, tag));
+            matches.notes.insert(tag, item.note);
+            end = item.to;
+        }
+        Ok(Self { matches, matcher: None })
     }
 
     /// Unchanged patterns index only newly captured bytes. New patterns can match
@@ -65,11 +83,12 @@ impl CapturedNotes {
         writes: &[fastctx_types::run_facts::WriteFact],
         cancelled: Option<&std::sync::atomic::AtomicBool>,
     ) -> io::Result<bool> {
-        if !self.matcher.same_notes(writes)? {
-            self.matcher.extend_notes(path, bytes, writes, cancelled)?;
+        let matcher = self.matcher.as_mut().ok_or_else(|| io::Error::other("a completed projection cannot grow"))?;
+        if !matcher.same_notes(writes)? {
+            matcher.extend_notes(path, bytes, writes, cancelled)?;
         }
-        self.matcher.append(path, bytes, cancelled)?;
-        let matches = self.matcher.selected(cancelled)?;
+        matcher.append(path, bytes, cancelled)?;
+        let matches = matcher.selected(cancelled)?;
         let changed = matches.ranges != self.matches.ranges || matches.notes != self.matches.notes;
         self.matches = matches;
         Ok(changed)

@@ -29,6 +29,7 @@ const EARLY: usize = 1024;
 
 struct Entry {
     serial: u64,
+    reopenable: bool,
     stop: watch::Sender<Option<String>>,
 }
 
@@ -41,6 +42,10 @@ pub(crate) struct Answer {
 }
 
 impl Answers {
+    pub(super) fn pending_on(&self, on: &CallOn) -> bool {
+        self.calls.lock().iter().any(|((came, _), entry)| came == on && !entry.reopenable)
+    }
+
     /// Registers the call `id` that came on `on`.
     pub(crate) fn open(&self, inner: &Arc<Inner>, on: CallOn, id: u64) -> Answer {
         let serial = self.serial.fetch_add(1, Ordering::Relaxed);
@@ -54,7 +59,7 @@ impl Answers {
             early.iter().position(|(stopped, _)| *stopped == key).and_then(|at| early.remove(at)).map(|(_, why)| why)
         };
         let (stop, receiver) = watch::channel(early);
-        calls.insert(key.clone(), Entry { serial, stop });
+        calls.insert(key.clone(), Entry { serial, stop, reopenable: false });
         Answer { inner: Arc::downgrade(inner), key, serial, stop: receiver }
     }
 
@@ -94,6 +99,15 @@ fn stop(entry: &Entry, why: &str) {
 }
 
 impl Answer {
+    /// Unknown calls are treated as in flight until the request has been decoded.
+    pub(super) fn follows_link(&self, inner: &Inner) {
+        if let Some(entry) = inner.answers.calls.lock().get_mut(&self.key)
+            && entry.serial == self.serial
+        {
+            entry.reopenable = true;
+        }
+    }
+
     /// Why the call is to stop, once it is.
     pub(crate) fn stopped(&self) -> Option<String> {
         self.stop.borrow().clone()

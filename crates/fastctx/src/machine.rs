@@ -22,6 +22,15 @@ enum MachineCommand {
         hours: u32,
         #[arg(long, default_value_t = 200)]
         limit: u32,
+        /// Only changed files. The limit applies to paths, and scripts are omitted.
+        #[arg(long)]
+        files: bool,
+        /// Limit file changes to this exact path in the activity book.
+        #[arg(long, requires = "files")]
+        path: Option<String>,
+        /// The previous page's files.next value as JSON.
+        #[arg(long, requires = "files")]
+        before: Option<String>,
     },
     /// The copies it holds of an account's conversations living elsewhere:
     /// take them all in, only those used, or as decided by whether the app
@@ -76,10 +85,12 @@ enum MachineCommand {
 
 pub fn run(args: MachineArgs) -> anyhow::Result<()> {
     match args.command {
-        MachineCommand::Book { machine, hours, limit } => {
+        MachineCommand::Book { machine, hours, limit, files, path, before } => {
             let to = jiff::Timestamp::now();
             let from = to - jiff::SignedDuration::from_hours(i64::from(hours));
-            let query = fastctx_types::activity_book::BookQuery::Deeds { from, to, limit };
+            let before = before.as_deref().map(serde_json::from_str).transpose()?;
+            let files = files.then_some(fastctx_types::activity_book::FileWindow { before, path, scripts: false });
+            let query = fastctx_types::activity_book::BookQuery::Deeds { from, to, limit, files };
             crate::targets::ask_and_print(Call::Book { machine, query })
         }
         MachineCommand::Copies { machine, on, used, auto, clear, yes, hub } => {

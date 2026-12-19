@@ -21,6 +21,7 @@ use crate::kit::clipboard::{self, Clipped};
 use crate::kit::fields::{Field, Form, Formed};
 use crate::kit::panel::{Answer, Chose, Confirm, Item, Menu};
 use crate::pages::{quiet, wrong};
+use crate::places::stored;
 use crate::text;
 use crate::view::Ask;
 use crate::words::Words;
@@ -29,6 +30,7 @@ use crate::words::Words;
 pub(super) enum Attached {
     /// The file of this name is attached.
     Done(String),
+    Library(Box<Result<Menu<stored::Original>, String>>),
     /// It is not: what went wrong, as it is said.
     Wrong(String),
     /// The clipboard gave nothing to attach: why, as it is said.
@@ -91,11 +93,11 @@ impl TalkPage {
         let look = &ctx.look;
         let words = &ctx.words;
         let draft = &self.shared.latest.as_ref()?.draft;
-        if draft.attachments.is_empty() && draft.uploads.is_empty() {
+        if !self.has_attachments() && draft.uploads.is_empty() {
             return None;
         }
         let mut spans = vec![Span::styled(format!("{}  ", words.attach_title()), look.text(Role::Faint))];
-        for attachment in &draft.attachments {
+        for attachment in draft.attachments.iter().filter(|file| !self.shared.claimed(&file.id)) {
             spans.push(Span::styled(attachment.file.name.clone(), look.text(Role::Muted)));
             spans.push(Span::styled(format!(" {}   ", text::size(attachment.file.size)), look.text(Role::Faint)));
         }
@@ -166,8 +168,27 @@ impl TalkPage {
         }))
     }
 
+    pub(super) fn pick_stored(&mut self, ctx: &Ctx) -> Act {
+        let Some(account) = stored::account(ctx, &self.address) else { return Act::Stay };
+        let words = ctx.words;
+        self.note = Some(quiet(ctx, words.lines_reading()));
+        Act::Ask(Ask::new(move |world| async move {
+            Attached::Library(Box::new(stored::picker(&world, account, words).await))
+        }))
+    }
+
     pub(super) fn attached(&mut self, ctx: &Ctx, attached: Attached) -> Act {
         self.note = Some(match attached {
+            Attached::Library(result) => match *result {
+                Ok(menu) => {
+                    if self.over.is_none() && self.shared_on() {
+                        self.over = Some(Over::Stored(menu));
+                    }
+                    self.note = None;
+                    return Act::Stay;
+                }
+                Err(why) => wrong(ctx, crate::problem::said(&ctx.words, &why)),
+            },
             Attached::Done(name) => quiet(ctx, ctx.words.attach_done(&name)),
             Attached::Wrong(said) => wrong(ctx, said),
             Attached::Nothing(said) => quiet(ctx, said),
@@ -203,6 +224,38 @@ impl TalkPage {
     pub(super) fn attach_key(&mut self, ctx: &Ctx, key: &KeyEvent) -> Act {
         let words = &ctx.words;
         match &mut self.over {
+            Some(Over::Stored(menu)) => match menu.key(key) {
+                Chose::Nothing => {}
+                Chose::Left => self.over = None,
+                Chose::Took(file) => {
+                    self.over = None;
+                    let Some(epoch) = self.shared.latest.as_ref().map(|c| c.draft.epoch) else { return Act::Stay };
+                    let address = self.address.clone();
+                    let words = *words;
+                    self.note = Some(quiet(ctx, words.attach_sending(file.name())));
+                    return Act::Ask(Ask::new(move |world| async move {
+                        let sent = async {
+                            let operation = fastctx_client::composer::watch_id().map_err(|e| e.to_string())?;
+                            let scope = UploadScope { operation, target: Target::Draft, epoch };
+                            let target =
+                                fastctx_types::attachments::UploadTarget::Resident { resident: address.resident };
+                            let receipt = fastctx_client::storage::attach(
+                                &world,
+                                &file.view,
+                                &file.entry,
+                                address.machine,
+                                target,
+                                Some(scope),
+                            )
+                            .await
+                            .map_err(|e| e.to_string())?;
+                            Ok(receipt.file.name)
+                        }
+                        .await;
+                        said(words, sent)
+                    }));
+                }
+            },
             Some(Over::Attach(form)) => match form.key(ctx, key) {
                 Formed::Nothing => {}
                 Formed::Left => self.over = None,

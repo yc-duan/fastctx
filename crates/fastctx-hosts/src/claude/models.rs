@@ -12,7 +12,9 @@
 //! the order is that of its own picker. Fable 5.2 comes from 2.1.321's model
 //! registry, where it is the Fable family's newest. A login may lack a family (Fable on some plans): the mod
 //! reports which aliases the login offers, and a family it does not offer is
-//! left out.
+//! left out. Where the host instead advertises a concrete id, it is
+//! offered verbatim, without guessing limits or effort levels for a model
+//! newer than this table.
 //!
 //! Those who hold a login's machine may change what it offers
 //! (`fastctx_types::logins::models`): rows they took out are left out, and
@@ -93,18 +95,24 @@ impl Offered<'_> {
 /// Code listed in a session (`None` before any session has run there, when
 /// every family is offered); `edits` what those who hold it changed. An id
 /// added that the table holds is offered as its row, once.
-pub fn offered<'a>(aliases: Option<&[String]>, edits: &'a ModelEdits) -> Vec<Offered<'a>> {
+pub fn offered<'a>(aliases: Option<&'a [String]>, edits: &'a ModelEdits) -> Vec<Offered<'a>> {
     let families: Option<Vec<String>> = aliases.map(|aliases| aliases.iter().map(|alias| family_of(alias)).collect());
     let mut offered: Vec<Offered<'a>> = MODELS
         .iter()
         .filter(|model| match &families {
-            Some(families) => families.iter().any(|family| family == model.family),
+            Some(families) => families.iter().any(|family| family == model.family || family == model.id),
             None => true,
         })
         .filter(|model| !edits.removed.iter().any(|id| id == model.id))
         .map(Offered::Row)
         .collect();
-    for id in &edits.added {
+    let advertised = aliases.unwrap_or_default().iter().filter(|id| {
+        id.starts_with("claude-")
+            && id.bytes().any(|b| b.is_ascii_digit())
+            && fastctx_types::logins::models::check(id).is_ok()
+            && !edits.removed.contains(id)
+    });
+    for id in advertised.chain(&edits.added) {
         if !offered.iter().any(|model| model.id() == id) {
             offered.push(find(id).map_or(Offered::Added(id), Offered::Row));
         }
@@ -194,6 +202,7 @@ pub fn model_offers(aliases: Option<&[String]>, edits: &ModelEdits) -> Vec<Model
                 default_effort: model.default_effort.map(str::to_owned),
                 default: at == 0,
                 service_tiers: Vec::new(),
+                input_modalities: Vec::new(),
                 default_service_tier: None,
                 context_window: Some(model.context_window),
             },
@@ -205,6 +214,7 @@ pub fn model_offers(aliases: Option<&[String]>, edits: &ModelEdits) -> Vec<Model
                 default_effort: None,
                 default: at == 0,
                 service_tiers: Vec::new(),
+                input_modalities: Vec::new(),
                 default_service_tier: None,
                 context_window: None,
             },

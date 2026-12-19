@@ -416,7 +416,7 @@ impl Words {
         match standing {
             Integration::In => self.pick("已接入", "connected"),
             Integration::Out => self.pick("未接入", "not connected"),
-            Integration::Old => self.pick("fastctx 版本过旧", "fastctx outdated"),
+            Integration::Old => self.pick("旧版接入", "Earlier integration"),
             Integration::Absent => self.pick("未安装", "not installed"),
         }
     }
@@ -458,6 +458,19 @@ impl Words {
     /// is not known until a session reads it again.
     pub(crate) fn limit_reset(&self) -> &'static str {
         self.pick("已重置", "reset")
+    }
+
+    /// Some providers report a separate allowance for each model group.
+    pub(crate) fn model_window(&self, agent: &str, name: &str, minutes: Option<u32>) -> String {
+        let duration = self.window(name, minutes);
+        if agent != "antigravity" || duration == name || name.is_empty() {
+            return duration;
+        }
+        let label = ["-weekly", "-hourly", "-daily", "_weekly", "_hourly", "_daily"]
+            .into_iter()
+            .find_map(|tail| name.strip_suffix(tail))
+            .unwrap_or(name);
+        format!("{label} {duration}")
     }
 
     /// One usage window, by its length or the agent's name for it: `5h`.

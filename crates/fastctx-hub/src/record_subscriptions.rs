@@ -1,36 +1,100 @@
-//! Modern computers follow plan and skill records they actually read. Phones
-//! and older computers retain their account-wide metadata stream.
+//! Selective metadata hints for each connected computer.
+
+mod index;
 
 use crate::Hub;
 use fastctx_net::sign::PublicKey;
 use fastctx_types::{AccountName, MachineName, account_records::Metadata};
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
-static COUNT: AtomicUsize = AtomicUsize::new(0);
+use index::{BUDGET, Interest, Selection};
 
-type Key = (AccountName, String, String);
-#[derive(Default)]
 pub(crate) struct Records {
-    keys: HashSet<Key>,
-    watches: HashMap<(AccountName, String), HashSet<String>>,
+    plans: Option<Selection>,
+    briefs: Option<Selection>,
+    placements: Option<Selection>,
+    skills: Option<Selection>,
 }
 
-impl Drop for Records {
-    fn drop(&mut self) {
-        COUNT.fetch_sub(self.keys.len() + self.watches.values().map(HashSet::len).sum::<usize>(), Ordering::AcqRel);
+impl Default for Records {
+    fn default() -> Self {
+        Self {
+            plans: Some(Selection::new(&BUDGET)),
+            briefs: Some(Selection::new(&BUDGET)),
+            placements: Some(Selection::new(&BUDGET)),
+            skills: Some(Selection::new(&BUDGET)),
+        }
     }
-}
-
-fn selective(kind: &str) -> bool {
-    matches!(kind, fastctx_types::plan::KIND | fastctx_types::placement::KIND | fastctx_types::skills::KIND)
 }
 
 impl Records {
     pub(crate) fn wants(&self, account: &AccountName, metadata: &Metadata) -> bool {
-        !selective(&metadata.kind)
-            || self.keys.contains(&(account.clone(), metadata.kind.clone(), metadata.key.clone()))
-            || self.watches.get(&(account.clone(), metadata.kind.clone())).is_some_and(|watches| !watches.is_empty())
+        // A change to a plan invalidates its displayed summary immediately,
+        // even if the authoring machine went offline before it could run.
+        if metadata.kind == fastctx_types::plan::KIND
+            && self.briefs.as_ref().is_none_or(|index| index.wants(account, &metadata.key))
+        {
+            return true;
+        }
+        let stream = match metadata.kind.as_str() {
+            fastctx_types::plan::KIND => &self.plans,
+            fastctx_types::background::BRIEF => &self.briefs,
+            fastctx_types::placement::KIND => &self.placements,
+            fastctx_types::skills::KIND => &self.skills,
+            _ => return true,
+        };
+        stream.as_ref().is_none_or(|index| index.wants(account, &metadata.key))
     }
+
+    fn set(&mut self, account: &AccountName, kind: &str, interest: Interest<'_>, following: bool) -> Option<Selection> {
+        let stream = match kind {
+            fastctx_types::plan::KIND => &mut self.plans,
+            fastctx_types::background::BRIEF => &mut self.briefs,
+            fastctx_types::placement::KIND => &mut self.placements,
+            fastctx_types::skills::KIND => &mut self.skills,
+            _ => return None,
+        };
+        let kept = stream.as_mut()?.set(account, interest, following);
+        if kept { None } else { stream.take() }
+    }
+}
+
+fn select<'a>(
+    hub: &Hub,
+    from: &MachineName,
+    key: &PublicKey,
+    account: &AccountName,
+    kind: &str,
+    interests: impl IntoIterator<Item = Interest<'a>>,
+    following: bool,
+) -> Result<(), String> {
+    if !fastctx_types::account_records::selective(kind) {
+        return Ok(());
+    }
+    let retired = {
+        let mut sessions = hub.sessions();
+        let session =
+            sessions.get_mut(from).filter(|session| session.key == *key).ok_or("the record reader disconnected")?;
+        session.record_keys.as_mut().and_then(|records| {
+            interests.into_iter().find_map(|interest| records.set(account, kind, interest, following))
+        })
+    };
+    // Reclaim a large index outside the session directory lock.
+    if retired.is_some() {
+        drop(retired);
+        fastctx_platform::readings::counter_of("hub.record_feed", kind).add(1);
+    }
+    Ok(())
+}
+
+/// Register one bounded slice of the same account's plans while their
+/// metadata is locked, so no change can fall between reading and following.
+pub(crate) fn plans<'a>(
+    hub: &Hub,
+    from: &MachineName,
+    key: &PublicKey,
+    account: &AccountName,
+    names: impl Iterator<Item = &'a str>,
+) -> Result<(), String> {
+    select(hub, from, key, account, fastctx_types::plan::KIND, names.map(Interest::Key), true)
 }
 
 pub(crate) fn follow(
@@ -41,84 +105,34 @@ pub(crate) fn follow(
     kind: &str,
     name: &str,
 ) -> Result<(), String> {
-    if !selective(kind) {
-        return Ok(());
-    }
-    let maximum =
-        usize::try_from((fastctx_platform::memory::physical().map_err(|error| error.to_string())? / 16 / 1024).max(1))
-            .unwrap_or(usize::MAX);
-    let mut sessions = hub.sessions();
-    let Some(session) = sessions.get_mut(from).filter(|session| session.key == *key) else {
-        return Err("the record reader disconnected".into());
-    };
-    let Some(records) = &mut session.record_keys else {
-        return Ok(());
-    };
-    let identity = (account.clone(), kind.into(), name.into());
-    if records.keys.contains(&identity) {
-        return Ok(());
-    }
-    COUNT
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| (count < maximum).then_some(count + 1))
-        .map_err(|_| "record subscriptions reached this hub process's memory allowance".to_string())?;
-    records.keys.insert(identity);
-    Ok(())
+    select(hub, from, key, account, kind, [Interest::Key(name)], true)
 }
 
-pub(crate) fn deleted(hub: &Hub, from: &MachineName, account: &AccountName, kind: &str, name: &str) {
-    if let Some(keys) = hub.sessions().get_mut(from).and_then(|session| session.record_keys.as_mut())
-        && keys.keys.remove(&(account.clone(), kind.into(), name.into()))
-    {
-        COUNT.fetch_sub(1, Ordering::AcqRel);
-    }
+pub(crate) fn deleted(hub: &Hub, from: &MachineName, key: &PublicKey, account: &AccountName, kind: &str, name: &str) {
+    let _ = select(hub, from, key, account, kind, [Interest::Key(name)], false);
 }
 
 pub(crate) fn folder_reader(hub: &Hub, from: &MachineName, key: &PublicKey) -> bool {
     hub.sessions().get(from).is_some_and(|session| session.key == *key && session.skill_files)
 }
 
-/// Explicit listing watches are distinct from the individual copies a machine
-/// holds. Each watch has an identity, so closing one cannot cancel another.
+/// Listing watches are independent of both working copies and other readers.
 pub(crate) fn watch(
     hub: &Hub,
     from: &MachineName,
     key: &PublicKey,
     account: &AccountName,
     kind: &str,
-    id: &str,
+    (id, owner): (&str, Option<&fastctx_types::ResidentId>),
     following: bool,
 ) -> Result<(), String> {
     id.parse::<fastctx_types::NoticeId>().map_err(|error| error.to_string())?;
-    if !selective(kind) {
-        return Ok(());
-    }
-    let maximum =
-        usize::try_from((fastctx_platform::memory::physical().map_err(|error| error.to_string())? / 16 / 1024).max(1))
-            .unwrap_or(usize::MAX);
-    let mut sessions = hub.sessions();
-    let session =
-        sessions.get_mut(from).filter(|session| session.key == *key).ok_or("the record reader disconnected")?;
-    let Some(records) = &mut session.record_keys else {
-        return Ok(());
+    let interest = match owner {
+        Some(owner) if kind == fastctx_types::background::BRIEF => Interest::Document(owner.as_str(), id),
+        Some(_) => return Err("only a plan card accepts a scoped watch".into()),
+        None => Interest::List(id),
     };
-    let identity = (account.clone(), kind.into());
-    if following {
-        let watches = records.watches.entry(identity).or_default();
-        if !watches.contains(id) {
-            COUNT
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| (count < maximum).then_some(count + 1))
-                .map_err(|_| "record subscriptions reached this hub process's memory allowance".to_string())?;
-            watches.insert(id.into());
-        }
-    } else if let Some(watches) = records.watches.get_mut(&identity) {
-        if watches.remove(id) {
-            COUNT.fetch_sub(1, Ordering::AcqRel);
-        }
-        if watches.is_empty() {
-            records.watches.remove(&identity);
-        }
-    }
-    Ok(())
+    select(hub, from, key, account, kind, [interest], following)
 }
 
 /// Only declared readers receive new shared-record shapes and notifications.

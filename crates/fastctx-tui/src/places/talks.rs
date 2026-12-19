@@ -277,6 +277,7 @@ impl View for TalksPage {
                 }
                 None => Act::Stay,
             },
+            KeyCode::Char('q') => Act::Quit,
             KeyCode::Char('n') => Act::Push(Page::View(Box::new(super::new_talk::NewTalkPage::new(None)))),
             KeyCode::Char('a') => {
                 self.archived = !self.archived;

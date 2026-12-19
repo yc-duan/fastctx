@@ -8,13 +8,50 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AccountName, AgentName, JobId, MachineName, TownName};
 
+/// A position in the machine's file changes. The local sequence breaks
+/// timestamp ties without disclosing the conversation in the storage key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeCursor {
+    pub at: i64,
+    pub number: i64,
+    pub path: String,
+}
+
+/// A file-only projection of the book. The limit counts paths, so one
+/// command touching many files can span several pages.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileWindow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<ChangeCursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scripts: bool,
+}
+
+/// Absent from an older source that returned the original list of deeds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<ChangeCursor>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copied: bool,
+}
+
 /// What an interface asks a machine of its book.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "ask")]
 pub enum BookQuery {
     /// The deeds begun from `from` until `to`, newest first, at most
     /// `limit` of them.
-    Deeds { from: Timestamp, to: Timestamp, limit: u32 },
+    Deeds {
+        from: Timestamp,
+        to: Timestamp,
+        limit: u32,
+        /// Only file changes, ordered by completion (start for live jobs).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<FileWindow>,
+    },
     /// The counts of each hour from `from` until `to`, a year back at most.
     Hours { from: Timestamp, to: Timestamp },
 }
@@ -28,6 +65,8 @@ pub enum BookAnswer {
         machine: MachineName,
         deeds: Vec<Deed>,
         more: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        files: Option<FilePage>,
     },
     Hours {
         machine: MachineName,
@@ -40,6 +79,9 @@ pub enum BookAnswer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Deed {
     pub job: JobId,
+    /// Stable across pages for a single job on the responding machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<i64>,
     pub began: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<Timestamp>,

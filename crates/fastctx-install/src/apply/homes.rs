@@ -73,7 +73,8 @@ impl Records {
                     .and_then(|token| std::str::from_utf8(token).ok())
                     .and_then(|token| format!("limit = {token}").parse::<toml::Table>().ok())
                     .and_then(|table| table.get("limit").and_then(toml::Value::as_integer));
-                Integration { host: entry.host, home: entry.home.clone(), approved_limit }
+                let files_only = entry.receipt.codex.as_ref().is_some_and(codex::Receipt::files_only);
+                Integration { host: entry.host, home: entry.home.clone(), approved_limit, files_only }
             })
             .collect()
     }

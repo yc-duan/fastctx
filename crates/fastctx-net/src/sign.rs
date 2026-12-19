@@ -44,6 +44,8 @@ pub enum Domain {
     /// exposure-receipt — signed nothing and are retired as the second
     /// version froze (§29 1): their names are never taken again.
     SyncSourceBatch,
+    /// The current source signs a timeline window and its chain head.
+    SyncWindow,
     /// The old service key's word that a new one follows it (§6.1).
     SyncHubKeyRotation,
     /// What a hub's service key says of assets (design §6.1): receipts,
@@ -72,6 +74,7 @@ impl Domain {
             Domain::Ledger => "ledger",
             Domain::Peer => "peer",
             Domain::Handover => "handover",
+            Domain::SyncWindow => "fastctx-sync/timeline-window/v1",
             Domain::SyncSourceBatch => "fastctx-sync/source-batch/v1",
             Domain::SyncHubKeyRotation => "fastctx-sync/hub-key-rotation/v1",
             Domain::AssetHub => "fastctx-asset/hub/v1",

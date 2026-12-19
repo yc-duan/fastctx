@@ -11,6 +11,7 @@ import type { Timestamp } from "./wire";
 
 export interface UsageSum {
   tokens: number;
+  credits?: number;
   /** Absent where the agent keeps no cost ledger (Codex). */
   usd?: number;
 }
@@ -107,6 +108,7 @@ export interface UsageReset {
 }
 
 export interface UsageReport {
+  history?: { digest: string; rows: number; reused: boolean };
   people: UsagePerson[];
   hours: UsageHour[];
   week: UsageWeek;

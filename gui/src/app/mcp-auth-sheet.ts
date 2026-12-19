@@ -47,6 +47,12 @@ export class McpAuthSheet {
     private readonly close: string,
   ) {
     const body = this.sheet.body;
+    this.sheet.dialog.addEventListener("close", () => {
+      if (!this.sheet.dialog.open) {
+        this.round++;
+        this.opening = null;
+      }
+    });
     body.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
       const stage = this.stage;
@@ -60,6 +66,12 @@ export class McpAuthSheet {
       const pasted = body.querySelector<HTMLInputElement>("[name=pasted]")?.value.trim() ?? "";
       if (pasted) void this.finish(pasted);
     };
+  }
+
+  dismiss(): void {
+    this.opening = null;
+    this.round++;
+    this.sheet.dismiss();
   }
 
   open(opening: AuthOpening): void {
@@ -126,13 +138,13 @@ export class McpAuthSheet {
     if (button) button.disabled = true;
     try {
       const reply = await opening.calls.mcp(opening.login.hubName, opening.login.account, { do: "authorize", name: opening.name, callback: pasted });
-      this.sheet.busy = false;
       if (round !== this.round) return;
+      this.sheet.busy = false;
       if (reply.reply !== "authorized") throw new Error(reply.reply);
       this.finished();
     } catch (error) {
-      this.sheet.busy = false;
       if (round !== this.round) return;
+      this.sheet.busy = false;
       this.stage = { kind: "failed", detail: detailOf(error) };
       this.draw();
     }

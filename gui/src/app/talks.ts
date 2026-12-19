@@ -120,7 +120,7 @@ export class TalksPage implements Page {
     this.element.className = "talks-page";
     const clear = options.archived && options.confirm ? `<button class="text-button danger-text talks-clear" type="button" hidden>${escape(words.deleteAll)}</button>` : "";
     this.element.innerHTML = `${options.head(`<h1 class="page-title">${escape(this.title)}</h1>`, clear)}
-      <div class="talks-find"><input class="talks-search" type="search" placeholder="${escape(words.search)}" aria-label="${escape(words.search)}" autocomplete="off" spellcheck="false"></div>
+      <div class="talks-find"><label class="directory-search">${glyph("search", 17)}<input class="talks-search" type="search" placeholder="${escape(words.search)}" aria-label="${escape(words.search)}" autocomplete="off" spellcheck="false"></label></div>
       <div class="talks-body scroller">
         <div class="talks-list"></div>
       </div>`;

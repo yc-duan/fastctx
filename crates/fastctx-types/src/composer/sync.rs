@@ -63,6 +63,8 @@ pub struct Queued {
     pub editing: bool,
     pub sending: bool,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned: Option<super::Returned>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {

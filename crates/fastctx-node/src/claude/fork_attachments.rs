@@ -25,7 +25,11 @@ pub(super) async fn inherit(
     let (node, parent, child) = (node.clone(), parent.clone(), child.clone());
     fastctx_platform::task::spawn_blocking(move || {
         let _source = source;
-        crate::attachments::inherit_texts(&node, &parent, &child, &carried.copied.context_messages)
+        let envelopes = carried
+            .copied
+            .user_prompts()
+            .filter_map(|text| Some(fastctx_types::session::attachments::Envelope::read(text)?.0));
+        crate::attachments::inherit_envelopes(&node, &parent, &child, envelopes)
     })
     .await
     .map_err(failure)?

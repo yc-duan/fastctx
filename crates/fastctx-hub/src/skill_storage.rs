@@ -198,7 +198,7 @@ pub(crate) fn check_index(
         let _ = entry;
     }
     let limits = limits(slot)?;
-    let bytes = serde_json::to_vec(body).map_err(|error| error.to_string())?.len();
+    let bytes = fastctx_types::json_size(body).map_err(|error| error.to_string())?;
     let held: usize = account
         .entries
         .values()

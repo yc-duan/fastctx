@@ -56,6 +56,7 @@
 /* The model: a pill that opens the list, the login's own default named
    beside 「默认」 in a quieter ink. */
 .hp-model-place {
+  max-width: 100%;
   position: relative;
   display: inline-flex;
 }
@@ -64,6 +65,12 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+.hp-model-name, .hp-model-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .hp-model-sub {
@@ -114,8 +121,43 @@
   color: var(--text-3);
 }
 
-/* On a phone each preference's label stands over its choices, the slider
-   across the width. */
+.cset-card .host-prefs .home-section + .home-section {
+  margin-top: var(--space-5);
+}
+
+.cset-card .host-prefs .choice-label,
+.cset-card .host-prefs .section-title {
+  color: var(--text-2);
+}
+
+.cset-card .host-prefs .choice-options {
+  min-width: 0;
+}
+
+@container prefs (max-width: 30em) {
+  .host-prefs .choice-row {
+    grid-template-columns: minmax(0, 7.3em) minmax(0, 1fr);
+    column-gap: var(--space-2);
+  }
+
+  .host-prefs .choice { padding-inline: var(--space-2); }
+  .host-prefs .hp-link-row {
+    grid-template-columns: minmax(7.3em, max-content) minmax(0, 1fr);
+  }
+  .host-prefs .hp-slid-options { gap: var(--space-3); }
+  .host-prefs .hp-reset { align-self: end; }
+}
+
+@container prefs (max-width: 23em) {
+  .host-prefs .choice-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+    padding-block: var(--space-2);
+    min-height: 0;
+  }
+  .host-prefs .hp-slider { max-width: none; }
+}
+
 @media (max-width: 560px) {
   .host-prefs .choice-row {
     grid-template-columns: minmax(0, 1fr);

@@ -4,14 +4,7 @@ use fastctx_types::town::CurrentTool;
 /// How many of a project's machines the list of projects names.
 const PROJECT_MACHINES: usize = 6;
 
-pub(super) fn overview(
-    view: &TownView,
-    you: Option<&Address>,
-    all: bool,
-    now: Timestamp,
-    local_only: bool,
-    sentinels: &[fastctx_types::sentinel_control::Summary],
-) -> String {
+pub(super) fn overview(view: &TownView, you: Option<&Address>, all: bool, now: Timestamp, local_only: bool) -> String {
     let mut text = super::head::line(view, now, local_only);
     if let Scope::Town { town, record: None } = &view.scope {
         text.push_str(&format!("{} has no record of {town}; every reachable machine was asked.\n", view.machine));
@@ -117,12 +110,6 @@ pub(super) fn overview(
                 format!("  {}  desk  {time}  {}  Computer Use\n", resident.written(), resident.about.id),
             ));
         }
-    }
-    for sentinel in sentinels {
-        if matches!(view.scope, Scope::Town { .. }) && view.known(&sentinel.definition.owner).is_none() {
-            continue;
-        }
-        running.push((sentinel.definition.home.clone(), fastctx_types::sentinel_words::row(sentinel)));
     }
     running.sort_by(|a, b| a.0.cmp(&b.0));
     if !running.is_empty() {

@@ -24,6 +24,8 @@ export class UpdateLine {
   /** What the World's program here is beside the interface's. */
   private service = "";
   private asking = 0;
+  private readonly ask: (() => void) | null;
+  private generation = 0;
 
   constructor(
     private readonly element: HTMLElement,
@@ -48,10 +50,12 @@ export class UpdateLine {
     });
     // How this computer's service stands beside the interface, asked again
     // while the page is open: a change to the new program ends by itself.
-    const ask = (): void => {
+    this.ask = !renewing ? null : () => {
       if (document.hidden) return;
-      void renewing?.state().then(
+      const generation = ++this.generation;
+      void renewing.state().then(
         (status) => {
+          if (generation !== this.generation) return;
           const node = status.node?.build ?? null;
           if (status.mismatch) {
             const legacy = { version: status.mismatch.node_version, protocol: status.mismatch.node_protocol, digest: "?" };
@@ -63,13 +67,22 @@ export class UpdateLine {
         () => {},
       );
     };
-    ask();
-    this.asking = window.setInterval(ask, SERVICE_MS);
+  }
+
+  show(active: boolean): void {
+    if (active && !this.asking && this.ask) {
+      this.ask();
+      this.asking = window.setInterval(this.ask, SERVICE_MS);
+    } else if (!active && this.asking) {
+      clearInterval(this.asking);
+      this.asking = 0;
+      this.generation++;
+    }
   }
 
   leave(): void {
     this.stop();
-    clearInterval(this.asking);
+    this.show(false);
   }
 
   private draw(state: import("../world/updates").UpdateState | null): void {

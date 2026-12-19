@@ -32,9 +32,8 @@ pub(crate) const SOON_ANSWER: usize = 64 * 1024;
 #[derive(Clone)]
 pub(crate) struct Outgoing {
     queued: queue::Sender<Frame>,
-    /// Heartbeats and receipts: one every few seconds, and one a window of
-    /// letters, so this way needs no bound.
-    first: mpsc::UnboundedSender<Frame>,
+    /// One heartbeat, one active check and one receipt can wait on the writer.
+    first: mpsc::Sender<Frame>,
     soon: queue::Sender<Frame>,
 }
 
@@ -49,7 +48,7 @@ pub(crate) struct Frame {
 /// after `SOON_RUN` frames of the soon way in a row, one queued frame goes.
 pub(crate) struct Writing {
     queued: queue::Receiver<Frame>,
-    first: mpsc::UnboundedReceiver<Frame>,
+    first: mpsc::Receiver<Frame>,
     soon: queue::Receiver<Frame>,
     soon_run: usize,
 }
@@ -59,6 +58,9 @@ pub(crate) const SOON_RUN: usize = 16;
 
 impl Writing {
     pub async fn recv(&mut self) -> Option<Frame> {
+        if let Ok(first) = self.first.try_recv() {
+            return Some(first);
+        }
         if self.soon_run >= SOON_RUN
             && let Some(frame) = self.queued.try_recv()
         {
@@ -83,7 +85,7 @@ impl Writing {
 impl Outgoing {
     pub fn channel() -> (Self, Writing) {
         let (queued, receiving) = queue::bounded(QUEUED, QUEUED_BYTES, "link.outgoing");
-        let (first, first_receiving) = mpsc::unbounded_channel();
+        let (first, first_receiving) = mpsc::channel(8);
         let (soon, soon_receiving) = queue::bounded(SOON, SOON_BYTES, "link.outgoing.soon");
         (
             Self { queued, first, soon },
@@ -130,19 +132,17 @@ impl Outgoing {
         self.queue(&value, None)
     }
 
-    /// Sends a heartbeat ahead of everything queued.
-    pub fn send_first(&self, value: Up) -> Result<(), ()> {
-        self.first.send(Frame { bytes: crate::wire::encode(&value), written: None }).map_err(|_| ())
-    }
-
-    /// Sends a receipt ahead of everything queued and waits until it is
-    /// written.
-    pub async fn write_first(&self, value: Up) -> Result<(), String> {
+    /// Enqueue a probe without suspending the socket reader.
+    pub fn send_first(&self, value: Up) -> Result<oneshot::Receiver<()>, String> {
         let (written, received) = oneshot::channel();
         self.first
-            .send(Frame { bytes: crate::wire::encode(&value), written: Some(written) })
-            .map_err(|_| "the control connection closed before the receipt was queued".to_string())?;
-        received.await.map_err(|_| "the control connection closed before the receipt was written".to_string())
+            .try_send(Frame { bytes: crate::wire::encode(&value), written: Some(written) })
+            .map_err(|error| format!("queuing a control pulse: {error}"))?;
+        Ok(received)
+    }
+
+    pub async fn write_first(&self, value: Up) -> Result<(), String> {
+        self.send_first(value)?.await.map_err(|_| "the control connection closed before the write".to_string())
     }
 
     pub async fn write(&self, value: Up) -> Result<(), String> {

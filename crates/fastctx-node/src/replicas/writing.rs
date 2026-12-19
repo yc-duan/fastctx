@@ -89,14 +89,7 @@ async fn locate_inner(node: &Arc<Node>, path: &Path, refresh: bool) -> Result<Op
         return Ok(Some(slot));
     }
     let parent = native.parent().ok_or_else(|| failure("a history path has no parent"))?;
-    let folder = node
-        .replicas
-        .state
-        .folders
-        .lock()
-        .values()
-        .find(|folder| state::path_key(&folder.path) == state::path_key(parent))
-        .cloned();
+    let folder = node.replicas.state.folders.lock().get(parent).cloned();
     let Some(folder) = folder else {
         let root = state::path_key(node.world.path());
         let path_key = state::path_key(&native);
@@ -189,9 +182,10 @@ fn authorize(node: &Node, caller: &Caller, copy: &Copy) -> Result<(), Failure> {
     let allowed = node.accounts_on(&link, &acting).iter().any(|account| match &copy.head.document {
         Document::History { scope: Scope::Project { town, .. }, .. } => view.in_project(account, town),
         Document::History { scope: Scope::Conversation { conversation }, .. } => fastctx_net::record_ownership::allows(&view.directory, account, std::slice::from_ref(&conversation.account), conversation.shared_on.as_ref()),
-        Document::Plan { owner } => node.replicas.state.folders.lock().values().any(|folder| {
-            folder.account.hub == copy.account.hub && matches!(&folder.scope, Scope::Conversation { conversation } if &conversation.address == owner && fastctx_net::record_ownership::allows(&view.directory, account, std::slice::from_ref(&conversation.account), conversation.shared_on.as_ref()))
-        }),
+        Document::Plan { owner } => node.replicas.state.folders.lock()
+            .plan(&copy.account.hub, &copy.head.owner, owner)
+            .is_some_and(|folder| matches!(&folder.scope, Scope::Conversation { conversation }
+                if fastctx_net::record_ownership::allows(&view.directory, account, std::slice::from_ref(&conversation.account), conversation.shared_on.as_ref()))),
     });
     if allowed { Ok(()) } else { Err(Failure::refused("this conversation cannot edit that record")) }
 }
@@ -324,7 +318,8 @@ pub(crate) async fn intercept(
         super::publication::save(node, &mut next, false, None).await.map_err(failure)?;
         *copy = next.clone();
     }
-    let submitted = if offline { Ok(()) } else { flush(node, &link, &mut next).await };
+    let submitted =
+        if offline { Ok(()) } else { super::submissions::flush(node, &link, &mut next, Some(&edit_id)).await };
     if submitted.is_err() {
         for pending in &mut next.pending {
             pending.offline = true;
@@ -351,6 +346,9 @@ pub(crate) async fn intercept(
     }
     super::publication::save(node, &mut next, true, Some(&shown)).await.map_err(failure)?;
     *copy = next;
+    if waiting {
+        super::updates::defer(node, &copy);
+    }
     let after = sync::text(node, &copy, &after).await.map_err(failure)?;
     let path = copy.path.clone();
     let document = copy.head.document.clone();
@@ -358,7 +356,8 @@ pub(crate) async fn intercept(
     crate::context::invalidations::document(node, link.hub(), &document);
     node.memory_changed();
     let text = if waiting {
-        format!("{} {}: saved locally; the hub will receive it when connected", operation.tool(), path.display())
+        let why = submitted.as_ref().err().map_or("waiting for a connection", String::as_str);
+        format!("{} {}: saved locally; synchronization will retry ({why})", operation.tool(), path.display())
     } else {
         format!("{} {}: saved and synchronized", operation.tool(), path.display())
     };
@@ -402,174 +401,6 @@ pub(crate) async fn intercept(
         Err(error) if !waiting => Err(WriteError { note_prefix: 0, message: error, changes: result.changes }),
         _ => Ok(result),
     }))
-}
-
-/// Sends the copy's waiting edits to its hub, oldest first. It changes the
-/// copy in memory only: its caller keeps it, whether or not every edit went.
-pub(crate) async fn flush(node: &Arc<Node>, link: &fastctx_net::link::Link, copy: &mut Copy) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(55);
-    while let Some(pending) = copy.pending.first().cloned() {
-        if !sync::enabled(node, &copy.account, &copy.head.document) {
-            return Err("notes synchronization is paused for this document".into());
-        }
-        sync::permitted(node, copy)?;
-        if super::backend::accepted(link, copy, &pending).await? {
-            sync::fetch(node, link, copy).await?;
-            copy.pending.remove(0);
-            continue;
-        }
-        // A new history name has no body yet; a catalog distinguishes absence from a failed read.
-        let missing = if copy.head.version.is_none() && matches!(copy.head.document, Document::History { .. }) {
-            match &copy.head.document {
-                Document::History { scope: Scope::Project { town, .. }, name } => !link
-                    .history_catalog(&copy.account.account, town)
-                    .await?
-                    .documents
-                    .iter()
-                    .any(|revision| revision.name == *name),
-                Document::History { scope: Scope::Conversation { conversation }, name } => !link
-                    .conversation_history_catalog(&copy.account.account, &conversation.address)
-                    .await?
-                    .documents
-                    .iter()
-                    .any(|revision| revision.name == *name),
-                _ => false,
-            }
-        } else {
-            false
-        };
-        if !missing {
-            sync::fetch(node, link, copy).await?;
-        }
-        if copy.head.retired && !copy.head.deleted && !pending.offline {
-            return reject(node, copy, "the document was retired; restore it in the app before editing").await;
-        }
-        // Edits of a document since deleted for good go with it, those made
-        // offline too: the deletion was meant for good. Its file written
-        // again after the deletion starts it anew.
-        if copy.head.deleted && pending.base != copy.head.version {
-            let deletion = copy.head.version;
-            let why = "this history document was deleted; write its file again to start it anew";
-            let (kept, dropped) = std::mem::take(&mut copy.pending).into_iter().partition(|pending| pending.base == deletion);
-            copy.pending = kept;
-            keep_dropped(node, copy, dropped, why).await;
-            return Err(why.into());
-        }
-        // Nor are edits of a life of it before its last deletion merged into
-        // the one written since.
-        if let (Some(base), Some(version)) = (pending.base, copy.head.version)
-            && base != version
-            && let Some(first) = life_from(link, copy).await?
-            && base < first
-        {
-            let why = "this history document was deleted and written anew since these edits; read it again";
-            let (kept, dropped) = std::mem::take(&mut copy.pending)
-                .into_iter()
-                .partition(|pending| pending.base.is_none_or(|base| base >= first));
-            copy.pending = kept;
-            keep_dropped(node, copy, dropped, why).await;
-            return Err(why.into());
-        }
-        if matches!(copy.head.document, Document::Plan { .. }) && copy.head.retired {
-            return reject(node, copy, "this conversation's plan was deleted").await;
-        }
-        let hub = sync::text(node, copy, &copy.body.clone()).await?;
-        let written = sync::text(node, copy, &pending.text).await?;
-        let merged = match &pending.edit {
-            None if pending.base.is_none()
-                && pending.before.len == 0
-                && copy.head.version.is_some()
-                && matches!(copy.head.document, Document::History { .. }) =>
-            {
-                None
-            }
-            None => fastctx_net::plan_merge::try_merge(&sync::text(node, copy, &pending.before).await?, &hub, &written),
-            Some(edit) => fastctx_hands::write::candidate::prepare(edit, Some(hub.as_bytes()))
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok()),
-        };
-        let mut text = match merged {
-            Some(text) => text,
-            None if pending.offline => written.clone(),
-            None => {
-                return reject(
-                    node,
-                    copy,
-                    "the document changed elsewhere and these edits conflict; read the latest copy before editing again",
-                )
-                .await;
-            }
-        };
-        let valid = match &copy.head.document {
-            Document::Plan { .. } => fastctx_types::plan::validate(&text),
-            Document::History { name, .. } => history::markdown::parse(name, &text).map(|_| ()),
-        };
-        if let Err(error) = valid {
-            if pending.offline {
-                text = written;
-            } else {
-                return reject(node, copy, &error).await;
-            }
-        }
-        sync::permitted(node, copy)?;
-        match super::backend::submit(link, copy, &pending, text).await? {
-            Some(taken) => {
-                let body = sync::keep(node, copy, &taken.text).await?;
-                copy.head = taken.head;
-                copy.body = body;
-                copy.pending.remove(0);
-            }
-            None if tokio::time::Instant::now() >= deadline => {
-                return Err("the document keeps changing; this edit remains pending".into());
-            }
-            None => {}
-        }
-    }
-    Ok(())
-}
-
-/// The first version of the copy's history document since it was last
-/// deleted for good; none for a plan.
-async fn life_from(link: &fastctx_net::link::Link, copy: &Copy) -> Result<Option<u64>, String> {
-    let versions = match &copy.head.document {
-        Document::History { scope: Scope::Project { town, .. }, name } => {
-            link.history_read(&copy.account.account, town, name, None).await?.versions
-        }
-        Document::History { scope: Scope::Conversation { conversation }, name } => {
-            link.conversation_history_read(&copy.account.account, &conversation.address, name, None).await?.versions
-        }
-        Document::Plan { .. } => return Ok(None),
-    };
-    Ok(versions.first().map(|revision| revision.version))
-}
-
-/// Drops the first waiting edit, which the hub will not take.
-async fn reject(node: &Arc<Node>, copy: &mut Copy, reason: &str) -> Result<(), String> {
-    let dropped = copy.pending.remove(0);
-    keep_dropped(node, copy, vec![dropped], reason).await;
-    Err(reason.into())
-}
-
-/// Keeps aside the edits `dropped`, which the hub will not take for
-/// `reason`, that a person or another program made (`super::intake`): no
-/// conversation's command waits to be told of them, so each is kept under
-/// `world/unsaved/` and said. A conversation's own edit is told to it by the
-/// command that made it.
-async fn keep_dropped(node: &Arc<Node>, copy: &Copy, dropped: Vec<super::state::Pending>, reason: &str) {
-    for pending in dropped.into_iter().filter(|pending| pending.author.host.is_none()) {
-        let (world, id, path, text) = (node.world.clone(), copy.id(), copy.path.clone(), pending.text.clone());
-        let kept = fastctx_platform::task::blocking(move || {
-            let bytes = super::bodies::read(&world, &id, &text)?;
-            super::intake::keep_aside(&world, &id, &path, bytes.as_bytes())
-        })
-        .await;
-        let said = match kept {
-            Ok(kept) => format!("{}: not taken: {reason}; what was written is kept at {}", copy.path.display(), kept.display()),
-            Err(error) => format!("{}: not taken: {reason}; what was written could not be kept: {error}", copy.path.display()),
-        };
-        node.log.line(format_args!("{said}"));
-        node.replicas.told.push(&copy.head.document, said);
-    }
 }
 
 /// The history scope a replica's scope names.

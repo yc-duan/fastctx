@@ -20,6 +20,7 @@ pub(crate) enum Problem {
     AssistedOld,
     AssistedCommand,
     ClaudeVersionUnknown,
+    AgentLogin,
     ClaudeMissing,
     WorkbenchClosed,
     CodexMissing,
@@ -62,7 +63,17 @@ enum Rule {
 
 /// The rules in the order they are tried: the first that holds says it.
 const KNOWN: &[(&[Rule], Problem)] = &[
-    (&[Rule::Any(&["no answer came within two minutes"])], Problem::Unanswered),
+    (
+        &[Rule::Any(&[
+            "no answer came within two minutes",
+            "no confirmation of opening the conversation within ",
+            "no confirmation of reading the draft within ",
+            "no confirmation of updating the composer within ",
+            "no confirmation of sending the message within ",
+            "no confirmation of stopping the turn within ",
+        ])],
+        Problem::Unanswered,
+    ),
     (&[Rule::Any(&["that queued message is being delivered"])], Problem::AlreadyGoing),
     (&[Rule::Any(&["the draft was sent from another device", "this draft was already sent"])], Problem::SentElsewhere),
     (&[Rule::Any(&["current account view is unavailable"])], Problem::ViewPending),
@@ -70,6 +81,14 @@ const KNOWN: &[(&[Rule], Problem)] = &[
     (&[Rule::Any(&["assisted conversation predates host isolation"])], Problem::AssistedOld),
     (&[Rule::Any(&["unavailable in an assisted conversation"])], Problem::AssistedCommand),
     (&[Rule::Any(&["did not say a version the world can read"])], Problem::ClaudeVersionUnknown),
+    (
+        &[
+            Rule::Then("not logged in", "please run /login"),
+            Rule::Then("claude code", "not logged in"),
+            Rule::Then("codex", "not logged in"),
+        ],
+        Problem::AgentLogin,
+    ),
     (&[Rule::Any(&["claude code is not installed on"])], Problem::ClaudeMissing),
     (&[Rule::Any(&["the workbench is not open in this login"])], Problem::WorkbenchClosed),
     (&[Rule::Any(&["codex is not installed on this machine"])], Problem::CodexMissing),
@@ -256,4 +275,3 @@ pub(crate) fn known(words: &Words, error: &str) -> Option<String> {
 pub(crate) fn said(words: &Words, error: &str) -> String {
     known(words, error).unwrap_or_else(|| text::first_line(error))
 }
-

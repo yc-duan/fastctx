@@ -132,7 +132,7 @@ async fn forget(path: &std::path::Path) -> Result<(), Failure> {
 
 async fn save(path: &std::path::Path, attempt: &Attempt) -> Result<Attempt, Failure> {
     let (path, mut attempt) = (path.to_path_buf(), attempt.clone());
-    let bytes = serde_json::to_vec(&attempt).map_err(failure)?.len();
+    let bytes = fastctx_types::json_size(&attempt).map_err(failure)?;
     fastctx_platform::task::spawn_blocking(move || {
         crate::records::metadata::change(&path, bytes, move |rows, family| {
             if let Some(prior) = rows.get::<Attempt>(family, "value")? {

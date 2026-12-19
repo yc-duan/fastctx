@@ -318,7 +318,17 @@
   color: var(--text-strong);
 }
 
-/* A setting: its switch at the row's end, in the accent while on. */
+.talk-menu-choice:disabled { opacity: 1; }
+.talk-menu-choice[aria-checked="true"] { background: var(--fill); }
+.talk-menu-choice > .talk-menu-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding-block: var(--space-1);
+}
+.talk-menu-choice { flex: none; }
+
+/* A setting: its switch at the row’s end, in the accent while on. */
 .talk-menu-toggle .switch-track {
   margin-left: auto;
 }

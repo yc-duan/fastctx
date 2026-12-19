@@ -110,7 +110,8 @@ async fn heads(
             for (name, next) in library.streams(&scope)? {
                 let next = cut.get(&name).map_or(next, |cut| next.min(*cut));
                 if next > 0 && own.contains(&name) && machine_orders(&name) {
-                    heads.push(Head { scope: scope.clone(), stream: name, next });
+                    let window = name == "timeline" && !cut.contains_key(&name);
+                    heads.push(Head { scope: scope.clone(), stream: name, next, window });
                 }
             }
         }
@@ -277,6 +278,7 @@ pub(crate) async fn serve(node: &Arc<Node>, hub: &HubId, caller: &Caller, mut st
             continue;
         };
         let done = match ask {
+            Ask::Window { permit, scope } => window(assets, hub, caller, &mut stream, permit, scope).await,
             Ask::Heads { permit, scopes } => heads(assets, hub, caller, &mut stream, permit, scopes).await,
             Ask::Frames { permit, scope, stream: name, from, frames: most } => {
                 frames(assets, hub, caller, &mut stream, permit, scope, name, from, most).await
@@ -290,4 +292,63 @@ pub(crate) async fn serve(node: &Arc<Node>, hub: &HubId, caller: &Caller, mut st
             return Ok(());
         }
     }
+}
+
+async fn window(
+    assets: &Assets,
+    hub: &HubId,
+    caller: &Caller,
+    stream: &mut Stream,
+    permit: Permit,
+    scope: String,
+) -> Result<(), String> {
+    use fastctx_content::v2::{Kind as _, Timeline, WINDOW_BYTES, WINDOW_ITEMS};
+    if let Err(why) = permitted(assets, hub, caller, &permit, &scope) {
+        return refuse(stream, why).await;
+    }
+    let device = assets.device();
+    let result = blocking(&assets.library, move |library| {
+        let ready = || -> fastctx_content::Result<bool> {
+            Ok(library.orderer(&scope, Timeline::STREAM)? == Some(device)
+                && !library.waiting(&scope)?.iter().any(|(s, _, renewed)| s == Timeline::STREAM && !renewed))
+        };
+        if !ready()? {
+            return Ok(None);
+        }
+        let page = library.window(&scope, Timeline::STREAM, WINDOW_ITEMS, WINDOW_BYTES)?;
+        if !ready()? {
+            return Ok(None);
+        }
+        Ok(page)
+    })
+    .await;
+    let page = match result {
+        Ok(Some(page)) => page,
+        Ok(None) => return refuse(stream, "the timeline is not available on its source now".into()).await,
+        Err(why) => return refuse(stream, why).await,
+    };
+    let signature =
+        assets.device.sign(fastctx_net::sign::Domain::SyncWindow, &page.statement()).to_bytes().to_vec().into();
+    let entries = page
+        .entries
+        .into_iter()
+        .map(|entry| wire::Entry {
+            item: entry.item.into(),
+            order: entry.order.into(),
+            revision: entry.revision,
+            kind: entry.kind,
+            schema: entry.schema,
+            body: entry.body.into(),
+            objects: entry.objects.into_iter().map(|o| (o.hash.into(), o.size)).collect(),
+        })
+        .collect();
+    let page = fastctx_types::asset_peers::Window {
+        generation: page.generation,
+        next: page.next,
+        head: page.head.into(),
+        signature,
+        entries,
+        low: page.low.map(|(place, item)| (place.into(), item.into())),
+    };
+    stream.tell(&Told::Window { page: Box::new(page) }).await
 }

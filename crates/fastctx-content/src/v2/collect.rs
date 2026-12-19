@@ -36,6 +36,15 @@ pub struct Collected {
     pub leases: usize,
 }
 
+/// Why a library cannot admit another holder after a collection pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unrooted {
+    /// A lease or a concurrent transfer can end without any directory change.
+    InUse,
+    /// The user must resubmit or discard these writes.
+    Refused(i64),
+}
+
 /// What settling at start found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Started {
@@ -78,7 +87,7 @@ impl Library {
     /// grace, however much of it. What is left, if anything: what a live
     /// lease alone keeps — gone at a later pass — or a refused write kept
     /// for its user, which waits for the user to send it again or drop it.
-    pub fn clear_unrooted(&self) -> Result<Option<String>> {
+    pub fn clear_unrooted(&self) -> Result<Option<Unrooted>> {
         let _clearing = self.0.clearing.write();
         let parts: Vec<(i64, String)> = self.database().read_now(|db| {
             let mut statement = db.prepare_cached("SELECT id, part FROM transfers")?;
@@ -114,11 +123,14 @@ impl Library {
             let marked = {
                 let hash = hash.clone();
                 self.database().write_now_at(Priority::Background, 64, move |db| {
-                    Ok(db.prepare_cached("UPDATE objects SET state = 2 WHERE hash = ?1 AND life = ?2 AND state = 0")?.execute(params![hash, life])?)
+                    Ok(db
+                        .prepare_cached("UPDATE objects SET state = 2 WHERE hash = ?1 AND life = ?2 AND state = 0")?
+                        .execute(params![hash, life])?)
                 })?
             };
             if marked == 1 {
-                let hash: [u8; 32] = hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into()))?;
+                let hash: [u8; 32] =
+                    hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into()))?;
                 self.delete_life(&hash, life, size as u64)?;
             }
         }
@@ -128,7 +140,8 @@ impl Library {
             Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
         })?;
         for (hash, life, size) in tombstones {
-            let hash: [u8; 32] = hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into()))?;
+            let hash: [u8; 32] =
+                hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into()))?;
             self.delete_life(&hash, life, size as u64)?;
         }
         while self.collect_now()?.objects > 0 {}
@@ -145,11 +158,13 @@ impl Library {
                 )?
                 .query_row([], |row| row.get(0))?)
         })?;
-        let refused: i64 = self.database().read_now(|db| Ok(db.prepare_cached("SELECT COUNT(*) FROM ops WHERE kept IS NOT NULL")?.query_row([], |row| row.get(0))?))?;
+        let refused: i64 = self.database().read_now(|db| {
+            Ok(db.prepare_cached("SELECT COUNT(*) FROM ops WHERE kept IS NOT NULL")?.query_row([], |row| row.get(0))?)
+        })?;
         Ok(if refused > 0 {
-            Some(format!("{refused} refused write(s) kept for their user, who sends them again or drops them"))
+            Some(Unrooted::Refused(refused))
         } else if left > 0 {
-            Some("objects a lease still keeps".into())
+            Some(Unrooted::InUse)
         } else {
             None
         })
@@ -182,7 +197,8 @@ impl Library {
         })?;
         let mut collected = Collected { leases, ..Collected::default() };
         for (hash, life, size) in doomed {
-            let hash: [u8; 32] = hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into()))?;
+            let hash: [u8; 32] =
+                hash.try_into().map_err(|_| crate::Error::Invalid("a malformed object hash".into()))?;
             self.delete_life(&hash, life, size)?;
             collected.objects += 1;
             collected.bytes += size;
@@ -212,7 +228,8 @@ impl Library {
                 "DELETE FROM object_chunks WHERE hash = ?1 AND NOT EXISTS (SELECT 1 FROM objects WHERE hash = ?1)",
             )?
             .execute([&hash[..]])?;
-            db.prepare_cached("DELETE FROM published WHERE hash = ?1 AND life = ?2")?.execute(params![&hash[..], life])?;
+            db.prepare_cached("DELETE FROM published WHERE hash = ?1 AND life = ?2")?
+                .execute(params![&hash[..], life])?;
             Ok(())
         })?;
         Ok(())
@@ -226,8 +243,10 @@ impl Library {
         // Lives are counted from past every life a library made before they
         // were, before anything here deletes one (I5).
         self.database().write_now_at(Priority::Normal, 64, |db| {
-            db.prepare_cached("INSERT OR IGNORE INTO stamps (name, value) SELECT 'life', COALESCE(MAX(life), 0) FROM objects")?
-                .execute([])?;
+            db.prepare_cached(
+                "INSERT OR IGNORE INTO stamps (name, value) SELECT 'life', COALESCE(MAX(life), 0) FROM objects",
+            )?
+            .execute([])?;
             // A stream a refusal cut back to its start before 1.0.1-beta.23
             // kept a cursor at no frame with no chain value, which no reader
             // takes: nothing of it is applied, as a stream begun anew has no
@@ -299,31 +318,20 @@ impl Library {
             let file = self.object_file(&key, life);
             let whole = std::fs::metadata(&file).is_ok_and(|meta| meta.len() == size as u64);
             if !whole {
-                lost.push((hash, life, size));
+                lost.push((key, life, size));
             }
         }
         let count = lost.len();
         let kept = now() - PUBLISHED_KEPT.as_millis() as i64;
         self.database().write_now_at(Priority::Normal, 256 + count * 64, move |db| {
             for (hash, life, size) in &lost {
-                db.prepare_cached("UPDATE objects SET state = 0 WHERE hash = ?1 AND life = ?2 AND state = 1")?
-                    .execute(params![hash, life])?;
-                db.prepare_cached(
-                    "INSERT OR IGNORE INTO wanted (hash, size, role, priority, hint) VALUES (?1, ?2, 'lost', 0, NULL)",
-                )?
-                .execute(params![hash, size])?;
-                // Wanted through every scope whose records or frames refer
-                // to it in their current holding period.
-                db.prepare_cached(
-                    "INSERT OR IGNORE INTO wanted_in (scope, hash)
-                     SELECT r.scope, r.hash FROM object_refs r JOIN scopes s ON s.id = r.scope AND s.holding = r.holding
-                     WHERE r.hash = ?1 AND r.count > 0
-                     UNION
-                     SELECT t.scope, f.hash FROM frame_objects f JOIN streams t ON t.id = f.stream
-                     JOIN scopes s ON s.id = t.scope AND s.holding = f.holding
-                     WHERE f.hash = ?1",
-                )?
-                .execute(params![hash])?;
+                if db
+                    .prepare_cached("UPDATE objects SET state = 0 WHERE hash = ?1 AND life = ?2 AND state = 1")?
+                    .execute(params![&hash[..], life])?
+                    > 0
+                {
+                    super::demand::restore(db, crate::ObjectRef { hash: *hash, size: *size as u64 })?;
+                }
             }
             db.prepare_cached("DELETE FROM published WHERE at < ?1")?.execute([kept])?;
             Ok(())
@@ -341,18 +349,7 @@ impl Library {
             let Some((life, size)) = super::objects::present(db, &hash)? else { return Ok(false) };
             db.prepare_cached("UPDATE objects SET state = 0 WHERE hash = ?1 AND life = ?2 AND state = 1")?
                 .execute(params![&hash[..], life])?;
-            db.prepare_cached("INSERT OR IGNORE INTO wanted (hash, size, role, priority, hint) VALUES (?1, ?2, 'lost', 0, NULL)")?
-                .execute(params![&hash[..], size as i64])?;
-            db.prepare_cached(
-                "INSERT OR IGNORE INTO wanted_in (scope, hash)
-                 SELECT r.scope, r.hash FROM object_refs r JOIN scopes s ON s.id = r.scope AND s.holding = r.holding
-                 WHERE r.hash = ?1 AND r.count > 0
-                 UNION
-                 SELECT t.scope, f.hash FROM frame_objects f JOIN streams t ON t.id = f.stream
-                 JOIN scopes s ON s.id = t.scope AND s.holding = f.holding
-                 WHERE f.hash = ?1",
-            )?
-            .execute(params![&hash[..]])?;
+            super::demand::restore(db, crate::ObjectRef { hash, size })?;
             Ok(true)
         })?)
     }
@@ -399,7 +396,8 @@ impl Library {
     /// tombstone, whose bytes its own path deletes (`startup`).
     fn owned(&self, lives: Vec<([u8; 32], i64)>) -> Result<Vec<bool>> {
         Ok(self.database().read_now(move |db| {
-            let mut statement = db.prepare_cached("SELECT 1 FROM objects WHERE hash = ?1 AND life = ?2 AND state IN (0, 1, 2)")?;
+            let mut statement =
+                db.prepare_cached("SELECT 1 FROM objects WHERE hash = ?1 AND life = ?2 AND state IN (0, 1, 2)")?;
             let mut owned = Vec::with_capacity(lives.len());
             for (hash, life) in &lives {
                 owned.push(statement.query_row(params![&hash[..], life], |_| Ok(())).optional()?.is_some());
@@ -444,7 +442,8 @@ impl Library {
         for batch in rows.chunks(LOOKED_AT_ONCE) {
             let batch = batch.to_vec();
             let found: Vec<(Vec<u8>, i64)> = self.database().read_now(move |db| {
-                let mut statement = db.prepare_cached("SELECT 1 FROM objects WHERE hash = ?1 AND life = ?2 AND state IN (0, 1)")?;
+                let mut statement =
+                    db.prepare_cached("SELECT 1 FROM objects WHERE hash = ?1 AND life = ?2 AND state IN (0, 1)")?;
                 let mut found = Vec::new();
                 for (hash, life) in batch {
                     if statement.query_row(params![hash, life], |_| Ok(())).optional()?.is_none() {
@@ -460,7 +459,8 @@ impl Library {
         }
         self.0.bytes.write_now_at(Priority::Background, 64 * orphans.len(), move |db| {
             for (hash, life) in &orphans {
-                db.prepare_cached("DELETE FROM object_bytes WHERE hash = ?1 AND life = ?2")?.execute(params![hash, life])?;
+                db.prepare_cached("DELETE FROM object_bytes WHERE hash = ?1 AND life = ?2")?
+                    .execute(params![hash, life])?;
             }
             Ok(())
         })?;

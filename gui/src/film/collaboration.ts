@@ -121,14 +121,7 @@ export function collaboration(words: CollaborationWords, shape: Shape): Built {
     // a dashed place left where it was.
     const [px, py] = L.parts[3]!;
     const slot: Point = centreOf(3);
-    const hole: Point[] = [
-      [px - 10, py - 10],
-      [px + part.w + 10, py - 10],
-      [px + part.w + 10, py + part.h + 10],
-      [px - 10, py + part.h + 10],
-      [px - 10, py - 10],
-    ];
-    reel.dashes(hole, 22, 3.4, "clay", 4700, 700);
+    reel.frame(px - 10, py - 10, part.w + 20, part.h + 20, 22, 3.4, "clay", 4700, 700);
     const dx = L.away[0] - slot[0];
     const dy = L.away[1] - slot[1];
     const lift = shape === "wide" ? -120 : 0;

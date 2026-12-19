@@ -34,6 +34,7 @@ export interface ShellOptions {
   store: Store;
   words: ShellWords;
   newTalk(): void;
+  find(): void;
   /** A new project, in `login`'s account where the sidebar names one. */
   newProject(login: Login | null): void;
   /** What the user does to conversations, and their "⋯". */
@@ -108,7 +109,8 @@ export class Shell {
         this.closeDrawer();
         options.newProject(login);
       },
-      fold: () => this.fold(true),
+      fold: () => this.toggleSidebar(),
+      find: options.find,
       acts: options.acts,
       menu: options.menu,
       menuWords: options.menuWords,
@@ -175,7 +177,7 @@ export class Shell {
     });
     // Following a link in the drawer closes it.
     this.sidebar.element.addEventListener("click", (event) => {
-      if ((event.target as HTMLElement).closest("a")) this.closeDrawer();
+      if ((event.target as HTMLElement).closest("a,[data-network]")) this.closeDrawer();
     });
     addEventListener("keydown", (event) => {
       if (this.element.classList.contains("alone")) return;
@@ -227,7 +229,11 @@ export class Shell {
     // moved to.
     const side = before ? tabSide(before.element, page.element) : null;
     if (side) {
-      for (const part of page.element.children) if (part instanceof HTMLElement && !part.classList.contains("page-head")) arrive(part, side);
+      const tabs = page.element.querySelector("[data-tab-group]");
+      for (const part of page.element.children) {
+        if (!(part instanceof HTMLElement) || part.classList.contains("page-head") || part.contains(tabs)) continue;
+        arrive(part, side);
+      }
     } else if (!before || !sameTabs(before.element, page.element)) arrive(page.element, wayBetween(from, place));
     // Where the page is the desk, the window's buttons stand on its paper
     // (`side.css`): said once here rather than asked of the whole document.
@@ -291,6 +297,7 @@ export class Shell {
       // Not kept: the sidebar opens again next time.
     }
     this.reach();
+    if (!shut) this.sidebar.reveal();
   }
 
   private drawer(open: boolean): void {
@@ -301,11 +308,19 @@ export class Shell {
     if (open) layerOpened(this.drawerLayer);
     this.reach();
     // The drawer takes focus while it is open, and gives it back.
-    if (open) this.sidebar.element.querySelector<HTMLElement>("a.current, a, button")?.focus({ preventScroll: true });
-    else this.beforeDrawer?.focus({ preventScroll: true });
+    if (open) {
+      const bar = this.sidebar.element;
+      const current = bar.querySelector<HTMLElement>('[aria-current="page"]');
+      const target = current?.closest(".project-place.shut")?.querySelector<HTMLElement>(".project-link") ?? current;
+      (target ?? bar.querySelector<HTMLElement>("a,button:not(:disabled)"))?.focus({ preventScroll: true });
+      this.sidebar.reveal();
+    } else {
+      this.beforeDrawer?.focus({ preventScroll: true });
+      this.beforeDrawer = null;
+    }
   }
 
-  private closeDrawer(): void {
+  closeDrawer(): void {
     this.drawer(false);
   }
 

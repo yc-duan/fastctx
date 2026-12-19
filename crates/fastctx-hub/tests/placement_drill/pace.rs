@@ -1,19 +1,10 @@
-//! The two tiers of conversation copies and the hub's pace of background
-//! sync (`design-3`, 4.3), on real nodes of one account.
-//!
-//! Tiers: a machine the application never came to the front on takes in
-//! only the conversations read on it; once it comes to the front, every one;
-//! its owner pins either and lets the fact decide again; a conversation read
-//! on a machine of the lower tier is taken in and followed from then on.
-//!
-//! Pace: two followers take in the same turn of pictures from the origin
-//! through the hub, once without a limit and once with one the super
-//! administrator set. What the hub passed of background sync, read every
-//! second from its own counts, keeps to the limit over every ten seconds;
-//! a page another device reads meanwhile is answered as quickly as ever.
+//! Explicit conversation selections and background bandwidth limits on
+//! real nodes. Foreground reads should not add history subscriptions while
+//! a large authored response is being replicated under a rate limit.
 use super::*;
 use fastctx_types::accounts::AccountChange;
-use fastctx_types::data::DataCall;
+use fastctx_types::data::{DataCall, DataReply};
+use fastctx_types::storage::{Answer, Request};
 use fastctx_types::timeline_pages::{TimelineAsk, TimelineFrom};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,15 +21,6 @@ const BACKGROUND: &str = "data/relay/background";
 const BEYOND: f64 = RATE as f64 + (1 << 20) as f64 + 2.0 * (256 << 10) as f64;
 /// The window the limit is held to, in seconds.
 const WINDOW: usize = 30;
-
-/// A turn whose command makes three pictures of noise, each too big to pass
-/// unscaled, and looks at them: each comes to the model, and into the
-/// conversation, as a picture of a few megabytes.
-fn pictures(tag: &str) -> String {
-    format!(
-        "{tag} [[run: on {ORIGIN} <<'PICTURES'\npython3 - \"$FASTCTX_SCRATCH\" <<'PY'\nimport os, struct, sys, zlib\ndef chunk(kind, data):\n    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)\nfor index in range(3):\n    width, height = 1800, 1000\n    raw = b''.join(b'\\0' + os.urandom(width * 3) for _ in range(height))\n    with open(f'{{sys.argv[1]}}/{tag}-{{index}}.png', 'wb') as out:\n        out.write(b'\\x89PNG\\r\\n\\x1a\\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 1)) + chunk(b'IEND', b''))\nPY\nfastctx view \"$FASTCTX_SCRATCH/{tag}-0.png\" \"$FASTCTX_SCRATCH/{tag}-1.png\" \"$FASTCTX_SCRATCH/{tag}-2.png\"\nPICTURES]]"
-    )
-}
 
 /// What the hub passed of background sync so far, in bytes.
 async fn background(base: &Path) -> Result<u64> {
@@ -135,7 +117,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let (origin, origin_node) = node(base, ORIGIN, "owner", listen).await?;
     let home = base.join("codex");
     let agent: AgentName = "codex".parse()?;
-    world.add_agent_login(ORIGIN.parse()?, agent.clone(), home.clone()).await.context("adding the mock login")?;
+    registration::add_login(&world, ORIGIN, &agent, &home).await?;
     world
         .change_agent_login(ORIGIN.parse()?, agent.clone(), home.clone(), true, true, true, None, Some(true))
         .await
@@ -165,10 +147,10 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         anyhow::ensure!(idle_after(&origin, resident.as_str(), None).await, "{resident} did not settle");
     }
 
-    // The tiers.
+    // Compatibility with earlier frontends that announced focus.
     let fresh = reported(&first, "pace-follower-0", false, "used").await?;
     record(
-        "a machine the application never came to the front on takes in only what is read on it",
+        "a new computer reads history on demand",
         fresh["on"].as_bool() == Some(false) && fresh["source"].as_str() == Some("used"),
         fresh.clone(),
     );
@@ -178,28 +160,19 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         .data(DataCall::AppOpened { hub: hub_id.clone(), account: "owner".into(), opened })
         .await
         .context("telling the follower the application came to the front")?;
-    let front = reported(&first, "pace-follower-0", true, "app").await?;
+    let front = reported(&first, "pace-follower-0", false, "used").await?;
     record(
-        "once the application comes to the front, every copy is taken in",
-        front["on"].as_bool() == Some(true) && front["source"].as_str() == Some("app"),
+        "opening the app does not subscribe the computer to all history",
+        front["on"].as_bool() == Some(false),
         front,
     );
-    set_copies(&first, "pace-follower-0", &hub_id, false, false).await?;
-    let pinned = reported(&first, "pace-follower-0", false, "owner").await?;
-    record(
-        "the owner pins the lower tier over the fact",
-        pinned["on"].as_bool() == Some(false) && pinned["source"].as_str() == Some("owner"),
-        pinned,
-    );
+    set_copies(&first, "pace-follower-0", &hub_id, true, false).await?;
+    let pinned = reported(&first, "pace-follower-0", true, "owner").await?;
+    record("an explicit selection from an older client still works", pinned["on"].as_bool() == Some(true), pinned);
     set_copies(&first, "pace-follower-0", &hub_id, true, true).await?;
-    let again = reported(&first, "pace-follower-0", true, "app").await?;
-    record(
-        "let go, the pin gives way to the fact again",
-        again["on"].as_bool() == Some(true) && again["source"].as_str() == Some("app"),
-        again,
-    );
-    // The second follower stays on the lower tier: what it holds of the
-    // conversations stops, until one is read on it.
+    let again = reported(&first, "pace-follower-0", false, "used").await?;
+    record("reset restores on-demand history", again["on"].as_bool() == Some(false), again);
+
     let mut waiting = Value::Null;
     for _ in 0..240 {
         waiting = copies(&second, "pace-follower-1").await?;
@@ -227,27 +200,49 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         )
         .await
         .context("reading a conversation on the second follower")?;
+    let after = copies(&second, "pace-follower-1").await?;
+    record(
+        "a foreground read leaves the history selection alone",
+        after["paused_scopes"].as_u64() == Some(held),
+        after,
+    );
+
+    let request = |request| DataCall::Storage { hub: None, account: None, request: Box::new(request) };
+    let DataReply::Storage { answer } = world.data(request(Request::Settings)).await? else {
+        anyhow::bail!("no storage settings")
+    };
+    let Answer::Settings { view } = *answer else { anyhow::bail!("expected the device list") };
+    let id = |label: &str| {
+        view.devices.iter().find(|d| d.name == machine(label)).map(|d| d.id.clone()).context("a listed computer")
+    };
+    let mut policy = view.policy;
+    policy.archive = Some(id("pace-follower-0")?);
+    let key = fastctx_types::storage::history_key(&format!("c/{hub_id}/{ORIGIN}/{}", conversations[0]));
+    policy.pinned.entry(id("pace-follower-1")?).or_default().insert(key);
+    world.data(request(Request::Save { policy, expected: view.version })).await?;
+    let all = reported(&first, "pace-follower-0", true, "owner").await?;
+    record("the history computer follows every conversation", all["on"].as_bool() == Some(true), all);
     let mut followed = Value::Null;
     for _ in 0..240 {
         followed = copies(&second, "pace-follower-1").await?;
-        if followed["paused_scopes"].as_u64().unwrap_or(u64::MAX) < held {
+        if followed["paused_scopes"].as_u64() == Some(held.saturating_sub(1)) {
             break;
         }
         pause().await;
     }
     record(
-        "a conversation read on the lower tier is taken in and followed",
-        followed["paused_scopes"].as_u64().unwrap_or(u64::MAX) < held,
-        json!({"before": waiting, "after": followed}),
+        "only the selected conversation is followed on the other computer",
+        held > 0 && followed["paused_scopes"].as_u64() == Some(held.saturating_sub(1)),
+        json!({"before":waiting,"after":followed}),
     );
 
-    // The pace: the same turn of pictures without a limit, then with one.
+    // Long authored messages exercise the actual background stream.
     let talked = conversations[0].clone();
     let turn = |tag: &'static str| {
         let (world, talked, origin) = (&world, talked.clone(), origin.clone());
         async move {
             let was = last_turn(&origin, talked.as_str());
-            world.talk(talked.clone(), Some(ORIGIN.parse()?), pictures(tag)).await?;
+            world.talk(talked.clone(), Some(ORIGIN.parse()?), format!("{tag} [[history: {tag}]]")).await?;
             anyhow::ensure!(idle_after(&origin, talked.as_str(), was).await, "the turn {tag} did not end");
             anyhow::Ok(())
         }
@@ -309,7 +304,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         "held_to": held_to,
     });
     record(
-        "each turn of pictures passes megabytes of background sync through the hub",
+        "each long reply passes megabytes of background sync through the hub",
         free.bytes >= 2_000_000 && limited.bytes >= 2_000_000,
         measured.clone(),
     );

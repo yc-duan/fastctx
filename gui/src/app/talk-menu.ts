@@ -252,7 +252,7 @@ export class TalkMenu {
           item("move", "move", words.move, away, `<span class="talk-menu-more">${glyph("chevron", 14)}</span>`),
           item("rename", "edit", words.rename, away),
           ...(compacts(r)
-            ? [item("idle", "clock", words.idle, away, `<span class="talk-menu-value">${escape([idleFor(r, words), idleSaid(r, words)].filter(Boolean).join(" · "))}</span>`)]
+            ? [item("idle", "clock", words.idle, away, `<span class="talk-menu-value">${escape([idleFor(r, words), idleSaid(r, words)].filter(Boolean).join("　"))}</span>`)]
             : []),
           item("archive", "archive", words.archive, away),
           ...(this.opened.how.export || this.opened.how.attach

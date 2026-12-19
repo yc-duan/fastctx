@@ -35,6 +35,7 @@ export interface UsageCallsQuery {
   size?: number;
 }
 export interface UsageCall {
+  fast?: "credits" | "api" | "unknown";
   cursor: CallCursor;
   who: HubAccount | null;
   model: string | null;
@@ -58,5 +59,6 @@ export interface UsageCall {
 }
 /** `total` is every row selected, where a page was asked for by number;
  *  an older Fastctx leaves it out. */
-export interface UsageCallsSum { usd: number; fable_usd?: number; input: number; output: number }
+export interface UsageCallsSum { usd: number; credits?: number; fable_usd?: number; input: number; output: number }
+export interface CallsCsvPart { csv: string; count: number; next: CallCursor | null; total: number | null }
 export interface UsageCallsPage { rows: UsageCall[]; next: CallCursor | null; total?: number | null; size?: number; sum?: UsageCallsSum }

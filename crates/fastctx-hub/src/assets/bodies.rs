@@ -9,7 +9,8 @@
 //! shared. A body is its machine as it was: its key, its owner and when the
 //! owner's account was opened.
 
-use fastctx_net::directory::Directory;
+use fastctx_net::directory::{Account, Directory};
+use fastctx_net::directory_index::{Index, Indexed};
 use fastctx_storage::Database;
 use fastctx_storage::rusqlite::{OptionalExtension, params};
 use fastctx_types::MachineName;
@@ -39,13 +40,8 @@ CREATE TABLE IF NOT EXISTS asset_deleting (owner TEXT PRIMARY KEY) WITHOUT ROWID
 ";
 
 /// An account as a body's member: its name and when it was opened.
-fn member(directory: &Directory, account: &fastctx_types::AccountName) -> Option<String> {
-    directory.account(account).map(|found| format!("{account}@{}", found.opened.as_millisecond()))
-}
-
-/// Whether `account`, as it is now, is among `members` of a body.
-pub(crate) fn among(directory: &Directory, members: &BTreeSet<String>, account: &fastctx_types::AccountName) -> bool {
-    member(directory, account).is_some_and(|account| members.contains(&account))
+pub(super) fn member_key(account: &Account) -> String {
+    format!("{}@{}", account.name, account.opened.as_millisecond())
 }
 
 /// The body of `machine` as the directory has it now, if it has it.
@@ -55,22 +51,19 @@ pub(crate) fn body_of(directory: &Directory, machine: &MachineName) -> Option<St
 
 /// The members of `machine`'s body as the directory has it now: its owner
 /// and the accounts it is shared with whole, in force.
-fn live(directory: &Directory, machine: &MachineName) -> BTreeSet<String> {
+fn live(directory: &Indexed<'_>, machine: &MachineName) -> BTreeSet<String> {
     let Some(found) = directory.member(machine) else { return BTreeSet::new() };
-    let machine = directory.canonical(machine).clone();
-    found
-        .home
+    let shared = directory
+        .shares_by_machine(&found.name)
         .iter()
-        .chain(
-            directory
-                .shares
-                .iter()
-                .filter(|share| share.machine == machine && share.active())
-                .map(|share| &share.account),
-        )
-        .filter_map(|account| member(directory, account))
-        .collect()
+        .map(|&at| &directory.all.shares[at])
+        .filter(|share| share.machine == found.name && share.active())
+        .map(|share| &share.account);
+    found.home.iter().chain(shared).filter_map(|account| directory.account(account).map(member_key)).collect()
 }
+
+mod membership;
+pub(super) use membership::{Membership, Snapshot};
 
 /// A body's row as a directory save keeps it: its members where they
 /// changed, or the whole row for a body the save shows first.
@@ -160,10 +153,9 @@ impl Bodies {
 
     /// Whether `actor` is one of `body`'s members now (or as frozen), as the
     /// account it is: never one locked.
-    pub(crate) fn member(&self, directory: &Directory, actor: &fastctx_types::AccountName, body: &str) -> bool {
+    pub(crate) fn member(&self, directory: &Indexed<'_>, actor: &fastctx_types::AccountName, body: &str) -> bool {
         let Some(found) = directory.account(actor).filter(|found| !found.locked) else { return false };
-        self.members(directory, body)
-            .is_ok_and(|members| members.contains(&format!("{actor}@{}", found.opened.as_millisecond())))
+        self.members(directory, body).is_ok_and(|members| members.contains(&member_key(found)))
     }
 
     /// Keeps that the conversation `resident` `opener` opened at `opened` is
@@ -241,7 +233,9 @@ impl Bodies {
     }
 
     fn keep(&self, directory: &Directory, body: &str, machine: &MachineName) -> io::Result<()> {
-        let members = serde_json::to_string(&live(directory, machine)).map_err(io::Error::other)?;
+        let index = Index::new(directory);
+        let members =
+            serde_json::to_string(&live(&Indexed::new(directory, &index), machine)).map_err(io::Error::other)?;
         let key = directory.member(machine).map(|member| member.key.to_string());
         let change = BodyChange { id: body.to_string(), machine: machine.to_string(), key, members };
         self.control.write_now(256 + change.members.len(), move |c| apply(c, &[change])).map_err(io::Error::other)
@@ -261,14 +255,19 @@ impl Bodies {
                 Ok(rows.collect::<std::result::Result<_, _>>()?)
             })
             .map_err(io::Error::other)?;
+        if bodies.is_empty() && directory.shares.is_empty() {
+            return Ok(Vec::new());
+        }
+        let index = Index::new(directory);
+        let indexed = Indexed::new(directory, &index);
         let known: BTreeSet<String> = bodies.iter().map(|(id, _, _)| id.clone()).collect();
         let mut changes = Vec::new();
         for (id, machine, kept) in bodies {
             let Ok(name) = MachineName::try_from(machine.clone()) else { continue };
-            if body_of(directory, &name).as_deref() != Some(id.as_str()) {
+            if indexed.body_of(&name).as_deref() != Some(id.as_str()) {
                 continue;
             }
-            let now = serde_json::to_string(&live(directory, &name)).map_err(io::Error::other)?;
+            let now = serde_json::to_string(&live(&indexed, &name)).map_err(io::Error::other)?;
             if now != kept {
                 changes.push(BodyChange { id, machine, key: None, members: now });
             }
@@ -276,8 +275,8 @@ impl Bodies {
         let shared: BTreeSet<&MachineName> =
             directory.shares.iter().filter(|share| share.active()).map(|share| &share.machine).collect();
         for member in directory.members.iter().filter(|member| shared.contains(&member.name)) {
-            let Some(id) = body_of(directory, &member.name).filter(|id| !known.contains(id)) else { continue };
-            let members = serde_json::to_string(&live(directory, &member.name)).map_err(io::Error::other)?;
+            let Some(id) = indexed.body_of(&member.name).filter(|id| !known.contains(id)) else { continue };
+            let members = serde_json::to_string(&live(&indexed, &member.name)).map_err(io::Error::other)?;
             changes.push(BodyChange {
                 id,
                 machine: member.name.to_string(),
@@ -337,7 +336,7 @@ impl Bodies {
     /// The members of `body` now: as the directory has them while its
     /// machine is in it, else as they were frozen; an account deleted or
     /// made again counts for nothing.
-    pub(crate) fn members(&self, directory: &Directory, body: &str) -> io::Result<BTreeSet<String>> {
+    pub(crate) fn members(&self, directory: &Indexed<'_>, body: &str) -> io::Result<BTreeSet<String>> {
         let id = body.to_string();
         let kept: Option<(String, String)> = self
             .control
@@ -354,7 +353,7 @@ impl Bodies {
     /// Every body's members now, as `members` has each, read in one go: for
     /// what is reckoned of many accounts and machines at once. A body whose
     /// frozen members cannot be read is left out, as one that has none.
-    pub(crate) fn all_members(&self, directory: &Directory) -> io::Result<Vec<(String, BTreeSet<String>)>> {
+    pub(crate) fn all_members(&self, directory: &Indexed<'_>) -> io::Result<Vec<(String, BTreeSet<String>)>> {
         let kept: Vec<(String, String, String)> = self
             .control
             .read_now(|c| {
@@ -375,19 +374,21 @@ impl Bodies {
 /// The members of `body`, kept as the machine `machine` with `members`
 /// frozen: as the directory has them while its machine is in it, else as
 /// they were frozen; an account deleted or made again counts for nothing.
-fn members_now(directory: &Directory, body: &str, machine: String, members: &str) -> io::Result<BTreeSet<String>> {
+fn members_now(directory: &Indexed<'_>, body: &str, machine: String, members: &str) -> io::Result<BTreeSet<String>> {
     if let Ok(name) = MachineName::try_from(machine)
-        && body_of(directory, &name).as_deref() == Some(body)
+        && directory.body_of(&name).as_deref() == Some(body)
     {
         return Ok(live(directory, &name));
     }
     let frozen: BTreeSet<String> = serde_json::from_str(members).map_err(io::Error::other)?;
-    let alive: BTreeSet<String> = directory
-        .accounts
-        .iter()
-        .map(|account| format!("{}@{}", account.name, account.opened.as_millisecond()))
-        .collect();
-    Ok(frozen.intersection(&alive).cloned().collect())
+    Ok(frozen
+        .into_iter()
+        .filter(|id| {
+            let Some((raw, _)) = id.rsplit_once('@') else { return false };
+            let Ok(account) = raw.parse() else { return false };
+            directory.account(&account).is_some_and(|found| member_key(found) == *id)
+        })
+        .collect())
 }
 
 /// Writes bodies' rows, in the transaction `c` is in: a body first shown

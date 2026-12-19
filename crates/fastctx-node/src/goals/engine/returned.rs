@@ -81,3 +81,56 @@ pub(super) async fn decision(
         .await
         .map_err(failure)?
 }
+
+/// Only an active goal waiting for this particular job can turn a failed
+/// delivery into work. A stopped goal and a later activation inherit no wake.
+pub(super) async fn undeliverable(
+    node: &std::sync::Arc<Node>,
+    goal: &Goal,
+) -> Result<Option<policy::Decision>, Failure> {
+    use fastctx_types::residents::{PendingState, WorldFact};
+    if !goal.active()
+        || !matches!(
+            goal.runtime.pending.as_ref().map(|work| &work.task),
+            Some(fastctx_types::goals::runtime::Task::Remind { .. })
+        )
+        || !goal.runtime.waiting.iter().any(|wait| wait.kind == Some(WaitKind::Job))
+    {
+        return Ok(None);
+    }
+    let directory = node.world.conversation(&goal.resident.resident);
+    let since = goal.runtime.activated_at.unwrap_or(goal.created_at);
+    let failed = fastctx_platform::task::blocking(move || {
+        let mut jobs = std::collections::BTreeSet::new();
+        crate::inbox::pages(&directory, |page| {
+            for pending in page {
+                if pending.state == PendingState::Waiting
+                    && pending.delivery.at >= since
+                    && let Notice::World { fact: WorldFact::DeliveryFailed { job: Some(job), .. }, .. } =
+                        pending.delivery.notice
+                {
+                    jobs.insert(*job);
+                }
+            }
+            Ok(std::ops::ControlFlow::Continue(()))
+        })?;
+        Ok::<_, std::io::Error>(jobs)
+    })
+    .await
+    .map_err(failure)?;
+    if failed.is_empty() {
+        return Ok(None);
+    }
+    let mut updated = goal.clone();
+    updated.runtime.waiting.retain(|wait| {
+        wait.kind != Some(WaitKind::Job)
+            || !failed.iter().any(|(machine, job)| {
+                job.as_str() == wait.id
+                    && (machine == &wait.machine || node.names().names_of(machine).contains(&wait.machine))
+            })
+    });
+    if updated.runtime.waiting.len() == goal.runtime.waiting.len() {
+        return Ok(None);
+    }
+    Ok(Some(policy::wait_failed(updated, &super::clock(node), super::new_work())))
+}

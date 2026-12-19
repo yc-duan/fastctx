@@ -1,7 +1,14 @@
 //! The account's skills, as the settings manage them (`fastctx_client::skills`).
 
 use crate::Shell;
-use crate::sentinels::names;
+use fastctx_types::{AccountName, HubName};
+
+fn names(hub: Option<String>, account: Option<String>) -> Result<(Option<HubName>, Option<AccountName>), String> {
+    Ok((
+        hub.map(HubName::try_from).transpose().map_err(|e| e.to_string())?,
+        account.map(AccountName::try_from).transpose().map_err(|e| e.to_string())?,
+    ))
+}
 
 /// Atomic file-folder reads and edits; writes carry the revision from the editor's read.
 #[fastctx_gui_command::command]

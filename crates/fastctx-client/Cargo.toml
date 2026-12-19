@@ -21,7 +21,9 @@ jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+tempfile = "3"
 thiserror.workspace = true
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 
 [features]

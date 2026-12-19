@@ -47,6 +47,7 @@ struct Held {
     deadline: Option<tokio::time::Instant>,
     /// The call's kind, once its body is in.
     kind: Option<String>,
+    packed_reply: bool,
     processing: Option<fastctx_platform::call_timing::ResponseTime>,
 }
 
@@ -148,7 +149,7 @@ pub(super) async fn answer(inner: Arc<Inner>, replier: Replier, message: Envelop
         )),
     };
     // Kept until the answer has gone, or is given up.
-    let mut held = Held { guards: Vec::new(), came, deadline: None, kind: None, processing: None };
+    let mut held = Held { guards: Vec::new(), came, deadline: None, kind: None, packed_reply: false, processing: None };
     let Some(result) = work(&inner, &caller, &message, &endpoint, &mut stop, &mut held).await else {
         // Nobody is left to hear the answer.
         return;
@@ -164,31 +165,41 @@ pub(super) async fn answer(inner: Arc<Inner>, replier: Replier, message: Envelop
             // is dropped.
             return;
         }
-        let small = Body::Answer { result: result.clone() };
-        let fits = match &replier {
-            Replier::Hub(_, call) => {
-                let frame =
-                    Up::Answer { call: *call, message: answer_envelope(&inner, &message, Kind::Answer, None, &small) };
-                wire::encode(&frame).len() <= wire::MAX_CONTROL_FRAME
+        use super::answer_pack::Reply;
+        let prepared = if held.packed_reply && result.is_ok() {
+            match inner.blocking(move || Reply::prepare(result)).await {
+                Ok(reply) => reply,
+                Err(e) => Reply::Plain(Box::new(Err(Failure::new(format!("preparing the answer: {e}"))))),
             }
-            Replier::Peer(_, id) => {
-                let frame = crate::peer::Frame::Answer {
-                    id: *id,
-                    message: answer_envelope(&inner, &message, Kind::Answer, None, &small),
-                };
-                crate::peer::encode(&frame).len() <= wire::MAX_CONTROL_FRAME
-            }
+        } else {
+            Reply::Plain(Box::new(result))
         };
-        if fits {
-            match send(&replier, answer_envelope(&inner, &message, Kind::Answer, None, &small)).await {
-                Ok(()) => held.answered(),
-                Err(error) => inner.node.log(format!("sending an answer to {}: {error}", caller.machine)),
-            }
+        if stop.stopped().is_some() || registered.as_ref().is_some_and(|registered| !registered.wanted()) {
             return;
         }
-        // Too large for the control connection: the answer says what follows
-        // over a data connection.
-        let bytes = serde_json::to_vec(&result).expect("answers serialize");
+        if let Some(small) = prepared.inline() {
+            let answer = answer_envelope(&inner, &message, Kind::Answer, None, &small);
+            let size = match &replier {
+                Replier::Hub(_, call) => wire::encode(&Up::Answer { call: *call, message: answer.clone() }).len(),
+                Replier::Peer(_, id) => {
+                    crate::peer::encode(&crate::peer::Frame::Answer { id: *id, message: answer.clone() }).len()
+                }
+            };
+            if size <= wire::MAX_CONTROL_FRAME {
+                if matches!(small, Body::PackedAnswer { .. }) {
+                    fastctx_platform::readings::counter("net.reply.packed_inline").add(1);
+                }
+                match send(&replier, answer).await {
+                    Ok(()) => held.answered(),
+                    Err(error) => inner.node.log(format!("sending an answer to {}: {error}", caller.machine)),
+                }
+                return;
+            }
+        }
+        let (bytes, unpacked) = prepared.stream();
+        if unpacked.is_some() {
+            fastctx_platform::readings::counter("net.reply.packed_stream").add(1);
+        }
         let stream = match crate::sign::random::<8>() {
             Ok(random) => u64::from_le_bytes(random),
             Err(error) => {
@@ -198,7 +209,8 @@ pub(super) async fn answer(inner: Arc<Inner>, replier: Replier, message: Envelop
         };
         let ticket = Ticket { stream, source: inner.me(), sink: caller.machine.clone() };
         let carried = Carried { stream, bytes: bytes.len() as u64, sha256: crate::sign::Digest(sha256(&bytes)) };
-        let large = answer_envelope(&inner, &message, Kind::Answer, Some(ticket), &Body::LargeAnswer { carried });
+        let large =
+            answer_envelope(&inner, &message, Kind::Answer, Some(ticket), &Body::LargeAnswer { carried, unpacked });
         if let Err(error) = send(&replier, large).await {
             inner.node.log(format!("announcing a large answer to {}: {error}", caller.machine));
             return;
@@ -244,9 +256,15 @@ async fn work(
         Ok(body) => body,
         Err(error) => return Some(refused(format!("{error}; a newer Fastctx may make calls this one does not know"))),
     };
+    held.packed_reply = match &body {
+        Body::Call { call, packed_reply, .. } | Body::StreamCall { call, packed_reply } => {
+            *packed_reply && super::answer_pack::wanted(call)
+        }
+        _ => false,
+    };
     // Check recognized requests before processing admission (2026-11-10):
     // oversized work must not occupy a queue or a processing place.
-    if let Body::Call { call, .. } | Body::StreamCall { call } = &body
+    if let Body::Call { call, .. } | Body::StreamCall { call, .. } = &body
         && let Err(failure) = request_limits::small(call, message)
     {
         return Some(Err(failure));
@@ -254,11 +272,13 @@ async fn work(
     // A large call's own kind is known only once it is in: it comes in in
     // a place for calls coming in, and then takes its own.
     let pool = match &body {
-        Body::Call { call, .. } | Body::StreamCall { call } => call.contract().pool,
-        Body::LargeCall { .. } | Body::Answer { .. } | Body::LargeAnswer { .. } => Pool::Receiving,
+        Body::Call { call, .. } | Body::StreamCall { call, .. } => call.contract().pool,
+        Body::LargeCall { .. } | Body::Answer { .. } | Body::LargeAnswer { .. } | Body::PackedAnswer { .. } => {
+            Pool::Receiving
+        }
     };
     let request = match &body {
-        Body::Call { call, .. } | Body::StreamCall { call } => {
+        Body::Call { call, .. } | Body::StreamCall { call, .. } => {
             Request::call(caller.machine.clone(), caller.account.clone(), came, call, &inner.me())
         }
         _ => Request::receiving(caller.machine.clone(), caller.account.clone(), came),
@@ -278,7 +298,7 @@ async fn work(
         Err(failure) => return Some(Err(failure)),
     };
     let accepting = match &body {
-        Body::Call { call, .. } | Body::StreamCall { call } => {
+        Body::Call { call, .. } | Body::StreamCall { call, .. } => {
             Some(call.contract().within.unwrap_or(fastctx_types::contract::OPENED_WITHIN))
         }
         _ => None,
@@ -312,6 +332,9 @@ async fn work(
         && matches!(endpoint, Endpoint::Peer(..))
     {
         return Some(refused("a holder's pausing from another machine must come through its hub".into()));
+    }
+    if super::calls::follows_link(&remote) {
+        stop.follows_link(inner);
     }
     let contract = remote.contract();
     held.deadline = contract.within.map(|within| came + within);
@@ -492,7 +515,7 @@ async fn open_call(
     };
     match body {
         Body::Call { call, .. } => Ok((call, None, None)),
-        Body::StreamCall { call: remote } => {
+        Body::StreamCall { call: remote, .. } => {
             let stream = Stream::open(endpoint, &inner.key, from_the_caller()?, End::Sink)
                 .await
                 .map_err(|error| format!("opening its data connection: {error}"))?;
@@ -520,6 +543,8 @@ async fn open_call(
             }
             Ok((remote, None, Some(bytes.into_reservation())))
         }
-        Body::Answer { .. } | Body::LargeAnswer { .. } => Err("it is not a call".to_string()),
+        Body::Answer { .. } | Body::LargeAnswer { .. } | Body::PackedAnswer { .. } => {
+            Err("it is not a call".to_string())
+        }
     }
 }

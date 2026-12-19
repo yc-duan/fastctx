@@ -46,12 +46,14 @@ fn shared() -> &'static Shared {
 
 pub(super) struct Input {
     pub bytes: bytes::Bytes,
+    pub arrived: std::time::Instant,
     _budget: tokio::sync::OwnedSemaphorePermit,
     _shared: tokio::sync::OwnedSemaphorePermit,
 }
 
 pub(super) struct Packet {
     pub outgoing: super::sending::Outgoing,
+    pub queued: std::time::Instant,
     pub last: bool,
     pub written: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -109,6 +111,8 @@ async fn run(
     mut output: mpsc::Receiver<Packet>,
     beats: watch::Sender<Option<Up>>,
 ) -> Ended {
+    let write = fastctx_platform::readings::timing("hub.control.write");
+    let delay = fastctx_platform::readings::timing("hub.control.transport");
     let (mut sink, stream) = socket.split();
     let (pongs, mut pong) = watch::channel(None);
     let reader = read(stream, pulse.clone(), input, pongs, beats);
@@ -126,16 +130,22 @@ async fn run(
                     (Message::Binary(wire::encode(&frame).into()).into(), false, None)
                 }
                 next = output.recv() => match next {
-                    Some(packet) => { welcomed = true; (packet.outgoing, packet.last, packet.written) },
+                    Some(packet) => {
+                        delay.record(packet.queued.elapsed());
+                        welcomed = true;
+                        (packet.outgoing, packet.last, packet.written)
+                    },
                     None => return "business writer stopped".into(),
                 },
                 () = tokio::time::sleep(HEARTBEAT) => (fastctx_net::pulse::ping(&pulse).into(), false, None),
             };
+            let sending = std::time::Instant::now();
             match pulse.writing(sink.send(message)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => return fastctx_net::dial::describe(&error),
                 Err(error) => return error.to_string(),
             }
+            write.record(sending.elapsed());
             if let Some(receipt) = receipt {
                 let _ = receipt.send(());
             }
@@ -187,11 +197,16 @@ async fn read(
         if bytes.len() > wire::MAX_CONTROL_FRAME {
             return Ended::of("incoming control frame exceeds its byte limit");
         }
+        let arrived = std::time::Instant::now();
         // A heartbeat has bounded metadata and replaces its predecessor.
         // Preserve an unconsumed path change across later heartbeats that
         // omit paths; counters only move forward on this session.
-        if let Ok(Heartbeat { kind, n, took, paths, held, health, workbench, numbers }) =
-            serde_json::from_slice::<Heartbeat>(&bytes)
+        // The canonical encoder writes the tag first. Leave noncanonical
+        // ordering and whitespace to serde while avoiding a second full
+        // parse of ordinary envelopes on the network runtime.
+        if !ordinary_tag(&bytes)
+            && let Ok(Heartbeat { kind, n, took, paths, held, health, workbench, numbers }) =
+                serde_json::from_slice::<Heartbeat>(&bytes)
             && kind == "ping"
         {
             if let Some(took) = took {
@@ -224,9 +239,17 @@ async fn read(
             return Ended::of("what every member has waiting at the hub stayed full; letting this one go");
         };
         all.used.note(all.bytes.saturating_sub(all.room.available_permits()), all.bytes);
-        if input.try_send(Input { bytes, _budget: permit, _shared: room }).is_err() {
+        if input.try_send(Input { bytes, arrived, _budget: permit, _shared: room }).is_err() {
             return Ended::of("member exceeded its pending input frame budget");
         }
+    }
+}
+
+fn ordinary_tag(bytes: &[u8]) -> bool {
+    let Some(tag) = bytes.strip_prefix(b"{\"f\":\"") else { return false };
+    match tag.iter().take(48).position(|&byte| byte == b'"' || byte == b'\\') {
+        Some(end) => tag[end] == b'"' && &tag[..end] != b"ping",
+        None => false,
     }
 }
 

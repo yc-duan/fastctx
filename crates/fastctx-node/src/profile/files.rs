@@ -93,7 +93,7 @@ impl Here<'_> {
     fn tell(&self, file: &Path, said: &str) {
         let line = format!("{}: {said}", file.display());
         self.node.log.line(format_args!("{line}"));
-        self.node.replicas.told.push_account(&self.whose, line);
+        self.node.replicas.told.push_account(self.node, &self.whose, line);
     }
 
     /// Says `said` of `file` unless it was said of it last.
@@ -109,12 +109,14 @@ impl Here<'_> {
         self.node.profile_files.said.lock().remove(file);
     }
 
-    /// Keeps `bytes`, what stood in `file`, aside; where, or why not.
-    fn keep(&self, file: &Path, bytes: &[u8]) -> String {
-        match crate::replicas::intake::keep_aside(&self.node.world, "profile", file, bytes) {
-            Ok(kept) => format!("what it held is kept at {}", kept.display()),
-            Err(error) => format!("what it held could not be kept: {error}"),
-        }
+    /// Only a saved copy permits the working file to be replaced.
+    fn keep(&self, file: &Path, bytes: &[u8]) -> Result<String, String> {
+        crate::replicas::intake::keep_aside(&self.node.world, "profile", file, bytes)
+            .map(|kept| format!("what it held is kept at {}", kept.display()))
+            .map_err(|error| {
+                self.said_once(file, &format!("left untouched: could not keep a copy: {error}"));
+                error.to_string()
+            })
     }
 }
 
@@ -205,8 +207,7 @@ impl Prompt {
     }
 
     /// Writes `text` as it into the profile, over the version read.
-    async fn commit(self, here: &Here<'_>, text: String) -> Result<(), Failed> {
-        let mut profile = here.profile().map_err(Failed::Later)?;
+    async fn commit(self, here: &Here<'_>, mut profile: Profile, text: String) -> Result<(), Failed> {
         match self {
             Prompt::Claude | Prompt::Codex => {
                 let mut prompts = profile.prompts.clone().unwrap_or_default();
@@ -260,9 +261,12 @@ async fn prompts(here: &Here<'_>, place: &Place, subagents: bool) -> Result<(), 
             Found::Text(text) => (Some(text) != base.as_ref()).then(|| text.clone()),
         };
         if let Some(local) = local {
-            let record = which.of(&here.profile()?);
+            // Submit the exact version used for the merge. A concurrent
+            // edit must go through a fresh merge on the next pass.
+            let profile = here.profile()?;
+            let record = which.of(&profile);
             if here.shared {
-                let kept = found.text().map(|text| here.keep(&file, text.as_bytes())).unwrap_or_default();
+                let kept = found.text().map(|text| here.keep(&file, text.as_bytes())).transpose()?.unwrap_or_default();
                 here.tell(&file, &format!("a machine shared whole takes no change in; {kept}"));
                 written.insert(which.file().into(), local);
             } else {
@@ -270,7 +274,7 @@ async fn prompts(here: &Here<'_>, place: &Place, subagents: bool) -> Result<(), 
                     Comes::Already => {
                         written.insert(which.file().into(), local);
                     }
-                    Comes::Take(Some(text)) => match which.commit(here, text.clone()).await {
+                    Comes::Take(Some(text)) => match which.commit(here, profile, text.clone()).await {
                         Ok(()) => {
                             here.unsay(&file);
                             here.tell(&file, "taken in as the profile's next version");
@@ -279,11 +283,8 @@ async fn prompts(here: &Here<'_>, place: &Place, subagents: bool) -> Result<(), 
                             written.insert(which.file().into(), local);
                         }
                         Err(Failed::Refused(why)) => {
-                            let kept = here.keep(&file, local.as_bytes());
-                            here.tell(
-                                &file,
-                                &format!("not taken: {why}; {kept}, and the file holds the profile's again"),
-                            );
+                            let kept = here.keep(&file, local.as_bytes())?;
+                            here.tell(&file, &format!("not taken: {why}; {kept}"));
                             written.insert(which.file().into(), local);
                         }
                         Err(Failed::Later(why)) => {
@@ -292,11 +293,8 @@ async fn prompts(here: &Here<'_>, place: &Place, subagents: bool) -> Result<(), 
                         }
                     },
                     Comes::Take(None) | Comes::Apart => {
-                        let kept = here.keep(&file, local.as_bytes());
-                        here.tell(
-                            &file,
-                            &format!("changed here and elsewhere at once; {kept}, and the file holds the profile's"),
-                        );
+                        let kept = here.keep(&file, local.as_bytes())?;
+                        here.tell(&file, &format!("changed here and elsewhere at once; {kept}"));
                         written.insert(which.file().into(), local);
                     }
                 }
@@ -307,6 +305,9 @@ async fn prompts(here: &Here<'_>, place: &Place, subagents: bool) -> Result<(), 
         let record = which.of(&here.profile()?);
         let base = written.get(which.file()).cloned();
         let now = disk::read(&file).await?;
+        if matches!(now, Found::Unread(_)) {
+            continue;
+        }
         let holds = now.text().map(str::to_string);
         if holds.as_deref() == Some(record.as_str()) {
             if base.as_deref() != Some(record.as_str()) {
@@ -320,12 +321,11 @@ async fn prompts(here: &Here<'_>, place: &Place, subagents: bool) -> Result<(), 
         if !untouched(holds.as_deref(), base.as_deref(), whole) {
             continue;
         }
-        let displaced = disk::bring(&file, Some(&record), holds.as_deref()).await?;
+        let displaced = disk::bring(&here.node.world, &file, Some(&record), holds.as_deref()).await?;
         written.insert(which.file().into(), record);
         state.save(&written).await?;
-        if let Some(bytes) = displaced {
-            let kept = here.keep(&file, &bytes);
-            here.tell(&file, &format!("written over just as another program saved it; {kept}"));
+        if let Some(kept) = displaced {
+            here.tell(&file, &format!("written over just as another program saved it; kept at {}", kept.display()));
         }
     }
     Ok(())

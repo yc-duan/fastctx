@@ -117,6 +117,7 @@ impl Changes for RecordChanges {
     fn next(&mut self) -> Reply<'_, Vec<Changed>> {
         Box::pin(async move {
             match self.watch.next().await.map_err(Failure::new)? {
+                Watched::Reload => Err(Failure::new("expected a goal list")),
                 Watched::Current { entries } => {
                     let rows: Vec<Changed> =
                         entries.into_iter().map(|m| Changed { key: m.key, version: m.version }).collect();
@@ -126,18 +127,34 @@ impl Changes for RecordChanges {
                         self.whole_at = Some(std::time::Instant::now());
                     }
                     let was = std::mem::replace(given, rows.iter().map(|row| (row.key.clone(), row.version)).collect());
-                    Ok(rows.into_iter().filter(|row| whole || was.get(&row.key) != Some(&row.version)).collect())
+                    let mut changed: Vec<_> =
+                        rows.into_iter().filter(|row| whole || was.get(&row.key) != Some(&row.version)).collect();
+                    // A withdrawal may be the only event missed during a
+                    // disconnect. Re-read its authoritative tombstone.
+                    changed.extend(
+                        was.into_keys().filter(|key| !given.contains_key(key)).map(|key| Changed { key, version: 0 }),
+                    );
+                    Ok(changed)
                 }
                 Watched::Changed { metadata } => {
                     let Some(given) = self.given.as_mut() else {
                         return Ok(vec![Changed { key: metadata.key, version: metadata.version }]);
                     };
-                    given.insert(metadata.key.clone(), metadata.version);
+                    if metadata.deleted {
+                        given.remove(&metadata.key);
+                        return Ok(vec![Changed { key: metadata.key, version: metadata.version }]);
+                    }
+                    if given.insert(metadata.key.clone(), metadata.version) == Some(metadata.version) {
+                        return Ok(Vec::new());
+                    }
                     // Every key given again with the first change after its
                     // time came, no list having come meanwhile to give them.
                     if self.whole_at.is_some_and(|at| at.elapsed() >= GIVEN_WHOLE) {
                         self.whole_at = Some(std::time::Instant::now());
-                        return Ok(given.iter().map(|(key, version)| Changed { key: key.clone(), version: *version }).collect());
+                        return Ok(given
+                            .iter()
+                            .map(|(key, version)| Changed { key: key.clone(), version: *version })
+                            .collect());
                     }
                     Ok(vec![Changed { key: metadata.key, version: metadata.version }])
                 }
@@ -181,7 +198,7 @@ pub(crate) fn connected(node: Weak<Node>) -> super::Services {
     super::Services {
         records: Arc::new(AccountRecords { node: node.clone() }),
         context: Arc::new(NamedContext { node: node.clone() }),
-        reviewer: Arc::new(crate::sentinels::goal_seams::GoalSentinel(node)),
+        reviewer: Arc::new(super::review::Review(node)),
         ..Default::default()
     }
 }

@@ -81,7 +81,7 @@ pub(crate) async fn pending(node: &Node, id: &ResidentId) -> Result<Vec<PendingC
 
 pub(super) async fn put(node: &Node, id: &ResidentId, row: PendingControl) -> Result<(), Failure> {
     work(node, id, move |directory| {
-        let bytes = serde_json::to_vec(&row)?.len();
+        let bytes = fastctx_types::json_size(&row)?;
         transaction(directory, bytes, move |rows| {
             if rows.get::<PendingControl>(RESULTS, &row.id)?.is_some() {
                 return Err(fastctx_storage::Error::new("the control has already ended"));
@@ -181,7 +181,7 @@ pub(super) async fn tell(
     let directory = node.world.conversation(&id);
     fastctx_platform::task::spawn_blocking(move || {
         initialize(&directory)?;
-        let bytes = serde_json::to_vec(&row)?.len() + 512;
+        let bytes = fastctx_types::json_size(&row)? + 512;
         let (event, changed) = transaction(&directory, bytes, move |rows| {
             let prior = rows.get::<PendingControl>(RESULTS, &row.id)?;
             let ended = prior.is_some();

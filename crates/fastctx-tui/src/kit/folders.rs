@@ -11,6 +11,7 @@ use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
+use std::sync::Arc;
 
 use super::{find, panel};
 use crate::app::Ctx;
@@ -22,6 +23,7 @@ use crate::view::{Ask, Got};
 
 /// The folders of one folder came: in place of those listed, or after them.
 struct Listed {
+    ticket: Arc<()>,
     folders: Result<Box<Folders>, String>,
     after: bool,
 }
@@ -42,6 +44,7 @@ enum Item<'a> {
     /// The folder listed itself, or the machine as a whole.
     This,
     Folder(&'a Folder),
+    File(&'a Folder),
     /// More of them, not read yet.
     More,
 }
@@ -49,6 +52,8 @@ enum Item<'a> {
 pub struct FolderPick {
     title: String,
     machine: Written,
+    ticket: Arc<()>,
+    files: bool,
     /// The folder listed and those in it; none until the first answer.
     at: Option<Box<Folders>>,
     reading: bool,
@@ -66,8 +71,19 @@ impl FolderPick {
     /// A panel for choosing a folder on `machine`, begun at `start` or at
     /// the places a choice starts from, with what it first asks.
     pub fn new(title: impl Into<String>, machine: Written, start: Option<String>, whole: bool) -> (Self, Ask) {
+        Self::begin(title.into(), machine, start, whole, false)
+    }
+
+    /// Choose a regular file, keeping folder-only pickers unchanged.
+    pub fn files(title: impl Into<String>, machine: Written) -> (Self, Ask) {
+        Self::begin(title.into(), machine, None, false, true)
+    }
+
+    fn begin(title: String, machine: Written, start: Option<String>, whole: bool, files: bool) -> (Self, Ask) {
         let mut pick = Self {
-            title: title.into(),
+            title,
+            ticket: Arc::new(()),
+            files,
             machine,
             at: None,
             reading: false,
@@ -84,21 +100,31 @@ impl FolderPick {
 
     fn list(&mut self, path: Option<String>, cursor: Option<String>) -> Ask {
         self.reading = true;
+        self.failed = None;
+        self.ticket = Arc::new(());
+        let ticket = self.ticket.clone();
+        let files = self.files;
         let machine = self.machine.clone();
         let after = cursor.is_some();
         Ask::new(move |world| async move {
-            let folders = world.folders_page(Some(machine), path, cursor).await;
-            Listed { folders: folders.map(Box::new).map_err(|error| error.to_string()), after }
+            let folders = world.directory_page(Some(machine), path, cursor, files).await;
+            Listed { ticket, folders: folders.map(Box::new).map_err(|error| error.to_string()), after }
         })
     }
 
     /// Takes what came back for it; gives back what was not its own.
     pub fn got(&mut self, got: Got) -> Result<(), Got> {
         let listed = got.downcast::<Listed>()?;
+        if !Arc::ptr_eq(&listed.ticket, &self.ticket) {
+            return Ok(());
+        }
         self.reading = false;
         match (listed.folders, listed.after, &mut self.at) {
             (Ok(more), true, Some(at)) => {
                 at.folders.extend(more.folders);
+                if let (Some(files), Some(extra)) = (&mut at.files, more.files) {
+                    files.extend(extra);
+                }
                 at.next_cursor = more.next_cursor;
                 at.truncated = more.truncated;
             }
@@ -109,14 +135,19 @@ impl FolderPick {
                 self.selected = 0;
                 self.top = 0;
             }
-            (Err(why), ..) => self.failed = Some(why),
+            (Err(why), after, at) => {
+                if after && let Some(at) = at {
+                    at.next_cursor = None;
+                }
+                self.failed = Some(why);
+            }
         }
         Ok(())
     }
 
     /// The folder listed can be taken, or the machine as a whole.
     fn takes_this(&self) -> bool {
-        self.at.as_ref().is_some_and(|at| at.path.is_some() || self.whole)
+        !self.files && self.at.as_ref().is_some_and(|at| at.path.is_some() || self.whole)
     }
 
     /// What is listed: the folder itself, those in it that answer what is
@@ -138,7 +169,20 @@ impl FolderPick {
             folders.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         }
         items.extend(folders.into_iter().map(|(_, folder)| Item::Folder(folder)));
-        if at.next_cursor.is_some() && query.is_empty() {
+        if self.files {
+            let mut files = at
+                .files
+                .iter()
+                .flatten()
+                .filter(|file| self.hidden || !file.hidden || !query.is_empty())
+                .filter_map(|file| Some((find::score(query, &file.name)?, file)))
+                .collect::<Vec<_>>();
+            if !query.is_empty() {
+                files.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+            }
+            items.extend(files.into_iter().map(|(_, file)| Item::File(file)));
+        }
+        if at.next_cursor.is_some() {
             items.push(Item::More);
         }
         items
@@ -185,17 +229,22 @@ impl FolderPick {
                 self.hidden = !self.hidden;
                 self.selected = 0;
             }
-            KeyCode::Tab => {
+            KeyCode::Tab if !self.files => {
                 if let Some(Item::Folder(folder)) = self.items().get(self.selected) {
                     return Picked::Took(Some(folder.path.clone()));
                 }
             }
-            KeyCode::Enter | KeyCode::Right => {
+            KeyCode::Char('r') if control => {
+                let path = self.at.as_ref().and_then(|at| at.path.clone());
+                return Picked::Ask(self.list(path, None));
+            }
+            KeyCode::Enter | KeyCode::Right if !self.reading => {
                 let (path, cursor) = match self.items().get(self.selected) {
                     Some(Item::This) if key.code == KeyCode::Enter => {
                         return Picked::Took(self.at.as_ref().and_then(|at| at.path.clone()));
                     }
                     Some(Item::Folder(folder)) => (Some(folder.path.clone()), None),
+                    Some(Item::File(file)) => return Picked::Took(Some(file.path.clone())),
                     Some(Item::More) => match &self.at {
                         Some(at) => (at.path.clone(), at.next_cursor.clone()),
                         None => return Picked::Nothing,
@@ -233,22 +282,32 @@ impl FolderPick {
                         if folder.name == folder.path { folder.name.clone() } else { format!("{}/", folder.name) };
                     Row::new(Span::styled(name, look.text(role)))
                 }
+                Item::File(file) => {
+                    let role = if file.hidden { Role::Muted } else { Role::Text };
+                    Row::new(Span::styled(file.name.clone(), look.text(role)))
+                }
                 Item::More => Row::new(Span::styled(words.folders_more(), look.text(Role::Muted))),
             };
             rows.push(row.item(index));
         }
-        if rows.is_empty() {
-            rows.push(Row::new(Span::styled(
-                match (&self.failed, self.reading, self.at.is_some()) {
-                    (Some(why), ..) => text::first_line(why),
-                    (None, true, _) | (None, _, false) => words.lines_reading().to_string(),
-                    (None, false, true) if self.find.is_empty() => words.folders_none().to_string(),
-                    (None, false, true) => words.kit_none_found().to_string(),
-                },
-                look.text(if self.failed.is_some() { Role::Wrong } else { Role::Faint }),
-            )));
+        self.selected = self.selected.min(rows.len().saturating_sub(1));
+        if let Some(reason) = &self.failed {
+            rows.insert(0, Row::new(Span::styled(text::first_line(reason), look.text(Role::Wrong))));
+        } else if self.reading {
+            rows.insert(0, Row::new(Span::styled(words.lines_reading(), look.text(Role::Faint))));
+        } else if self.files && self.at.as_ref().is_some_and(|at| at.files.is_none()) {
+            rows.insert(0, Row::new(Span::styled(words.folders_legacy(), look.text(Role::Caution))));
+        } else if rows.is_empty() {
+            let text = if !self.find.is_empty() {
+                words.kit_none_found()
+            } else if self.files {
+                words.folders_empty()
+            } else {
+                words.folders_none()
+            };
+            rows.push(Row::new(Span::styled(text, look.text(Role::Faint))));
         }
-        let shape = panel::shape(area, 3, rows.len() as u16);
+        let shape = panel::shape(area, 3, rows.len().min(u16::MAX as usize) as u16);
         panel::rise(ctx, frame, area, &shape);
         let buffer = frame.buffer_mut();
         let (x, width) = (shape.head.x, shape.head.width);
@@ -273,17 +332,23 @@ impl FolderPick {
         }
         paint::line(buffer, x, shape.head.y + 2, width, &Line::from(typed), &Line::default(), false, look);
         let height = shape.body.height as usize;
-        self.selected = self.selected.min(rows.len().saturating_sub(1));
-        self.top = paint::keep_in_view(self.top, self.selected, self.selected, height);
+        let cursor = rows.iter().position(|row| row.item == Some(self.selected));
+        let at = if self.failed.is_some() || self.reading { 0 } else { cursor.unwrap_or_default() };
+        self.top = paint::keep_in_view(self.top, at, at, height);
         self.top = self.top.min(rows.len().saturating_sub(height));
         paint::rows(buffer, shape.body, &rows, self.top, Some(self.selected), look);
-        let keys = [
-            ("Enter", words.folders_key_open()),
-            ("Tab", words.folders_key_take()),
+        let mut keys = vec![("Enter", words.folders_key_open())];
+        if !self.files {
+            keys.push(("Tab", words.folders_key_take()));
+        }
+        if self.failed.is_some() {
+            keys.push(("Ctrl+R", words.folders_retry()));
+        }
+        keys.extend([
             ("←", words.folders_key_up()),
             ("Ctrl+H", words.folders_key_hidden()),
             ("Esc", words.kit_close()),
-        ];
+        ]);
         paint::footer(buffer, shape.keys, look, &keys);
         panel::settle(ctx, frame, &shape);
         let (_, caret) = self.find.layout(width.saturating_sub(2) as usize, look.text(Role::Text));

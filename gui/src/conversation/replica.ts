@@ -33,6 +33,7 @@ export interface ReplicaPart {
   preparing: boolean;
   /** Revision and cursor of a single reading. */
   stamp?: string;
+  revision?: string | null;
 }
 
 export type ReplicaRecord = { record: "is"; shown: Shown } | { record: "gone"; key: string };
@@ -54,6 +55,10 @@ export interface Span {
   /** Whether the part after it begins just where this one ends. */
   joined: boolean;
 }
+
+/** Order keys are nonempty. A cursor before every order still needs a
+ *  nonempty item identity on the wire. */
+export const beginning: Place = { order: "", item: "00" };
 
 /** The space left between two order keys as they are first given. */
 const SPACE = 2 ** 20;

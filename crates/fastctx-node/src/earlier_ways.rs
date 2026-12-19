@@ -79,9 +79,6 @@
 //! - `job_facts_queued: true` sends the facts of a job whose owner lives here
 //!   through the queue that carries them to another machine, as before,
 //!   rather than straight into the owner's records (`crate::run_facts`).
-//! - `settings_read: "earlier"` reads what an account opted into from its
-//!   hub at each asking, as before, rather than keep it a while
-//!   (`crate::account_features`).
 //! - `moved_round: "earlier"` brings the asset driver round at once after
 //!   frames told moved were taken by themselves, as before, rather than a
 //!   while later where nothing was left to it (`crate::assets::session`).
@@ -138,7 +135,6 @@ struct Asked {
     words_came: Option<String>,
     payloads_in_parts: Option<bool>,
     job_facts_queued: Option<bool>,
-    settings_read: Option<String>,
     context_refresh: Option<String>,
     moved_round: Option<String>,
     tops: Option<String>,
@@ -208,7 +204,6 @@ impl Ways {
             (!ways.reconciler_continues(), "a long control's end asks for what waited for it itself"),
             (ways.payloads_in_parts(), "records' projections are staged in three writes, small ones too"),
             (ways.job_facts_queued(), "the facts of jobs owned here go through the queue for other machines"),
-            (ways.settings_read_earlier(), "what accounts opted into is read from their hubs at each asking"),
             (ways.moved_round_earlier(), "the asset driver comes round at once after frames told moved are taken"),
             (ways.tops_earlier(), "each owner library is asked a page of its changes every pass"),
             (ways.replicas_at_once(), "every document is listed the moment it is asked"),
@@ -353,12 +348,6 @@ impl Ways {
     /// its management gate to its end, as before.
     pub(crate) fn context_refresh_earlier(&self) -> bool {
         self.asked.context_refresh.as_deref() != Some("new")
-    }
-
-    /// Whether what an account opted into is read from its hub at each
-    /// asking, as before.
-    pub(crate) fn settings_read_earlier(&self) -> bool {
-        self.asked.settings_read.as_deref() == Some("earlier")
     }
 
     /// Whether every projection of a record is staged in three writes, as

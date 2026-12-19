@@ -50,7 +50,7 @@ pub(crate) struct Relayed {
 impl Relayed {
     /// Starts the servers `list` names, each telling the receiver returned
     /// as its tools change; none where it names none or cannot be read.
-    pub(crate) fn start(list: &Path) -> Option<(Arc<Self>, mpsc::UnboundedReceiver<()>)> {
+    pub(crate) fn start(list: &Path) -> Option<(Arc<Self>, mpsc::Receiver<()>)> {
         let bytes = match fastctx_platform::disk::read(list) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
@@ -67,7 +67,9 @@ impl Relayed {
             }
         };
         let specs = listed["mcpServers"].as_object().filter(|specs| !specs.is_empty())?;
-        let (changed, changes) = mpsc::unbounded_channel();
+        // Each signal invalidates the complete list. One queued signal
+        // covers all changes until the next read.
+        let (changed, changes) = mpsc::channel(1);
         let servers = specs.iter().map(|(name, spec)| Server::start(name, spec, changed.clone())).collect();
         let relayed = Self {
             servers,

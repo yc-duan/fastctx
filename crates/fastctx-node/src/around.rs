@@ -62,16 +62,17 @@ pub(crate) fn reachable(node: &Node, acting: &Acting, purpose: Purpose) -> Vec<R
 /// it hears by hub and machine key.
 pub(crate) fn reachable_each(node: &Node, acting: &Acting, purpose: Purpose) -> Vec<Reachable> {
     let mut reachable = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let links = node.links();
     for link in &links {
         let Some(view) = link.last_view() else { continue };
         let accounts = node.accounts_on(link, acting);
+        let index = link.view_index(&view);
+        let indexed = fastctx_net::directory_index::Indexed::new(&view.directory, &index);
         for machine in view.machines().filter(|machine| !view.is_me(&machine.name)) {
             for account in &accounts {
-                if let Some(account) = view.account_for(std::slice::from_ref(account), &view.me, &machine.name, purpose)
-                    && !reachable.iter().any(|asked: &Reachable| {
-                        asked.link.membership().id == view.hub && asked.key == machine.key && asked.account == account
-                    })
+                if let Some(account) = indexed.account_for([account], &view.me, &machine.name, purpose)
+                    && seen.insert((view.hub.clone(), machine.key, account.clone()))
                 {
                     reachable.push(Reachable {
                         link: link.clone(),

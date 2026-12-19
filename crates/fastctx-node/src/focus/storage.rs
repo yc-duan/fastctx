@@ -17,7 +17,7 @@ const FAMILY: &str = "focus";
 const BYTES: usize = 4 * 1024 * 1024;
 
 fn prepared(directory: &ConversationDir, value: &impl Serialize) -> io::Result<Prepared> {
-    if serde_json::to_vec(value)?.len() > BYTES {
+    if fastctx_types::json_size(value)? > BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "focus record exceeds 4 MiB"));
     }
     Prepared::new(directory, value)
@@ -83,7 +83,7 @@ fn legacy(key: &str, bytes: Vec<u8>) -> io::Result<serde_json::Value> {
         "visible" => serde_json::to_value(serde_json::from_slice::<Focus>(&bytes)?)?,
         _ => unreachable!(),
     };
-    if serde_json::to_vec(&original)?.len() > BYTES {
+    if fastctx_types::json_size(&original)? > BYTES {
         return Err(invalid("legacy focus exceeds 4 MiB once encoded"));
     }
     Ok(original)
@@ -114,7 +114,7 @@ pub(super) fn shown(directory: &ConversationDir) -> io::Result<(Option<Focus>, S
 }
 
 pub(super) fn begin(directory: &ConversationDir, focus: &Focus) -> io::Result<u64> {
-    if serde_json::to_vec(focus)?.len() > BYTES {
+    if fastctx_types::json_size(focus)? > BYTES {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "focus selection exceeds 4 MiB"));
     }
     prepare(directory)?;

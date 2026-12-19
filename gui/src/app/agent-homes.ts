@@ -114,26 +114,27 @@ export function isReset(window: LimitWindow, now: number): boolean {
 }
 
 function percent(window: LimitWindow): string {
-  return window.used_tenths > 0 && window.used_tenths < 10 ? "<1%" : `${Math.round(window.used_tenths / 10)}%`;
+  if (window.used_tenths > 0 && window.used_tenths < 10) return "<1%";
+  if (window.used_tenths > 990 && window.used_tenths < 1000) return ">99%";
+  return `${Math.round(window.used_tenths / 10)}%`;
 }
 
-/** A home's usage windows in a few characters each, as Claude Code's own
- *  status line writes them: "5h", "7d" and how much is used, or that it has
- *  reset since; the first limit's windows only, for those of another limit
- *  and of one model are named on the machines page. */
-export function windowsShort(
-  limits: Fact<AgentLimits> | undefined,
-  now: number,
-): { label: string; percent: string; level: "" | "high" | "spent"; reset: boolean }[] {
+/** Normalized windows for the login picker. Antigravity reports a
+ * separate bucket per model group, with no universal primary pair. */
+export function windowsShort(limits: Fact<AgentLimits> | undefined, now: number, agent: string) {
   if (limits?.kind !== "known") return [];
   const first = limits.value.windows[0]?.name;
+  const grouped = agent === "antigravity";
   return limits.value.windows
-    .filter((window) => window.name === first || /^(five_hour|seven_day)$/.test(window.name))
+    .filter((window) => grouped || window.name === first || /^(five_hour|seven_day)$/.test(window.name))
     .map((window) => {
       const span = length(window.name, window.minutes ?? null);
-      const label = span ? `${span.n}${{ minute: "m", hour: "h", day: "d" }[span.unit]}` : window.name;
+      const duration = span ? `${span.n}${{ minute: "m", hour: "h", day: "d" }[span.unit]}` : "";
+      const group = grouped && duration ? window.name.replace(/[-_](?:weekly|daily|hourly)$/i, "") : "";
+      const label = group ? `${planName(group)} ${duration}` : duration || window.name;
       const reset = isReset(window, now);
       const level = reset ? "" : window.used_tenths >= 1000 ? "spent" : window.used_tenths >= 900 ? "high" : "";
-      return { label, percent: percent(window), level, reset };
+      const width = reset ? 0 : Math.min(100, window.used_tenths / 10);
+      return { label, percent: percent(window), width, level, reset, at: window.resets_at };
     });
 }

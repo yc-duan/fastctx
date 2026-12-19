@@ -169,7 +169,7 @@ pub(crate) async fn run(
         .await??
     };
     let tls = crate::releases::http::Tls::of(&certificate).map_err(anyhow::Error::msg)?;
-    let kept = crate::bind(kept, hub.listen).await?;
+    let kept = crate::bind(kept, hub.listen)?;
     log.line(format_args!(
         "hub {} ({}) {} stands by on {} to take over from {} by the move {}; certificate {}",
         hub.name,

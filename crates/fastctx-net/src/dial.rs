@@ -338,55 +338,84 @@ where
     dialing().await
 }
 
-/// Tries each address by each way out of this machine, until `attempt`
-/// succeeds on a TCP connection. Each try gets the time the World gives any
-/// silent peer, so a way that swallows packets does not use up the next
-/// one's.
+/// Preserve the last working route's head start without making a silent
+/// interface block the others for a full handshake timeout. A losing
+/// connection is dropped before any application message is sent.
 async fn reach<F, Fut>(addresses: &[SocketAddr], attempt: F) -> Result<Dialed, String>
 where
     F: Fn(TcpStream, SocketAddr) -> Fut,
     Fut: std::future::Future<Output = Result<Dialed, String>>,
 {
+    let (mut dialed, address, exit) = try_routes(addresses, attempt).await?;
+    LAST_EXIT.lock().insert(address, exit.kind());
+    dialed.route = if address.ip().is_loopback() { Route::Local } else { exit.route() };
+    Ok(dialed)
+}
+
+async fn try_routes<T, F, Fut>(addresses: &[SocketAddr], attempt: F) -> Result<(T, SocketAddr, Exit), String>
+where
+    F: Fn(TcpStream, SocketAddr) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    const STAGGER: std::time::Duration = std::time::Duration::from_millis(350);
+    const PARALLEL: usize = 4;
     let mut failures = Vec::new();
-    for address in addresses {
-        let (mut exits, note) = exits(*address);
-        if let Some(previous) = LAST_EXIT.lock().get(address).copied() {
-            // A stable sort keeps the rest in order.
-            exits.sort_by_key(|exit| exit.kind() != previous);
-        }
-        if let Some(note) = note {
-            failures.push(format!("{address}: {note}"));
-        }
-        for exit in exits {
-            // Silence before a connection is a way closed on the network;
-            // after one, something on the way or at the other end that
-            // takes connections and says nothing.
-            let reached = std::sync::atomic::AtomicBool::new(false);
-            let tried = async {
-                let tcp = connect(&exit, *address).await?;
-                reached.store(true, std::sync::atomic::Ordering::Relaxed);
-                configure(&tcp);
-                let mut dialed = attempt(tcp, *address).await?;
-                dialed.route = if address.ip().is_loopback() { Route::Local } else { exit.route() };
-                Ok::<_, String>(dialed)
-            };
-            match tokio::time::timeout(SILENCE, tried).await {
-                Ok(Ok(dialed)) => {
-                    LAST_EXIT.lock().insert(*address, exit.kind());
-                    return Ok(dialed);
+    let mut addresses = addresses.iter().copied();
+    let mut routes = std::collections::VecDeque::new();
+    let mut dialing = futures_util::stream::FuturesUnordered::new();
+    let mut next = tokio::time::Instant::now();
+    let attempt = &attempt;
+    loop {
+        if dialing.len() < PARALLEL && (dialing.is_empty() || tokio::time::Instant::now() >= next) {
+            // Resolve system preferences lazily: a successful first route
+            // need not even enumerate the other addresses' interfaces.
+            while routes.is_empty() {
+                let Some(address) = addresses.next() else { break };
+                let (mut choices, note) = exits(address);
+                if let Some(previous) = LAST_EXIT.lock().get(&address).copied() {
+                    choices.sort_by_key(|exit| exit.kind() != previous);
                 }
-                Ok(Err(error)) => failures.push(format!("{address} {exit}: {error}")),
-                Err(_) if reached.load(std::sync::atomic::Ordering::Relaxed) => {
-                    failures.push(format!("{address} {exit}: connected, then no answer within {} s", SILENCE.as_secs()))
+                if let Some(note) = note {
+                    failures.push(format!("{address}: {note}"));
                 }
-                Err(_) => failures.push(format!("{address} {exit}: no connection within {} s", SILENCE.as_secs())),
+                routes.extend(choices.into_iter().map(|exit| (address, exit)));
+            }
+            if let Some((address, exit)) = routes.pop_front() {
+                dialing.push(async move {
+                    let mut connected = false;
+                    let tried = async {
+                        let tcp = connect(&exit, address).await?;
+                        connected = true;
+                        configure(&tcp);
+                        attempt(tcp, address).await
+                    };
+                    match tokio::time::timeout(SILENCE, tried).await {
+                        Ok(Ok(result)) => Ok((result, address, exit)),
+                        Ok(Err(error)) => Err(format!("{address} {exit}: {error}")),
+                        Err(_) if connected => {
+                            Err(format!("{address} {exit}: connected, then no answer within {} s", SILENCE.as_secs()))
+                        }
+                        Err(_) => Err(format!("{address} {exit}: no connection within {} s", SILENCE.as_secs())),
+                    }
+                });
+                next = tokio::time::Instant::now() + STAGGER;
             }
         }
+        if dialing.is_empty() {
+            return Err(if failures.is_empty() { "no address is known".to_string() } else { failures.join("; ") });
+        }
+        tokio::select! {
+            biased;
+            result = dialing.next() => match result.expect("a connection is in flight") {
+                Ok(connected) => return Ok(connected),
+                Err(reason) => {
+                    failures.push(reason);
+                    next = tokio::time::Instant::now();
+                }
+            },
+            () = tokio::time::sleep_until(next), if dialing.len() < PARALLEL && (!routes.is_empty() || addresses.len() > 0) => {}
+        }
     }
-    if failures.is_empty() {
-        return Err("no address is known".to_string());
-    }
-    Err(failures.join("; "))
 }
 
 async fn connect(exit: &Exit, address: SocketAddr) -> Result<TcpStream, String> {
@@ -409,27 +438,10 @@ async fn connect(exit: &Exit, address: SocketAddr) -> Result<TcpStream, String> 
 /// Connects to one of `addresses` by this machine's own ways out: how a
 /// machine that forwards another's connection reaches the hub.
 pub(crate) async fn connect_tcp(addresses: &[SocketAddr]) -> Result<TcpStream, String> {
-    let mut failures = Vec::new();
-    for address in addresses {
-        let (exits, note) = exits(*address);
-        if let Some(note) = note {
-            failures.push(format!("{address}: {note}"));
-        }
-        for exit in exits {
-            match tokio::time::timeout(SILENCE, connect(&exit, *address)).await {
-                Ok(Ok(tcp)) => {
-                    configure(&tcp);
-                    return Ok(tcp);
-                }
-                Ok(Err(error)) => failures.push(format!("{address} {exit}: {error}")),
-                Err(_) => failures.push(format!("{address} {exit}: no connection within {} s", SILENCE.as_secs())),
-            }
-        }
-    }
-    if failures.is_empty() {
+    if addresses.is_empty() {
         return Err("no address of the hub is known".to_string());
     }
-    Err(failures.join("; "))
+    try_routes(addresses, |tcp, _| std::future::ready(Ok(tcp))).await.map(|(tcp, _, _)| tcp)
 }
 
 /// The client side of TLS on `io`, with its exporter and the certificate

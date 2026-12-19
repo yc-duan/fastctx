@@ -7,13 +7,14 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { inShell, onComputer } from "../world/bridge";
+import { inShell, onComputer, setConnectionMode } from "../world/bridge";
 import type { RepairReport, RepairStep } from "../world/repair";
 import { StartupPage, type Failure } from "./page";
 import { enStartup, zhStartup } from "./words";
 
 interface Status {
   phase: "starting" | "ready" | "failed";
+  mode?: import("../world/device").ConnectionMode | null;
   failure: Failure | null;
 }
 
@@ -110,7 +111,10 @@ class Gate {
   }
 
   private status(status: Status): void {
-    if (status.phase === "ready") return this.finish();
+    if (status.phase === "ready") {
+      if (status.mode) setConnectionMode(status.mode);
+      return this.finish();
+    }
     if (status.phase === "failed") this.show(() => this.page.failed(status.failure));
     else if (this.shown) this.show(() => this.page.opening());
   }

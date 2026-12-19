@@ -23,35 +23,35 @@ const actions = (online: boolean): UpdateActions => ({
 });
 
 export function specimenUpdateView(world: () => WorldNow | null): (hub: string, account: string, call: UpdatesViewCall) => Promise<UpdatesViewReply> {
-  const due = new Map<string, Due>([["lab-a-01", { version: v(8), by: "me", at: "2026-10-20T09:00:00Z" }]]);
-  const policy: Policy = { minimum: v(6), managed_auto: true };
+  const due = new Map<string, Due>([["lab-a-01", { version: v(34), by: "me", at: "2026-10-20T09:00:00Z" }]]);
+  const policy: Policy = { minimum: v(32), managed_auto: true };
   // The machines named first, by name, as the hub tells them beside its
-  // policy; with ?rollout=stopped, beta 8 goes out to a quarter, stopped
-  // by the hub over lab-a-01, and beta 5 is withdrawn.
+  // policy; with ?rollout=stopped, beta 34 goes out to a quarter, stopped
+  // by the hub over lab-a-01, and beta 31 is withdrawn.
   let rolloutFirst: string[] = [];
   if (new URLSearchParams(location.search).get("rollout") === "stopped") {
-    policy.rollout = { version: v(8), share: 25, paused: true, stopped: { at: "2026-10-04T11:52:00Z", machine: "lab-a-01", kind: "stuck" } };
-    policy.withdrawn = [v(5)];
+    policy.rollout = { version: v(34), share: 25, paused: true, stopped: { at: "2026-10-04T11:52:00Z", machine: "lab-a-01", kind: "stuck" } };
+    policy.withdrawn = [v(31)];
     rolloutFirst = ["lab-a-01", "server"];
   }
   const auto = new Map<string, boolean>();
   const stageOf = (name: string, here: boolean): { running: string; stage: UpdateStage } => {
-    if (here) return { running: v(8), stage: { kind: "idle" } };
+    if (here) return { running: v(33), stage: { kind: "idle" } };
     switch (name) {
       case "server":
-        return { running: v(7), stage: { kind: "idle" } };
+        return { running: v(32), stage: { kind: "idle" } };
       case "lab":
-        return { running: v(7), stage: { kind: "fetching", version: v(8), via: "github", received: 27_000_000, total: 63_000_000 } };
+        return { running: v(33), stage: { kind: "fetching", version: v(34), via: "github", received: 27_000_000, total: 63_000_000 } };
       case "laptop":
-        return { running: v(7), stage: { kind: "waiting_idle", version: v(8) } };
+        return { running: v(33), stage: { kind: "waiting_idle", version: v(34) } };
       case "lab-a-02":
-        return { running: v(5), stage: { kind: "failed", version: v(8), problem: { reason: { kind: "sources", sources: [] }, why: "github: connection reset; network: the hub holds no package yet" } } };
+        return { running: v(31), stage: { kind: "failed", version: v(34), problem: { reason: { kind: "sources", sources: [] }, why: "github: connection reset; network: the hub holds no package yet" } } };
       case "lab-a-01":
-        return { running: v(6), stage: { kind: "idle" } };
+        return { running: v(32), stage: { kind: "idle" } };
       case "studio":
-        return { running: v(6), stage: { kind: "idle" } };
+        return { running: v(31), stage: { kind: "idle" } };
       default:
-        return { running: v(5), stage: { kind: "idle" } };
+        return { running: v(34), stage: { kind: "idle" } };
     }
   };
   const view = (): UpdatesView => {
@@ -80,7 +80,7 @@ export function specimenUpdateView(world: () => WorldNow | null): (hub: string, 
         checking: false,
         stage,
         due: due.get(machine.name) ?? null,
-        offer: running === v(8) ? null : manifest(v(8)),
+        offer: running === v(34) ? null : manifest(v(34)),
         actions: actions(online),
       });
     }
@@ -93,8 +93,8 @@ export function specimenUpdateView(world: () => WorldNow | null): (hub: string, 
           kind: "phone",
           online: false,
           reported: null,
-          kernel: v(7),
-          app: { version: v(7), target: "android-apk" },
+          kernel: v(33),
+          app: { version: v(33), target: "android-apk" },
           target: null,
           channel: "beta",
           auto: null,
@@ -106,17 +106,17 @@ export function specimenUpdateView(world: () => WorldNow | null): (hub: string, 
           checking: false,
           stage: { kind: "idle" },
           due: null,
-          offer: manifest(v(8)),
+          offer: manifest(v(34)),
           actions: { update: { allowed: false, reason: "phone" }, choose: { allowed: false, reason: "phone" }, settings: { allowed: false, reason: "phone" }, schedule: { allowed: false, reason: "phone" }, cancel: { allowed: false, reason: "phone" } },
         });
       }
     }
-    const releases = [8, 7, 6, 5].map((n) => manifest(v(n)));
+    const releases = [34, 33, 32, 31].map((n) => manifest(v(n)));
     const versions = releases.map((one) => ({ version: one.version, published: one.pub_date ?? null, summary: one.notes ?? null, manifest: one, problem: null }));
     return {
-      hub: v(7),
+      hub: v(33),
       stable: null,
-      beta: manifest(v(8)),
+      beta: manifest(v(34)),
       releases,
       versions,
       policy: { ...policy },
@@ -124,6 +124,7 @@ export function specimenUpdateView(world: () => WorldNow | null): (hub: string, 
       available: machines.filter((one) => one.offer && one.actions.schedule.allowed).length,
       repair_supported: true,
       rollouts: true,
+      minimum_client: "1.0.1-beta.31",
       rollout_first: [...rolloutFirst],
     };
   };

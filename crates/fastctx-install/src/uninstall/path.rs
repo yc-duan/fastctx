@@ -11,11 +11,15 @@ pub const ZPROFILE_LINES: &str =
 pub fn path_entry(value: &str, directory: &str) -> String {
     let normal = |text: &str| text.replace('/', "\\").trim_end_matches('\\').to_lowercase();
     let wanted = normal(directory);
-    value.split(';').filter(|entry| normal(&expand(entry.trim())) != wanted).collect::<Vec<_>>().join(";")
+    value
+        .split(';')
+        .filter(|entry| normal(&expand(entry.trim().trim_matches('"'))) != wanted)
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 #[cfg(windows)]
-fn expand(entry: &str) -> String {
+pub(crate) fn expand(entry: &str) -> String {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
     let source: Vec<u16> = std::ffi::OsStr::new(entry).encode_wide().chain([0]).collect();
@@ -32,7 +36,7 @@ fn expand(entry: &str) -> String {
 }
 
 #[cfg(not(windows))]
-fn expand(entry: &str) -> String {
+pub(crate) fn expand(entry: &str) -> String {
     entry.to_owned()
 }
 

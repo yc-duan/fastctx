@@ -2,15 +2,19 @@
 pub(crate) mod accounts;
 mod allowance;
 mod antigravity;
+mod assessment;
 mod calls;
+pub(crate) mod chart;
 mod checkpoint;
 mod checks;
 mod checks_here;
 pub(crate) mod copied;
 pub(crate) use calls::calls;
 pub(crate) use checks_here::logins as login_checks;
+mod background;
 mod claude;
 mod codex;
+pub(crate) use background::{background, live_usage, organizer};
 mod day_index;
 #[cfg(feature = "storage-drill")]
 pub(crate) mod day_index_drill;
@@ -19,6 +23,7 @@ mod history;
 mod hold;
 mod ledger;
 mod meter;
+mod open;
 mod quarantine;
 mod readings;
 mod recent;
@@ -32,7 +37,8 @@ mod told_checks;
 mod week_read;
 
 use crate::Node;
-pub(crate) use allowance::{after_reading, default_login, fable_line, login as login_dir, recheck, used_up};
+pub(crate) use allowance::{after_reading, default_login, login as login_dir, recheck};
+pub(crate) use assessment::turn_limit;
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};
@@ -44,8 +50,8 @@ pub(crate) use health::health;
 pub(crate) use hold::watch;
 use jiff::Timestamp;
 use ledger::{Book, Entry};
+pub(crate) use open::display_limits;
 pub(crate) use readings::codex_reading;
-use readings::last_reading;
 pub(crate) use report::{Reader, report};
 use std::collections::HashMap;
 use std::io;
@@ -57,7 +63,7 @@ const WEEK_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Default)]
 pub(crate) struct Usage {
-    books: Mutex<HashMap<PathBuf, Arc<Mutex<Book>>>>,
+    books: Mutex<HashMap<PathBuf, Arc<open::Ledger>>>,
     failures: Mutex<HashMap<PathBuf, String>>,
     /// One lock for each login's check of its holds, by its ledger's name.
     enforcing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -204,24 +210,7 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
 }
 
 fn with_book<T>(node: &Node, path: &Path, f: impl FnOnce(&mut Book) -> io::Result<T>) -> io::Result<T> {
-    let book = node.usage.books.lock().entry(path.to_path_buf()).or_default().clone();
-    let mut book = book.lock();
-    let result = book.load(path).and_then(|()| {
-        // What a write is marked as made under (7965 P08).
-        book.sharing = Some(crate::timeline::born_shared::now(node));
-        book.history.lasting = !node.earlier.usage_days_earlier();
-        f(&mut book)
-    });
-    let mut failures = node.usage.failures.lock();
-    match &result {
-        Ok(_) => {
-            failures.remove(path);
-        }
-        Err(error) => {
-            failures.insert(path.to_path_buf(), error.to_string());
-        }
-    }
-    result
+    open::ledger(node, path).apply(node, path, f)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -416,10 +405,9 @@ fn with(about: &About) -> Vec<HubAccount> {
 pub(crate) fn login_of(node: &Node, id: &ResidentId, about: &About) -> Option<PathBuf> {
     match about.host.agent.as_str() {
         "codex" => Some(about.home.clone().unwrap_or_else(|| node.codex.default().config_home().to_path_buf())),
-        crate::antigravity::HOST => about
-            .home
-            .clone()
-            .or_else(|| fastctx_platform::user_home().ok().map(|home| home.join(".gemini"))),
+        crate::antigravity::HOST => {
+            about.home.clone().or_else(|| fastctx_platform::user_home().ok().map(|home| home.join(".gemini")))
+        }
         "claude" => {
             if let Some(home) = &about.home {
                 return Some(home.clone());
@@ -472,8 +460,13 @@ const DEFAULT_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(3
 /// ledger keeps past the sessions that read them and their conversations
 /// (`world-agent-logins.md`, 额度).
 pub(crate) fn last_limits(node: &Node, agent: &str, dir: &Path) -> Option<AgentLimits> {
-    let (observed_at, windows) = last_reading(node, &ledger(node, agent, dir))?;
-    Some(AgentLimits { observed_at, windows, credits: None })
+    with_book(node, &ledger(node, agent, dir), |book| {
+        Ok(book.reading.clone().map(|(observed_at, windows)| AgentLimits { observed_at, windows, credits: None }))
+    })
+    .unwrap_or_else(|error| {
+        node.log.line(format_args!("reading usage windows: {error}"));
+        None
+    })
 }
 
 /// The login's windows as last read, for the end of a turn of `about`;

@@ -1,7 +1,4 @@
-//! The system's own folder picker, for a folder on this computer: the agents
-//! page chooses a folder for logins with it. A phone has no folder of the
-//! World's own to pick, and every machine but this one is walked through
-//! its node instead.
+//! System dialogs for one local folder or multiple attachments.
 
 use std::path::PathBuf;
 
@@ -12,23 +9,75 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
-/// The folder the user picked; none when they cancelled.
-#[cfg(windows)]
-pub async fn pick(_app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
-    windows::pick(window).await
+pub async fn pick(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
+    Ok(select(app, window, true).await?.into_iter().next())
 }
 
-#[cfg(target_os = "linux")]
-pub async fn pick(_app: tauri::AppHandle, _window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
-    linux::pick().await
+async fn select(_app: tauri::AppHandle, _window: tauri::WebviewWindow, _folder: bool) -> Result<Vec<PathBuf>, String> {
+    #[cfg(windows)]
+    {
+        windows::pick(_window, _folder).await
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::pick(_folder).await
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::pick(_app, _folder).await
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        Err("this device has no desktop picker".into())
+    }
 }
 
-#[cfg(target_os = "macos")]
-pub async fn pick(app: tauri::AppHandle, _window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
-    macos::pick(app).await
+#[cfg(desktop)]
+#[derive(serde::Serialize)]
+pub(crate) struct Selected {
+    name: String,
+    document: String,
+    size: u64,
+    #[serde(rename = "type")]
+    mime: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview: Option<String>,
 }
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub async fn pick(_app: tauri::AppHandle, _window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
-    Err("this device has no folder picker of its own".into())
+/// Only a small preview of an image may cross
+/// the bridge; the actual file is opened by the native uploader.
+#[cfg(desktop)]
+#[fastctx_gui_command::command]
+pub(crate) async fn pick_attachments(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    shell: tauri::State<'_, crate::Shell>,
+) -> Result<Vec<Selected>, String> {
+    let paths = select(app, window, false).await?;
+    let world = shell.world();
+    let mut selections = Vec::new();
+    let mut budget = 1024 * 1024;
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            return Err("the selected name is not valid Unicode".into());
+        };
+        let document = path.to_str().ok_or("the selected path is not valid Unicode")?.to_owned();
+        let stat = tokio::fs::metadata(&path).await.map_err(|e| format!("{}: {e}", path.display()))?;
+        if !stat.is_file() {
+            return Err(format!("{name} is not a regular file"));
+        }
+        let mime = fastctx_client::attachments::media_type_of(name).to_owned();
+        let mut preview = None;
+        if budget > 0 && mime.starts_with("image/") && world.device().is_none() {
+            let ask = fastctx_types::thumbnail::ThumbnailRequest { path: document.clone(), max: 260 };
+            if let Ok(small) = world.thumbnail(None, ask).await
+                && small.base64.len() <= budget
+            {
+                budget -= small.base64.len();
+                preview = Some(format!("data:{};base64,{}", small.mime, small.base64));
+            }
+        }
+        selections.push(Selected { name: name.into(), document, size: stat.len(), mime, preview });
+    }
+    Ok(selections)
 }

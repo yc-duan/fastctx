@@ -119,6 +119,19 @@ class WorldPlugin(activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
+    @Command fun pickDocuments(invoke: Invoke) = answer(invoke) {
+        check(!selecting) { "A system picker is already open" }
+        val intent = PickedDocuments.picker(invoke.getArgs().optBoolean("images"))
+        selecting = true
+        try { startActivityForResult(invoke, intent, "documentResult") }
+        catch (error: Exception) { selecting = false; throw error }
+    }
+
+    @ActivityCallback fun documentResult(invoke: Invoke, result: ActivityResult) = answer(invoke) {
+        selecting = false
+        PickedDocuments.complete(invoke, result)
+    }
+
     @Command fun scan(invoke: Invoke) = answer(invoke) {
         check(!selecting) { "A system picker is already open" }
         val context = current()

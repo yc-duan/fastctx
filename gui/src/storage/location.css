@@ -1,0 +1,332 @@
+/* A single original can be at one end of this path at a time. */
+.stg-method,
+.stg-passage {
+  --reach: 36%;
+  --object: clamp(66px, 12dvh, 98px);
+  display: grid;
+  position: relative;
+  grid-template-columns: var(--reach) 1fr var(--reach);
+  align-items: start;
+  padding-block: 6px var(--space-3);
+}
+.stg-location .stg-field + .stg-field {
+  margin-top: 6px;
+}
+.stg-method label,
+.stg-range-options label {
+  display: block;
+  position: relative;
+  min-width: 0;
+  cursor: pointer;
+  height: 100%;
+}
+.stg-method input,
+.stg-range-options input {
+  position: absolute;
+  z-index: 2;
+  opacity: 0;
+  margin: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.stg-receive,
+.stg-range-options label > span,
+.stg-passage > :is(button, span) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  border-radius: var(--radius-m);
+  text-align: center;
+  align-items: center;
+  min-width: 0;
+  color: var(--stg-hint);
+  transition:
+    background var(--hover) var(--ease),
+    color var(--hover) var(--ease);
+}
+.stg-method label:hover > span,
+.stg-range-options label:hover > span,
+.stg-passage button:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+.stg-method input:focus-visible + span,
+.stg-range-options input:focus-visible + span {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.stg-method-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding-inline: 6px;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.stg-method-name > span {
+  min-width: 0;
+}
+.stg-method-name [data-destination] {
+  display: inline-block;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.stg-method input:checked + span,
+.stg-range-options input:checked + span {
+  color: var(--text-strong);
+  background: var(--accent-wash);
+  font-family: var(--font-emphasis);
+}
+.stg-method input:not(:checked) + span .glyph {
+  display: none;
+}
+.stg-method input:checked + span .glyph {
+  color: var(--accent-bright);
+}
+.stg-terminal,
+.stg-passage > span > svg,
+.stg-passage [data-shape] {
+  height: var(--object);
+  width: 88%;
+  display: grid;
+  place-items: center;
+}
+.stg-terminal [data-shape] {
+  height: var(--object);
+  width: 100%;
+}
+.stg-terminal .film-machine,
+.stg-passage [data-shape] svg {
+  height: var(--object);
+  width: 100%;
+}
+.stg-receive .fm-writing {
+  opacity: 0.68;
+  transition: opacity var(--hover);
+}
+.stg-method input:checked + .stg-receive .fm-writing {
+  opacity: 0;
+}
+.stg-method .stg-original {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 14px;
+  left: 0;
+  width: var(--reach);
+  height: calc(var(--object) * 0.86);
+  pointer-events: none;
+  transition: left var(--glide) var(--glide-easing);
+}
+.stg-method[data-mode="designated"] .stg-original {
+  left: calc(100% - var(--reach));
+}
+.stg-original .film-document {
+  height: calc(var(--object) * 0.58);
+  width: auto;
+}
+.stg-method .stg-route,
+.stg-passage .stg-route {
+  width: 77%;
+  height: 20px;
+  justify-self: center;
+  margin-top: calc(var(--object) * 0.5 - 4px);
+  transition: opacity var(--settle);
+}
+.stg-method[data-mode="sender"] .stg-route {
+  opacity: 0.34;
+}
+.stg-method[data-mode="designated"] .stg-route > .fl-graphite,
+.stg-passage:has([data-shape] .film-machine) .stg-route > .fl-graphite {
+  fill: var(--pen-clay);
+}
+.stg-passage {
+  --object: clamp(60px, 10dvh, 82px);
+}
+.stg-passage > :is(button, span) > span:last-child,
+.stg-passage button [data-destination] {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.stg-passage button {
+  color: var(--text);
+  position: relative;
+  padding-inline: 6px;
+  background: var(--fill);
+}
+.stg-passage button .glyph {
+  position: absolute;
+  bottom: var(--space-2);
+  right: 5px;
+}
+.stg-passage button [data-destination] {
+  max-width: calc(100% - 24px);
+}
+.stg-incoming {
+  display: flex;
+  align-items: center;
+  margin-inline-start: -6px;
+  gap: var(--space-1);
+}
+.stg-incoming .film-machine {
+  width: 34px;
+}
+.stg-location .stg-picks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: max-content;
+  max-height: min(33dvh, 258px);
+  overflow: auto;
+  position: relative;
+  padding-block: 2px;
+}
+.stg-pick-row {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 7px 10px;
+  border-radius: var(--radius-m);
+  color: var(--text);
+  transition: background var(--hover) var(--ease);
+}
+.stg-pick-row > .film-picture {
+  width: 46px;
+}
+.stg-pick-name {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.stg-pick-name > * {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.stg-pick-row > .glyph:last-child {
+  opacity: 0;
+  color: var(--accent-bright);
+}
+.stg-picks label:hover .stg-pick-row {
+  background: var(--fill);
+}
+.stg-picks input:checked + .stg-pick-row {
+  background: var(--accent-wash);
+}
+.stg-picks input:checked + .stg-pick-row .glyph:last-child {
+  opacity: 1;
+}
+.stg-picks .stg-empty-line {
+  grid-column: 1/-1;
+}
+.stg-range-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.stg-range-options label > span {
+  justify-content: center;
+  min-height: 90px;
+}
+.stg-range-options .stg-shelf {
+  width: min(86px, 80%);
+}
+.stg-range-options input:not(:checked) + span .stg-shelf .fl-clay {
+  fill: var(--pen-graphite);
+}
+.stg-range-options input:not(:checked) + span .stg-shelf .fw-clay {
+  fill: var(--fill-strong);
+}
+@media (max-width: 490px) {
+  .stg-method,
+  .stg-passage {
+    --reach: 41%;
+    --object: 70px;
+  }
+  .stg-pick-row {
+    gap: 5px;
+    padding-inline: 6px;
+  }
+  .stg-pick-row > .film-picture {
+    width: 34px;
+  }
+  .stg-method-name {
+    font-size: var(--size-under);
+  }
+  .stg-method-name .glyph {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .stg-location .stg-picks {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: none;
+    overflow: visible;
+  }
+  .stg-pick-row {
+    gap: var(--space-3);
+    padding-inline: 10px;
+  }
+  .stg-pick-row > .film-picture {
+    width: 48px;
+  }
+  .stg-range-options {
+    gap: 4px;
+  }
+}
+@media (max-height: 670px) {
+  .stg-method,
+  .stg-passage {
+    --object: 60px;
+  }
+  .stg-location .stg-picks {
+    overflow: visible;
+    max-height: none;
+  }
+}
+
+.stg-picks .stg-suggested {
+  grid-column: 1 / -1;
+}
+.stg-suggested .stg-pick-name {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+}
+.stg-suggested .stg-pick-name > span {
+  flex: none;
+}
+.stg-suggested .stg-pick-row {
+  min-height: 48px;
+}
+.stg-picks label.stg-locate .stg-pick-row {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.stg-location .stg-picks input:checked + span small {
+  color: var(--stg-hint);
+}
+.stg-method-name {
+  justify-content: center;
+}
+.stg-location [data-shape] > .film-picture {
+  animation: stg-receive var(--settle) var(--ease-out);
+  transform-origin: center bottom;
+}
+@keyframes stg-receive {
+  from {
+    opacity: 0.5;
+    transform: scale(0.9);
+  }
+}

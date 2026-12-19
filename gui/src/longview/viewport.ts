@@ -162,6 +162,15 @@ export class LineViewport {
 
   private resize(): void {
     if (this.destroyed || this.element.clientHeight === 0) return;
+    if (this.source.extent.missing) {
+      this.cache.clear();
+      this.first = this.end = 0;
+      this.track.style.height = "0";
+      this.draw();
+      const failure = this.options.failed;
+      this.say(typeof failure === "function" ? failure({ code: "source_missing" }) : failure ?? "Source unavailable");
+      return;
+    }
     const top = this.lastTop;
     // Rows step by whole pixels: each row's top is exactly the one above's
     // bottom, so tinted rows meet without a seam at any display scale.
@@ -177,7 +186,7 @@ export class LineViewport {
   }
 
   private scroll = (): void => {
-    if (this.destroyed || !this.lineHeight || this.element.clientHeight === 0) return;
+    if (this.destroyed || !this.lineHeight || this.element.clientHeight === 0 || this.source.extent.missing) return;
     this.status.style.top = `${this.element.scrollTop}px`;
     this.status.style.left = `${this.element.scrollLeft}px`;
     const top = this.top;
@@ -248,8 +257,9 @@ export class LineViewport {
     const paint = this.options.paint;
     // All rows share this physical-to-logical offset. Reading it between
     // row writes would force layout once per line.
-    let physicalTop = this.element.scrollTop;
-    let logicalTop = this.top;
+    const physicalTop = this.element.scrollTop;
+    const logicalTop = this.top;
+    let target: HTMLElement | null = null;
     for (let index = this.first; index < this.end; index++) {
       let row = this.rows.get(index);
       if (!row) {
@@ -283,12 +293,7 @@ export class LineViewport {
         row.className = "lv-line";
         row.replaceChildren();
         paint(row, value, index, match);
-        const mark = row.querySelector("mark");
-        if (mark) {
-          mark.scrollIntoView({ block: "nearest", inline: "nearest" });
-          physicalTop = this.element.scrollTop;
-          logicalTop = this.top;
-        }
+        if (match) target = row.querySelector("mark");
         continue;
       }
       const text = row.lastElementChild as HTMLElement;
@@ -296,17 +301,28 @@ export class LineViewport {
         const mark = document.createElement("mark");
         mark.textContent = value.slice(match.start, match.end);
         text.replaceChildren(value.slice(0, match.start), mark, value.slice(match.end));
-        mark.scrollIntoView({ block: "nearest", inline: "nearest" });
-        physicalTop = this.element.scrollTop;
-        logicalTop = this.top;
+        target = mark;
       } else text.textContent = value;
     }
     this.maximumWidth = Math.max(this.maximumWidth, ...Array.from(this.rows.values(), (row) => row.scrollWidth));
-    this.track.style.width = `${Math.max(this.width, this.maximumWidth)}px`;
+    const width = `${Math.max(this.width, this.maximumWidth)}px`;
+    if (this.track.style.width !== width) {
+      this.track.style.width = width;
+      // A native horizontal scrollbar takes a row of space. Preserve
+      // the tail before a scroll event can mistake the gap for a scroll up.
+      if (this.options.follow && this.atEnd && !target) this.element.scrollTop = this.element.scrollHeight;
+    }
+    // A hit on a newly loaded long line can be past the old track edge.
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   private wheel = (event: WheelEvent): void => {
     if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    if (event.shiftKey && !event.deltaX && this.element.scrollWidth > this.element.clientWidth) {
+      event.preventDefault();
+      this.element.scrollLeft += event.deltaY * (event.deltaMode === 1 ? this.rowHeight : event.deltaMode === 2 ? this.element.clientWidth : 1);
+      return;
+    }
     // Above the engine's CSS-height range, native wheel distances would scale.
     if (this.length * this.rowHeight <= this.element.scrollHeight + 1) return;
     event.preventDefault();

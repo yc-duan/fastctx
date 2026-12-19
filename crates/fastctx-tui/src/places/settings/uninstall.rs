@@ -180,7 +180,8 @@ impl View for UninstallPage {
                 Answer::Left => self.sure = None,
                 Answer::Go => {
                     confirm.working();
-                    return Act::Finish(Then::Uninstall { everything: self.everything });
+                    let Some(plan) = self.plan() else { return Act::Stay };
+                    return Act::Finish(Then::Uninstall(Box::new(plan.clone())));
                 }
             }
             return Act::Stay;

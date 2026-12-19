@@ -11,10 +11,11 @@ mod descriptors;
 mod files;
 #[cfg(test)]
 mod health;
+pub mod history;
 mod jobs;
 mod leftovers;
 mod paths;
-mod processes;
+pub(crate) mod processes;
 mod record;
 mod run;
 mod settings;
@@ -196,6 +197,13 @@ pub fn is_legacy_root(root: &Path) -> std::io::Result<bool> {
 /// recovery. Cleanup has its own lock; only shared settings use the `apply` lock.
 pub fn clean(places: &Places) -> Result<Report, Error> {
     let paths = paths::Paths::legacy()?;
+    if !paths.root.is_dir()
+        || std::fs::canonicalize(&places.root).map_err(io)? != std::fs::canonicalize(&paths.root).map_err(io)?
+    {
+        // HOME may belong to a shell or service account on Windows.
+        // The caller's installation cannot claim another profile's files.
+        return Ok(Report::default());
+    }
     descriptors::with_capacity(paths.runtime_entry_count().map_err(io)?, || clean_with(&paths, places))
 }
 

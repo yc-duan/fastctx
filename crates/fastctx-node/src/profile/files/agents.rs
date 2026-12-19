@@ -134,8 +134,8 @@ async fn take_in(
     }
     for (name, local, why) in apart {
         let file = dir.join(&name);
-        let kept = local.as_deref().map(|text| here.keep(&file, text.as_bytes())).unwrap_or_default();
-        here.tell(&file, &format!("{why}; {kept}, and the folder holds the profile's subagents again"));
+        let kept = local.as_deref().map(|text| here.keep(&file, text.as_bytes())).transpose()?.unwrap_or_default();
+        here.tell(&file, &format!("{why}; {kept}"));
         // Written over below, as what was found.
         match local {
             Some(local) => written.insert(name, local),
@@ -175,14 +175,13 @@ async fn write_out(
         if !untouched(holds.as_deref(), base.as_deref(), whole) {
             continue;
         }
-        let displaced = disk::bring(&file, record, holds.as_deref()).await?;
+        let displaced = disk::bring(&here.node.world, &file, record, holds.as_deref()).await?;
         match record {
             Some(record) => written.insert(name.clone(), record.to_string()),
             None => written.remove(&name),
         };
-        if let Some(bytes) = displaced {
-            let kept = here.keep(&file, &bytes);
-            here.tell(&file, &format!("written over just as another program saved it; {kept}"));
+        if let Some(kept) = displaced {
+            here.tell(&file, &format!("written over just as another program saved it; kept at {}", kept.display()));
         }
     }
     Ok(())

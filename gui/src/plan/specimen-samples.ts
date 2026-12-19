@@ -12,7 +12,6 @@ export interface PlanSample {
 
 const busy = (agent: "codex" | "claude", label: string, state: string): LiveFact => ({ kind: "resident", agent, label, state, lit: true });
 const resting = (agent: "codex" | "claude", label: string, state: string): LiveFact => ({ kind: "resident", agent, label, state });
-const sense = (label: string, state: string): LiveFact => ({ kind: "sense", label, state });
 const job = (label: string, state: string, lit = true): LiveFact => ({ kind: "job", label, state, lit });
 
 export const samples: Record<string, PlanSample> = {
@@ -20,7 +19,7 @@ export const samples: Record<string, PlanSample> = {
     version: 2,
     when: "今天 09:40",
     facts: {
-      "s-pr1ce7": sense("两台里有一台降到 7,000 以下", "盯着"),
+      "j-pr1ce7": job("两台里有一台降到 7,000 以下", "盯着"),
     },
     source: `# 买一台新电脑
 
@@ -39,7 +38,7 @@ export const samples: Record<string, PlanSample> = {
 - [ ] 这周六去店里试
 - [ ] 下单
 
-s-pr1ce7 在看价格，降了就叫醒我。
+j-pr1ce7 在看价格，降了就叫醒我。
 
 \`\`\`note info
 两台的屏幕都是 14 英寸，重量差 200 克。
@@ -51,7 +50,7 @@ s-pr1ce7 在看价格，降了就叫醒我。
     when: "40 分钟前",
     facts: {
       "codex-b10g": busy("codex", "评论的后端", "在干活，1 小时"),
-      "s-ci4b2x": sense("CI 跑完", "盯着"),
+      "j-ci4b2x": job("CI 跑完", "盯着"),
       "j-dev7k2": job("npm run dev", "在跑，2 小时"),
     },
     source: `# 给博客加上评论
@@ -70,7 +69,7 @@ s-pr1ce7 在看价格，降了就叫醒我。
 - [ ] 界面：评论区，接上 \`GET /comments\`，每页二十条，滚到底再取下一页
 - [ ] 审核与删除
 
-预览一直开着：j-dev7k2。后端推上去之后，s-ci4b2x 等 CI 跑完叫醒我。
+预览一直开着：j-dev7k2。后端推上去之后，j-ci4b2x 等 CI 跑完叫醒我。
 
 \`\`\`ask
 游客能不能直接留言？
@@ -122,7 +121,7 @@ s-pr1ce7 在看价格，降了就叫醒我。
     when: "昨天 22:10",
     facts: {
       "j-rsy9q3": job("rsync 照片到 NAS", "在跑，3 小时"),
-      "s-nas0k1": sense("NAS 上的照片和旧电脑一样多", "盯着"),
+      "j-nas0k1": job("NAS 上的照片和旧电脑一样多", "盯着"),
       "claude-ph0t": resting("claude", "照片去重", "睡着，已交回"),
     },
     source: `# 搬家前把旧电脑的数据迁到 NAS
@@ -142,7 +141,7 @@ s-pr1ce7 在看价格，降了就叫醒我。
   软件 | 不迁，到新电脑上重装
 \`\`\`
 
-去重是 claude-ph0t 做的，重复的 1,140 张已移到「待删」文件夹。s-nas0k1 在 NAS 上的数目对上时叫醒我。
+去重是 claude-ph0t 做的，重复的 1,140 张已移到「待删」文件夹。j-nas0k1 在 NAS 上的数目对上时叫醒我。
 
 \`\`\`note warn
 旧电脑的硬盘有坏道告警。照片传完之前别重启它。

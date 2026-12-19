@@ -1,0 +1,5 @@
+An optional previous_summary describes the last illustration, finished or still being drawn. Use its scene, title and steps only as a visual reference. Choose the picture for the concrete work in this plan, not the entire project or the latest checkbox.
+
+Set image to "keep" and scene to "" if the same object and action still capture the intended result. A progress update, testing the same change or waiting for approval can keep the picture. Set image to "replace" when there is no previous picture or the main object, outcome, direction or meaningful count has changed. Fixing file sync and redesigning search need different pictures even in the same app.
+
+For "replace", describe one recognizable object in action, preserving important counts and direction. Use 15–32 Chinese characters or 8–18 English words, at most 160 units on one line. Omit people, scenery, lettering, progress symbols and drawing coordinates.

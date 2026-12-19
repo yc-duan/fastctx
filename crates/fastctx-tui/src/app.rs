@@ -204,7 +204,7 @@ pub enum Data {
     /// What the World answered a job the page asked for.
     Done {
         job: Job,
-        result: Result<Done, String>,
+        result: Result<Done, Box<fastctx_client::Error>>,
     },
     /// An agent's own program had the terminal and exited, with its exit
     /// code when it had one, or could not be started.

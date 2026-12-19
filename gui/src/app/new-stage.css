@@ -1,0 +1,102 @@
+/* Keep the centre quiet while leaving room for the growing composer. */
+.new-talk-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding-inline: var(--gutter);
+  text-align: center;
+  overflow: hidden;
+  container: new-stage / size;
+}
+
+.new-talk-mark {
+  flex: none;
+  width: 8.4em;
+  max-width: 55%;
+  font-size: var(--body-size);
+  border-radius: var(--radius-l);
+  transition: translate var(--enter) var(--ease);
+}
+
+.new-talk-mark:hover,
+.new-talk-mark:focus-visible {
+  translate: 0 -2px;
+}
+
+.new-talk-origin .origin-agent,
+.new-talk-origin .origin-echo {
+  transform-box: fill-box;
+  transform-origin: 50% 60%;
+}
+
+:root:not([data-reduced]) .new-talk-origin .origin-agent {
+  animation: origin-arrive var(--settle) var(--ease-out) both;
+}
+
+.new-talk-origin .origin-echo {
+  opacity: 0;
+}
+
+:root:not([data-reduced]) .new-talk-mark:is(:hover, :focus-visible) .origin-echo {
+  animation: origin-arrive var(--enter) var(--ease-out) both;
+}
+
+@keyframes origin-arrive {
+  from { opacity: 0; transform: translateY(4px) scale(.87); }
+  to { opacity: 1; transform: none; }
+}
+
+.new-talk-title {
+  margin: 0;
+  max-width: min(var(--column), 100%);
+  font-family: var(--font-emphasis);
+  font-weight: 400;
+  font-size: calc(var(--body-size) * 1.72);
+  line-height: var(--leading-heading);
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.new-talk-stage > :last-child:not([hidden]),
+.new-talk-title:has(+ [hidden]) {
+  margin-bottom: min(8vh, 10cqh);
+}
+
+.new-talk-about {
+  font-size: var(--body-size);
+  color: var(--text-2);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.new-talk-about button, .new-talk-about a {
+  color: var(--accent);
+  border-radius: var(--radius-s);
+  padding: var(--space-1);
+}
+
+.new-talk-about button:hover, .new-talk-about a:hover {
+  text-decoration: underline;
+  text-underline-offset: .24em;
+}
+
+@container new-stage (max-height: 230px) {
+  .new-talk-mark { width: 6em; }
+  .new-talk-title { font-size: calc(var(--body-size) * 1.4); -webkit-line-clamp: 1; }
+}
+
+@container new-stage (max-height: 157px) {
+  .new-talk-mark { display: none; }
+}
+
+@container new-stage (max-height: 88px) {
+  .new-talk-title { display: none; }
+}

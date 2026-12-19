@@ -8,6 +8,7 @@
 import { followState, UPDATE, type Following } from "../world/topics";
 import { signal, type Signal } from "./signals";
 import { compareVersions, majorOf, type FailureReason, type Manifest, type UpdateSeam, type UpdateSettings, type UpdateStage, type UpdateState } from "../world/updates";
+import { failureOf, Retry, retryable } from "./update-retry";
 import type { RepairReport } from "../world/repair";
 
 /** What the sidebar's button and the card show. */
@@ -50,20 +51,18 @@ export function troubled(state: UpdateState | null, offered: Offered | null): bo
   return !!(state.running && state.app && state.running !== state.app.version);
 }
 
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-
 export class Updates {
   readonly state: Signal<UpdateState | null> = signal<UpdateState | null>(null);
   readonly offered: Signal<Offered | null> = signal<Offered | null>(null, (a, b) => JSON.stringify(a) === JSON.stringify(b));
   readonly repairing: Signal<Repairing | null> = signal<Repairing | null>(null, (a, b) => JSON.stringify(a) === JSON.stringify(b));
   private readonly following: Following;
-  private installing = false;
-  private permission = false;
-  /** What failed here, of which release: bringing it, or installing it. */
-  private failed: { version: string; step: "fetch" | "install"; why: string } | null = null;
-  /** A failed release tried again by itself: which, since when, how often. */
-  private retried = { version: "", at: 0, count: 0 };
+  private installing: string | null = null;
+  private requesting: string | null = null;
+  private permission: string | null = null;
+  private submitted: string | null = null;
+  private failed: { version: string; at: number; step: "fetch" | "install"; why: string } | null = null;
+  private readonly retry = new Retry();
+  private generation = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private known: string | null = null;
   /** What was last told the node of what only the interface knows. */
@@ -128,48 +127,67 @@ export class Updates {
   /** Brings the offered version here, or installs it when it is here. */
   go(): void {
     const offered = this.offered.peek();
-    if (!offered || this.installing) return;
+    if (!offered || this.installing || this.requesting || offered.stage.kind === "fetching") return;
     const version = offered.manifest.version;
-    // What failed installing here is here already: it is installed again.
-    const installed = this.failed?.version === version && this.failed.step === "install";
+    const state = this.state.peek();
+    const kept = state?.kept?.some((p) => p.version === version && p.target === state.app?.target);
     this.failed = null;
-    this.permission = false;
-    if (installed || offered.stage.kind === "ready" || offered.stage.kind === "waiting" || offered.stage.kind === "permission") {
+    this.permission = null;
+    this.submitted = null;
+    if (kept) {
       this.install(version);
       return;
     }
+    this.requesting = version;
+    this.refresh();
     void this.seam.fetch(version).then(
-      (state) => this.take(state),
+      (answer) => {
+        this.requesting = null;
+        const hasResult = answer.fetching || failureOf(answer, version) || answer.kept?.some(
+          (p) => p.version === version && p.target === answer.app?.target,
+        );
+        if (!hasResult && this.offered.peek()?.manifest.version === version) {
+          this.failed = { version, at: Date.now(), step: "fetch", why: "The download ended without a package or an error." };
+        }
+        this.take(answer);
+      },
       (error: unknown) => {
-        this.failed = { version, step: "fetch", why: String(error) };
+        this.requesting = null;
+        this.failed = { version, at: Date.now(), step: "fetch", why: String(error) };
         this.refresh();
       },
     );
   }
 
   private install(version: string): void {
-    this.installing = true;
+    this.installing = version;
     this.refresh();
     this.seam.install(version).then(
       (started) => {
         // A computer starts again as the new version; a phone hands it to
         // the system, which asks the user and replaces this application.
-        this.installing = false;
-        this.permission = !started;
+        this.installing = null;
+        // Returning from the system installer is not confirmation. Wait
+        // for an explicit retry or the next application launch.
+        this.submitted = started ? version : null;
+        this.permission = started ? null : version;
         this.refresh();
       },
       (error: unknown) => {
-        this.installing = false;
+        this.installing = null;
         // The shell told the node, which keeps it, and when to try it again,
         // past this window.
-        this.failed = { version, step: "install", why: String(error) };
+        this.failed = { version, at: Date.now(), step: "install", why: String(error) };
         this.refresh();
       },
     );
   }
 
   private ask(): Promise<void> {
-    return this.seam.state().then((state) => this.take(state));
+    const generation = this.generation;
+    return this.seam.state().then((state) => {
+      if (generation === this.generation) this.take(state);
+    });
   }
 
   private later(after: number): void {
@@ -181,6 +199,13 @@ export class Updates {
   }
 
   private take(state: UpdateState): void {
+    this.generation++;
+    if (this.failed?.step === "fetch") {
+      const { version } = this.failed;
+      if (state.fetching?.version === version || state.kept?.some((p) => p.version === version && p.target === state.app?.target)) {
+        this.failed = null;
+      }
+    }
     this.state.set(state);
     const going = this.repairing.peek();
     if (going && state.repair && state.repair.id !== going.before) this.repairing.set({ ...going, report: state.repair });
@@ -199,7 +224,7 @@ export class Updates {
     const offered = state ? this.offerOf(state) : null;
     this.offered.set(offered);
     if (state) this.tell(state, offered);
-    if (!state || !offered || this.installing) return;
+    if (!state || !offered || this.installing || this.requesting || this.submitted === offered.manifest.version) return;
     const asked = state.take === offered.manifest.version || this.unfinished(state, offered.manifest.version);
     // The node says which release automatic updates may take; a node before
     // it said so is reckoned with here, under the hubs' major version.
@@ -207,27 +232,13 @@ export class Updates {
     if (!asked && !(this.automatic(state) && within)) return;
     if (offered.stage.kind === "offered") this.go();
     else if (offered.stage.kind === "waiting" && this.idle()) this.install(offered.manifest.version);
-    else if (offered.stage.kind === "failed" && this.due(state, offered.manifest.version)) {
-      this.retried = { version: offered.manifest.version, at: Date.now(), count: this.retried.count + 1 };
-      // What failed here is asked again as it now stands: a package kept
-      // here is installed, not brought again.
-      if (this.failed) {
-        this.failed = null;
-        this.refresh();
-      } else this.go();
+    else if (offered.stage.kind === "failed") {
+      const version = offered.manifest.version;
+      if (this.retry.due(state, version, this.failed?.version === version ? this.failed.at : undefined)) {
+        this.retry.attempted();
+        this.go();
+      }
     }
-  }
-
-  /** Whether a failed release is tried again by itself now: when its node
-   *  says, or else an hour after it failed, then two, four, up to a day,
-   *  so a machine nobody tends is never left behind by one failure. */
-  private due(state: UpdateState, version: string): boolean {
-    const now = Date.now();
-    if (this.retried.version !== version) this.retried = { version, at: now, count: 0 };
-    // Never more than once an hour from here, whatever the node says.
-    const since = this.retried.count ? now - this.retried.at : Infinity;
-    if (this.failed?.version !== version && state.retry_at) return Date.parse(state.retry_at) <= now && since >= HOUR;
-    return now >= this.retried.at + Math.min(HOUR * 2 ** this.retried.count, DAY);
   }
 
   /** Tells the node that an update waits here for the work under way, or
@@ -248,10 +259,7 @@ export class Updates {
    *  finished, which is tried again on its schedule and installed once
    *  nothing is under way (`world-upgrade.md`, 没成的，自己再试). */
   private unfinished(state: UpdateState, version: string): boolean {
-    const target = state.app?.target;
-    const failed = state.failed;
-    const refused = failed?.reason?.kind === "no_package" || failed?.reason?.kind === "not_newer" || failed?.reason?.kind === "withdrawn";
-    return this.failed?.version === version || (!!failed && !refused && failed.version === version && failed.target === target);
+    return this.failed?.version === version || retryable(state, version);
   }
 
   /** Missing candidates from beta.8 and later are decisions, not old nodes. */
@@ -279,9 +287,7 @@ export class Updates {
     const minimum = state.network?.policy.minimum;
     const below = minimum && compareVersions(this.version, minimum) < 0 ? minimum : null;
     const base = { manifest, size: pack.size ?? null, minimum: below };
-    if (this.installing) return { ...base, stage: { kind: "installing" } };
-    // A failure here is of its release alone: a newer one is offered afresh.
-    if (this.failed?.version === manifest.version) return { ...base, stage: { kind: "failed", why: this.failed.why } };
+    if (this.installing === manifest.version) return { ...base, stage: { kind: "installing" } };
     const fetching = state.fetching;
     if (fetching && fetching.version === manifest.version && fetching.target === target) {
       return {
@@ -289,20 +295,24 @@ export class Updates {
         stage: { kind: "fetching", received: fetching.received, total: fetching.total ?? pack.size ?? null, network: fetching.via === "network" },
       };
     }
-    // One that failed here waits for its time to be tried again, its
-    // package kept or not.
-    const failed = state.failed;
-    const ofThis = failed && failed.version === manifest.version && failed.target === target;
-    if (ofThis && state.retry_at && Date.parse(state.retry_at) > Date.now()) {
+    if (this.requesting === manifest.version) {
+      return { ...base, stage: { kind: "fetching", received: 0, total: pack.size ?? null, network: false } };
+    }
+    const failed = failureOf(state, manifest.version);
+    if (this.failed?.version === manifest.version) {
+      return { ...base, stage: { kind: "failed", why: this.failed.why, ...(failed?.reason ? { reason: failed.reason } : {}) } };
+    }
+    if (failed && failed.reason?.kind !== "sources" && state.retry_at && Date.parse(state.retry_at) > Date.now()) {
       return { ...base, stage: { kind: "failed", why: failed.why, ...(failed.reason ? { reason: failed.reason } : {}) } };
     }
     if (state.kept?.some((kept) => kept.version === manifest.version && kept.target === target)) {
-      if (this.permission) return { ...base, stage: { kind: "permission" } };
+      if (this.permission === manifest.version) return { ...base, stage: { kind: "permission" } };
+      if (this.submitted === manifest.version) return { ...base, stage: { kind: "ready" } };
       const waits = (this.automatic(state) && this.within(state, manifest.version))
         || state.take === manifest.version || this.unfinished(state, manifest.version);
       return { ...base, stage: { kind: waits ? "waiting" : "ready" } };
     }
-    if (ofThis) return { ...base, stage: { kind: "failed", why: failed.why, ...(failed.reason ? { reason: failed.reason } : {}) } };
+    if (failed) return { ...base, stage: { kind: "failed", why: failed.why, ...(failed.reason ? { reason: failed.reason } : {}) } };
     return { ...base, stage: { kind: "offered" } };
   }
 }

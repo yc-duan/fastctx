@@ -15,7 +15,7 @@ use super::account_key;
 use crate::Node;
 
 /// The most deeds one answer carries.
-const MOST: u32 = 2000;
+pub(super) const MOST: u32 = 2000;
 
 /// The book of `machine`, or this computer's, as `acting` may see it.
 pub(crate) async fn answer(
@@ -76,10 +76,19 @@ pub(crate) async fn answer_here(
     let answer = node
         .book_database
         .read(move |connection| match query {
-            BookQuery::Deeds { from, to, limit } => {
+            BookQuery::Deeds { from, to, limit, files: Some(window) } => super::files::page(
+                connection,
+                machine,
+                (from.as_millisecond(), to.as_millisecond()),
+                limit,
+                window,
+                visible.as_deref(),
+                unnamed.as_ref(),
+            ),
+            BookQuery::Deeds { from, to, limit, files: None } => {
                 let (from, to) = (from.as_millisecond(), to.as_millisecond());
                 let (deeds, more) = deeds(connection, from, to, limit.min(MOST), visible.as_deref(), unnamed.as_ref())?;
-                Ok(BookAnswer::Deeds { machine, deeds, more })
+                Ok(BookAnswer::Deeds { machine, deeds, more, files: None })
             }
             BookQuery::Hours { from, to } => {
                 let hours = hours(
@@ -130,11 +139,11 @@ fn own_keys(acting: &Acting) -> BTreeSet<String> {
 
 /// Whether a row of the account `key` names its conversation to one seeing
 /// as the accounts `own`: its own, and this machine's own user's.
-fn named(own: Option<&BTreeSet<String>>, key: &str) -> bool {
+pub(super) fn named(own: Option<&BTreeSet<String>>, key: &str) -> bool {
     own.is_none_or(|own| key.is_empty() || own.contains(key))
 }
 
-fn filter(visible: Option<&[String]>, first: usize) -> String {
+pub(super) fn filter(visible: Option<&[String]>, first: usize) -> String {
     match visible {
         None => String::new(),
         Some(keys) => {
@@ -181,6 +190,7 @@ fn deeds(
                 key,
                 Deed {
                     job,
+                    number: None,
                     began: at(row.get(1)?),
                     ended: row.get::<_, Option<i64>>(2)?.map(at),
                     from: row.get::<_, Option<String>>(3)?.and_then(|name| name.parse().ok()),

@@ -25,13 +25,10 @@ export interface ProjectWords {
   needAsked: string;
   /** A conversation's way, on its drawing: its stops in order. */
   way(stops: string[]): string;
-  /** A sense on a conversation's line: what it watches, where, how it
-   *  stands and what it saw last. */
-  sense(condition: string, machine: string, phase: string, seen: string): string;
   /** A colleague on a conversation's line. */
   colleague(label: string, who: string, doing: string): string;
   /** A machine on the ground: what stands on it. */
-  ground(agents: number, senses: number, jobs: number): string;
+  ground(agents: number, jobs: number): string;
   /** The page's two views: the work now, and what the project keeps. */
   nowTab: string;
   referenceTab: string;
@@ -97,10 +94,9 @@ export const zhProject: ProjectWords = {
   referenceTab: "资料",
   needAsked: "等待回复",
   way: (stops) => stops.join(" → "),
-  sense: (condition, machine, phase, seen) => [condition, `${machine}　${phase}`, seen].filter(Boolean).join("\n"),
   colleague: (label, who, doing) => [label, `${who}　${doing}`].filter(Boolean).join("\n"),
-  ground: (agents, senses, jobs) =>
-    [agents ? `${agents} 段对话` : "", senses ? `${senses} 项观测` : "", jobs ? `${jobs} 件作业` : ""].filter(Boolean).join("　") || "暂无进行中的工作",
+  ground: (agents, jobs) =>
+    [agents ? `${agents} 段对话` : "", jobs ? `${jobs} 件作业` : ""].filter(Boolean).join("　") || "暂无进行中的工作",
   opened: (by, on, day) => (on ? `${then(by)}创建于 ${on}，${day}` : `${then(by)}创建，${day}`),
   you: "你",
   elsewhere: (page) => (page ? "一个页面" : "一段对话"),
@@ -152,10 +148,9 @@ export const enProject: ProjectWords = {
   referenceTab: "Reference",
   needAsked: "Asks you",
   way: (stops) => stops.join(" → "),
-  sense: (condition, machine, phase, seen) => [condition, `${machine}, ${phase}`, seen].filter(Boolean).join("\n"),
   colleague: (label, who, doing) => [label, `${who}, ${doing}`].filter(Boolean).join("\n"),
-  ground: (agents, senses, jobs) =>
-    [agents ? `${agents} conversation${agents === 1 ? "" : "s"}` : "", senses ? `${senses} watcher${senses === 1 ? "" : "s"}` : "", jobs ? `${jobs} job${jobs === 1 ? "" : "s"}` : ""]
+  ground: (agents, jobs) =>
+    [agents ? `${agents} conversation${agents === 1 ? "" : "s"}` : "", jobs ? `${jobs} job${jobs === 1 ? "" : "s"}` : ""]
       .filter(Boolean)
       .join(", ") || "Nothing running here",
   opened: (by, on, day) => (on ? `Created by ${by} on ${on}, ${day}` : `Created by ${by}, ${day}`),

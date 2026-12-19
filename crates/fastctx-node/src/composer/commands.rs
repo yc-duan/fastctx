@@ -100,7 +100,7 @@ pub async fn next_command(node: &Arc<Node>, id: &ResidentId, waiting: &[String])
                 return Ok(Some(entry.id.to_string()));
             }
         } else if state.on_their_way(&entry.id)
-            || (state.held.is_none() && entry.error.is_none() && entry.submitted.is_none())
+            || (state.held.is_none() && entry.returned.is_none() && entry.error.is_none() && entry.submitted.is_none())
         {
             return Ok(None);
         }
@@ -175,6 +175,7 @@ mod tests {
                 error: None,
                 submitted: None,
                 command: false,
+                returned: None,
             },
             None => Entry::command(id, machine),
         }

@@ -27,6 +27,7 @@ impl Link {
     /// An entry of `town` by this machine, written now.
     pub fn entry(&self, town: &TownId, machines: Option<Vec<MachineName>>, files: Vec<File>) -> Entry {
         Entry {
+            submission: None,
             hub: self.inner.hub.clone(),
             town: town.clone(),
             author: self.inner.me(),
@@ -44,10 +45,92 @@ impl Link {
 
     /// Keeps an entry in its project's ledger at the hub. Returns its number.
     pub async fn ledger_write(&self, town: &TownId, entry: Signed) -> Result<u64, String> {
-        match self.inner.ask(Question::LedgerWrite { town: town.clone(), entry }).await? {
+        self.ledger_submit(town, entry, None).await
+    }
+
+    /// Updates the fields visible to the editor without discarding unseen locations.
+    pub async fn ledger_submit(
+        &self,
+        town: &TownId,
+        entry: Signed,
+        edit: Option<crate::ledger::ProjectEdit>,
+    ) -> Result<u64, String> {
+        let mut edit = edit;
+        if let Some(editor) = &edit {
+            let view = self.view();
+            if !view.project_edits {
+                self.check_legacy_edit(town, editor, &entry).await?;
+                edit = None;
+            }
+        }
+        match self.inner.ask(Question::LedgerWrite { town: town.clone(), entry, edit }).await? {
             Told::Written { seq } => Ok(seq),
             _ => Err("the hub answered something else".to_string()),
         }
+    }
+
+    /// An older hub replaces the whole record. Verify the editor has a
+    /// complete copy before letting it replace any locations. Limit raw
+    /// reads to the project owner's eligible computer and skip note bodies.
+    async fn check_legacy_edit(
+        &self,
+        town: &TownId,
+        edit: &crate::ledger::ProjectEdit,
+        proposed: &Signed,
+    ) -> Result<(), String> {
+        const PARTIAL: &str =
+            "this hub needs a complete project record; edit on the owner's computer or update the hub";
+        let view = self.view();
+        if !view.project_memory
+            || !view.member_keeps_project(&view.me, town)
+            || view.project(town).is_none_or(|p| p.owner != edit.account)
+            || view.me().and_then(|m| m.home.as_ref()) != Some(&edit.account)
+        {
+            return Err(PARTIAL.into());
+        }
+        let index = self.project_index(&edit.account, town).await?;
+        let path = fastctx_types::project::record_path(index.record.version);
+        let proposed: Entry = proposed.claim().map_err(|e| e.to_string())?;
+        let [file] = proposed.files.as_slice() else { return Err(PARTIAL.into()) };
+        let next: fastctx_types::project::Record = serde_json::from_slice(&file.bytes.0).map_err(|e| e.to_string())?;
+        if next.version.checked_sub(1) != Some(index.record.version) {
+            return Err("another version of the project's record was written already".into());
+        }
+        let mut end = index.seq;
+        let mut window = 8_u64;
+        while end > 0 {
+            let start = end.saturating_sub(window);
+            let mut after = start;
+            while after < end {
+                let (page, _, through) = self.ledger_projection(town, after).await?;
+                if through <= after {
+                    return Err(PARTIAL.into());
+                }
+                for file in page.into_iter().filter_map(|item| item.entry).flat_map(|entry| entry.files) {
+                    if file.path != path {
+                        continue;
+                    }
+                    let old: fastctx_types::project::Record =
+                        serde_json::from_slice(&file.bytes.0).map_err(|e| e.to_string())?;
+                    let same = |a: &MachineName, b: &MachineName| view.same(a, b);
+                    if old.machines != index.record.machines
+                        || old.places != index.record.places
+                        || old.canon != next.canon
+                        || (!edit.machines
+                            && (old.machines.len() != next.machines.len()
+                                || !old.machines.iter().zip(&next.machines).all(|(a, b)| same(a, b))))
+                        || (!edit.places && old.places != next.places)
+                    {
+                        return Err(PARTIAL.into());
+                    }
+                    return Ok(());
+                }
+                after = through;
+            }
+            end = start;
+            window = window.saturating_mul(2);
+        }
+        Err(PARTIAL.into())
     }
 
     /// The legacy catalog, with each project's latest entry. Current hubs

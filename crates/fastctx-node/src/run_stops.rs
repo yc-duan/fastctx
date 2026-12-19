@@ -347,6 +347,7 @@ fn record(
                 node,
                 &pending.owner,
                 path,
+                None,
                 format!("The stop on {} could not be delivered: {}.", pending.destination.name, error.message),
             )?;
             crate::obligations::finish_record(node, path, bytes, Outcome::Impossible, &error.message)?;
@@ -381,6 +382,8 @@ pub(crate) fn register(node: &Arc<Node>, path: &Path, dispatch: &NoticeId) -> Re
             }
             let at = jiff::Timestamp::now();
             record.stop = Some(StopRequested { at, request: stop_request() });
+            record.output_ended_at = Some(at);
+            record.remaining = Some(0);
             record.end = Some(Ended { at, how: EndedHow::Stopped });
             fastctx_hands::run::record::write(path, &record)?;
             return Ok(true);

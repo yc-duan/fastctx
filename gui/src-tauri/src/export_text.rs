@@ -1,49 +1,133 @@
-//! A text the page made, such as a conversation as Markdown, saved where the
-//! user chooses on this device: written to a file in the app's own cache,
-//! then handed to the system's destination picker as any file saved from
-//! the app is (`save_as`), and let go once saved or not.
+//! A Markdown export is built in small, sequential writes. Only the
+//! completed file is handed to the device's native destination picker.
 
-use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use crate::save_as::Outcome;
+use fastctx_platform::sync::Mutex;
+use std::collections::HashMap;
+use std::io::Write;
+use std::time::{Duration, Instant};
 use tauri::Manager as _;
+use tempfile::NamedTempFile;
 
-/// The longest text saved this way.
-const TEXT_BYTES: usize = 512 << 20;
-/// Files a save that never ended left behind are let go after this long.
+const TEXT_BYTES: u64 = 512 << 20;
 const LEFT_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
-pub async fn export(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    text: String,
-    suggested_name: String,
-) -> crate::save_as::Outcome {
-    let path = match written(&app, &text) {
-        Ok(path) => path,
-        Err(reason) => return crate::save_as::Outcome::Failed { reason },
-    };
-    drop(text);
-    let outcome = crate::save_as::save(app, window, path.to_string_lossy().into_owned(), suggested_name).await;
-    let _ = std::fs::remove_file(&path);
-    outcome
+#[derive(Default)]
+pub(crate) struct Exports {
+    drafts: Mutex<HashMap<u32, Draft>>,
+    generation: std::sync::atomic::AtomicU64,
 }
 
-/// The text in a file of its own in the cache, which holds no other.
-fn written(app: &tauri::AppHandle, text: &str) -> Result<PathBuf, String> {
-    if text.len() > TEXT_BYTES {
-        return Err(format!("the text is over {} MiB", TEXT_BYTES >> 20));
+struct Draft {
+    file: NamedTempFile,
+    size: u64,
+    last: Instant,
+}
+
+impl Exports {
+    /// A webview may be closed before it can discard a partial export.
+    pub(crate) fn reap(app: &tauri::AppHandle) {
+        let Some(exports) = app.try_state::<Self>() else { return };
+        let mut drafts = exports.drafts.lock();
+        exports.generation.fetch_add(1, std::sync::atomic::Ordering::Release);
+        let expired = std::mem::take(&mut *drafts);
+        drop(drafts);
+        // On Android the first directory lookup calls back into the UI
+        // thread, which is still inside the page-load notification here.
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            drop(expired);
+            if let Ok(cache) = app.path().app_cache_dir() {
+                left_behind(&cache.join("exports"));
+            }
+        });
     }
-    let dir = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("exports");
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    left_behind(&dir);
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
-    let path = dir.join(format!("export-{}-{}.md", std::process::id(), now.as_nanos()));
-    std::fs::write(&path, text.as_bytes()).map_err(|error| error.to_string())?;
-    Ok(path)
+
+    fn take(&self, id: u32) -> Result<Draft, String> {
+        self.drafts.lock().remove(&id).ok_or_else(|| "this export has ended".into())
+    }
+}
+
+/// Begin a file, or extend it at the position of the last successful write.
+#[fastctx_gui_command::command]
+pub(crate) async fn write_export(
+    app: tauri::AppHandle,
+    exports: tauri::State<'_, Exports>,
+    id: Option<u32>,
+    offset: u64,
+    text: String,
+) -> Result<u32, String> {
+    let generation = exports.generation.load(std::sync::atomic::Ordering::Acquire);
+    let existing = id.map(|key| exports.take(key)).transpose()?;
+    let draft = tokio::task::spawn_blocking(move || {
+        let mut draft = match existing {
+            Some(draft) => draft,
+            None => {
+                let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("exports");
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                left_behind(&dir);
+                let file = tempfile::Builder::new()
+                    .prefix("export-")
+                    .suffix(".md")
+                    .tempfile_in(dir)
+                    .map_err(|e| e.to_string())?;
+                Draft { file, size: 0, last: Instant::now() }
+            }
+        };
+        if draft.size != offset {
+            return Err("the export received its parts out of order".to_owned());
+        }
+        draft.size += text.len() as u64;
+        if draft.size > TEXT_BYTES {
+            return Err(format!("the text is over {} MiB", TEXT_BYTES >> 20));
+        }
+        draft.file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        draft.last = Instant::now();
+        Ok(draft)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let mut pending = exports.drafts.lock();
+    if exports.generation.load(std::sync::atomic::Ordering::Acquire) != generation {
+        return Err("the conversation window closed".into());
+    }
+    pending.retain(|_, old| old.last.elapsed() < LEFT_AFTER);
+    let id = match id {
+        Some(key) => key,
+        None => loop {
+            let key = u32::from_le_bytes(fastctx_net::sign::random().map_err(|e| e.to_string())?);
+            if !pending.contains_key(&key) {
+                break key;
+            }
+        },
+    };
+    pending.insert(id, draft);
+    Ok(id)
+}
+
+/// Drop an interrupted export or save it once its final length is known.
+#[fastctx_gui_command::command]
+pub(crate) async fn export_text(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    exports: tauri::State<'_, Exports>,
+    id: u32,
+    size: u64,
+    suggested_name: Option<String>,
+) -> Result<Outcome, String> {
+    let draft = exports.take(id)?;
+    let Some(name) = suggested_name else { return Ok(Outcome::Cancelled) };
+    if draft.size != size || draft.file.as_file().metadata().map_err(|e| e.to_string())?.len() != size {
+        return Err("the export is incomplete".into());
+    }
+    let path = draft.file.into_temp_path();
+    let outcome = crate::save_as::save(app, window, path.to_string_lossy().into_owned(), name).await;
+    drop(path);
+    Ok(outcome)
 }
 
 /// Lets go what saves that never ended left in `dir` a day ago or more.
-fn left_behind(dir: &std::path::Path) {
+pub(crate) fn left_behind(dir: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let old = entry

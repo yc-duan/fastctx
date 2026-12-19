@@ -23,7 +23,23 @@ pub(super) fn since_answer(node: &Node, id: &ResidentId) -> Result<(), String> {
     let Some(session) = about.session.as_deref() else {
         return Err("Claude has not said which session it is".into());
     };
-    let path = match exchange::transcript(&exchange::sessions(node.world.path()).join(session)) {
+    let directory = exchange::sessions(node.world.path()).join(session);
+    let selection = fastctx_hosts::claude::control::directory(node.world.path(), session).join("selection.json");
+    let chosen = fastctx_hosts::claude::control::read::<serde_json::Value>(&selection)
+        .map_err(|error| format!("checking the session's model override: {error}"))?;
+    if let Some(model) = chosen.as_ref().and_then(|selection| selection["model"].as_str()) {
+        // SessionCompactArgs has no model field. A per-step override cannot
+        // put the native summarizer on the main conversation's cache.
+        let engine = exchange::registration(&directory)
+            .map_err(|error| format!("checking the native compaction model: {error}"))?
+            .and_then(|registration| registration.model_name())
+            .ok_or("Claude has not reported its native compaction model")?;
+        if engine.trim_end_matches("[1m]") != model.trim_end_matches("[1m]") {
+            fastctx_platform::readings::counter("compaction.idle.model_mismatch").add(1);
+            return Err(format!("Claude would compact with {engine} instead of the selected {model}"));
+        }
+    }
+    let path = match exchange::transcript(&directory) {
         Ok(Some(path)) => path,
         Ok(None) => return Err("Claude has not said where its record is".into()),
         Err(error) => return Err(format!("reading where Claude keeps its record: {error}")),

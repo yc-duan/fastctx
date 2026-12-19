@@ -130,6 +130,11 @@ export class McpSheet {
     };
   }
 
+  dismiss(): void {
+    this.opening = null;
+    this.sheet.dismiss();
+  }
+
   open(opening: SheetOpening): void {
     this.opening = opening;
     this.problem = null;
@@ -438,9 +443,11 @@ export class McpSheet {
         // empty, which it was never shown.
         const keeping = opening.mode === "edit" && one.server.kind === "bridge";
         const reply = await opening.calls.mcp(opening.login.hubName, opening.login.account, { do: "keep", name: one.name, server: one.server, ...(machine ? { machine } : {}), ...(keeping ? { keeping } : {}) });
+        if (opening !== this.opening) return;
         if (reply.reply === "kept" && reply.authorize) authorizing.push(one.name);
         kept += 1;
       }
+      if (opening !== this.opening) return;
       this.sheet.busy = false;
       this.sheet.close();
       opening.done();
@@ -449,6 +456,7 @@ export class McpSheet {
       const first = authorizing[0];
       if (first) opening.authorize?.(first);
     } catch (error) {
+      if (opening !== this.opening) return;
       this.sheet.busy = false;
       this.problem = { text: words.add.failed, detail: detailOf(error) };
       // What was kept before the refusal is kept; the rest stays here.

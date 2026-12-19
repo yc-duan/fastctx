@@ -274,6 +274,7 @@ export interface UpdateVersionChoice {
 }
 export interface UpdatesView {
   hub: string;
+  minimum_client?: string;
   stable: Manifest | null;
   beta: Manifest | null;
   releases: Manifest[];

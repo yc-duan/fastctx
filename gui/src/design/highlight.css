@@ -1,7 +1,4 @@
-/* Highlighted code: Visual Studio's 2015 dark palette
-   on the dark themes and its light one on warm white, the colours most
-   people already read code in. Only the foreground is taken; the surface
-   is the theme's own. */
+/* Editor syntax colours adjusted for the contrast of Fastctx's paper. */
 
 .hljs-keyword,
 .hljs-literal,
@@ -32,7 +29,7 @@
 
 .hljs-regexp,
 .hljs-template-tag {
-  color: #9a5334;
+  color: #df9981;
 }
 
 .hljs-subst,
@@ -50,7 +47,7 @@
 }
 
 .hljs-doctag {
-  color: #608b4e;
+  color: #88ac79;
 }
 
 .hljs-meta,
@@ -61,7 +58,7 @@
 
 .hljs-variable,
 .hljs-template-variable {
-  color: #bd63c5;
+  color: #d187d9;
 }
 
 .hljs-attr,
@@ -86,12 +83,10 @@
   font-style: italic;
 }
 
-/* Warm white: Visual Studio's light palette. Its groups differ from the
-   dark one's, so each is given whole. */
 [data-theme="warm-white"] .hljs-comment,
 [data-theme="warm-white"] .hljs-quote,
 [data-theme="warm-white"] .hljs-variable {
-  color: #008000;
+  color: #356338;
 }
 
 [data-theme="warm-white"] .hljs-keyword,
@@ -99,7 +94,7 @@
 [data-theme="warm-white"] .hljs-built_in,
 [data-theme="warm-white"] .hljs-name,
 [data-theme="warm-white"] .hljs-tag {
-  color: #0000ff;
+  color: #364e91;
 }
 
 [data-theme="warm-white"] .hljs-string,
@@ -111,7 +106,7 @@
 [data-theme="warm-white"] .hljs-template-variable,
 [data-theme="warm-white"] .hljs-type,
 [data-theme="warm-white"] .hljs-addition {
-  color: #a31515;
+  color: #8a3c25;
 }
 
 [data-theme="warm-white"] .hljs-number,
@@ -127,19 +122,19 @@
 [data-theme="warm-white"] .hljs-selector-attr,
 [data-theme="warm-white"] .hljs-selector-pseudo,
 [data-theme="warm-white"] .hljs-meta {
-  color: #2b91af;
+  color: #226376;
 }
 
 [data-theme="warm-white"] .hljs-doctag {
-  color: #808080;
+  color: #666258;
 }
 
 [data-theme="warm-white"] .hljs-attr {
-  color: #ff0000;
+  color: #13567a;
 }
 
 [data-theme="warm-white"] .hljs-symbol,
 [data-theme="warm-white"] .hljs-bullet,
 [data-theme="warm-white"] .hljs-link {
-  color: #00b0e8;
+  color: #165f76;
 }

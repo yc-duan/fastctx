@@ -165,8 +165,8 @@ impl Words {
 
     pub(crate) fn join_found_what(&self) -> &'static str {
         self.pick(
-            "接下来在终端里运行 fastctx hub init：设置管理员密码，需要时确认管理员权限。完成后回到这里登录。",
-            "fastctx hub init runs next in this terminal: set the administrator's password, and grant administrator rights where asked. Log in here once it is done.",
+            "在终端设置管理员密码。重试同一个网络时沿用原密码。关闭系统服务选项后，需手动运行中枢。",
+            "Set the administrator password in the terminal. Retrying the same network keeps its password. Without a service, start the hub manually.",
         )
     }
 
@@ -174,18 +174,24 @@ impl Words {
         self.pick("新建", "Make it")
     }
 
-    pub(crate) fn join_founded(&self) -> &'static str {
-        self.pick(
-            "网络已建好：输入刚设的管理员密码登录",
-            "The network is made: log in with the administrator's password just set",
-        )
+    pub(crate) fn join_founded(&self, service: bool) -> &'static str {
+        if service {
+            self.pick("网络已建好，请用管理员密码登录", "Sign in with the network administrator password.")
+        } else {
+            self.pick(
+                "网络已保存。先在另一终端运行 fastctx hub serve，再回到这里登录。",
+                "Network saved. Run fastctx hub serve in another terminal before signing in here.",
+            )
+        }
     }
 
     pub(crate) fn join_found_failed(&self, code: Option<i32>) -> String {
         match (self.lang, code) {
-            (Lang::Zh, Some(code)) => format!("fastctx hub init 没有完成（退出码 {code}）"),
+            (Lang::Zh, Some(code)) => format!("设置未完成（退出码 {code}）。可用原地址重试，管理员密码不变。"),
             (Lang::Zh, None) => "fastctx hub init 没有完成".into(),
-            (Lang::En, Some(code)) => format!("fastctx hub init did not finish (exit code {code})"),
+            (Lang::En, Some(code)) => {
+                format!("Setup incomplete (exit {code}). Retry with the same addresses to keep the password.")
+            }
             (Lang::En, None) => "fastctx hub init did not finish".into(),
         }
     }

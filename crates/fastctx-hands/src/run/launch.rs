@@ -10,7 +10,7 @@ use std::fs::OpenOptions;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use fastctx_platform::{Permissions, current_identity, ensure_private_dir, publish_new, spawn_detached};
+use fastctx_platform::{Permissions, current_identity, detach::spawn_supervisor, ensure_private_dir, publish_new};
 use fastctx_types::ipc::Failure;
 use fastctx_types::layout::{ConversationDir, Names, WorldDir};
 use fastctx_types::run::{JobProgram, JobRecord, OutputMode, RunRequest};
@@ -100,18 +100,19 @@ impl CheckedLaunch<'_, '_> {
         stdin: Option<&Path>,
         register: impl FnOnce(&Path) -> Result<(), Failure>,
     ) -> Result<Launched, Failure> {
-        self.launch_with_io_reserved(mode, stdin, |_| Some(()), register).map(|(launched, ())| launched)
+        self.launch_with_io_reserved(mode, stdin, |_, _| Ok(Some(())), register).map(|(launched, ())| launched)
     }
 
     /// Reserves each candidate's files before creating any of them, then keeps
     /// that lease through registration and supervisor startup. A candidate
-    /// whose lease is unavailable is skipped. The returned lease lets the
+    /// whose lease is unavailable or whose historical id is already in use
+    /// is skipped. A reservation error stops the launch. The lease lets the
     /// caller finish its bookkeeping before collection can take the files.
     pub fn launch_with_io_reserved<G>(
         self,
         mode: OutputMode,
         stdin: Option<&Path>,
-        reserve: impl FnMut(&Path) -> Option<G>,
+        reserve: impl FnMut(&JobId, &Path) -> io::Result<Option<G>>,
         register: impl FnOnce(&Path) -> Result<(), Failure>,
     ) -> Result<(Launched, G), Failure> {
         let launch = self.launch;
@@ -136,13 +137,15 @@ impl CheckedLaunch<'_, '_> {
                         reason: "the on that sent it stopped before its supervisor started".to_string(),
                     },
                 });
+                record.output_ended_at = Some(at);
+                record.remaining = Some(0);
                 record.end = Some(fastctx_types::run::Ended { at, how: fastctx_types::run::EndedHow::Stopped });
                 record::write(&record_path, &record)
                     .map_err(|error| Failure::not_run(format!("recording the cancelled job: {error}")))?;
                 return Err(Failure::not_run("the on was stopped before its supervisor started"));
             }
         }
-        let started = spawn_detached(
+        let started = spawn_supervisor(
             launch.executable,
             &[OsStr::new("supervise"), launch.world.path().as_os_str(), record_path.as_os_str()],
             resident.path(),
@@ -159,7 +162,7 @@ fn prepare<G>(
     launch: &Launch<'_>,
     mode: OutputMode,
     stdin: Option<&Path>,
-    reserve: impl FnMut(&Path) -> Option<G>,
+    reserve: impl FnMut(&JobId, &Path) -> io::Result<Option<G>>,
 ) -> Result<(Prepared, G), Failure> {
     if let Some(path) = stdin {
         if !path.is_absolute() {
@@ -207,6 +210,7 @@ fn prepare<G>(
         program: Some(JobProgram {
             executable: launch.executable.to_string_lossy().into_owned(),
             starter: current_identity().map_err(|error| failure("could not identify the job's starter", &error))?,
+            registers_first: true,
         }),
         supervisor: None,
         pid: None,
@@ -258,14 +262,14 @@ fn starting_directory(launch: &Launch<'_>) -> Result<PathBuf, Failure> {
 /// reserves it.
 fn reserve_with<G>(
     resident: &ConversationDir,
-    mut reserve: impl FnMut(&Path) -> Option<G>,
+    mut reserve: impl FnMut(&JobId, &Path) -> io::Result<Option<G>>,
 ) -> io::Result<(JobId, PathBuf, G)> {
     ensure_private_dir(resident.path())?;
     std::fs::create_dir_all(resident.jobs())?;
     std::fs::create_dir_all(resident.out())?;
     loop {
         let job = random_job_id()?;
-        let Some(files) = reserve(&resident.job_record(&job)) else { continue };
+        let Some(files) = reserve(&job, &resident.job_record(&job))? else { continue };
         // Losing or removing a log does not release the identity of the
         // job whose durable record still exists.
         if resident.job_record(&job).try_exists()? {

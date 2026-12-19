@@ -126,11 +126,7 @@ pub(crate) fn held(node: &Node, scope: &fastctx_content::v2::HeldScope, stream: 
     let asked = assets.lazy.asked(&scope.key, stream);
     // Taken before it was taken only once read: followed as it always was.
     if !asked
-        && assets
-            .library
-            .streams(&scope.key)
-            .ok()
-            .is_some_and(|streams| streams.iter().any(|(name, next)| name == stream && *next > 0))
+        && assets.library.stream_next(&scope.key, stream).ok().flatten().is_some_and(|next| next > 0)
     {
         return true;
     }

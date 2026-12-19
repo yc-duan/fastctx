@@ -20,6 +20,8 @@ use std::{collections::BTreeMap, io, sync::Arc};
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 struct Cursor {
     scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    listing: Option<String>,
     topics: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     versions: BTreeMap<String, u64>,
@@ -56,15 +58,7 @@ pub(crate) async fn refresh(
     .await
     .map_err(failure)?;
     if !super::offered::to_conversation(node, id) {
-        return crate::context::blocking::set_account(
-            node,
-            id,
-            "history",
-            "",
-            Change { by: None, version: "", fact: "History is off for this conversation.", full: false },
-        )
-        .await
-        .map_err(failure);
+        return closed(node, id).await;
     }
     let owner = match origin {
         Origin::User => me.clone(),
@@ -74,9 +68,14 @@ pub(crate) async fn refresh(
         Some(project) => Scope::Project { project: project.clone() },
         None => Scope::Conversation { resident: owner.resident.clone(), machine: owner.machine.clone() },
     };
-    let _history = super::import::lock(node, &scope).await;
     let account = crate::plan::load_account(node, id, acting).await?;
-    let pending = super::import::pending(node, &scope);
+    // The plan may pin a specific login. Check the same login that will
+    // own the catalog before loading any files, and again before delivery.
+    if account.as_ref().is_some_and(|a| !super::switch::enabled(node, a)) {
+        return closed(node, id).await;
+    }
+    let local = super::import::local(node, &scope).await;
+    let pending = local.as_ref().is_some_and(|source| source.pending);
     if pending {
         if let Err(error) = super::import::authorize(node, acting, &scope) {
             unavailable(
@@ -90,7 +89,7 @@ pub(crate) async fn refresh(
         }
         super::import::schedule(node);
     }
-    let (catalog, location) = if pending || (account.is_none() && node.links().is_empty()) {
+    let (catalog, location) = if pending || (account.is_none() && local.is_some() && !node.connected_anywhere()) {
         let HistoryReply::Catalog { mut catalog } =
             super::local::call(node, HistoryCall::List { scope: scope.clone() }, None).await?
         else {
@@ -224,6 +223,7 @@ pub(crate) async fn refresh(
     }
     let cursor = Cursor {
         scope: scope_id,
+        listing: None,
         topics: prepared.topics.clone(),
         versions: prepared.versions.clone(),
         location: Some(hash(&serde_json::to_string(&(&location, &previous_location)).map_err(failure)?)),
@@ -240,16 +240,9 @@ pub(crate) async fn refresh(
     let notice = announcement(changed, moved, location.as_ref());
     let version = serde_json::to_string(&cursor).map_err(failure)?;
     // History closed while its catalog was read is not told of it after all.
-    if !super::offered::to_conversation(node, id) {
-        return crate::context::blocking::set_account(
-            node,
-            id,
-            "history",
-            "",
-            Change { by: None, version: "", fact: "History is off for this conversation.", full: false },
-        )
-        .await
-        .map_err(failure);
+    if !super::offered::to_conversation(node, id) || account.as_ref().is_some_and(|a| !super::switch::enabled(node, a))
+    {
+        return closed(node, id).await;
     }
     crate::context::blocking::set_account(
         node,
@@ -257,6 +250,18 @@ pub(crate) async fn refresh(
         "history",
         &text,
         Change { by: notice.own.then_some(&me), version: &version, fact: &notice.fact, full: notice.full },
+    )
+    .await
+    .map_err(failure)
+}
+
+async fn closed(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
+    crate::context::blocking::set_account(
+        node,
+        id,
+        "history",
+        "",
+        Change { by: None, version: "", fact: "History is off for this conversation.", full: false },
     )
     .await
     .map_err(failure)
@@ -332,6 +337,9 @@ pub(crate) fn observed(node: &Node, id: &ResidentId, receipt: &crate::context::R
         let revision = receipt
             .revision("history")
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "history receipt has no revision"))?;
+        if let Some(hash) = &cursor.listing {
+            node.context_bodies.confirm_directory(id, "history", revision, hash);
+        }
         heard::keep(&node.world.conversation(id), &cursor, revision)?;
     }
     Ok(())

@@ -1,5 +1,6 @@
 //! Timed effects re-read accepted goal work, and preserve its identity through replay.
 
+use super::super::accepted;
 use super::{checkpoint, clock, commit, driver, failure, generation, new_work, policy, words};
 use crate::Node;
 use crate::timers::store::Store;
@@ -23,8 +24,7 @@ fn matches(view: &View, goal: &str, work: &Work) -> bool {
 pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) -> Result<(), Failure> {
     let Action::Goal { resident: id, goal: identity, work: work_id } = &timer.action else { unreachable!() };
     let gate = crate::control_queue::gate(node, id);
-    let action = gate.lock().await;
-    let place = node.places.using(id.as_str()).await;
+    let (mut action, mut place, fetched) = accepted::for_timer(node, &gate, id).await;
     if node.residents.deleted(id).is_some()
         || node.residents.removed(id).is_some()
         || node.residents.sealed(id).is_some()
@@ -36,7 +36,7 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
     let Some(timer) = store.begin(timer, clock(node).now).await.map_err(failure)? else {
         return Ok(());
     };
-    let Some(view) = driver::current(node, id).await? else {
+    let Some(view) = fetched? else {
         store.complete(&timer).await.map_err(failure)?;
         return Ok(());
     };
@@ -51,6 +51,11 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
         return Ok(());
     }
     let mut goal = view.goal.clone().expect("matched goal");
+    if let Some(decision) = policy::settle_pause(&goal) {
+        commit(node, &view, decision).await?;
+        store.complete(&timer).await.map_err(failure)?;
+        return Ok(());
+    }
     let restarted = checkpoint::restore(node, &mut goal).await?;
     // What waits for it and what its host refused are kept on disk.
     let known = if matches!(work.task, Task::Tell { .. } | Task::Retry { .. }) {
@@ -76,6 +81,41 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
         store.complete(&timer).await.map_err(failure)?;
         return Ok(());
     }
+    let mut may_deliver = true;
+    if let Task::Tell { advice: true, reviewer, .. } = &work.task {
+        // An assignment can change independently of the conversation.
+        // Ask outside both gates and then re-read the accepted work.
+        let before = generation(node, id);
+        drop(place);
+        drop(action);
+        let selection = if reviewer.is_some() {
+            let link = node.link_of(&goal.account.hub).ok_or_else(|| failure("the review network is offline"))?;
+            fastctx_net::background::reviewer(&link, &goal.account.account).await.map_err(failure)?
+        } else {
+            None
+        };
+        let fetched;
+        (action, place, fetched) = accepted::for_timer(node, &gate, id).await;
+        let Some(now) = fetched?.filter(|v| matches(v, identity, &work)) else {
+            store.complete(&timer).await.map_err(failure)?;
+            return Ok(());
+        };
+        if now != view || before != generation(node, id) {
+            return Err(failure("the goal changed before advice could be delivered"));
+        }
+        may_deliver = selection.is_some_and(|s| Some(s.version) == *reviewer);
+    }
+    let waiting = if matches!(work.task, Task::Tell { advice: true, .. } | Task::Idle { .. } | Task::Remind { .. }) {
+        let facts;
+        (action, place, facts) = super::evidence::read(node, id, &gate, (action, place), work.turn.clone()).await?;
+        let Some(facts) = facts else {
+            return Err(Failure::new("the conversation changed while checking what can wake it"));
+        };
+        driver::waiting_known(&facts.waiting)?;
+        facts.waiting
+    } else {
+        Vec::new()
+    };
     let quiet = driver::quiet(node, id).await?;
     if matches!(work.task, Task::Retry { .. }) {
         if !quiet {
@@ -90,11 +130,12 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
         }
     }
     match &work.task {
-        Task::Tell { text, advice } => {
+        Task::Tell { text, advice, .. } => {
             if *advice {
-                let facts = crate::turn_evidence::snapshot_locked(node, id, work.turn.clone(), false).await?;
-                driver::waiting_known(&facts.waiting)?;
-                if !quiet || !policy::waiting(&facts.waiting).is_empty() {
+                if !quiet
+                    || !policy::waiting(&waiting).is_empty()
+                    || node.residents.now(id).is_some_and(|n| n.last_turn != work.turn)
+                {
                     goal.runtime.pending = None;
                     commit(
                         node,
@@ -109,6 +150,11 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
                     store.complete(&timer).await.map_err(failure)?;
                     return Ok(());
                 }
+                if !may_deliver {
+                    commit(node, &view, policy::revoked_advice(goal)).await?;
+                    store.complete(&timer).await.map_err(failure)?;
+                    return Ok(());
+                }
             } else if !quiet {
                 return Err(Failure::new("goal delivery waits for queued conversation input"));
             }
@@ -118,13 +164,11 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
             tell(node, &view, &work, &timer, &words::stopped(stopped)).await?;
         }
         Task::Idle { .. } => {
-            let facts = crate::turn_evidence::snapshot_locked(node, id, work.turn.clone(), false).await?;
-            driver::waiting_known(&facts.waiting)?;
             if let Some(decision) = policy::idle_ready(
                 &goal,
                 &work.id,
                 &generation(node, id),
-                quiet && policy::waiting(&facts.waiting).is_empty(),
+                quiet && policy::waiting(&waiting).is_empty(),
                 &clock(node),
                 new_work(),
             ) {
@@ -132,10 +176,8 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
             }
         }
         Task::Remind { .. } => {
-            let facts = crate::turn_evidence::snapshot_locked(node, id, work.turn.clone(), false).await?;
-            driver::waiting_known(&facts.waiting)?;
             if let Some(decision) =
-                policy::reminded(&goal, &work.id, &facts.waiting, quiet, generation(node, id), &clock(node), new_work())
+                policy::reminded(&goal, &work.id, &waiting, quiet, generation(node, id), &clock(node), new_work())
             {
                 commit(node, &view, decision).await?;
             }
@@ -144,7 +186,24 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
             if !quiet {
                 return Err(Failure::new("quota recovery waits for the conversation to be idle"));
             }
+            let source = crate::turn_evidence::quota::Source::stopped(node, id)
+                .ok_or_else(|| Failure::new("quota recovery waits for a stopped conversation"))?;
+            let before = generation(node, id);
+            drop(place);
+            drop(action);
             let reading = crate::turn_evidence::quota::read(node, id).await;
+            let (_action, _place, current) = accepted::for_timer(node, &gate, id).await;
+            let Some(current) = current?.filter(|v| matches(v, identity, &work)) else {
+                store.complete(&timer).await.map_err(failure)?;
+                return Ok(());
+            };
+            if current != view
+                || !source.still(node, id)
+                || before != generation(node, id)
+                || !driver::quiet(node, id).await?
+            {
+                return Err(Failure::new("the conversation changed during quota recovery"));
+            }
             let codex = node.residents.about(id).is_some_and(|(about, _)| about.host.agent.as_str() == "codex");
             if let Some(decision) = policy::quota_ready(
                 &goal,
@@ -160,26 +219,39 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
         }
         Task::Review { cause, .. } => {
             let cause = *cause;
+            let before = generation(node, id);
             drop(place);
             drop(action);
             let (observed, answer) = super::judging::run(node, &goal, &work, cause).await;
-            let _action = gate.lock().await;
-            let _place = node.places.using(id.as_str()).await;
-            let Some(current) = driver::current(node, id).await? else {
+            let (_action, _place, current) = accepted::for_timer(node, &gate, id).await;
+            let Some(current) = current? else {
                 store.complete(&timer).await.map_err(failure)?;
                 return Ok(());
             };
             if matches(&current, identity, &work) {
                 let goal = current.goal.as_ref().expect("matched goal");
-                let facts = crate::turn_evidence::snapshot_locked(node, id, work.turn.clone(), false).await?;
+                let (_action, _place, facts) =
+                    super::evidence::read(node, id, &gate, (_action, _place), work.turn.clone()).await?;
+                let Some(facts) = facts else {
+                    return Err(Failure::new("the conversation changed during review"));
+                };
                 driver::waiting_known(&facts.waiting)?;
-                let quiet = driver::quiet(node, id).await? && policy::waiting(&facts.waiting).is_empty();
+                let quiet = driver::quiet(node, id).await?
+                    && before == generation(node, id)
+                    && node.residents.now(id).is_some_and(|n| n.last_turn == work.turn)
+                    && policy::waiting(&facts.waiting).is_empty();
                 use super::super::reviewer::Answer;
 
                 let decision = match answer {
-                    Answer::Judged(verdict) => {
-                        policy::reviewed(goal, &work.id, verdict, observed, quiet, &clock(node), new_work())
-                    }
+                    Answer::Judged(verdict, settings) => policy::reviewed(
+                        goal,
+                        &work.id,
+                        (verdict, Some(settings)),
+                        observed,
+                        quiet,
+                        &clock(node),
+                        new_work(),
+                    ),
                     Answer::Absent { reason } => policy::unreviewed(goal, &work.id, reason, quiet),
                     Answer::Offline { reason } if quiet => {
                         policy::review_unavailable(goal, &work.id, true, reason, &clock(node), new_work())
@@ -190,7 +262,7 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
                     Answer::Offline { reason } | Answer::Failed { reason } => policy::reviewed(
                         goal,
                         &work.id,
-                        Verdict::Failed { reason },
+                        (Verdict::Failed { reason }, None),
                         observed,
                         false,
                         &clock(node),
@@ -209,16 +281,14 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
             drop(place);
             drop(action);
             let mut outcome = super::compaction::run(node, id, &work).await?;
-            let _action = gate.lock().await;
-            let _place = node.places.using(id.as_str()).await;
-            let Some(current) = driver::current(node, id).await? else {
+            let (_action, _place, current) = accepted::for_timer(node, &gate, id).await;
+            let Some(current) = current? else {
                 store.complete(&timer).await.map_err(failure)?;
                 return Ok(());
             };
             if let fastctx_types::turn_evidence::Compacted::Failed { reason }
             | fastctx_types::turn_evidence::Compacted::Refused { reason } = &mut outcome
-                && let Some(stopped) =
-                    crate::turn_evidence::snapshot_locked(node, id, work.turn.clone(), false).await?.stop
+                && let (_, Some(stopped)) = crate::turn_evidence::ending(node, id, work.turn.clone()).await?
             {
                 *reason = format!("{reason}\n{}", words::stopped(&stopped));
             }

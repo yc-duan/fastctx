@@ -1,7 +1,9 @@
 //! Metadata-only ownership index, rebuilt from committed account records.
 
 use crate::assets::bodies::Bodies;
-use fastctx_net::{authorization::Lookup, directory::Directory};
+mod listing;
+
+use fastctx_net::{authorization::Lookup, directory_index::Indexed};
 use fastctx_types::{AccountName, Address, MachineName, owned_records::Conversation};
 use jiff::Timestamp;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +14,8 @@ pub(crate) type Identity = (AccountName, Timestamp, String);
 
 #[derive(Default)]
 pub(crate) struct Index {
-    conversations: BTreeMap<Identity, Conversation>,
+    conversations: BTreeMap<Identity, Arc<Conversation>>,
+    residents: BTreeMap<String, BTreeSet<Identity>>,
     addresses: BTreeMap<(MachineName, fastctx_types::ResidentId), BTreeSet<Identity>>,
     accounts: BTreeMap<AccountName, BTreeSet<Identity>>,
     machines: BTreeMap<MachineName, BTreeSet<Identity>>,
@@ -51,7 +54,7 @@ impl Index {
     /// members too, its opener gone or not (§29, 2.6).
     pub(crate) fn reads(
         &self,
-        directory: &Directory,
+        directory: &Indexed<'_>,
         actor: &AccountName,
         identity: &Identity,
         conversation: &Conversation,
@@ -72,16 +75,27 @@ impl Index {
         key: &str,
     ) -> Option<&Conversation> {
         let resident = match kind {
-            fastctx_types::owned_records::KIND | fastctx_types::plan::KIND | "goal" | "goal_past" => key,
+            fastctx_types::owned_records::KIND
+            | fastctx_types::plan::KIND
+            | "goal"
+            | "goal_past"
+            | fastctx_types::background::BRIEF
+            | fastctx_types::background::REVIEW => key,
             fastctx_types::history::RECORD_KIND => key.split_once('/')?.0,
             _ => return None,
         };
-        self.conversations.get(&(account.clone(), opened, resident.into()))
+        self.conversations.get(&(account.clone(), opened, resident.into())).map(AsRef::as_ref)
     }
 
     pub(crate) fn take(&mut self, account: &AccountName, opened: Timestamp, key: &str, body: Option<Conversation>) {
         let identity = (account.clone(), opened, key.to_string());
         if let Some(previous) = self.conversations.remove(&identity) {
+            if let Some(keys) = self.residents.get_mut(key) {
+                keys.remove(&identity);
+                if keys.is_empty() {
+                    self.residents.remove(key);
+                }
+            }
             for machine in std::iter::once(&previous.address.machine).chain(&previous.previous) {
                 if let Some(keys) = self.addresses.get_mut(&(machine.clone(), previous.address.resident.clone())) {
                     keys.remove(&identity);
@@ -105,55 +119,23 @@ impl Index {
             if let Some(machine) = &body.shared_on {
                 self.machines.entry(machine.clone()).or_default().insert(identity.clone());
             }
-            self.conversations.insert(identity, body);
+            self.residents.entry(key.into()).or_default().insert(identity.clone());
+            self.conversations.insert(identity, Arc::new(body));
         }
     }
 
-    /// The conversations whose records `account` reads.
-    pub(crate) fn readable(&self, directory: &Directory, account: &AccountName) -> Vec<Conversation> {
-        self.readable_at(directory, account).into_iter().map(|(conversation, _)| conversation).collect()
-    }
-
-    /// The same, each with when its opener's account was opened as it opened
-    /// it: a body's outlives the opener, and one made again under the name
-    /// is another (§29, 2.6).
-    pub(crate) fn readable_at(&self, directory: &Directory, account: &AccountName) -> Vec<(Conversation, Timestamp)> {
-        let mut keys = self.accounts.get(account).cloned().unwrap_or_default();
-        // A body's conversations, its machine gone from the directory or not.
-        if let Some(bodies) = &self.bodies {
-            let mut member: BTreeMap<String, bool> = BTreeMap::new();
-            for (identity, body) in bodies.conversations() {
-                let is = *member.entry(body.clone()).or_insert_with(|| bodies.member(directory, account, &body));
-                if is && self.conversations.contains_key(&identity) {
-                    keys.insert(identity);
-                }
-            }
-        }
-        let machines: BTreeSet<_> = directory
-            .members
-            .iter()
-            .filter(|member| member.home.as_ref() == Some(account))
-            .map(|member| member.name.clone())
-            .chain(directory.shares.iter().filter(|share| &share.account == account).map(|share| share.machine.clone()))
-            .collect();
-        for name in machines {
-            if !directory.holds(account, &name) {
-                continue;
-            }
-            let Some(machine) = directory.member(&name) else { continue };
-            for name in std::iter::once(&machine.name).chain(&machine.was) {
-                if let Some(shared) = self.machines.get(name) {
-                    keys.extend(shared.iter().cloned());
-                }
-            }
-        }
-        keys.into_iter()
-            .filter_map(|identity| {
-                let conversation = self.conversations.get(&identity)?;
-                (self.live(directory, &identity) && self.reads(directory, account, &identity, conversation))
-                    .then(|| (super::verified(directory, conversation), identity.1))
-            })
-            .collect()
+    /// Visible records sharing one short id. A caller must still distinguish
+    /// different addresses before choosing an owner.
+    pub(crate) fn named<'a>(
+        &'a self,
+        directory: &'a Indexed<'_>,
+        account: &'a AccountName,
+        id: &str,
+    ) -> impl Iterator<Item = &'a Conversation> {
+        self.residents.get(id).into_iter().flatten().filter_map(move |identity| {
+            let conversation = self.conversations.get(identity)?;
+            self.reads(directory, account, identity, conversation).then_some(conversation.as_ref())
+        })
     }
 
     /// The one conversation registered at `address`, whoever owns it.
@@ -168,7 +150,7 @@ impl Index {
             .flatten()
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .filter_map(|identity| self.conversations.get(identity));
+            .filter_map(|identity| self.conversations.get(identity).map(AsRef::as_ref));
         let conversation = found.next()?;
         found.next().is_none().then_some(conversation)
     }
@@ -194,7 +176,7 @@ impl Index {
     /// when its opener's account was opened.
     pub(crate) fn resolve(
         &self,
-        directory: &Directory,
+        directory: &Indexed<'_>,
         account: &AccountName,
         address: &Address,
     ) -> Result<(Conversation, Timestamp), String> {
@@ -234,7 +216,7 @@ impl Index {
     ) -> Option<(&Conversation, bool)> {
         let identity = (account.clone(), opened, resident.to_string());
         let conversation = self.conversations.get(&identity)?;
-        Some((conversation, self.body(&identity).is_some()))
+        Some((conversation.as_ref(), self.body(&identity).is_some()))
     }
 
     /// The conversations `account`, as opened, opened that say they were
@@ -251,7 +233,7 @@ impl Index {
             .into_iter()
             .flatten()
             .filter(|identity| identity.1 == opened)
-            .filter_map(|identity| self.conversations.get(identity))
+            .filter_map(|identity| self.conversations.get(identity).map(AsRef::as_ref))
             .filter(|conversation| {
                 [&conversation.birth.born_under, &conversation.birth.claimed_under]
                     .into_iter()

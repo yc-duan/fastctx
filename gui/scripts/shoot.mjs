@@ -451,7 +451,7 @@ for (const session of sessions) {
           awaitPromise: true,
           expression: `(async () => {
             const [{ askProgram }, words] = await Promise.all([import("/src/app/program-sheet.ts"), import("/src/app/program-words.ts")]);
-            askProgram(document.documentElement.lang === "en" ? words.enProgram : words.zhProgram, "C:/Users/me/Downloads/Fastctx-Setup-1.0.1-beta.12-x64-portable-installer.exe", { show: async () => {}, run: async () => {} });
+            askProgram(document.documentElement.lang === "en" ? words.enProgram : words.zhProgram, "C:/Users/me/Downloads/Fastctx_1.0.1-beta.33_x64-setup.exe", { show: async () => {}, run: async () => {} });
             await new Promise((r) => setTimeout(r, 700));
           })()`,
         });

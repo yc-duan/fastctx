@@ -134,16 +134,24 @@ struct Candidate {
 async fn sweep(node: &Arc<Node>) {
     let now = Timestamp::now();
     let any = crate::logins::idle::any_on(node);
-    let candidates: Vec<Candidate> =
-        node.residents.everyone().filter_map(|record| candidate(node, record, now, any)).collect();
-    // What was heard of conversations gone goes with them.
-    let heard: Vec<ResidentId> = HEARD.lock().keys().cloned().collect();
-    let gone: Vec<ResidentId> = heard.into_iter().filter(|id| node.residents.about(id).is_none()).collect();
+    // Only a conversation that reported context since startup can be
+    // eligible. Most records on long-lived nodes have never been active
+    // during this process.
+    let heard: Vec<_> = HEARD.lock().keys().cloned().collect();
+    let mut gone = std::collections::HashSet::new();
+    let candidates: Vec<_> = heard
+        .into_iter()
+        .filter_map(|id| match node.residents.on_record(&id) {
+            Some(record) => candidate(node, record, now, any),
+            None => {
+                gone.insert(id);
+                None
+            }
+        })
+        .collect();
     if !gone.is_empty() {
         HEARD.lock().retain(|id, _| !gone.contains(id));
     }
-    // Those begun and through make room again: nothing of theirs under way
-    // or waiting any more, or taken long enough ago not to be waited for.
     let begun: Vec<ResidentId> =
         UNDER_WAY_NOW.lock().iter().filter(|(_, place)| place.begun).map(|(id, _)| id.clone()).collect();
     for id in begun {

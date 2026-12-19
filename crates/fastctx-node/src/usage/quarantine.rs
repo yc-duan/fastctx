@@ -4,57 +4,75 @@
 //! library, `assets::activity`) still finds whole rows where it stood.
 use super::ledger::Entry;
 use sha2::{Digest, Sha256};
-use std::io;
+use std::io::{self, BufRead, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
-pub(super) fn read(path: &Path) -> io::Result<Vec<Entry>> {
-    let bytes = fastctx_platform::disk::read(path)?;
-    let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-    let mut rows = Vec::new();
-    let mut kept = Vec::new();
-    let mut offset = 0;
-    let mut damaged = false;
-    for (line, raw) in bytes[..end].split_inclusive(|b| *b == b'\n').enumerate() {
-        let content = &raw[..raw.len() - 1];
-        if blank(content) {
-            kept.extend_from_slice(raw);
-        } else {
+/// Stream committed lines, preserving their physical positions even when
+/// a damaged line must be quarantined. The caller serializes writers.
+pub(super) fn visit(
+    path: &Path,
+    mut file: std::fs::File,
+    (mut offset, mut line): (u64, u64),
+    mut visit: impl FnMut(u64, Entry) -> io::Result<()>,
+) -> io::Result<(u64, u64)> {
+    let end = file.metadata()?.len();
+    file.seek(SeekFrom::Start(offset))?;
+    let mut input = io::BufReader::new(file.take(end.saturating_sub(offset)));
+    let mut raw = Vec::new();
+    let mut damaged = Vec::new();
+    loop {
+        raw.clear();
+        input.read_until(b'\n', &mut raw)?;
+        let Some(content) = raw.strip_suffix(b"\n") else { break };
+        line += 1;
+        if !blank(content) {
             match serde_json::from_slice(content) {
-                Ok(row) => {
-                    rows.push(row);
-                    kept.extend_from_slice(raw);
-                }
+                Ok(row) => visit(offset, row)?,
                 Err(error) => {
                     let directory = path.parent().expect("ledger directory").join("quarantine");
                     fastctx_platform::ensure_private_dir(&directory)?;
                     let day = path.file_stem().and_then(|s| s.to_str()).unwrap_or("ledger");
-                    let key = format!("{day}-{:x}.json", Sha256::digest(raw));
-                    let record = serde_json::json!({
-                        "file": path.file_name(), "line": line + 1, "offset": offset,
-                        "error": error.to_string(), "bytes": raw,
-                    });
+                    let key = format!("{day}-{:x}.json", Sha256::digest(&raw));
                     let destination = directory.join(key);
                     if !fastctx_platform::disk::exists(&destination)? {
+                        let record = serde_json::json!({
+                            "file": path.file_name(), "line": line, "offset": offset,
+                            "error": error.to_string(), "bytes": raw,
+                        });
                         fastctx_platform::publish(
                             &destination,
                             &serde_json::to_vec(&record)?,
                             fastctx_platform::Permissions::Private,
                         )?;
                     }
-                    kept.resize(kept.len() + content.len(), b' ');
-                    kept.push(b'\n');
-                    damaged = true;
+                    damaged.push((offset, content.len()));
                 }
             }
         }
-        offset += raw.len();
+        offset += raw.len() as u64;
     }
-    if damaged {
-        // Preserve an uncommitted tail for the append path's torn-write repair.
-        kept.extend_from_slice(&bytes[end..]);
-        fastctx_platform::publish(path, &kept, fastctx_platform::Permissions::Private)?;
+    drop(input);
+    if !damaged.is_empty() {
+        let mut bytes = fastctx_platform::disk::read(path)?;
+        if bytes.len() as u64 != end {
+            return Err(io::Error::other("ledger changed while quarantining a row"));
+        }
+        for (start, size) in damaged {
+            let start = start as usize;
+            bytes[start..start + size].fill(b' ');
+        }
+        fastctx_platform::publish(path, &bytes, fastctx_platform::Permissions::Private)?;
     }
-    Ok(rows)
+    Ok((offset, line))
+}
+
+pub(super) fn each(path: &Path, mut visit: impl FnMut(Entry)) -> io::Result<()> {
+    let opened = fastctx_platform::disk::open(path)?;
+    self::visit(path, opened, (0, 0), |_, entry| {
+        visit(entry);
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// Whether a row is nothing: empty, or a row blanked here.

@@ -199,6 +199,69 @@ pub(crate) fn record_failure(node: &Node, resident: &ResidentId, id: &str, error
     })
 }
 
+/// The bounded projection already carried by the job's terminal facts.
+pub(crate) fn archived_notes(
+    directory: &ConversationDir,
+    call: &str,
+    machine: &MachineName,
+    job: &fastctx_types::JobId,
+) -> io::Result<Vec<fastctx_types::run_facts::OutputNoteMatch>> {
+    let (database, scope) = database(directory)?;
+    database
+        .read_now(|db| {
+            let tx = db.unchecked_transaction()?;
+            let key = super::projections::job_key_of(call, machine, job)?;
+            if let Some(bytes) = crate::record_payloads::read_root(&tx, &scope, super::projections::JOB_NOTES, &key)? {
+                return sql::decode(&bytes);
+            }
+            if let Some(head) = sql::head(&tx, &scope, call)?
+                && head.facts.job.as_ref() == Some(job)
+                && head.facts.machine == *machine
+                && let Some(bytes) = crate::record_payloads::read_root(&tx, &scope, super::projections::NOTES, call)?
+            {
+                return sql::decode(&bytes);
+            }
+            Ok(Vec::new())
+        })
+        .map_err(io::Error::other)
+}
+
+/// A job can finish before its final output measurement arrives or vice
+/// versa. Only the committed combination permits a collection request.
+pub(super) fn capture(
+    node: &Node,
+    resident: &ResidentId,
+    update: &JobFacts,
+) -> io::Result<Option<fastctx_types::run::Capture>> {
+    let (database, conversation) = database(&node.world.conversation(resident))?;
+    database
+        .read_background_now(|db| {
+            let transaction = db.unchecked_transaction()?;
+            let Some(saved) = sql::job(&transaction, &conversation, update)? else { return Ok(None) };
+            let Some(finished) = saved.finished_at else { return Ok(None) };
+            let Some(output) = saved.output.and_then(|o| o.content) else { return Ok(None) };
+            let started: Option<String> = transaction
+                .prepare_cached(
+                    "SELECT started FROM run_job_sources WHERE conversation=?1 AND call=?2 AND machine=?3 AND job=?4",
+                )?
+                .query_row((&conversation, &update.call_id, update.machine.as_str(), update.job.as_str()), |row| {
+                    row.get(0)
+                })
+                .optional()?
+                .flatten();
+            let Some(started) = started.and_then(|at| at.parse().ok()) else { return Ok(None) };
+            Ok(Some(fastctx_types::run::Capture {
+                resident: resident.clone(),
+                job: update.job.clone(),
+                call: update.call_id.clone(),
+                started,
+                finished,
+                output,
+            }))
+        })
+        .map_err(io::Error::other)
+}
+
 pub(crate) fn receive(node: &Node, resident: &ResidentId, update: &JobFacts) -> io::Result<()> {
     if !node.residents.knows(resident) {
         return Err(io::Error::other("unknown resident"));

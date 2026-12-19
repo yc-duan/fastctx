@@ -77,11 +77,11 @@ fn publish(
     }
     // What another program wrote there and is not taken in yet is not
     // written over: it is taken in first (`description_intake`).
-    if !super::description_intake::unchanged(&file) {
-        return Ok(Vec::new());
-    }
-    let mut kept: Vec<PathBuf> = super::description_intake::kept_before_first(world, &file, text)?.into_iter().collect();
-    kept.extend(super::description_intake::write(world, &file, opened, version, text)?);
+    let mut kept = Vec::new();
+    let Some(current) = super::description_intake::before_publish(world, &file, text, &mut kept)? else {
+        return Ok(kept);
+    };
+    kept.extend(super::description_intake::write(world, &file, opened, version, text, &current)?);
     written.insert(file, (opened, version));
     Ok(kept)
 }
@@ -106,7 +106,7 @@ pub(super) fn put_back(
         _ => {}
     }
     let Some((record, opened)) = super::read::current(world, town)? else { return Ok(None) };
-    let kept = super::description_intake::write(world, &file, opened.at, record.version, &record.description)?;
+    let kept = super::description_intake::write(world, &file, opened.at, record.version, &record.description, read)?;
     written.insert(file, (opened.at, record.version));
     Ok(kept)
 }
@@ -399,7 +399,7 @@ pub(crate) async fn intercept(
             at: jiff::Timestamp::now(),
             ..current.clone()
         };
-        match super::project::write(node, &project, &next).await {
+        match super::project::write(node, &project, &next, caller).await {
             Ok(()) => break (text, next.version),
             Err(error) if error.message.contains("already") && tokio::time::Instant::now() < deadline => {
                 current = read(node, &project)

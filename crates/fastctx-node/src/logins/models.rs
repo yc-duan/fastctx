@@ -46,7 +46,7 @@ pub(super) fn aliases(
 /// The effort a conversation on `model` is started or moved with: none for
 /// a model whose efforts the World does not know.
 pub(crate) fn effort_for(model: &str, effort: Option<String>) -> Option<String> {
-    effort.filter(|_| !table::efforts_of(model).is_empty())
+    effort.filter(|effort| table::efforts_of(model).contains(&effort.as_str()))
 }
 
 /// What a login offers: the aliases its Claude Code was last seen to offer,
@@ -147,7 +147,11 @@ pub(crate) fn change(node: &Arc<Node>, agent: &AgentName, dir: &Path, change: &M
     kept::change(node, move |kept| {
         let mut changed = edits(kept, &kept_dir);
         changed
-            .apply(change, |id| table::find(id).is_some(), |id| table::by_family(aliases.as_deref(), id))
+            .apply(
+                change,
+                |id| table::find(id).is_some() || table::by_family(aliases.as_deref(), id),
+                |id| table::by_family(aliases.as_deref(), id),
+            )
             .map_err(Failure::not_run)?;
         if table::offered(aliases.as_deref(), &changed).is_empty() {
             return Err(Failure::not_run("a login offers at least one model; add another before taking this one out"));

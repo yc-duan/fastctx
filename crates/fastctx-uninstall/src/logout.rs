@@ -71,6 +71,7 @@ async fn open_saying(
     let (mut connection, through) = reached.ok_or_else(|| anyhow::anyhow!("{}", failures.join("; ")))?;
     let intent = wire::Intent::Session {
         replicated_records: false,
+        replica_births: false,
         key: key.public(),
         proof: key.sign(sign::Domain::Session, &connection.binding),
         letters: wire::Letters { epoch: letters.epoch, taken: letters.taken },
@@ -92,6 +93,7 @@ async fn open_saying(
         profiles: false,
         machine_updates: false,
         history_switch: false,
+        separate_notes: false,
         account_records: false,
         record_keys: false,
         skill_files: false,
@@ -102,6 +104,8 @@ async fn open_saying(
         any_names: true,
         cancels: false,
         presence: false,
+        number_updates: false,
+        packed_control: false,
         parts: false,
         call_details: false,
         view_deltas: false,

@@ -4,7 +4,7 @@ use super::{checkpoint, clock, commit, failure, generation, materials, new_work,
 use crate::Node;
 use fastctx_types::ResidentId;
 use fastctx_types::goals::runtime::{QuotaSource, Task};
-use fastctx_types::goals::{Goal, Status, View};
+use fastctx_types::goals::{Goal, Status};
 use fastctx_types::ipc::Failure;
 
 use std::sync::Arc;
@@ -39,43 +39,29 @@ fn assistance_now(node: &Node, goal: &Goal) -> Result<Option<policy::QuotaHold>,
     let id = &goal.resident.resident;
     let (about, _) = node.residents.about(id).ok_or_else(|| Failure::new("unknown conversation"))?;
     let selected = crate::session_options::read(node, id)?.model.or(about.model.clone());
-    let Some(used) = crate::usage::used_up(node, &about, &goal.account, selected.as_deref()) else { return Ok(None) };
+    let Some((who, used)) = crate::usage::turn_limit(node, &about, selected.as_deref()) else { return Ok(None) };
     Ok(used.expires().map(|reset| policy::QuotaHold {
         source: QuotaSource::Assistance,
         reset,
-        reason: used.said(Some(&goal.account)),
+        reason: used.said(who.as_ref()),
     }))
 }
 
-pub(super) async fn current(node: &Arc<Node>, id: &ResidentId) -> Result<Option<View>, Failure> {
-    let cached = node.goals.views.lock().get(id).cloned();
-    let Some(cached) = cached else { return Ok(None) };
-    if !crate::account_features::read(node, &cached.account).await?.goals {
-        return Ok(None);
-    }
-    let address = fastctx_types::Address { machine: node.machine(), resident: id.clone() };
-    let view = super::super::operations::read(node, &address, &cached.account).await?;
-    Ok(Some(view))
-}
-
 pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
-    // What the account opted into is read before the gates are taken, and
-    // kept a while (`account_features::read`): they are not held while its
-    // hub is asked.
-    let account = node.goals.views.lock().get(id).map(|view| view.account.clone());
-    if let Some(account) = account {
-        let _ = crate::account_features::read(node, &account).await;
-    }
+    let Some(account) = node.goals.views.lock().get(id).map(|view| view.account.clone()) else {
+        return Ok(());
+    };
     let gate = crate::control_queue::gate(node, id);
-    let _action = gate.lock().await;
-    let _place = node.places.using(id.as_str()).await;
-    if node.residents.is_deleting(id) || node.residents.removed(id).is_some() {
+    let mut _action = gate.lock().await;
+    let mut _place = node.places.using(id.as_str()).await;
+    if node.residents.active(id).is_err() {
         return Ok(());
     }
     let Some(view) = node.goals.views.lock().get(id).cloned() else {
         return Ok(());
     };
-    if !crate::account_features::read(node, &view.account).await?.goals {
+    if view.account != account {
+        super::schedule(node, id.clone());
         return Ok(());
     }
     if view.pending.is_some() {
@@ -86,6 +72,9 @@ pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), F
     };
     if goal.retired.is_some() || goal.status == Status::Complete {
         return Ok(());
+    }
+    if let Some(decision) = policy::settle_pause(&goal) {
+        return commit(node, &view, decision).await;
     }
     if goal.active()
         && let Some((about, _)) = node.residents.about(id)
@@ -108,13 +97,48 @@ pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), F
         }
         return Ok(());
     }
+    // An earlier node could clear the review timer without releasing the
+    // claim. A settled stop with no pending work still owes its report.
+    if !goal.active()
+        && goal.claim.is_some()
+        && goal.runtime.pending.is_none()
+        && goal.runtime.settled_turn.is_some()
+        && goal.runtime.settled_turn == node.residents.now(id).and_then(|n| n.last_turn)
+    {
+        goal.claim = None;
+        return commit(
+            node,
+            &view,
+            policy::Decision {
+                goal,
+                kind: "review_obsolete",
+                reason: "The earlier review is no longer pending.".into(),
+            },
+        )
+        .await;
+    }
     if !goal.active() && goal.claim.is_none() {
         return Ok(());
     }
     let latest = node.residents.now(id).and_then(|now| now.last_turn);
     let new_turn = latest.is_some() && latest != goal.runtime.settled_turn;
+    if !new_turn
+        && let Some(decision) = super::returned::undeliverable(node, &goal).await?
+        && quiet(node, id).await?
+    {
+        return commit(node, &view, decision).await;
+    }
     let mut observed = if new_turn || !goal.runtime.waiting.is_empty() {
-        Some(crate::turn_evidence::snapshot_locked(node, id, latest, false).await?)
+        let read;
+        (_action, _place, read) = super::evidence::read(node, id, &gate, (_action, _place), latest).await?;
+        let Some(facts) = read else {
+            super::schedule(node, id.clone());
+            return Ok(());
+        };
+        if busy(node, id).await? {
+            return Ok(());
+        }
+        Some(facts)
     } else {
         None
     };
@@ -165,7 +189,33 @@ pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), F
                         | fastctx_types::turn_evidence::StopKind::ContextWindowExceeded
                 )
             }) {
-                facts.quota = Some(crate::turn_evidence::quota::read(node, id).await);
+                // The host can take a minute. Do not hold either gate while it
+                // answers or replay the retry checkpoint after that wait.
+                let Some(source) = crate::turn_evidence::quota::Source::stopped(node, id) else {
+                    return Ok(());
+                };
+                let before = generation(node, id);
+                drop(_place);
+                drop(_action);
+                let reading = crate::turn_evidence::quota::read(node, id).await;
+                let current = crate::turn_evidence::snapshot(node, id, facts.turn.clone(), false).await;
+                _action = gate.lock().await;
+                _place = node.places.using(id.as_str()).await;
+                if !source.still(node, id)
+                    || generation(node, id) != before
+                    || node.goals.views.lock().get(id) != Some(&view)
+                    || busy(node, id).await?
+                    || (normal && !quiet(node, id).await?)
+                {
+                    return Ok(());
+                }
+                // Job completions or a late stop may have changed the evidence.
+                let current = current?;
+                if current.stop != facts.stop || current.end != facts.end || current.waiting != facts.waiting {
+                    super::schedule(node, id.clone());
+                    return Ok(());
+                }
+                facts.quota = Some(reading);
             }
             if let Some(decision) = policy::ended(
                 &goal,
@@ -195,7 +245,18 @@ pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), F
             let facts = match observed.take() {
                 Some(facts) => facts,
                 None => {
-                    crate::turn_evidence::snapshot_locked(node, id, goal.runtime.settled_turn.clone(), false).await?
+                    let read;
+                    (_action, _place, read) =
+                        super::evidence::read(node, id, &gate, (_action, _place), goal.runtime.settled_turn.clone())
+                            .await?;
+                    let Some(facts) = read else {
+                        super::schedule(node, id.clone());
+                        return Ok(());
+                    };
+                    if !quiet(node, id).await? {
+                        return Ok(());
+                    }
+                    facts
                 }
             };
             waiting_known(&facts.waiting)?;

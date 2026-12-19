@@ -50,10 +50,10 @@ impl Reader {
 }
 
 /// `agent`'s login `dir` here, as `reader` may see it.
-pub(crate) fn report(node: &Node, agent: &str, dir: &Path, reader: &Reader) -> io::Result<UsageReport> {
+pub(crate) fn report(node: &Node, agent: &str, dir: &Path, reader: &Reader, lean: bool) -> io::Result<UsageReport> {
     let ledger = super::ledger(node, agent, dir);
     super::with_book(node, &ledger, |book| {
-        let report = made(agent, &ledger, book, reader, true)?;
+        let report = made(agent, &ledger, book, reader, true, lean)?;
         // Read whole for one who sees it whole, it is held against what the
         // login's record tells of the week (`told_checks`).
         if agent == "claude" && reader.only.is_none() {
@@ -76,7 +76,7 @@ pub(super) fn report_of(agent: &str, ledger: &Path, only: Option<&HubAccount>, o
     // What a week is reckoned to hold is kept beside the ledger it is of,
     // not among its copies.
     let reader = Reader { only: only.cloned(), managing: false, owner, may_reset: false };
-    made(agent, ledger, &mut book, &reader, false)
+    made(agent, ledger, &mut book, &reader, false, false)
 }
 
 /// The report of the ledger at `ledger`, loaded as `book`; with what the
@@ -87,6 +87,7 @@ fn made(
     book: &mut super::ledger::Book,
     reader: &Reader,
     reckon: bool,
+    lean: bool,
 ) -> io::Result<UsageReport> {
     let (only, owner) = (reader.only.as_ref(), reader.owner);
     let now = Timestamp::now();
@@ -95,18 +96,20 @@ fn made(
     let history = book.reset_history();
     let reckoned = (reckon && agent == "claude").then(|| super::reckoning::of(ledger, book, agent, now));
     let cut = reckoned.as_ref().map(Reckoned::edges).unwrap_or_default();
-    let mut entries = book.history.entries(ledger, since, now, book.reading.as_ref(), &history, &cut)?;
-    entries.extend(book.balances().into_iter().filter(|row| row.at() >= since));
+    // The chart gets its week sums from the reckoning. Do not construct
+    // another year's per-person shares or clone the readings just to clear them.
+    let cuts = super::history::Cuts { extra: &cut, with_windows: !(lean && reckoned.is_some()) };
+    let mut rows = book.history.gather(ledger, since, now, book.reading.as_ref(), &history, cuts)?;
+    rows.entries.extend(book.balances().into_iter().filter(|row| row.at() >= since));
     let resets = (owner && only.is_none()).then(|| {
         let mut resets: Vec<_> = history.iter().map(|(_, reset)| reset.clone()).collect();
         resets.sort_by_key(|reset| std::cmp::Reverse(reset.confirmed_at));
         resets
     });
     let managing = reader.managing && only.is_some();
-    let whole = managing.then(|| entries.clone());
-    let mut report = summarize(agent, only, now, book.reading.as_ref(), entries, &history, reckoned.as_ref())?;
-    if let Some(entries) = whole {
-        let whole = summarize(agent, None, now, book.reading.as_ref(), entries, &history, reckoned.as_ref())?;
+    let mut report = summarize(agent, only, now, book.reading.as_ref(), &rows, &history, reckoned.as_ref())?;
+    if managing {
+        let whole = summarize(agent, None, now, book.reading.as_ref(), &rows, &history, reckoned.as_ref())?;
         managed(&mut report, whole, only);
     }
     report.resets = resets;
@@ -130,7 +133,11 @@ fn managed(own: &mut UsageReport, whole: UsageReport, only: Option<&HubAccount>)
     let others = whole.people.into_iter().filter(|person| {
         person.account.as_ref() != only && person.week.tokens + person.week.usd.unwrap_or_default().0 > 0
     });
-    let sum = |sum: UsageSum| UsageSum { tokens: 0, usd: sum.usd };
+    let sum = |sum: UsageSum| UsageSum {
+        tokens: 0,
+        usd: sum.usd.map(|usd| usd.saturating_sub(sum.credits.unwrap_or_default())),
+        credits: None,
+    };
     own.people.extend(others.map(|person| UsagePerson {
         week: sum(person.week),
         fable: person.fable.map(sum),
@@ -145,10 +152,11 @@ pub(super) fn summarize(
     only: Option<&HubAccount>,
     now: Timestamp,
     reading: Option<&Reading>,
-    entries: Vec<Entry>,
+    rows: &super::history::Rows,
     resets: &[(Option<String>, fastctx_types::usage::UsageReset)],
     reckoned: Option<&Reckoned>,
 ) -> io::Result<UsageReport> {
+    let entries = &rows.entries;
     let day = now - SignedDuration::from_hours(24);
     let week = super::readings::week(reading, now);
     let in_week = |at: Timestamp| at >= week.start && at < week.end.max(now);
@@ -171,7 +179,7 @@ pub(super) fn summarize(
         }),
         _ => None,
     };
-    let spans = spans(&entries, week, resets);
+    let spans: &[Span] = if rows.with_windows { &rows.spans } else { &[] };
     let span_of = |at: Timestamp| {
         let index = spans.partition_point(|span| span.start <= at).checked_sub(1)?;
         (at < spans[index].end).then_some(index)
@@ -199,10 +207,9 @@ pub(super) fn summarize(
     let mut went: BTreeMap<u32, Tally> = BTreeMap::new();
     let mut all = Tally::default();
     let mut readings = Vec::new();
-    let boundaries = boundaries(&spans, week);
     for entry in entries {
         let at = entry.at();
-        if let Entry::Reading { windows, .. } = &entry {
+        if let Entry::Reading { windows, .. } = entry {
             if only.is_some() {
                 continue;
             }
@@ -212,7 +219,7 @@ pub(super) fn summarize(
                 .iter()
                 .filter(|window| {
                     !resets.iter().any(|(account, reset)| {
-                        *account == owner_of(&entry)
+                        *account == owner_of(entry)
                             && reset.window == window.name
                             && at >= reset.since
                             && at < reset.confirmed_at
@@ -222,7 +229,7 @@ pub(super) fn summarize(
                 .cloned()
                 .collect();
             if let Some(span) = span_of(at)
-                && owner_of(&entry) == spans[span].account
+                && owner_of(entry) == spans[span].account
                 && let Some(window) = windows.iter().find(|window| {
                     window.minutes == Some(10_080)
                         && window.resets_at.is_some_and(|reset| same(reset, spans[span].reset))
@@ -230,7 +237,7 @@ pub(super) fn summarize(
             {
                 reached[span] = Some(reached[span].unwrap_or(0).max(window.used_tenths));
             }
-            if in_week(at) && owner_of(&entry) == current_owner {
+            if in_week(at) && owner_of(entry) == current_owner {
                 readings.push(UsageReading { at, windows: windows.clone() });
             }
             continue;
@@ -241,9 +248,14 @@ pub(super) fn summarize(
             }
             let index = person(&who);
             let count = usage.tokens.total();
-            let hour = if matches!(entry, Entry::Summary { .. }) { at } else { bucket(at, &boundaries) };
-            hours.entry((hour, index)).or_default().add(count, usage.usd);
+            let hour = if matches!(entry, Entry::Summary { .. }) { at } else { bucket(at, &rows.boundaries) };
+            let bucket = hours.entry((hour, index)).or_default();
+            bucket.add(count, usage.usd);
+            if usage.credits() {
+                bucket.add_credits(usage.usd.unwrap_or_default());
+            }
             let on_fable = agent == "claude"
+                && !usage.credits()
                 && fastctx_hosts::claude::pricing::is_fable(&usage.model)
                 && usage.call.as_ref().is_none_or(|call| call.observed);
             if on_fable {
@@ -251,19 +263,26 @@ pub(super) fn summarize(
                 *spent = spent.saturating_add(usage.usd.unwrap_or(Usd::ZERO));
             }
             if let Some(span) = span_of(at) {
-                used.entry((span, index)).or_default().add(count, usage.usd);
-                *weights.entry((span, index)).or_default() += weight(agent, Some(&usage.tokens), usage.usd);
+                let amount = if usage.credits() { Some(Usd::ZERO) } else { usage.usd };
+                used.entry((span, index)).or_default().add(count, amount);
+                *weights.entry((span, index)).or_default() += weight(agent, Some(&usage.tokens), amount);
             }
             if at >= day {
                 daily.entry(index).or_default().add(count, usage.usd);
             }
             if in_week(at) {
-                weekly.entry(index).or_default().add(count, usage.usd);
+                let total = weekly.entry(index).or_default();
+                total.add(count, usage.usd);
+                if usage.credits() {
+                    total.add_credits(usage.usd.unwrap_or_default());
+                }
                 if on_fable {
                     fable.entry(index).or_default().add(count, usage.usd);
                 }
                 // In quota dollars, as it counts after the resets made by hand.
-                if let (Some(reckoned), Some(usd)) = (reckoned, usage.usd) {
+                if !usage.credits()
+                    && let (Some(reckoned), Some(usd)) = (reckoned, usage.usd)
+                {
                     let quota = if on_fable { super::reckoning::quota_of_fable(usd) } else { usd };
                     let quota = reckoned.counted(at, quota);
                     let counted = counted.entry(index).or_default();
@@ -278,6 +297,7 @@ pub(super) fn summarize(
         }
     }
     Ok(UsageReport {
+        history: None,
         people: people
             .into_iter()
             .enumerate()
@@ -364,8 +384,8 @@ fn weight(agent: &str, tokens: Option<&Tokens>, usd: Option<Usd>) -> f64 {
 /// week back from each reset of its seven-day window a reading had, each
 /// ended where the next began if that was sooner, as when another account
 /// logged in. Only weeks a reading recorded: none before the first.
-pub(super) fn spans(
-    entries: &[Entry],
+pub(super) fn spans<'a>(
+    entries: impl Iterator<Item = &'a Entry> + Clone,
     current: Week,
     resets: &[(Option<String>, fastctx_types::usage::UsageReset)],
 ) -> Vec<Span> {
@@ -373,7 +393,7 @@ pub(super) fn spans(
         return Vec::new();
     }
     let mut owners: Vec<_> = entries
-        .iter()
+        .clone()
         .filter_map(|row| match row {
             Entry::Account { at, account } => Some((*at, account.clone())),
             _ => None,
@@ -381,10 +401,9 @@ pub(super) fn spans(
         .collect();
     owners.sort_by_key(|(at, _)| *at);
     let mut periods: Vec<(Timestamp, Option<String>, Timestamp)> = entries
-        .iter()
         .filter_map(|entry| match entry {
             Entry::Reading { at, windows, account, .. } => {
-                let reset = super::readings::window(windows, 10_080)?.resets_at?;
+                let reset = super::readings::window(windows, 10_080, *at)?.resets_at?;
                 let account = account.clone().or_else(|| {
                     owners
                         .iter()

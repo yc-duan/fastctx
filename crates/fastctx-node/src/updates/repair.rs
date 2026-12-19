@@ -182,7 +182,8 @@ fn drive_checked(node: &Arc<Node>) -> Result<bool, String> {
             if !cleanup(node, request)? {
                 return Ok(true);
             }
-            return Ok(!newer_requested(node, &request.version));
+            // An acknowledged cancellation must not block unrelated updates.
+            return Ok(false);
         }
     }
     if let Some(report) = &report
@@ -287,7 +288,8 @@ fn drive_checked(node: &Arc<Node>) -> Result<bool, String> {
                         )
                     )
                 })
-                .map(|f| (f.version.clone(), held.attempt.delay.clone()))
+                .filter(|f| !super::application::open() || !super::application::handles(held.app.as_ref(), f))
+                .map(|f| (f.version.clone(), held.attempt.delay_for(f).cloned().unwrap_or_default()))
         };
         let failed_plan = fastctx_install::renewal::read(&node.root)
             .map_err(|e| e.to_string())?
@@ -313,14 +315,32 @@ fn drive_checked(node: &Arc<Node>) -> Result<bool, String> {
         }
     }
     let Some(mut pending) = pending else { return Ok(false) };
+    if pending.process.is_none() && (pending.by == "automatic retry" || pending.observed.is_some()) {
+        let delegated = {
+            let held = node.updates.held.lock();
+            super::application::open()
+                && held.attempt.failed.as_ref().is_some_and(|failed| {
+                    failed.version == pending.version && super::application::handles(held.app.as_ref(), failed)
+                })
+        };
+        if delegated || newer_requested(node, &pending.version) {
+            return Ok(false);
+        }
+    }
     if !pending.delay.ready(jiff::Timestamp::now()) {
         return Ok(!newer_requested(node, &pending.version));
     }
     if pending.process.as_ref().is_some_and(|p| fastctx_platform::is_alive(p).unwrap_or(true)) {
         return Ok(true);
     }
-    if node.updates.held.lock().fetching.is_some() || super::application::busy() {
-        return Ok(true);
+    {
+        let held = node.updates.held.lock();
+        if held.fetching.is_some()
+            || matches!(held.activity, Some(Stage::Installing { .. }))
+            || super::application::busy()
+        {
+            return Ok(true);
+        }
     }
     let target =
         fastctx_install::repair::target::select(&node.root, env!("CARGO_PKG_VERSION"), Some(&pending.version), None)
@@ -606,13 +626,18 @@ pub(super) fn scheduled(node: &Arc<Node>) {
     }
 }
 
-pub(super) fn retry_at(node: &Node) -> Option<jiff::Timestamp> {
-    read_json::<Pending>(&path(node)).ok().flatten().filter(|p| !p.cancelled).and_then(|p| p.delay.next)
+pub(super) fn retry_at(node: &Node, version: &str) -> Option<jiff::Timestamp> {
+    read_json::<Pending>(&path(node))
+        .ok()
+        .flatten()
+        .filter(|p| p.version == version && !p.cancelled)
+        .and_then(|p| p.delay.next)
 }
 
 fn newer_requested(node: &Node, version: &str) -> bool {
     let state = super::state(node);
-    state.automatic.as_ref().filter(|_| state.auto).is_some_and(|v| release(v) > release(version))
+    state.take.as_ref().is_some_and(|v| release(v) > release(version))
+        || state.automatic.as_ref().filter(|_| state.auto).is_some_and(|v| release(v) > release(version))
         || node.links().iter().any(|link| {
             link.versions()
                 .is_some_and(|n| n.due.get(&link.name()).is_some_and(|d| release(&d.version) > release(version)))

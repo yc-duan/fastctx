@@ -125,7 +125,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let (b, b_node) = node(base, B, "owner", listen).await?;
     let home = base.join("codex");
     let agent: AgentName = "codex".parse()?;
-    world.add_agent_login(A.parse()?, agent.clone(), home.clone()).await?;
+    registration::add_login(&world, A, &agent, &home).await?;
     world.change_agent_login(A.parse()?, agent.clone(), home.clone(), true, true, true, None, Some(true)).await?;
     let accounts = ask(&a, json!({"call": "accounts"})).await?;
     let hub_id = accounts["hubs"][0]["hub"].as_str().context("the hub's id")?.to_string();

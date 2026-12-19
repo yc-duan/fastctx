@@ -382,10 +382,6 @@ pub(crate) struct HistoryRead {
     /// each record stopped short).
     pub refused: bool,
     pub frozen: Vec<std::collections::HashSet<String>>,
-    /// For a read heard apart (`history_apart`): what was under way as its
-    /// events began, and the mark of the last event told before them.
-    pub snapshots: Vec<Arc<crate::watch::Marked>>,
-    pub at: Option<fastctx_types::session::Mark>,
 }
 
 /// How a read of a resident's history hears its events from then on.
@@ -393,8 +389,6 @@ pub(crate) struct HistoryRead {
 enum Hearing {
     /// As a viewer, what is under way first among them.
     Viewer,
-    /// As a viewer, what is under way apart, with where the events begin.
-    Apart,
     /// Without viewing it.
     Quiet,
 }
@@ -552,12 +546,6 @@ pub(crate) async fn recorded_kept(
     read.await.map_err(|failure| as_deleted(node, resident, failure))
 }
 
-/// A resident's history for a viewer, its events from then on heard apart
-/// from what is under way, with where they begin.
-pub(crate) async fn history_apart(node: &Arc<Node>, resident: &ResidentId) -> Result<HistoryRead, Failure> {
-    read_here(node, resident, Hearing::Apart).await.map_err(|failure| as_deleted(node, resident, failure))
-}
-
 /// A read that failed as the conversation was being deleted, or once it is
 /// gone, says so, not what its host or its files said as they went.
 fn as_deleted(node: &Node, resident: &ResidentId, failure: Failure) -> Failure {
@@ -578,13 +566,9 @@ async fn read_here(node: &Arc<Node>, resident: &ResidentId, hearing: Hearing) ->
     if !about.world_managed() {
         return Err(Failure::refused(crate::speech::OWN_SESSION));
     }
-    let (mut events, snapshots, at) = match hearing {
-        Hearing::Viewer => (node.watchers.watch(resident), Vec::new(), None),
-        Hearing::Quiet => (node.watchers.watch_quietly(resident), Vec::new(), None),
-        Hearing::Apart => {
-            let followed = node.watchers.follow(resident, None);
-            (followed.events, followed.snapshots, Some(followed.at))
-        }
+    let mut events = match hearing {
+        Hearing::Viewer => node.watchers.watch(resident),
+        Hearing::Quiet => node.watchers.watch_quietly(resident),
     };
     let directory = node.world.conversation(resident);
     let preparing = directory.clone();
@@ -665,7 +649,7 @@ async fn read_here(node: &Arc<Node>, resident: &ResidentId, hearing: Hearing) ->
         }
         _ => Vec::new(),
     };
-    Ok(HistoryRead { history, pending, events, unread, unsettled, unavailable, refused, frozen, snapshots, at })
+    Ok(HistoryRead { history, pending, events, unread, unsettled, unavailable, refused, frozen })
 }
 
 /// The history of `recorded`, what the World kept, and `hosted`, what its
@@ -1039,7 +1023,10 @@ impl Told {
         if self.last.is_some() && !self.due {
             // A change of words kept moves no resident: while some are kept
             // or it works, it is looked at again every few seconds too.
-            let unsettled = self.last.as_ref().is_some_and(|(busy, _, kept, _)| *busy || !kept.is_empty());
+            let unsettled = self
+                .last
+                .as_ref()
+                .is_some_and(|(busy, _, kept, _)| *busy || kept.iter().any(|input| input.undelivered.is_none()));
             let again =
                 async { if unsettled { tokio::time::sleep(LOOK_AGAIN).await } else { std::future::pending().await } };
             let others = self.others;
@@ -1153,6 +1140,25 @@ fn kept(node: &Node, resident: &ResidentId) -> Vec<fastctx_types::session::KeptW
     pending
         .into_iter()
         .map(|pending| {
+            if let fastctx_types::residents::Notice::World {
+                fact: fastctx_types::residents::WorldFact::DeliveryFailed { job, .. },
+                ..
+            } = &pending.delivery.notice
+            {
+                return KeptWords {
+                    id: pending.delivery.id,
+                    state: WordsState::Waiting,
+                    undelivered: Some(Box::new(fastctx_types::session::Undelivered {
+                        at: pending.delivery.at,
+                        job: job.as_deref().cloned(),
+                    })),
+                    host_retry: None,
+                    queued: None,
+                    for_memory: false,
+                    for_callee: false,
+                    starting: None,
+                };
+            }
             let first = pending.delivery.notice.along().is_none()
                 && (pending.state == PendingState::Waiting || waits && pending.state == PendingState::Waking);
             let progress = crate::lifecycle::retry::progress_now(node, resident, &pending.delivery.id).ok().flatten();
@@ -1192,6 +1198,7 @@ fn kept(node: &Node, resident: &ResidentId) -> Vec<fastctx_types::session::KeptW
             };
             KeptWords {
                 id: pending.delivery.id,
+                undelivered: None,
                 state: match pending.state {
                     PendingState::Waiting if !retrying && !managed => WordsState::Waiting,
                     _ => WordsState::Handing,
@@ -1354,7 +1361,7 @@ pub async fn open_here(
         // Whom it is born working for, and by what right, is read as it is
         // born (`assists::born_as`).
         let (listing, agent, chosen, working) = (node.clone(), agent.clone(), choices.home.clone(), acting.clone());
-        fastctx_platform::task::blocking(move || {
+        crate::assists::preparing(node, &acting, move || {
             let home = crate::homes::listed(&listing, agent.as_str(), chosen.as_deref())?;
             let born_as = crate::assists::born_as(&listing, &working, &agent, home.as_deref())?;
             let login = if agent.as_str() == "codex" {
@@ -1407,7 +1414,8 @@ pub async fn open_here(
         .await?;
     }
     let origin = Origin::User;
-    let _birth = crate::here::born(node, &id, opened.acting.clone(), origin.clone(), agent.as_str(), opened.home.as_deref());
+    let _birth =
+        crate::here::born(node, &id, opened.acting.clone(), origin.clone(), agent.as_str(), opened.home.as_deref());
     crate::session_options::keep(node, &id, &options).await?;
     // What it is told of its machines and folders goes into the instructions
     // its thread starts with.
@@ -1467,6 +1475,8 @@ pub async fn open_here(
         first_words: None,
         last_said: None,
         last_compacted: false,
+        last_end: None,
+        latest_input: None,
         last_heard_user: None,
         asked: None,
         told: None,

@@ -170,6 +170,12 @@ impl Reading {
     }
 
     /// What it kept: the store and what was taken of the host's events.
+    /// A read-only visitor does not offer objects to an asset producer.
+    pub(crate) fn without_upload(mut self) -> Self {
+        self.library = None;
+        self
+    }
+
     pub(crate) fn finish(self) -> (Spill, Kept) {
         (self.spill, Kept { names: self.names, ..self.kept })
     }

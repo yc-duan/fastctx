@@ -33,14 +33,17 @@ export function installHints(): void {
     bubble.className = "touch-hint";
     bubble.setAttribute("role", "tooltip");
     bubble.textContent = text;
+    bubble.setAttribute("popover", "manual");
     document.body.append(bubble);
+    bubble.showPopover?.();
     const box = target.getBoundingClientRect();
     const width = bubble.offsetWidth;
     const left = Math.min(Math.max(8, box.left + box.width / 2 - width / 2), innerWidth - width - 8);
     const above = box.top - bubble.offsetHeight - 8;
     bubble.style.left = `${left}px`;
     // Not under the status bar, which a phone draws over the page.
-    bubble.style.top = `${above >= safeTop() + 8 ? above : box.bottom + 8}px`;
+    const y = above >= safeTop() + 8 ? above : box.bottom + 8;
+    bubble.style.top = `${Math.max(safeTop() + 8, Math.min(y, innerHeight - bubble.offsetHeight - 8))}px`;
     const shown = bubble;
     layerOpened({ isOpen: () => shown.isConnected, close: hide });
   });

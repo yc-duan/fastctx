@@ -1,0 +1,64 @@
+.tp-page .page-head-title { align-items: center; }
+.tp-page .prof-account { min-width: 0; position: relative; }
+.tp-page .agents-pick { max-width: 100%; }
+.tp-body {
+  flex: 1;
+  padding: var(--space-3) max(var(--gutter), calc((100% - var(--page-measure)) / 2)) max(var(--safe-bottom), var(--space-8));
+  overflow-wrap: anywhere;
+}
+.tp-roles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--page-chapter-gap);
+}
+.tp-feature {
+  display: grid;
+  grid-row: span 5;
+  grid-template-rows: subgrid;
+  min-width: 0;
+  align-items: start;
+}
+.tp-feature figure {
+  display: grid;
+  align-items: center;
+  margin: 0 0 var(--space-2);
+  height: clamp(98px, 14dvh, 145px);
+}
+.tp-feature figure svg { width: auto; max-width: 100%; height: 100%; }
+.tp-feature header, .tp-choose {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.tp-feature h2 { font: var(--size-head)/var(--leading-heading) var(--font-emphasis); color: var(--text-strong); margin: 0; }
+.tp-feature p { margin: 0; line-height: var(--leading-prose); }
+.tp-feature [role=status], .tp-where, .tp-note, .tp-choose small { color: var(--text-2); }
+.tp-feature [role=status].is-on { color: var(--accent-bright); }
+.tp-choose {
+  width: 100%;
+  min-height: 54px;
+  padding: var(--space-3) var(--space-4);
+  background: var(--fill);
+  border-radius: var(--radius-m);
+  transition: background-color var(--hover) var(--ease);
+  text-align: start;
+}
+.tp-choose span { min-width: 0; }
+.tp-choose small { display: block; font-size: var(--size-fine); padding-top: var(--space-1); }
+.tp-choose .glyph { flex: none; rotate: 180deg; }
+.tp-choose:disabled { color: var(--text-3); }
+.tp-choose:not(:disabled):hover { background: var(--fill-strong); }
+.tp-where { font-size: var(--size-fine); }
+.tp-note { margin: var(--space-8) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--rule); }
+
+@container cset (max-width: 45em) {
+  .tp-roles { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-8); }
+  .tp-feature { display: grid; grid-row: auto; grid-template-rows: auto; grid-template-columns: minmax(0, 1fr) 26%; gap: var(--space-2) var(--space-3); }
+  .tp-feature header, .tp-choose, .tp-where { grid-column: 1/-1; }
+  .tp-feature figure { grid-row: 2; grid-column: 2; height: auto; margin: 0; align-self: center; }
+  .tp-feature figure svg { width: 100%; height: auto; }
+  .tp-body { padding-top: var(--space-1); }
+  .tp-feature h2 { font-size: var(--size-h2); }
+  .tp-choose { min-height: 44px; padding-block: 10px; }
+}

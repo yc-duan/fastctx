@@ -33,7 +33,7 @@ pub(super) fn preview(event: &SessionEvent) -> Option<Value> {
         rows(&mut held, text, entries);
         let mut cut = serde_json::to_value(&held).ok()?;
         shorten(&mut cut, text, entries);
-        if serde_json::to_vec(&cut).ok()?.len() > BYTES {
+        if fastctx_types::json_size(&cut).ok()? > BYTES {
             return None;
         }
         let read: SessionEvent = serde_json::from_value(cut.clone()).ok()?;
@@ -70,7 +70,14 @@ fn pictures(event: &mut SessionEvent) {
         return;
     };
     if let What::Tool(tool) = &mut item.what {
-        tool.output.retain(|content| !matches!(content, Content::Image { .. }));
+        tool.output.retain(|content| match content {
+            Content::Image { .. } | Content::Other { .. } => false,
+            Content::ImageUrl { url } | Content::AudioUrl { url } => !url.starts_with("data:"),
+            _ => true,
+        });
+        if super::stored::carries(&tool.input) {
+            tool.input = Value::Null;
+        }
     }
 }
 

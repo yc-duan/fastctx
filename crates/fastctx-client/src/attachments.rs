@@ -210,6 +210,23 @@ impl World {
         attachments: Vec<Attachment>,
         choices: fastctx_types::agents::Choices,
     ) -> Result<Said, Error> {
+        self.open_with_progress(agent, town, node, text, options, attachments, choices, None::<fn()>).await
+    }
+
+    /// An interface with a pending state can keep tracking this opening
+    /// after telling the user it has no confirmation yet.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn open_with_progress(
+        &self,
+        agent: fastctx_types::AgentName,
+        town: Option<fastctx_types::TownName>,
+        node: Option<Written>,
+        text: String,
+        options: fastctx_types::agents::SessionOptions,
+        attachments: Vec<Attachment>,
+        choices: fastctx_types::agents::Choices,
+        waiting: Option<impl FnOnce()>,
+    ) -> Result<Said, Error> {
         let call = Call::Open {
             agent,
             town,
@@ -220,7 +237,11 @@ impl World {
             attachments,
             choices,
         };
-        match self.call(call).await?.0 {
+        let (reply, _) = match waiting {
+            Some(waiting) => crate::interaction::follow_opening(self, call, waiting).await,
+            None => self.call(call).await,
+        }?;
+        match reply {
             Reply::Opened { resident, landed } => Ok(Said { to: resident, landed, delivery: None }),
             other => Err(Error::Unexpected(format!("{other:?}"))),
         }
@@ -254,7 +275,7 @@ pub async fn describe(path: &std::path::Path) -> std::io::Result<UploadFile> {
 
 /// A file's kind by the ending of its name, for those an interface shows
 /// by kind; anything else is bytes.
-fn media_type_of(name: &str) -> &'static str {
+pub fn media_type_of(name: &str) -> &'static str {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase()).unwrap_or_default();
     match ending.as_str() {
         "png" => "image/png",
@@ -264,6 +285,17 @@ fn media_type_of(name: &str) -> &'static str {
         "bmp" => "image/bmp",
         "avif" => "image/avif",
         "svg" => "image/svg+xml",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "aac" => "audio/aac",
         "pdf" => "application/pdf",
         "txt" | "log" => "text/plain",
         "md" | "markdown" => "text/markdown",
@@ -280,7 +312,35 @@ const IN_ATTACHMENT: &str = "(The full text is in the attached file.)";
 /// one in English.
 const TEXT_FILE: &str = "Pasted text.txt";
 
+fn text_file(bytes: &[u8]) -> UploadFile {
+    UploadFile {
+        name: TEXT_FILE.into(),
+        media_type: "text/plain;charset=utf-8".into(),
+        size: bytes.len() as u64,
+        sha256: sha256(bytes),
+    }
+}
+
 impl World {
+    /// Put long input on the shared draft so the normal queue and file
+    /// placement rules apply even while another turn is running.
+    pub async fn attach_long_text(
+        &self,
+        resident: fastctx_types::ResidentId,
+        machine: Option<Written>,
+        epoch: u64,
+        text: &str,
+    ) -> Result<(&'static str, fastctx_types::composer::UploadResult), Error> {
+        let scope = fastctx_types::composer::UploadScope {
+            operation: crate::composer::watch_id()?,
+            target: fastctx_types::composer::Target::Draft,
+            epoch,
+        };
+        let bytes = text.as_bytes();
+        let uploaded = self.upload_composer(resident, machine, text_file(bytes), scope, bytes).await?;
+        Ok((IN_ATTACHMENT, uploaded))
+    }
+
     /// Words longer than an input box holds, as an input box sends them
     /// (design §28.49): uploaded to `target` on `node` as a text attachment,
     /// with a line beside it; shorter ones as they are. The upload is the
@@ -295,12 +355,7 @@ impl World {
             return Ok((text, Vec::new()));
         }
         let bytes = text.into_bytes();
-        let file = UploadFile {
-            name: TEXT_FILE.into(),
-            media_type: "text/plain;charset=utf-8".into(),
-            size: bytes.len() as u64,
-            sha256: sha256(&bytes),
-        };
+        let file = text_file(&bytes);
         let attachment = self.upload(target, node, file, bytes.as_slice()).await?;
         Ok((IN_ATTACHMENT.into(), vec![attachment]))
     }

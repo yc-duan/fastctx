@@ -39,6 +39,7 @@ type Reading = { kind: "reading" } | { kind: "failed"; detail: string } | { kind
 export class McpImport {
   private readonly sheet = new Sheet("mcp-sheet mcp-import");
   private opening: ImportOpening | null = null;
+  private round = 0;
   private machine: string | null = null;
   private reading: Reading = { kind: "reading" };
   private problem: string | null = null;
@@ -70,6 +71,12 @@ export class McpImport {
     };
   }
 
+  dismiss(): void {
+    this.opening = null;
+    this.round++;
+    this.sheet.dismiss();
+  }
+
   open(opening: ImportOpening): void {
     this.opening = opening;
     this.problem = null;
@@ -83,13 +90,14 @@ export class McpImport {
   private async read(): Promise<void> {
     const opening = this.opening;
     const machine = this.machine;
+    const round = ++this.round;
     if (!opening || !machine) return;
     this.reading = { kind: "reading" };
     this.problem = null;
     this.draw();
     try {
       const reply = await opening.calls.mcp(opening.login.hubName, opening.login.account, { do: "candidates", machine });
-      if (this.machine !== machine) return;
+      if (this.round !== round || this.opening !== opening) return;
       if (reply.reply !== "candidates") throw new Error(reply.reply);
       const names = new Set(opening.taken);
       const candidates = reply.servers.map((found): Candidate => {
@@ -101,7 +109,8 @@ export class McpImport {
       });
       this.reading = { kind: "read", machine: reply.machine, candidates };
     } catch (error) {
-      if (this.machine === machine) this.reading = { kind: "failed", detail: detailOf(error) };
+      if (this.round !== round || this.opening !== opening) return;
+      this.reading = { kind: "failed", detail: detailOf(error) };
     }
     this.draw();
     this.sheet.anew();
@@ -174,14 +183,17 @@ export class McpImport {
           name: one.found.name,
           as_name: one.name,
         });
+        if (opening !== this.opening) return;
         one.ticked = false;
         one.had = true;
         kept += 1;
       }
+      if (opening !== this.opening) return;
       this.sheet.busy = false;
       this.sheet.close();
       opening.done();
     } catch (error) {
+      if (opening !== this.opening) return;
       this.sheet.busy = false;
       this.problem = this.words.import.failed;
       this.problemWhy = detailOf(error);

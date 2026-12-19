@@ -207,10 +207,27 @@ async fn heard(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
         .map_err(|error| Failure::new(error.to_string()))
 }
 
-/// Refreshes the plan projection without advancing the conversation's observed
-/// revision. A native conversation with several accounts selects one by reading
-/// its plan explicitly; context must not choose an account on its behalf.
-pub(crate) async fn context(node: &Arc<Node>, id: &ResidentId, acting: &Acting) -> Result<(), Failure> {
+pub(crate) enum Projection {
+    Current,
+    Deferred(String),
+}
+
+/// A turn can proceed with its last plan while the background reader
+/// catches up. Only a completed read satisfies the current revision.
+pub(crate) async fn context(node: &Arc<Node>, id: &ResidentId, acting: &Acting) -> Result<bool, Failure> {
+    match project(node, id, acting).await? {
+        Projection::Current => Ok(true),
+        Projection::Deferred(_) => {
+            crate::context::request_plan(node, id);
+            Ok(false)
+        }
+    }
+}
+
+/// Refreshes the plan without advancing the conversation's observed revision.
+/// A native conversation with several accounts selects one by reading its
+/// plan explicitly. Context must not choose an account on its behalf.
+pub(crate) async fn project(node: &Arc<Node>, id: &ResidentId, acting: &Acting) -> Result<Projection, Failure> {
     let previous = observed::load(node, id).await?;
     let selected = previous.as_ref().map(|seen| seen.account.clone()).or_else(|| only_account(node, acting));
     let Some(scope) = selected else { return unavailable(node, id).await };
@@ -227,10 +244,11 @@ pub(crate) async fn context(node: &Arc<Node>, id: &ResidentId, acting: &Acting) 
         return unavailable(node, id).await;
     }
     let whose = Address { machine: node.machine(), resident: id.clone() };
-    let Some(generation) = node.plan_reads.begin(id, &scope, &whose) else { return Ok(()) };
-    // A hub that does not answer now changed nothing: the conversation keeps
-    // the plan it was told, and a later refresh reads it again.
-    let Ok(mut page) = link.plan_read_of(&scope.account, &whose).await else { return Ok(()) };
+    let Some(generation) = node.plan_reads.begin(id, &scope, &whose) else { return Ok(Projection::Current) };
+    let mut page = match link.plan_read_of(&scope.account, &whose).await {
+        Ok(page) => page,
+        Err(why) => return Ok(Projection::Deferred(why)),
+    };
     // Another's is not this one's to see, nor its version this one's to
     // write over.
     if link.plan_of_another(&page, &whose).is_some() {
@@ -244,11 +262,12 @@ pub(crate) async fn context(node: &Arc<Node>, id: &ResidentId, acting: &Acting) 
         .map_err(|error| Failure::new(error.to_string()))?;
     crate::context::plan(node, id, &page, &version).await.map_err(|error| Failure::new(error.to_string()))?;
     node.plan_reads.done(id, generation);
-    Ok(())
+    Ok(Projection::Current)
 }
 
-async fn unavailable(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
-    crate::context::plan_unavailable(node, id).await.map_err(|error| Failure::new(error.to_string()))
+async fn unavailable(node: &Arc<Node>, id: &ResidentId) -> Result<Projection, Failure> {
+    crate::context::plan_unavailable(node, id).await.map_err(|error| Failure::new(error.to_string()))?;
+    Ok(Projection::Current)
 }
 
 /// Writes `markdown`, what the plan file of the conversation `id` holds
@@ -389,6 +408,14 @@ pub(crate) fn records_allowed(
     request: &fastctx_types::account_records::Request,
 ) -> Result<(), Failure> {
     use fastctx_types::account_records::Request;
+    if (request.kind() == fastctx_types::memories::KIND || fastctx_types::background::private_kind(request.kind())) && !matches!(caller, Caller::User) {
+        return Err(Failure::refused("personal memories are managed by the signed-in user"));
+    }
+    if matches!(request.kind(), fastctx_types::storage::KIND | fastctx_types::storage::FILE_KIND)
+        && !matches!(caller, Caller::User)
+    {
+        return Err(Failure::refused("storage records belong to the signed-in person"));
+    }
     // A goal changes only through the goal command's restricted state entry; a
     // resident or page writing the record directly would bypass that (the goal
     // runtime's own provider reaches the record below this gate, not through it).
@@ -398,13 +425,8 @@ pub(crate) fn records_allowed(
     {
         return Err(Failure::refused(fastctx_types::goals::words::DIRECT_RECORD));
     }
-    // Sentinels and their settings change only through the sentinel command and
-    // the user's settings; their home is the account's word that a machine may act for it.
-    if [fastctx_sentinel::lifecycle::KIND, fastctx_types::sentinel_settings::RECORD_KIND].contains(&request.kind())
-        && matches!(request, Request::Write { .. } | Request::Delete { .. })
-        && matches!(caller, Caller::Resident(_))
-    {
-        return Err(Failure::refused(fastctx_sentinel::words::DIRECT_RECORD));
+    if matches!(request.kind(),"sentinel" | "sentinel-settings") {
+        return Err(Failure::not_run(crate::retired::CLOSED));
     }
     // What a source holds is written by its computer's node alone.
     if request.kind() == fastctx_types::skill_sources::SOURCE_KIND
@@ -420,7 +442,9 @@ pub(crate) fn records_allowed(
     {
         return Err(Failure::refused(fastctx_types::skills::words::USER_ONLY));
     }
-    if request.kind() != plan::KIND || matches!(request, Request::Read { .. } | Request::List { .. }) {
+    if request.kind() != plan::KIND
+        || matches!(request, Request::MemoryPage { .. } | Request::ReadOnce { .. } | Request::Read { .. } | Request::List { .. })
+    {
         return Ok(());
     }
     if let Caller::Resident(address) = caller

@@ -86,6 +86,9 @@ pub(crate) struct Header {
     pub at: Timestamp,
     pub end: End,
     pub settles_queue: bool,
+    /// Frozen before the control can leave the queue, including on restart.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub idle_compaction: bool,
     pub queue_order: u64,
     pub reader_revision: i64,
     pub reader_count: u64,
@@ -120,6 +123,7 @@ pub(crate) struct Initial {
     pub end: TurnEnd,
     pub ended_at: Option<Timestamp>,
     pub settles_queue: bool,
+    pub idle_compaction: bool,
     pub imported: Option<(Timestamp, u64)>,
     pub usage: Option<crate::usage::terminal_record::Record>,
 }
@@ -199,6 +203,7 @@ fn publish_now(
         committed();
         return Ok(Published { header, first: false });
     }
+    let idle_compaction = initial.as_ref().is_some_and(|outcome| outcome.idle_compaction);
     let (ended_at, settles_queue, imported) = initial
         .as_ref()
         .map(|initial| (initial.ended_at, initial.settles_queue, initial.imported))
@@ -280,6 +285,7 @@ fn publish_now(
                         at: imported.map(|(at, _)| at).unwrap_or_else(Timestamp::now),
                         end,
                         settles_queue,
+                        idle_compaction,
                         queue_order,
                         reader_revision: 0,
                         reader_count: 0,
@@ -493,7 +499,7 @@ pub(crate) fn effects_complete(rows: &records::Rows<'_>, turn: &str) -> Result<(
 
 pub(crate) fn settle_work(rows: &records::Rows<'_>, turn: &str) -> Result<bool> {
     let header = rows.get::<Header>(FAMILY, turn)?.ok_or_else(|| corrupt("terminal header is missing"))?;
-    if !header.effects_complete || !unowed(rows, turn, 1)?.is_empty() {
+    if !header.effects_complete || !unowed(rows, turn, 1)?.is_empty() || crate::codex::steering::pending(rows, turn)? {
         return Ok(false);
     }
     rows.connection()

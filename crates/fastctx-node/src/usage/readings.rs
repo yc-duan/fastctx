@@ -142,21 +142,17 @@ pub(super) fn record(
     Ok(true)
 }
 
-pub(super) fn last_reading(node: &Node, path: &Path) -> Option<Reading> {
-    super::with_book(node, path, |book| Ok(book.reading.clone())).unwrap_or_else(|error| {
-        node.log.line(format_args!("reading usage windows: {error}"));
-        None
-    })
-}
-
-/// The window of `minutes` that is most used: an account with several
-/// allowances of one length, as Codex's buckets, is held by the tightest.
-pub(super) fn window(windows: &[LimitWindow], minutes: u32) -> Option<&LimitWindow> {
-    windows.iter().filter(|window| window.minutes == Some(minutes)).max_by_key(|window| window.used_tenths)
+/// Use the most consumed current bucket at the time of this reading.
+/// If all buckets have expired, the last reset still anchors the next week.
+pub(super) fn window(windows: &[LimitWindow], minutes: u32, at: Timestamp) -> Option<&LimitWindow> {
+    windows
+        .iter()
+        .filter(|window| window.minutes == Some(minutes))
+        .max_by_key(|window| (window.resets_at.is_none_or(|end| end > at), window.used_tenths))
 }
 
 pub(super) fn week(reading: Option<&Reading>, now: Timestamp) -> Week {
-    let weekly = reading.and_then(|(_, windows)| window(windows, WEEK_MINUTES));
+    let weekly = reading.and_then(|(_, windows)| window(windows, WEEK_MINUTES, now));
     let reset = weekly.and_then(|w| w.resets_at);
     let week = SignedDuration::from_secs(super::WEEK_SECONDS);
     match reset {
@@ -230,8 +226,8 @@ mod tests {
     }
 
     fn stands(book: &Book, minutes: u32) -> (u32, Timestamp) {
-        let (_, windows) = book.reading.as_ref().expect("a reading");
-        let found = super::window(windows, minutes).expect("the window");
+        let (at, windows) = book.reading.as_ref().expect("a reading");
+        let found = super::window(windows, minutes, *at).expect("the window");
         (found.used_tenths, found.resets_at.expect("its reset"))
     }
 

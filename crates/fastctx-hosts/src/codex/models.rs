@@ -70,19 +70,28 @@ pub(super) async fn models(server: &AppServer, home: &Path) -> Result<Vec<AgentM
 /// Each model's context window and the most it may be set to, as the catalog
 /// Codex keeps in its home from its service lists them: `model/list` does
 /// not say. A catalog it has not written yet leaves them unsaid.
+#[derive(Deserialize)]
+struct Catalog {
+    models: Vec<Entry>,
+}
+#[derive(Deserialize)]
+struct Entry {
+    slug: String,
+    context_window: Option<u64>,
+    max_context_window: Option<u64>,
+}
+fn catalog(home: &Path) -> Option<Catalog> {
+    let bytes = std::fs::read(home.join("models_cache.json")).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub(super) fn maximum(home: &Path, slug: &str) -> Option<u64> {
+    let entry = catalog(home)?.models.into_iter().find(|e| e.slug == slug)?;
+    entry.max_context_window.or(entry.context_window).filter(|window| *window > 0)
+}
+
 fn windows(home: &Path, models: &mut [AgentModel]) {
-    #[derive(Deserialize)]
-    struct Catalog {
-        models: Vec<Entry>,
-    }
-    #[derive(Deserialize)]
-    struct Entry {
-        slug: String,
-        context_window: Option<u64>,
-        max_context_window: Option<u64>,
-    }
-    let Ok(bytes) = std::fs::read(home.join("models_cache.json")) else { return };
-    let Ok(catalog) = serde_json::from_slice::<Catalog>(&bytes) else { return };
+    let Some(catalog) = catalog(home) else { return };
     for model in models {
         if let Some(entry) = catalog.models.iter().find(|entry| entry.slug == model.model) {
             model.context_window = entry.context_window.or(entry.max_context_window);

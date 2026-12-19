@@ -13,6 +13,7 @@ What the "model" does is said in the latest user input, by markers:
     [[calls: SERVER/TOOL ...]]  call each MCP tool named, one after another, then answer with what
                        each returned: `called: SERVER/TOOL=WHAT; ...`, an `mcp-zoo/...` answer where
                        the output holds one, else its first words
+    [[history: SEED]]  send a large reproducible reply for the background transfer drill
     [[slow: SECONDS]]  wait that long before answering
     [[hang]]           never answer: the stream opens and nothing comes on it
     [[fail]]           answer with an HTTP 500
@@ -25,6 +26,8 @@ carries them twice in everything it asks afterwards.
 
     python scripts/model_mock.py [PORT]   runs one in the foreground, for trying it by hand
 """
+import base64
+import random
 import collections
 import json
 import re
@@ -34,7 +37,7 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARKER = re.compile(r"\[\[(run|later|slow|hang|fail|tell|note|calls)(?::\s*(.*?))?\]\]", re.S)
+MARKER = re.compile(r"\[\[(run|later|slow|hang|fail|tell|note|calls|history)(?::\s*(.*?))?\]\]", re.S)
 ZOO_ANSWER = re.compile(r"mcp-zoo/[\w.-]+/[\w-]+")
 MARKED = re.compile(r"#w\d+\b")
 
@@ -103,6 +106,18 @@ class Mock:
 
     def respond(self, handler, request):
         items = request.get("input") or []
+        raw = last_user_text(items)
+        if "PLACEMENT_GOAL_CANARY" in raw and raw.startswith("{"):
+            try:
+                review = json.loads(raw)
+            except ValueError:
+                review = {}
+            if review.get("objective") == "PLACEMENT_GOAL_CANARY":
+                self.goal_evidence = (review.get("cause") == "blocked" and
+                    "PLACEMENT_BLOCKED_CANARY" in str(review.get("blocked_claim")) and
+                    bool(review.get("recorded_actions")) and not request.get("tools"))
+                return stream(handler, [message(json.dumps({"result": "stand", "looked": "", "saw": "",
+                                                           "reason": "PLACEMENT_REVIEW_CANARY"}))])
         text = last_user_text(items)
         found = MARKER.search(text or "")
         # Once the World's tool has answered, the turn's answer follows it;
@@ -129,6 +144,10 @@ class Mock:
             start(handler)
             time.sleep(600)
             return
+        if kind == "history":
+            source = random.Random(argument)
+            return stream(handler, [message(base64.b64encode(source.randbytes(768 * 1024)).decode("ascii"))
+                                    for _ in range(12)])
         if kind == "slow":
             time.sleep(float(argument or "5"))
             return stream(handler, [message("ok")])

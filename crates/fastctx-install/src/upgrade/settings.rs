@@ -20,10 +20,12 @@ pub(super) fn inspect(root: &Path, plan: &mut Plan) {
         plan.leave(&path, "not the released legacy settings schema; preserved");
         return;
     }
-    let version = source
-        .item(&["last_seen_version"])
-        .and_then(|item| item.as_str())
-        .or_else(|| source.item(&["applied", "version"]).and_then(|item| item.as_str()));
+    // The installer still needs the receipt, and a reviewed takeover
+    // must be able to save the original file byte for byte.
+    if source.item(&["applied"]).is_some() {
+        return;
+    }
+    let version = source.item(&["last_seen_version"]).and_then(|item| item.as_str());
     let canonical_shell = ["enabled", "job_storage_limit_mib", "max_running_jobs", "job_list_limit"]
         .iter()
         .all(|key| source.item(&["fastshell", key]).is_some());
@@ -35,7 +37,7 @@ pub(super) fn inspect(root: &Path, plan: &mut Plan) {
         plan.leave(&path, "settings name a version outside 0.1.0 through 0.2.6; preserved");
         return;
     }
-    if source.item(&["applied"]).is_none() && !files::plain(&snapshot) {
+    if !files::plain(&snapshot) {
         if plan.quiet(&path, false) && plan.unused(&path, true) {
             plan.archive(&path, "settings", "legacy settings with named data retained unchanged");
         }
@@ -111,7 +113,7 @@ pub(super) fn inspect(root: &Path, plan: &mut Plan) {
         }
     };
     let user_settings =
-        parsed.doc.as_table().iter().any(|(key, _)| !["schema_version", "applied", "last_seen_version"].contains(&key));
+        parsed.doc.as_table().iter().any(|(key, _)| !["schema_version", "last_seen_version"].contains(&key));
     // Keep the version watermark with retained preferences so subsequent
     // starts can still attribute the remaining legacy settings.
     if !user_settings
@@ -134,37 +136,13 @@ pub(super) fn inspect(root: &Path, plan: &mut Plan) {
     if only_schema && next.starts_with(b"schema_version = 1\n") {
         next.drain(.."schema_version = 1\n".len());
     }
-    let parsed = match Source::parse(&next, &location) {
-        Ok(parsed) => parsed,
-        Err(error) => {
-            plan.leave(&path, error.to_string());
-            return;
-        }
-    };
-    if parsed.doc.as_table().iter().any(|(key, _)| !["schema_version", "applied"].contains(&key)) {
-        if source.item(&["applied"]).is_none() {
-            if plan.quiet(&path, false) && plan.unused(&path, true) {
-                plan.archive(&path, "settings", "legacy preferences and user edits retained unchanged");
-            }
-            return;
-        }
-        plan.leave(
-            &path,
-            "custom settings remain beside the applied receipt; they will be archived after apply retires that receipt",
-        );
-    }
-    if source.item(&["applied"]).is_none() && !next.iter().all(u8::is_ascii_whitespace) {
+    if !next.iter().all(u8::is_ascii_whitespace) {
         if plan.quiet(&path, false) && plan.unused(&path, true) {
-            plan.archive(&path, "settings", "legacy settings with user text retained unchanged");
+            plan.archive(&path, "settings", "legacy preferences and user edits retained unchanged");
         }
         return;
     }
     if next != bytes {
-        let after = if next.iter().all(u8::is_ascii_whitespace) { None } else { Some(next) };
-        plan.edits.push((
-            snapshot,
-            after,
-            "retire exact serialized legacy defaults; preserve receipt and user bytes".into(),
-        ));
+        plan.edits.push((snapshot, None, "retire exact serialized legacy defaults".into()));
     }
 }

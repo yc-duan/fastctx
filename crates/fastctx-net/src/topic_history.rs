@@ -26,6 +26,7 @@ pub fn path(name: &str, version: u64, extension: &str) -> String {
 pub struct Index {
     documents: BTreeMap<String, Vec<Revision>>,
     receipts: BTreeMap<(String, String), u64>,
+    live: usize,
 }
 
 impl Index {
@@ -95,7 +96,15 @@ impl Index {
         Ok(())
     }
 
+    /// Excludes retired versions and tombstones, without cloning the catalog.
+    pub fn live_count(&self) -> usize {
+        self.live
+    }
+
     pub fn append(&mut self, revision: Revision) {
+        let live = |r: &HistoryRevision| !r.deleted && !r.retired;
+        self.live -= usize::from(self.latest(&revision.revision.name).is_some_and(live));
+        self.live += usize::from(live(&revision.revision));
         if let Some(submission) = &revision.submission {
             self.receipts.insert((revision.revision.name.clone(), submission.clone()), revision.revision.version);
         }

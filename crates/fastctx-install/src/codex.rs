@@ -18,7 +18,9 @@ use crate::{Error, File, Notice, check_path, finish};
 mod command;
 mod identity;
 mod shared;
+pub(crate) use command::uses_portable_command;
 pub(crate) use identity::forward_home;
+pub(crate) use shared::portable as portable_server;
 pub(crate) mod tools;
 
 const SERVER: &[&str] = &["mcp_servers", "fastctx"];
@@ -49,6 +51,8 @@ pub enum Ownership<'a> {
     /// server's entry and the guidance block, as the plan says.
     TakeBack(&'a Receipt),
     Legacy(&'a legacy::Receipt),
+    /// An explicit reconnect with backup of the legacy settings.
+    ReviewedLegacy(&'a legacy::Receipt),
 }
 
 /// Persist only after committing both output files. Compare the input bytes
@@ -170,12 +174,13 @@ pub fn apply(
                 }
             }
         }
-        Ownership::Legacy(old) => {
-            let migrated = legacy::take_over(config, agents, old)?;
+        Ownership::Legacy(old) | Ownership::ReviewedLegacy(old) => {
+            let migrated = legacy::take_over(config, agents, old, matches!(ownership, Ownership::ReviewedLegacy(_)))?;
             bytes = migrated.config;
             agents_bytes = migrated.agents;
             steps.advance(Change::Legacy, config.path, &mut config_now, config.bytes.unwrap_or_default(), &bytes);
             steps.record(Change::Legacy, agents.path, agents.bytes, agents_bytes.as_deref());
+            receipt.portable = migrated.portable;
             receipt.config_existed = migrated.config_existed;
             receipt.limit = migrated.limit;
             receipt.guidance = migrated.guidance;
@@ -207,10 +212,13 @@ pub fn apply(
             ));
         }
     }
-    let (next, limit) = apply_limit(&bytes, config.path, plan.output_token_limit, receipt.limit.as_ref(), approval)?;
-    steps.advance(Change::Limits, config.path, &mut config_now, &bytes, &next);
-    bytes = next;
-    receipt.limit = limit;
+    if !plan.files_only() {
+        let (next, limit) =
+            apply_limit(&bytes, config.path, plan.output_token_limit, receipt.limit.as_ref(), approval)?;
+        steps.advance(Change::Limits, config.path, &mut config_now, &bytes, &next);
+        bytes = next;
+        receipt.limit = limit;
+    }
     let source = Source::parse(&bytes, config.path)?;
     let before_server = bytes.clone();
     if let Some(server) = &receipt.server {
@@ -240,6 +248,11 @@ pub fn apply(
     Source::parse(&bytes, config.path)?;
     steps.advance(Change::Tools, config.path, &mut config_now, &before_server, &bytes);
     let input = File { path: agents.path, bytes: agents_bytes.as_deref() };
+    let body = if plan.workbench && !receipt.portable && !plan.files_only() && body == crate::briefing::guidance(true) {
+        crate::briefing::WORKBENCH
+    } else {
+        body
+    };
     let mut applied = if receipt.portable {
         let (applied, adopted) = guidance::apply_shared(input, body, receipt.guidance.as_ref())?;
         if adopted {
@@ -256,6 +269,9 @@ pub fn apply(
     }
     steps.record(Change::Guidance, agents.path, agents_bytes.as_deref(), Some(&applied.bytes));
     receipt.guidance = Some(applied.receipt);
+    if plan.files_only() {
+        return Ok(Applied { config: bytes, agents: applied.bytes, receipt, notices, messages, steps });
+    }
     let (next, tools, tool_notices) =
         tools::apply(&bytes, config.path, receipt.tools.as_ref(), reinstall || take_back)?;
     steps.advance(Change::Shell, config.path, &mut config_now, &bytes, &next);
@@ -354,7 +370,7 @@ pub fn unapply(config: File<'_>, agents: File<'_>, receipt: Option<&Receipt>) ->
 /// Withdraws a released install using the same ownership checks as migration,
 /// without first installing the World or requiring approval to raise a limit.
 pub fn unapply_legacy(config: File<'_>, agents: File<'_>, old: &legacy::Receipt) -> Result<Unapplied, Error> {
-    let migrated = legacy::take_over(config, agents, old)?;
+    let migrated = legacy::take_over(config, agents, old, false)?;
     let receipt = Receipt {
         version: 1,
         config_path: config.path.into(),
@@ -384,6 +400,18 @@ impl Receipt {
     /// tools, as for a login the workbench is open in.
     pub(crate) fn colleagues(&self) -> bool {
         self.server.as_ref().is_some_and(|server| server.body.windows(13).any(|window| window == b"ask_colleague"))
+    }
+
+    pub(crate) fn files_only(&self) -> bool {
+        self.server.as_ref().is_some_and(|server| {
+            let bytes = server_document(server);
+            Source::parse(&bytes, "server receipt").is_ok_and(|source| {
+                source
+                    .item(&["mcp_servers", "fastctx", "args"])
+                    .and_then(Item::as_array)
+                    .is_some_and(|args| args.iter().any(|a| a.as_str() == Some("--files-only")))
+            })
+        })
     }
 
     pub(crate) fn guidance_path(&self) -> Option<&Path> {
@@ -448,8 +476,24 @@ fn validate_plan(plan: &CodexPlan) -> Result<(), Error> {
 fn server_body(plan: &CodexPlan, command: &str, inline: bool, nl: &str) -> Vec<u8> {
     let command = toml_edit::Value::from(command).to_string();
     let args = toml_edit::Array::from_iter(plan.args.iter().cloned()).to_string();
-    let tools: &[&str] = if plan.workbench { &["run", "ask_colleague", "message_colleague"] } else { &["run"] };
     let omit = r#"omit_tools_from = ["deferred"]"#;
+    if plan.files_only() {
+        return if inline {
+            format!(
+                "fastctx = {{ command = {command}, args = {args}, startup_timeout_sec = {}, {omit} }}",
+                plan.startup_timeout_sec
+            )
+            .into_bytes()
+        } else {
+            format!(
+                "[mcp_servers.fastctx]{nl}command = {command}{nl}args = {args}{nl}startup_timeout_sec = {}{nl}{omit}{nl}",
+                plan.startup_timeout_sec
+            )
+            .into_bytes()
+        };
+    }
+    let tools: &[&str] =
+        if plan.workbench { &["run", "read_media", "ask_colleague", "message_colleague"] } else { &["run"] };
     if inline {
         let limits = tools
             .iter()

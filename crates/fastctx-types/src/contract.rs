@@ -188,43 +188,12 @@ impl RemoteCall {
             } => Contract::QUERY,
             Self::GoalCommand { request: crate::goals::AgentRequest::Read, .. } => Contract::QUERY,
             Self::WorkingCopy { .. } | Self::Goal { .. } | Self::GoalCommand { .. } => Contract::CHANGE,
-            Self::SentinelControl { request: crate::sentinel_control::Request::Conversation { request, .. } } => {
-                if matches!(request.as_ref(), crate::sentinel_control::Request::Stop { .. }) {
-                    Contract::CONTROL
-                } else {
-                    Contract { within: Some(Duration::from_secs(90)), ..Contract::QUERY }
-                }
-            }
-            Self::SentinelHome { request: crate::sentinel_control::HomeRequest::Conversation { request, .. } } => {
-                if matches!(request.as_ref(), crate::sentinel_control::HomeRequest::Withdraw { .. }) {
-                    Contract::CONTROL
-                } else {
-                    Contract { within: Some(Duration::from_secs(90)), ..Contract::QUERY }
-                }
-            }
-            Self::SentinelControl {
-                request: crate::sentinel_control::Request::List { .. } | crate::sentinel_control::Request::Help,
-            }
-            | Self::SentinelControl {
-                request: crate::sentinel_control::Request::Record { .. } | crate::sentinel_control::Request::Overview,
-            }
-            | Self::SentinelHome {
-                request:
-                    crate::sentinel_control::HomeRequest::Inspect { .. }
-                    | crate::sentinel_control::HomeRequest::Record { .. }
-                    | crate::sentinel_control::HomeRequest::Overview,
-            } => Contract { within: Some(Duration::from_secs(90)), ..Contract::QUERY },
-            Self::SentinelHome { request: crate::sentinel_control::HomeRequest::Withdraw { .. } } => Contract::CONTROL,
-            Self::SentinelControl { .. } | Self::SentinelHome { .. } => Contract::START,
-            Self::SentinelSettings { change: None } => {
-                Contract { within: Some(Duration::from_secs(180)), ..Contract::QUERY }
-            }
-            Self::SentinelSettings { change: Some(_) } => Contract::CHANGE,
-            Self::SentinelKeys => Contract { within: Some(Duration::from_secs(30)), ..Contract::QUERY },
-            // The home may take a minute to read the settings, and the model
-            // has 90 s more to answer.
-            Self::SentinelTry => Contract { within: Some(Duration::from_secs(180)), ..Contract::QUERY },
-            Self::SentinelKey { .. } => Contract::CHANGE,
+            Self::SentinelControl { .. }
+            | Self::SentinelHome { .. }
+            | Self::SentinelSettings { .. }
+            | Self::SentinelKeys
+            | Self::SentinelTry
+            | Self::SentinelKey { .. } => Contract::QUERY,
             Self::Mcp {
                 mcp:
                     crate::mcp::MachineCall::Status { .. }
@@ -246,8 +215,12 @@ impl RemoteCall {
             Self::Mcp { mcp: crate::mcp::MachineCall::Test { .. } } => Contract::ASKS_AGENT,
             Self::McpServe { .. } | Self::Assets => Contract { cancellable: true, ..Contract::STREAM },
             Self::Collaboration { .. } => Contract { cancellable: true, ..Contract::ASKS_AGENT },
+            Self::Timeline { request: crate::timeline_pages::TimelineAsk::Moved { .. } } | Self::Topics { .. } => {
+                Contract { held: false, ..Contract::QUERY }
+            }
+            Self::ReviewGoal { .. } => Contract { max_request_bytes: 32 * 1024, ..Contract::START },
+            Self::MemorySource { .. } => Contract::QUERY,
             Self::Timeline { .. }
-            | Self::Topics { .. }
             | Self::MemoryFolders { .. }
             | Self::Scratch { .. }
             | Self::AttachmentPlaces { .. }
@@ -289,6 +262,7 @@ impl RemoteCall {
             | Self::Lines { request: Lines::Find { .. } } => Contract::ASKS_AGENT,
             Self::Plan { .. }
             | Self::EnterProject { .. }
+            | Self::GivenAttachment { .. }
             | Self::ReserveAttachment { .. }
             | Self::CommitAttachment { .. }
             | Self::Relay { .. }
@@ -328,6 +302,7 @@ impl RemoteCall {
                     | UpdateCall::Choose { .. }
                     | UpdateCall::Repair { .. },
             } => Contract::CHANGE,
+            Self::TransferFile { .. } => Contract::LONG,
             Self::UpdateWorld | Self::Updates { update: UpdateCall::Kernel { .. } } => Contract::UPDATE,
             Self::Run { .. } => Contract::RUN,
             Self::Ask { .. } => Contract::START,
@@ -338,39 +313,36 @@ impl RemoteCall {
             | Self::CopySend { .. }
             | Self::Lines { request: Lines::Open { .. } | Lines::Changed { .. } }
             | Self::FindFiles { request: FileSearchRequest::Open { .. } } => Contract::STREAM,
+            Self::ReadMedia { .. } => Contract { within: Some(Duration::from_secs(120)), ..Contract::READ },
             Self::ReadFile { .. }
             | Self::ReadAttachment { .. }
             | Self::ReadLines { .. }
             | Self::ReadLineNotes { .. }
             | Self::CopyFetch { .. } => Contract::READ,
-            Self::Place { .. } | Self::Upload { .. } | Self::CopyReceive { .. } => Contract::TRANSFER,
+            Self::CollectOutput { .. } => Contract { max_request_bytes: 32 * 1024, ..Contract::TRANSFER },
+            Self::StoreUpload { .. } | Self::Place { .. } | Self::Upload { .. } | Self::CopyReceive { .. } => {
+                Contract::TRANSFER
+            }
             Self::AttachmentReferences { .. } | Self::Facts | Self::Checks => {
                 Contract { cancellable: true, ..Contract::CONTROL }
             }
             Self::WordsCame { .. } => Contract::CONTROL,
         };
         let max_request_bytes = match self {
-            Self::SentinelControl { request: crate::sentinel_control::Request::Create { .. } } => 64 * 1024,
-            // Conversation-wrapped Create requests cannot reach shared controls.
-            Self::SentinelControl { .. } => 4096,
-            Self::SentinelHome {
-                request:
-                    crate::sentinel_control::HomeRequest::Inspect { .. }
-                    | crate::sentinel_control::HomeRequest::Record { .. }
-                    | crate::sentinel_control::HomeRequest::Overview
-                    | crate::sentinel_control::HomeRequest::Conversation { .. },
-            } => 4096,
-            Self::SentinelKeys | Self::SentinelSettings { change: None } => 4096,
-            Self::Inspect { inspect: crate::inspect::Inspect::Jobs | crate::inspect::Inspect::Resources, .. } => {
-                4 * 1024
-            }
-            Self::Inspect { inspect: crate::inspect::Inspect::Processes { .. }, .. } => 32 * 1024,
+            Self::SentinelControl { .. }
+            | Self::SentinelHome { .. }
+            | Self::SentinelKeys
+            | Self::SentinelSettings { .. }
+            | Self::SentinelKey { .. }
+            | Self::SentinelTry => 64 * 1024,
             Self::Inspect { .. } => 64 * 1024,
             Self::Stats { .. } => 32 * 1024,
             Self::Book { .. } | Self::WaitingJobs { .. } | Self::Who { .. } | Self::Since { .. } => 4 * 1024,
             Self::Look { .. } => LOOK_REQUEST_BYTES,
             Self::FindFiles { request } => file_search_bytes(request),
-            Self::Folders { .. } | Self::Thumbnail { .. } | Self::CopyReceive { .. } => 32 * 1024,
+            Self::ReadMedia { .. } | Self::Folders { .. } | Self::Thumbnail { .. } | Self::CopyReceive { .. } => {
+                32 * 1024
+            }
             Self::Outline { .. } => 1024 * 1024,
             Self::AttachmentThumbnail { .. } => 64 * 1024,
             Self::Lines { request } => lines_bytes(request),
@@ -428,6 +400,21 @@ pub enum Leaving {
 }
 
 impl Call {
+    /// Whether an admitted local request must finish before a handover.
+    /// Subscriptions reopen on the successor. A copy holds the node only
+    /// while moving bytes, under its own per-attempt guard.
+    pub fn holds_handover(&self) -> bool {
+        !matches!(
+            self,
+            Self::Copy { .. }
+                | Self::Lines { request: Lines::Open { .. } | Lines::Changed { .. }, .. }
+                | Self::FindFiles { request: FileSearchRequest::Open { .. }, .. }
+                | Self::Timeline { request: crate::timeline_pages::TimelineAsk::Moved { .. }, .. }
+                | Self::Topics { .. }
+                | Self::RemoteTopics { .. }
+        )
+    }
+
     /// What its node does when its client leaves before the answer
     /// (`Leaving`).
     pub fn on_leaving(&self) -> Leaving {
@@ -444,16 +431,28 @@ impl Call {
             | Self::DoctorReadings
             | Self::DoctorChecks { .. }
             | Self::SyncStatus { .. }
+            | Self::Recall { .. }
             | Self::PlanRead { .. }
             | Self::Skill { .. } => Leaving::Stop,
+            Self::ArchiveTool { .. } | Self::MemoryNote { .. } => Leaving::Finish,
             Self::Plan { .. } | Self::PlanWrite { .. } | Self::AdoptConversation { .. } => Leaving::Finish,
             Self::AccountRecords {
-                request: crate::account_records::Request::Read { .. } | crate::account_records::Request::List { .. },
+                request:
+                    crate::account_records::Request::SummaryWork { .. }
+                    | crate::account_records::Request::MemoryIntake { .. }
+                    | crate::account_records::Request::MemoryPage { .. }
+                    | crate::account_records::Request::ReadOnce { .. }
+                    | crate::account_records::Request::Read { .. }
+                    | crate::account_records::Request::List { .. }
+                    | crate::account_records::Request::FilePage { .. },
                 ..
             }
             | Self::WatchAccountRecords { .. } => Leaving::Stop,
             Self::AccountRecords {
-                request: crate::account_records::Request::Write { .. } | crate::account_records::Request::Delete { .. },
+                request:
+                    crate::account_records::Request::Write { .. }
+                    | crate::account_records::Request::Delete { .. }
+                    | crate::account_records::Request::ReleaseFile { .. },
                 ..
             } => Leaving::Finish,
             Self::History(request) => {
@@ -468,6 +467,7 @@ impl Call {
             Self::Timeline { .. } | Self::TimelinePreview { .. } | Self::Topics { .. } | Self::RemoteTopics { .. } => {
                 Leaving::Stop
             }
+            Self::ReadMedia { .. } | Self::FetchAttachment { .. } => Leaving::Stop,
             Self::PrepareCopies { .. } => Leaving::Finish,
             Self::Memory(crate::memory::MemoryCall::List { .. } | crate::memory::MemoryCall::Read { .. }) => {
                 Leaving::Stop
@@ -479,18 +479,10 @@ impl Call {
             | Self::MemorySettings { enabled: None, .. }
             | Self::Layer { layer: None, .. }
             | Self::Collaboration { .. } => Leaving::Stop,
-            Self::Sentinel {
-                request:
-                    crate::sentinel_control::Request::List { .. }
-                    | crate::sentinel_control::Request::Help
-                    | crate::sentinel_control::Request::Overview,
-                ..
-            } => Leaving::Stop,
-            Self::Sentinel { .. } => Leaving::Finish,
-            Self::SentinelSettings { change: None, .. } => Leaving::Stop,
-            Self::SentinelSettings { change: Some(_), .. } => Leaving::Finish,
-            Self::SentinelKey { .. } => Leaving::Finish,
-            Self::SentinelTry { .. } => Leaving::Stop,
+            Self::Sentinel { .. }
+            | Self::SentinelSettings { .. }
+            | Self::SentinelKey { .. }
+            | Self::SentinelTry { .. } => Leaving::Stop,
             Self::AttachmentPlaces { .. }
             | Self::McpRelay { .. }
             | Self::MachineLog { .. }
@@ -632,7 +624,7 @@ impl Call {
 }
 
 impl Call {
-    /// Encoded request budget for local sentinel and timer calls, including their envelope.
+    /// Encoded request budget for local calls, including their envelope.
     pub fn max_request_bytes(&self) -> usize {
         match self {
             // Raw legacy identities still select existing rows. Reserve their
@@ -646,22 +638,21 @@ impl Call {
             }
             Self::Timer { timer: crate::timers::TimerCall::Cancel { .. } } => 4096,
             Self::Timer { .. } => 512 * 1024,
-            Self::Sentinel { request: crate::sentinel_control::Request::Create { .. }, .. } => 64 * 1024,
-            Self::Sentinel { .. } => 4096,
-            Self::SentinelSettings { change: None, .. } => 4096,
+            Self::Sentinel { .. } | Self::SentinelSettings { .. } => 64 * 1024,
             // The local list and diagnostic calls.
             Self::DoctorCalls { .. }
             | Self::DoctorReadings
             | Self::Nodes
             | Self::Data(crate::data::DataCall::List { .. }) => 1024,
             Self::SyncStatus { .. } | Self::AdoptConversation { .. } | Self::DoctorChecks { .. } => 4096,
+            Self::Since { recent: Some(_), .. } => 256 * 1024,
             Self::Who { .. } | Self::Since { .. } | Self::Book { .. } => 4 * 1024,
             Self::Machines { .. } | Self::Stats { .. } => 32 * 1024,
             Self::Look { .. } => LOOK_REQUEST_BYTES,
             Self::WorldNow { .. } | Self::WatchWorld { .. } => 32 * 1024 * 1024,
             // File requests, which also come in over local IPC.
             Self::FindFiles { request, .. } => file_search_bytes(request),
-            Self::Folders { .. } | Self::Thumbnail { .. } => 32 * 1024,
+            Self::ReadMedia { .. } | Self::Folders { .. } | Self::Thumbnail { .. } => 32 * 1024,
             Self::AttachmentThumbnail { .. } => 64 * 1024,
             Self::Lines { request, .. } => lines_bytes(request),
             Self::Saw { .. } => 2 * 1024 * 1024,

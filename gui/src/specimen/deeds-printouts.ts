@@ -16,7 +16,6 @@ const HELP = [
   "  mcp        The account's MCP servers: list, add, import, test and remove",
   "  profile    Read or change the account's instructions and host settings",
   "  plan       Read or replace this conversation's plan",
-  "  sense      Leave a sentinel to wait for something",
   "  ui         Open the World in this terminal",
   "  node       Run this machine's node in the foreground",
   "  renew      Replace this machine's node and guardian using a local executable",
@@ -89,16 +88,14 @@ export function printoutWork(s: Script, user: Speaker): void {
     "t9",
     stepped(
       run(
-        "on laptop <<'RUN'\nfastctx view --help\nfastctx sense --help\nscratch_dir=\"$FASTCTX_JOB_TEMP/probe\"\nls \"$scratch_dir\"\nRUN",
+        "on laptop <<'RUN'\nfastctx view --help\nscratch_dir=\"$FASTCTX_JOB_TEMP/probe\"\nls \"$scratch_dir\"\nRUN",
         "=== run on laptop (exited 0) ===",
         [
           "Look at files: text with line numbers, images as images, a PDF's text by page",
           "",
           "Usage: fastctx view [OPTIONS] <PATHS>...",
           "",
-          "Leave a sentinel to wait for something",
           "",
-          "Usage: fastctx sense [OPTIONS] <CONDITION>",
           "probe.txt",
         ].join("\n"),
         { duration_ms: 700 },

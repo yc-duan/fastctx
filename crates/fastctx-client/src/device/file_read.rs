@@ -18,11 +18,28 @@ pub(crate) struct Reading {
 impl Device {
     pub(crate) async fn read_attachment(
         &self,
-        attachment: fastctx_types::attachments::AttachmentSource,
+        mut attachment: fastctx_types::attachments::AttachmentSource,
         range: FileRange,
     ) -> Result<Reading, Error> {
+        let owner = match &mut attachment {
+            fastctx_types::attachments::AttachmentSource::Upload(receipt) if receipt.original.is_some() => {
+                let key = &receipt.original.as_ref().expect("managed original").account;
+                let session = self.session(&key.hub).ok_or_else(|| failed("the file's network is not available"))?;
+                let view = session.link.view();
+                if !view.logged_in(&view.me, &key.account) {
+                    return Err(failed("sign in to the file's account"));
+                }
+                let account = key.account.clone();
+                fastctx_net::storage::files::locate(&session.link, receipt).await.map_err(CallError::Failed)?;
+                Some((session, account))
+            }
+            _ => None,
+        };
         let machine = attachment.owner().machine.clone();
-        let session = self.reaching(&machine.clone().into())?;
+        let (session, only) = match owner {
+            Some((session, account)) => (session, Some(account)),
+            None => (self.reaching(&machine.clone().into())?, None),
+        };
         session.account_for(&machine, fastctx_types::access::Purpose::Agents)?;
         if session.link.view().member(&machine).is_some_and(|member| !member.online) {
             return Err(CallError::Failed(Failure::not_run(format!(
@@ -36,7 +53,10 @@ impl Device {
             view.me()
                 .into_iter()
                 .flat_map(|member| &member.logins)
-                .filter(|account| view.admits(&me, account, &machine, fastctx_types::access::Purpose::Agents).is_ok())
+                .filter(|account| {
+                    only.as_ref().is_none_or(|one| one == *account)
+                        && view.admits(&me, account, &machine, fastctx_types::access::Purpose::Agents).is_ok()
+                })
                 .cloned()
                 .collect::<Vec<_>>()
         };

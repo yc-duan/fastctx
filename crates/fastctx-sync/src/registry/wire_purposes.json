@@ -549,6 +549,13 @@
   },
   {
     "type": "crates/fastctx-net/src/wire.rs::Down",
+    "variant": "Numbers",
+    "purpose": "Observation",
+    "capability": "number_updates",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Down",
     "variant": "Assets",
     "purpose": "AssetSync",
     "capability": "asset_sync.transport",
@@ -1162,5 +1169,250 @@
     "purpose": "ExecutionControl",
     "capability": "timeline_reads",
     "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "Recall",
+    "purpose": "Observation",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Request",
+    "variant": "ReadOnce",
+    "purpose": "Observation",
+    "capability": "automatic_memory",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Request",
+    "variant": "SummaryWork",
+    "purpose": "Observation",
+    "capability": "background_codex",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Request",
+    "variant": "MemoryIntake",
+    "purpose": "Observation",
+    "capability": "automatic_memory",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Request",
+    "variant": "MemoryPage",
+    "purpose": "Observation",
+    "capability": "automatic_memory",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "ArchiveTool",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "MemoryNote",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/memories/source.rs::Request",
+    "variant": "Read",
+    "purpose": "Observation",
+    "capability": "automatic_memory",
+    "mapping": "crates/fastctx-types/src/memories/source.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/memories/source.rs::Request",
+    "variant": "Inspect",
+    "purpose": "Observation",
+    "capability": "automatic_memory",
+    "mapping": "crates/fastctx-types/src/memories/source.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "ReviewGoal",
+    "purpose": "ExecutionControl",
+    "capability": "background_codex",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "MemorySource",
+    "purpose": "Observation",
+    "capability": "automatic_memory",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "GoalReviewed",
+    "purpose": "ExecutionControl",
+    "capability": "background_codex",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "MemorySource",
+    "purpose": "Observation",
+    "capability": "automatic_memory",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "Recalled",
+    "purpose": "Observation",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "ReadMedia",
+    "purpose": "Observation",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "FetchAttachment",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "Media",
+    "purpose": "Observation",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "AttachmentFetched",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "CollectOutput",
+    "purpose": "AssetSync",
+    "capability": "collect_output",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "ReadMedia",
+    "purpose": "Observation",
+    "capability": "read_media",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "GivenAttachment",
+    "purpose": "Observation",
+    "capability": "managed_files",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "TransferFile",
+    "purpose": "AssetSync",
+    "capability": "managed_files",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "StoreUpload",
+    "purpose": "AssetSync",
+    "capability": "managed_files",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "Media",
+    "purpose": "Observation",
+    "capability": "read_media",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "Storage",
+    "purpose": "AssetSync",
+    "capability": "managed_files",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Request",
+    "variant": "FilePage",
+    "purpose": "Observation",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Request",
+    "variant": "ReleaseFile",
+    "purpose": "AssetSync",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Watched",
+    "variant": "Reload",
+    "purpose": "Observation",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/storage.rs::Request",
+    "variant": "Settings",
+    "purpose": "Observation",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/storage.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/storage.rs::Request",
+    "variant": "Files",
+    "purpose": "Observation",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/storage.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/storage.rs::Request",
+    "variant": "File",
+    "purpose": "Observation",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/storage.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/storage.rs::Request",
+    "variant": "Transfer",
+    "purpose": "AssetSync",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/storage.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/storage.rs::Request",
+    "variant": "Keep",
+    "purpose": "AssetSync",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/storage.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/storage.rs::Request",
+    "variant": "Delete",
+    "purpose": "AssetSync",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/storage.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/storage.rs::Request",
+    "variant": "Save",
+    "purpose": "AssetSync",
+    "capability": "storage",
+    "mapping": "crates/fastctx-types/src/storage.rs"
   }
 ]

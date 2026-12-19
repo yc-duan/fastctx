@@ -54,6 +54,7 @@ export class FarFind {
         const docs: FindDoc[] = [];
         let began = performance.now();
         for (const block of aside.fold.blocks()) {
+          if (block.kind === "brief") continue;
           const first = block.kind === "activity-group" ? block.members[0] : block.kind === "gap" ? undefined : block;
           const at = aside.start + (first?.at ?? 0);
           for (const part of this.parts(block)) {

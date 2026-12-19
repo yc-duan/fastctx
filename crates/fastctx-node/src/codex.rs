@@ -26,6 +26,7 @@ pub(crate) mod native_lifetime;
 pub(crate) mod report_store;
 mod reports;
 pub mod spawned;
+pub(crate) mod steering;
 pub(crate) mod submitted;
 pub mod watch;
 
@@ -259,6 +260,10 @@ fn plain(node: &Arc<Node>, thread: String, event: HostEvent) -> std::io::Result<
 }
 
 async fn drain(node: &Arc<Node>, thread: &str) {
+    drain_reports(node, thread, false).await;
+}
+
+async fn drain_reports(node: &Arc<Node>, thread: &str, background: bool) {
     // A thread whose conversation is not found now keeps what it reported,
     // in memory and on disk: the next report or the next start drains it.
     if node.residents.resident_of_thread(thread).is_none() {
@@ -267,7 +272,14 @@ async fn drain(node: &Arc<Node>, thread: &str) {
     }
     let _doing = fastctx_platform::doing::doing(format!("reading the reports of Codex thread {thread}"));
     let worker = working(node, thread);
-    let _worker = worker.lock().await;
+    let _worker = if background {
+        // Periodic recovery checks every thread. Leave a busy one with
+        // its owner so it cannot delay retries on all the others.
+        let Ok(guard) = worker.try_lock() else { return };
+        guard
+    } else {
+        worker.lock().await
+    };
     if node.residents.resident_of_thread(thread).is_none() {
         reports::failed(node, thread);
         return;
@@ -278,7 +290,7 @@ async fn drain(node: &Arc<Node>, thread: &str) {
             node.log.line(format_args!("restoring reports for {thread}: {error}"));
             return;
         }
-        let selected = match reports::next(node, thread).await {
+        let mut selected = match reports::next(node, thread).await {
             Ok(reports::Next::Event(selected)) => *selected,
             Ok(reports::Next::More) => continue,
             Ok(reports::Next::Empty) => return,
@@ -298,7 +310,7 @@ async fn drain(node: &Arc<Node>, thread: &str) {
                 Ok(())
             } else {
                 match event {
-                    HostEvent::Synchronized { .. } => unreachable!("barriers do not enter the durable queue"),
+                    HostEvent::Synchronized { .. } => Ok(()),
                     HostEvent::Unloaded { .. } => {
                         if node.residents.about(&id).is_some_and(|(about, _)| {
                             !node.codex.of(node, &about).is_ok_and(|codex| codex.loaded(thread))
@@ -311,16 +323,7 @@ async fn drain(node: &Arc<Node>, thread: &str) {
                     }
                     HostEvent::Happened { event, .. } => match control::reported(node, &id, thread, &event) {
                         Ok(()) => match crate::user_images::codex(node, &id, thread, event).await {
-                            Ok(events) => {
-                                let mut result = Ok(());
-                                for event in events {
-                                    if let Err(error) = crate::turns::apply(node, &id, event).await {
-                                        result = Err(error);
-                                        break;
-                                    }
-                                }
-                                result
-                            }
+                            Ok(events) => selected.apply(node, &id, thread, events).await,
                             Err(error) => Err(error),
                         },
                         Err(error) => Err(error),
@@ -378,6 +381,12 @@ async fn drain(node: &Arc<Node>, thread: &str) {
             return;
         }
         let applied = selected.event;
+        if let HostEvent::Synchronized { done, .. } = &applied {
+            if let Some(answer) = done.lock().take() {
+                let _ = answer.send(Ok(()));
+            }
+            continue;
+        }
         node.codex.acknowledge(&applied);
         if matches!(
             &applied,
@@ -434,20 +443,12 @@ pub fn listen(node: Arc<Node>, mut events: mpsc::UnboundedReceiver<HostEvent>) {
 /// before it is applied, anything else is kept for its thread to apply.
 async fn heard(node: &Arc<Node>, event: HostEvent) {
     let reports = match event {
+        // A read waits in its own thread's stream. Waiting here would
+        // also stop hearing every unrelated thread on this login.
         HostEvent::Synchronized { thread, done } => {
-            // In a task of its own: what goes wrong with one thread
-            // stays with it, and listening goes on.
-            let (draining, drained) = (node.clone(), thread.clone());
-            if let Err(error) = fastctx_platform::task::spawn(async move { drain(&draining, &drained).await }).await {
-                node.log.line(format_args!("applying what {thread} reported: {error}"));
-            }
-            let applied = match reports::empty(node, &thread).await {
-                Ok(true) => Ok(()),
-                Ok(false) => Err("some Codex events could not be applied; see the node log".to_string()),
-                Err(error) => Err(error.to_string()),
-            };
-            if let Some(done) = done.lock().take() {
-                let _ = done.send(applied);
+            let event = HostEvent::Synchronized { thread: thread.clone(), done };
+            if let Err(error) = plain(node, thread, event) {
+                node.log.line(format_args!("queueing a Codex read barrier: {error}"));
             }
             return;
         }
@@ -539,6 +540,8 @@ pub async fn replay(node: &Arc<Node>) {
         (resident.about.host.agent.as_str() == "codex").then_some(resident.about.session).flatten()
     }));
     for thread in threads {
-        drain(node, &thread).await;
+        if reports::needs_replay(node, &thread) {
+            drain_reports(node, &thread, true).await;
+        }
     }
 }

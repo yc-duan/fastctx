@@ -71,6 +71,14 @@ def check(registry):
             raise ValueError(f"frozen baseline changed: {name}")
     baseline = {(r[0], r[1]): r[2:] for r in rows(registry / "legacy_baseline.tsv")}
     sources = dict(rows(registry / "baseline_sources.tsv"))
+    # A retired writer can disappear. Retain the frozen source path and
+    # require evidence of both the original writer and today's disposition.
+    retired = dict(rows(registry / "retired_owners.tsv"))
+    for old, successor in retired.items():
+        if old not in sources and not any(source.startswith(old + "/") for source in sources):
+            raise ValueError(f"retired writer was not in the baseline: {old}")
+        if (ROOT / old).exists() or not (ROOT / successor).is_file():
+            raise ValueError(f"invalid retired writer mapping: {old} -> {successor}")
     additions = {}
     for record in rows(registry / "legacy_additions.tsv"):
         if len(record) != 6:
@@ -102,7 +110,7 @@ def check(registry):
                     raise ValueError(f"legacy owner changed without preserving origin: {key}")
             elif key not in additions:
                 raise ValueError(f"new legacy entry lacks baseline source evidence: {key}")
-            if not (ROOT / owner).exists():
+            if not (ROOT / owner).exists() and owner not in retired:
                 raise ValueError(f"missing owner: {owner}")
             if decision not in ("Confirmed", "PendingUser"):
                 raise ValueError(f"unknown decision state: {decision}")

@@ -1,18 +1,15 @@
-//! The settings page's local data requests, without a network destination,
-//! on a computer; and what a machine's owner asks of its copies, from any
-//! device.
+//! Account storage is available on computers and devices. The client
+//! requires a local node for computer-wide operations.
 
 use fastctx_types::data::{CopiesAnswer, CopiesAsk};
-#[cfg(desktop)]
 use fastctx_types::data::{DataCall, DataReply};
 use fastctx_types::{Call, Reply};
 
 use crate::Shell;
 
-#[cfg(desktop)]
 #[fastctx_gui_command::command]
 pub(crate) async fn data(shell: tauri::State<'_, Shell>, call: DataCall) -> Result<DataReply, String> {
-    shell.connection.local_world()?.data(call).await.map_err(|error| error.to_string())
+    shell.world().data(call).await.map_err(|error| error.to_string())
 }
 
 /// The rule `machine_name`, this computer or another machine of the network,

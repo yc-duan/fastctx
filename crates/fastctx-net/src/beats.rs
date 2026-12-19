@@ -8,6 +8,32 @@ use fastctx_platform::readings::{Counter, Timing};
 
 use crate::wire::HEARTBEAT_LATE;
 
+/// A connection may keep receiving useful traffic without a numbered
+/// heartbeat reply. Retain only recent probes for round-trip measurements.
+#[derive(Default)]
+pub(crate) struct Probes {
+    recent: std::collections::VecDeque<(u64, tokio::time::Instant)>,
+}
+
+impl Probes {
+    pub(crate) fn sent(&mut self, n: u64) {
+        if self.recent.len() == 12 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back((n, tokio::time::Instant::now()));
+    }
+
+    pub(crate) fn answered(&mut self, n: u64) -> Option<tokio::time::Instant> {
+        while self.recent.front().is_some_and(|(sent, _)| *sent <= n) {
+            let (sent, at) = self.recent.pop_front()?;
+            if sent == n {
+                return Some(at);
+            }
+        }
+        None
+    }
+}
+
 /// The gaps between one line's heartbeats of one kind, timed under a name
 /// for every line together, with those that came late counted.
 pub(crate) struct Beats {

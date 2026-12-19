@@ -46,7 +46,7 @@ pub(super) async fn exercise(
     let login = base.join("alice-two-codex");
     std::fs::create_dir_all(&login)?;
     std::fs::write(login.join("config.toml"), mock_configuration)?;
-    world.add_agent_login("alice-two".parse()?, "codex".parse()?, login.clone()).await?;
+    registration::add_login(world, "alice-two", &"codex".parse()?, &login).await?;
     let opened = world
         .change_agent_login("alice-two".parse()?, "codex".parse()?, login.clone(), true, true, true, None, Some(true))
         .await?;

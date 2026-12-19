@@ -1,6 +1,6 @@
 // A night of work by a conversation the World started (`world-voice.md`):
 // the user hands it a fix and a watch before bed; a job's end and a
-// sentinel wake it in the night; it works, and each turn ends with its
+// background job wake it in the night; it works, and each turn ends with its
 // answer, what the user finds in the morning. Then the user asks one thing,
 // gives a command, and asks another, which it says it will look up first:
 // the view takes each turn's last words as its answer.
@@ -29,8 +29,8 @@ export function voice(): Specimen {
       "lab",
     ),
   );
-  s.tool("t1", run("fastctx sense 'the training loss on gpu diverges or stalls' --tell 'look at run3'", "=== run on laptop (exited 0) ===", "=== sentinel s-7f2c on server watches it ===", { duration_ms: 900 }));
-  s.say("t1", "message", "好。整套回归已经在 lab 上跑起来，大约四十分钟；训练那边留了一项观测盯着 run3 的 loss，发散或停住了它会叫醒我。有结果我再告诉你。");
+  s.tool("t1", run("on gpu python watch_loss.py run3", "=== run on gpu (started; j-a7f2c9) ===", "", { duration_ms: 1030 }, "gpu"));
+  s.say("t1", "message", "整套回归已经在 lab 上跑起来，大约四十分钟。gpu 上的后台作业在检查 run3 的损失，发散或停住时会通知我。");
   s.ended("t1", "completed");
 
   s.heard(
@@ -55,7 +55,7 @@ export function voice(): Specimen {
   s.say("t2", "message", "整套回归跑完了：42 个单元测试、3 个文档测试全过，step_response 稳态 0.9999（原来 0.9612）。修复在 `fix/q32-integral` 分支上，等你看过再合。");
   s.ended("t2", "completed");
 
-  s.heard("t3", { kind: "world" }, "=== sentinel s-7f2c on server: it holds ===\nThe loss of run3 rose from 0.31 to 4.7 after step 11,200 and keeps rising.", 9800, { kind: "words", from: { kind: "world" }, text: "the training loss diverged" });
+  s.heard("t3", { kind: "world" }, "=== j-a7f2c9 on gpu ended (exited 0) ===\nThe loss of run3 rose from 0.31 to 4.7 after step 11,200 and keeps rising.", 9800, { kind: "words", from: { kind: "world" }, text: "the training loss diverged" });
   s.started("t3");
   s.say("t3", "thinking", "", 3);
   s.tool("t3", run("tail -5 /data/run3/train.log", "=== run on gpu (exited 0) ===", "step 11180 loss 0.312\nstep 11200 loss 0.334\nstep 11220 loss 1.906\nstep 11240 loss 3.551\nstep 11260 loss 4.702", { duration_ms: 120 }, "gpu"));
