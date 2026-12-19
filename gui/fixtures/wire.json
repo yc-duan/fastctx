@@ -4915,7 +4915,11 @@
           {
             "assist_edits": true,
             "automatic_memory": true,
+            "memory_files": true,
             "background_codex": true,
+            "codex_providers": true,
+            "memory_dream": true,
+            "plan_card_history": true,
             "hub": "w-0123456789abcdef",
             "name": "home",
             "addresses": [
@@ -5514,6 +5518,7 @@
     "choices": [
       {},
       {
+        "private_chat": true,
         "account": {
           "hub": "w-0123456789abcdef",
           "account": "ada"
@@ -12585,6 +12590,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -12672,6 +12678,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab11",
                     "host": {
                       "agent": "codex",
@@ -12783,6 +12790,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab12",
                     "host": {
                       "agent": "codex",
@@ -12931,6 +12939,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -13061,6 +13070,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -14191,6 +14201,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -14278,6 +14289,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab11",
                     "host": {
                       "agent": "codex",
@@ -14389,6 +14401,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab12",
                     "host": {
                       "agent": "codex",
@@ -14537,6 +14550,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -14667,6 +14681,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -14796,6 +14811,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -14883,6 +14899,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab11",
                     "host": {
                       "agent": "codex",
@@ -14994,6 +15011,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab12",
                     "host": {
                       "agent": "codex",
@@ -15142,6 +15160,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -15272,6 +15291,7 @@
                 {
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
+                    "private_chat": true,
                     "id": "codex-ab10",
                     "host": {
                       "agent": "codex",
@@ -15386,6 +15406,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -15482,6 +15503,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -15546,6 +15568,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -15591,6 +15614,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -15689,6 +15713,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -15753,6 +15778,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -15798,6 +15824,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -15896,6 +15923,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -15960,6 +15988,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16005,6 +16034,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -16102,6 +16132,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16166,6 +16197,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16211,6 +16243,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -16309,6 +16342,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16373,6 +16407,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16418,6 +16453,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -16519,6 +16555,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16583,6 +16620,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16628,6 +16666,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -16730,6 +16769,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16794,6 +16834,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -16839,6 +16880,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -16941,6 +16983,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -17005,6 +17048,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -17050,6 +17094,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -17151,6 +17196,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -17215,6 +17261,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -17260,6 +17307,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "goal_colleagues": true,
           "colleague_presets": true,
           "goal_waits": true,
@@ -17363,6 +17411,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "lab",
                     "os": "linux",
                     "arch": "aarch64",
@@ -17427,6 +17476,7 @@
                 },
                 "facts": {
                   "Ok": {
+                    "private_chats": true,
                     "name": "server",
                     "os": "linux",
                     "arch": "aarch64",
@@ -17472,6 +17522,7 @@
       {
         "machine": "desktop",
         "facts": {
+          "private_chats": true,
           "name": "desktop",
           "os": "windows",
           "arch": "x86_64",

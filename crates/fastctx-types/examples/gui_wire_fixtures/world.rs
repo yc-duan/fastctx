@@ -95,7 +95,7 @@ fn residents() -> Vec<ResidentNow> {
             about: About {
                 side: false,
                 forked_from: None,
-                private_chat: false,
+                private_chat: true,
                 mcp_off: Default::default(),
                 idle_compaction: fastctx_types::logins::idle::IdleChoice {
                     on: Some(true),

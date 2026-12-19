@@ -18,6 +18,7 @@ export interface Host {
 export type Origin = { kind: "user" } | { kind: "colleague"; asked_by: Address; label: string };
 
 export interface About {
+  private_chat?: boolean;
   id: ResidentId;
   host: Host;
   machine: MachineName;
@@ -237,6 +238,7 @@ export interface WhoFor {
 }
 
 export interface MachineFacts {
+  private_chats?: boolean;
   /** Answers bounded timeline queries. */
   timeline_reads?: boolean;
   control_letters?: boolean;

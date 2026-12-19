@@ -330,6 +330,10 @@ export type Unfit = { why: "network" } | { why: "conversations" } | { why: "inte
 export interface HubAccounts {
   assist_edits?: boolean;
   automatic_memory?: boolean;
+  memory_files?: boolean;
+  codex_providers?: boolean;
+  memory_dream?: boolean;
+  plan_card_history?: boolean;
   background_codex?: boolean;
   hub: HubId;
   name: HubName;
