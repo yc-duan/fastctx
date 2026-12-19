@@ -4,7 +4,7 @@
 mod input;
 
 use super::{Opening, Told, opening};
-use crate::Node;
+use crate::{Node, watch_tasks::Tasks};
 use fastctx_net::{
     data::Stream,
     link::{Caller, Link},
@@ -27,18 +27,9 @@ struct Worker {
     subscription: Subscription,
     next: Arc<AtomicU64>,
     consumed: tokio::sync::watch::Sender<Option<u64>>,
-    task: tokio::task::JoinHandle<()>,
+    task: tokio::task::AbortHandle,
     input: mpsc::Sender<input::Incoming>,
     _alive: tokio::sync::watch::Sender<()>,
-}
-#[derive(Default)]
-struct Workers(HashMap<u64, Worker>);
-impl Drop for Workers {
-    fn drop(&mut self) {
-        for worker in self.0.values() {
-            worker.task.abort();
-        }
-    }
 }
 struct Writer(tokio::task::JoinHandle<Result<(), String>>);
 impl Drop for Writer {
@@ -79,30 +70,37 @@ pub(crate) async fn serve(
         },
     )
     .await?;
-    let (done, mut ended) = mpsc::channel(watch_mux::SUBSCRIPTIONS);
-    let mut workers = Workers::default();
-    let context = Context { node, link, caller, watch, output, done };
-    workers.0.insert(1, context.start(1, initial, None));
+    let mut tasks = Tasks::default();
+    let mut workers = HashMap::<u64, Worker>::new();
+    let context = Context { node, link, caller, watch, output };
+    workers.insert(1, context.start(&mut tasks, 1, initial, None));
     let mut latest = 1;
     let mut views = context.node.views.subscribe();
     let mut retiring = tokio::task::JoinSet::new();
     let started = std::time::Instant::now();
+    let mut idle = None;
     let served = async { loop {
-        if workers.0.is_empty() && retiring.is_empty() {
-            return Ok(RemoteReply::Watched);
+        // The control reply can overtake the last End on its data stream.
+        // Let the reader close the stream after receiving that packet. A
+        // peer that does neither that nor subscribe again cannot pin it.
+        if workers.is_empty() && retiring.is_empty() {
+            idle.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(30));
+        } else {
+            idle = None;
         }
         tokio::select! {
+            () = async { tokio::time::sleep_until(idle.expect("idle watch")).await }, if idle.is_some() => return Ok(RemoteReply::Watched),
             command = receive.recv() => match command.unwrap_or(Ok(None)).map_err(Failure::new)? {
                 Some(watch_mux::commands::ReceivedCommand { command: Command::Subscribe { id, subscription }, memory }) => {
                     if id <= latest { return Err(Failure::new("watch subscription numbers must increase")); }
                     latest = id;
-                    if workers.0.len() >= watch_mux::SUBSCRIPTIONS || retiring.len() >= watch_mux::SUBSCRIPTIONS {
+                    if workers.len() >= watch_mux::SUBSCRIPTIONS || tasks.len() >= 2 * watch_mux::SUBSCRIPTIONS || retiring.len() >= watch_mux::SUBSCRIPTIONS {
                         return Err(Failure::new("the shared watch has reached its subscription limit"));
                     }
-                    workers.0.insert(id, context.start(id, *subscription, Some(memory)));
+                    workers.insert(id, context.start(&mut tasks, id, *subscription, Some(memory)));
                 }
                 Some(watch_mux::commands::ReceivedCommand { command: Command::Unsubscribe { id }, .. }) => {
-                    if let Some(worker) = workers.0.remove(&id) {
+                    if let Some(worker) = workers.remove(&id) {
                         if worker.subscription.collaboration.is_some() {
                             context.node.log.line(format_args!(
                                 "{} stopped following {}'s collaboration on watch {watch}: it was cancelled",
@@ -113,10 +111,9 @@ pub(crate) async fn serve(
                         let output = context.output.clone();
                         retiring.spawn(async move { cancel(&output, id).await });
                     }
-                    if workers.0.is_empty() && retiring.is_empty() { return Ok(RemoteReply::Watched); }
                 }
                 Some(watch_mux::commands::ReceivedCommand { command: Command::Consumed { id, number }, .. }) => {
-                    if let Some(worker) = workers.0.get(&id) {
+                    if let Some(worker) = workers.get(&id) {
                         if number >= worker.next.load(Ordering::Relaxed) { return Err(Failure::new("the watch acknowledged a packet not yet sent")); }
                         worker.consumed.send_if_modified(|through| {
                             if through.is_none_or(|through| through < number) { *through = Some(number); true } else { false }
@@ -124,25 +121,21 @@ pub(crate) async fn serve(
                     }
                 }
                 Some(watch_mux::commands::ReceivedCommand { command: Command::Composer { id, input }, memory }) => {
-                    if let Some(worker) = workers.0.get(&id) {
+                    if let Some(worker) = workers.get(&id) {
                         let incoming = input::Incoming { input: *input, memory, received: tokio::time::Instant::now() };
                         if worker.subscription.documents.is_none() || worker.input.try_send(incoming).is_err() {
-                            let worker = workers.0.remove(&id).expect("the document subscription exists");
+                            let worker = workers.remove(&id).expect("the document subscription exists");
                             worker.task.abort();
-                            let (link, output, next) = (context.link.clone(), context.output.clone(), worker.next);
-                            retiring.spawn(async move {
-                                cancel(&output, id).await?;
-                                send(&link, &output, Packet { watch, subscription: id, number: next.fetch_add(1, Ordering::Relaxed),
-                                    event: Event::End { failure: Some(Failure::new("the document input queue is full or unavailable")) } }).await
-                            });
+                            context.finish(&mut retiring,id,worker.next,Some(Failure::new("the document input queue is full or unavailable")));
                         }
                     }
                 }
                 None => return Ok(RemoteReply::Watched),
             },
-            Some(id) = ended.recv() => {
-                workers.0.remove(&id);
-                if workers.0.is_empty() && retiring.is_empty() { return Ok(RemoteReply::Watched); }
+            Some((id, result)) = tasks.next() => {
+                if let Some(worker)=workers.remove(&id) {
+                    context.finish(&mut retiring,id,worker.next,result.err());
+                }
             }
             result = &mut writer.0 => {
                 return Err(Failure::new(match result { Ok(Ok(())) => "the shared watch writer ended".into(), Ok(Err(e)) => e, Err(e) => e.to_string() }));
@@ -151,20 +144,16 @@ pub(crate) async fn serve(
             changed = views.changed() => {
                 if changed.is_err() { return Ok(RemoteReply::Watched); }
                 let mut refused = Vec::new();
-                for (id, worker) in &workers.0 {
+                for (id, worker) in &workers {
                     if let Err(failure) = crate::admission::admit(&context.node, &context.link, &context.caller, &worker.subscription.call(watch, false))
                         && crate::obligations::permanent(&failure) {
                         refused.push((*id, failure));
                     }
                 }
                 for (id, failure) in refused {
-                    let worker = workers.0.remove(&id).expect("refused subscription");
+                    let worker = workers.remove(&id).expect("refused subscription");
                     worker.task.abort();
-                    let (link, output, next) = (context.link.clone(), context.output.clone(), worker.next);
-                    retiring.spawn(async move {
-                        cancel(&output, id).await?;
-                        send(&link, &output, Packet { watch, subscription: id, number: next.fetch_add(1, Ordering::Relaxed), event: Event::End { failure: Some(failure) } }).await
-                    });
+                    context.finish(&mut retiring,id,worker.next,Some(failure));
                 }
             }
         }
@@ -173,7 +162,6 @@ pub(crate) async fn serve(
     // Why the collaborations it followed stopped being followed, where it
     // still followed some: a closed connection, or what failed.
     let following: Vec<String> = workers
-        .0
         .values()
         .filter(|worker| worker.subscription.collaboration.is_some())
         .map(|worker| worker.subscription.resident.to_string())
@@ -199,32 +187,51 @@ struct Context {
     caller: Caller,
     watch: u64,
     output: mpsc::Sender<Output>,
-    done: mpsc::Sender<u64>,
 }
 impl Context {
+    fn finish(
+        &self,
+        retiring: &mut tokio::task::JoinSet<Result<(), Failure>>,
+        id: u64,
+        next: Arc<AtomicU64>,
+        failure: Option<Failure>,
+    ) {
+        let (link, output, watch) = (self.link.clone(), self.output.clone(), self.watch);
+        retiring.spawn(async move {
+            if failure.is_some() {
+                cancel(&output, id).await?;
+            }
+            send(
+                &link,
+                &output,
+                Packet {
+                    watch,
+                    subscription: id,
+                    number: next.fetch_add(1, Ordering::Relaxed),
+                    event: Event::End { failure },
+                },
+            )
+            .await
+        });
+    }
     fn start(
         &self,
+        tasks: &mut Tasks,
         id: u64,
         mut subscription: Subscription,
         memory: Option<fastctx_net::reassembly::Reservation>,
     ) -> Worker {
         let next = Arc::new(AtomicU64::new(0));
-        let (node, link, caller, watch, output, done) = (
-            self.node.clone(),
-            self.link.clone(),
-            self.caller.clone(),
-            self.watch,
-            self.output.clone(),
-            self.done.clone(),
-        );
+        let (node, link, caller, watch, output) =
+            (self.node.clone(), self.link.clone(), self.caller.clone(), self.watch, self.output.clone());
         let mut request = subscription.clone();
         request.held = subscription.held.take();
         let sequence = next.clone();
         let (consumed, mut acknowledgements) = tokio::sync::watch::channel(None);
         let (input, incoming) = mpsc::channel(1);
         let (alive, closed) = tokio::sync::watch::channel(());
-        let task = fastctx_platform::task::spawn(async move {
-            let result = crate::gate_waits::asked(run(
+        let task = tasks.start(id, async move {
+            crate::gate_waits::asked(run(
                 &node,
                 &link,
                 &caller,
@@ -238,22 +245,7 @@ impl Context {
                 incoming,
                 closed,
             ))
-            .await;
-            let ending = send(
-                &link,
-                &output,
-                Packet {
-                    watch,
-                    subscription: id,
-                    number: sequence.fetch_add(1, Ordering::Relaxed),
-                    event: Event::End { failure: result.err() },
-                },
-            )
-            .await;
-            if let Err(error) = ending {
-                node.log.line(format_args!("ending a shared watch subscription: {}", error.message));
-            }
-            let _ = done.send(id).await;
+            .await
         });
         Worker { subscription, next, consumed, task, input, _alive: alive }
     }

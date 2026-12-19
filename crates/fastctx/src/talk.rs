@@ -122,9 +122,6 @@ pub fn run(args: TalkArgs) -> anyhow::Result<()> {
                 printer.note(&gone(&said));
                 return Ok(());
             }
-            if conversation.following().is_none() {
-                return Ok(());
-            }
             return follow(&mut conversation, &mut printer).await;
         }
         let (target, words) = args.args.split_first().context("name the resident to talk to")?;
@@ -227,7 +224,8 @@ fn choices(args: &TalkArgs) -> anyhow::Result<fastctx_types::agents::Choices> {
 
 /// Shows what happens until the turn the words went into ends.
 async fn follow(conversation: &mut Conversation, printer: &mut Printer) -> anyhow::Result<()> {
-    loop {
+    // A repeated request can refer to a turn in the initial history.
+    while conversation.following().is_some() {
         match conversation.next().await? {
             Next::Moment(moment) => {
                 printer.event(&moment.event);
@@ -238,6 +236,7 @@ async fn follow(conversation: &mut Conversation, printer: &mut Printer) -> anyho
             other => printer.watch(&other),
         }
     }
+    Ok(())
 }
 
 /// Where words are that went into no turn yet.

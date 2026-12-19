@@ -429,14 +429,16 @@ impl Inner {
                     }
                     finished = async { fed.as_mut().expect("polled only while feeding").await }, if fed.is_some() => {
                         fed = None;
-                        match finished {
-                            Ok(Err(error)) => {
-                                broke = Some((error, Box::pin(tokio::time::sleep(ANSWER_AFTER_BREAK))));
-                                continue;
-                            }
-                            // Fed in full; the answer decides.
-                            Ok(Ok(())) | Err(_) => continue,
-                        }
+                        // A producer that stopped without reporting an outcome
+                        // also broke its stream. On a watch there may never be
+                        // a control reply to release the waiting caller.
+                        let error = match finished {
+                            Ok(Ok(())) => continue,
+                            Ok(Err(error)) => error,
+                            Err(_) => "the data transfer task stopped unexpectedly".to_string(),
+                        };
+                        broke = Some((error, Box::pin(tokio::time::sleep(ANSWER_AFTER_BREAK))));
+                        continue;
                     }
                 };
                 match event {

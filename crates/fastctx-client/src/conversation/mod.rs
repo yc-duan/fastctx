@@ -571,16 +571,21 @@ impl Conversation {
     }
 
     /// Words were said with `text` and landed as `said` says: what they go
-    /// into is followed from now on. Returns whether there is anything to
-    /// follow; words waiting for a way in, or gone to another machine as a
-    /// letter, are in no turn yet.
+    /// into is followed from now on. Returns whether they were accepted
+    /// for a turn. An earlier receipt may name an already finished turn.
     pub fn said(&mut self, said: &Said, _text: &str) -> bool {
         self.following = match &said.landed {
             Landed::NewTurn { turn } | Landed::JoinedTurn { turn } => Some(Following::Turn(turn.clone())),
             Landed::Handed { id } => Some(Following::Delivery(id.clone())),
             Landed::Waiting { .. } | Landed::Sent | Landed::Uncertain { .. } => None,
         };
-        self.following.is_some()
+        let accepted = self.following.is_some();
+        if let Some(Following::Turn(turn)) = &self.following
+            && self.ended.contains(turn)
+        {
+            self.following = None;
+        }
+        accepted
     }
 
     /// What the latest words wait on, while they do.

@@ -2,7 +2,7 @@
 //! subscription. Per-subscription workers and flow windows isolate slow readers.
 
 mod documents;
-use crate::Node;
+use crate::{Node, watch_tasks::Tasks};
 use fastctx_net::{
     watch_flow::Flow,
     watch_ipc::{self, Output},
@@ -27,16 +27,7 @@ struct Worker {
     next: Arc<AtomicU64>,
     consumed: watch::Sender<Option<u64>>,
     input: mpsc::Sender<documents::Incoming>,
-    task: tokio::task::JoinHandle<()>,
-}
-#[derive(Default)]
-struct Workers(HashMap<u64, Worker>);
-impl Drop for Workers {
-    fn drop(&mut self) {
-        for worker in self.0.values() {
-            worker.task.abort();
-        }
-    }
+    task: tokio::task::AbortHandle,
 }
 struct Task(tokio::task::JoinHandle<io::Result<()>>);
 impl Drop for Task {
@@ -58,9 +49,9 @@ pub(super) async fn serve(node: Arc<Node>, peer: Peer, mut reader: FrameReader, 
     }));
     let (output, queue) = mpsc::channel(watch_ipc::SUBSCRIPTIONS + 1);
     let mut writer = Task(fastctx_platform::task::spawn(watch_ipc::write(writer, queue)));
-    let (done, mut ended) = mpsc::channel(watch_ipc::SUBSCRIPTIONS);
-    let context = Context { node, peer, output, done };
-    let mut workers = Workers::default();
+    let mut tasks = Tasks::default();
+    let context = Context { node, peer, output };
+    let mut workers = HashMap::<u64, Worker>::new();
     let mut latest = 0;
     let mut retiring = tokio::task::JoinSet::new();
     let mut views = context.node.views.subscribe();
@@ -70,20 +61,20 @@ pub(super) async fn serve(node: Arc<Node>, peer: Peer, mut reader: FrameReader, 
                 Some(watch_ipc::ReceivedCommand { command: Command::Subscribe { id, subscription }, memory }) => {
                     if id <= latest { return Err(io::Error::other("local watch subscription numbers must increase")); }
                     latest = id;
-                    if workers.0.len() >= watch_ipc::SUBSCRIPTIONS || retiring.len() >= watch_ipc::SUBSCRIPTIONS {
+                    if workers.len() >= watch_ipc::SUBSCRIPTIONS || tasks.len() >= 2 * watch_ipc::SUBSCRIPTIONS || retiring.len() >= watch_ipc::SUBSCRIPTIONS {
                         return Err(io::Error::other("the local shared watch has reached its subscription limit"));
                     }
-                    workers.0.insert(id, context.start(id, *subscription, memory));
+                    workers.insert(id, context.start(&mut tasks, id, *subscription, memory));
                 }
                 Some(watch_ipc::ReceivedCommand { command: Command::Unsubscribe { id }, .. }) => {
-                    if let Some(worker) = workers.0.remove(&id) {
+                    if let Some(worker) = workers.remove(&id) {
                         worker.task.abort();
                         let output = context.output.clone();
                         retiring.spawn(async move { watch_ipc::cancel(&output, id).await });
                     }
                 }
                 Some(watch_ipc::ReceivedCommand { command: Command::Consumed { id, number }, .. }) => {
-                    if let Some(worker) = workers.0.get(&id) {
+                    if let Some(worker) = workers.get(&id) {
                         if number >= worker.next.load(Ordering::Relaxed) {
                             return Err(io::Error::other("the local watch acknowledged a packet not yet sent"));
                         }
@@ -93,39 +84,35 @@ pub(super) async fn serve(node: Arc<Node>, peer: Peer, mut reader: FrameReader, 
                     }
                 }
                 Some(watch_ipc::ReceivedCommand { command: Command::Composer { id, input }, memory }) => {
-                    if let Some(worker) = workers.0.get(&id) {
+                    if let Some(worker) = workers.get(&id) {
                         if worker.request.documents.is_none() { return Err(io::Error::other("document input requires a native subscription")); }
                         if worker.input.try_send(documents::Incoming { input: *input, memory }).is_err() {
-                            let worker = workers.0.remove(&id).expect("full document subscription");
+                            let worker = workers.remove(&id).expect("full document subscription");
                             worker.task.abort();
-                            let output = context.output.clone();
-                            retiring.spawn(async move {
-                                watch_ipc::cancel(&output, id).await?;
-                                watch_ipc::send(&output, Packet { subscription: id, number: worker.next.fetch_add(1, Ordering::Relaxed), result: Err(Failure::not_run("the document input queue is full")) }).await
-                            });
+                            context.finish(&mut retiring,id,worker.next,Err(Failure::not_run("the document input queue is full")));
                         }
                     }
                 }
                 None => return Ok(()),
             },
-            Some(id) = ended.recv() => { workers.0.remove(&id); }
+            Some((id, result)) = tasks.next() => {
+                if let Some(worker)=workers.remove(&id) {
+                    context.finish(&mut retiring,id,worker.next,result);
+                }
+            }
             result = &mut writer.0 => return result.map_err(io::Error::other)?,
             Some(result) = retiring.join_next(), if !retiring.is_empty() => { result.map_err(io::Error::other)??; }
             changed = views.changed() => {
                 if changed.is_err() { return Ok(()); }
-                let refused: Vec<_> = workers.0.iter().filter_map(|(id, worker)| {
+                let refused: Vec<_> = workers.iter().filter_map(|(id, worker)| {
                     let result = watcher(&context.node, &context.peer, &worker.request)
                         .and_then(|_| crate::admission::local::admit(&context.node, &context.peer, &worker.request.call()));
                     result.err().filter(crate::obligations::permanent).map(|error| (*id, error))
                 }).collect();
                 for (id, error) in refused {
-                    let worker = workers.0.remove(&id).expect("refused subscription");
+                    let worker = workers.remove(&id).expect("refused subscription");
                     worker.task.abort();
-                    let output = context.output.clone();
-                    retiring.spawn(async move {
-                        watch_ipc::cancel(&output, id).await?;
-                        watch_ipc::send(&output, Packet { subscription: id, number: worker.next.fetch_add(1, Ordering::Relaxed), result: Err(error) }).await
-                    });
+                    context.finish(&mut retiring,id,worker.next,Err(error));
                 }
             }
         }
@@ -136,24 +123,51 @@ struct Context {
     node: Arc<Node>,
     peer: Peer,
     output: mpsc::Sender<Output>,
-    done: mpsc::Sender<u64>,
 }
 impl Context {
-    fn start(&self, id: u64, mut request: Subscription, memory: fastctx_net::reassembly::Reservation) -> Worker {
+    fn finish(
+        &self,
+        retiring: &mut tokio::task::JoinSet<io::Result<()>>,
+        id: u64,
+        next: Arc<AtomicU64>,
+        result: Result<(), Failure>,
+    ) {
+        let output = self.output.clone();
+        retiring.spawn(async move {
+            if result.is_err() {
+                watch_ipc::cancel(&output, id).await?;
+            }
+            watch_ipc::send(
+                &output,
+                Packet {
+                    subscription: id,
+                    number: next.fetch_add(1, Ordering::Relaxed),
+                    result: result.map(|()| None),
+                },
+            )
+            .await
+        });
+    }
+    fn start(
+        &self,
+        tasks: &mut Tasks,
+        id: u64,
+        mut request: Subscription,
+        memory: fastctx_net::reassembly::Reservation,
+    ) -> Worker {
         let held = request.held.take();
         let retained = request.clone();
         request.held = held;
         let next = Arc::new(AtomicU64::new(0));
         let (consumed, acknowledgements) = watch::channel(None);
-        let (node, peer, output, done, sequence) =
-            (self.node.clone(), self.peer.clone(), self.output.clone(), self.done.clone(), next.clone());
+        let (node, peer, output, sequence) = (self.node.clone(), self.peer.clone(), self.output.clone(), next.clone());
         // Room for every change a client may have on its way at once (its
         // edits go one at a time for each document, its other changes at
         // most 128 together); each holds its own share of the node's memory
         // for input. A client past it has its subscription ended.
         let (input, incoming) = mpsc::channel(256);
-        let task = fastctx_platform::task::spawn(async move {
-            let result = crate::gate_waits::asked(run(
+        let task = tasks.start(id, async move {
+            crate::gate_waits::asked(run(
                 &node,
                 &peer,
                 id,
@@ -164,24 +178,7 @@ impl Context {
                 acknowledgements,
                 incoming,
             ))
-            .await;
-            if result.is_err() && watch_ipc::cancel(&output, id).await.is_err() {
-                let _ = done.send(id).await;
-                return;
-            }
-            if let Err(error) = watch_ipc::send(
-                &output,
-                Packet {
-                    subscription: id,
-                    number: sequence.fetch_add(1, Ordering::Relaxed),
-                    result: result.map(|()| None),
-                },
-            )
             .await
-            {
-                node.log.line(format_args!("ending a local shared watch: {error}"));
-            }
-            let _ = done.send(id).await;
         });
         Worker { request: retained, next, consumed, input, task }
     }

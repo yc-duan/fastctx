@@ -85,7 +85,14 @@ impl Pool {
         });
         let watching = shared.subscribe(request)?;
         *slot = Arc::downgrade(&shared);
-        tokio::spawn(connection::run(shared, client.connection, incoming));
+        tokio::spawn(async move {
+            let serving = connection::run(shared.clone(), client.connection, incoming);
+            if fastctx_platform::task::guarded(serving).await.is_err() {
+                // Each viewer owns the pool too. Release senders even if
+                // the connection task missed its usual shutdown.
+                Shared::fail(&mut shared.state.lock(), Failure::new("the local watch connection stopped unexpectedly"));
+            }
+        });
         Ok(self::watching(watching))
     }
 }

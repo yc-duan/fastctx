@@ -259,23 +259,30 @@ impl Pool {
         let feed_link = link.clone();
         let feed: super::Feed = Box::new(move |stream| Box::pin(receiving::run(pool, feed_link, commands, stream)));
         fastctx_platform::task::spawn(async move {
-            let stopping = self.stopped.notified();
-            tokio::pin!(stopping);
-            stopping.as_mut().enable();
-            if self.mode() == Mode::Closed {
-                return;
+            // The slots own their senders. If the connection task faults,
+            // dropping the socket alone cannot release its subscribers.
+            let serving = async {
+                let stopping = self.stopped.notified();
+                tokio::pin!(stopping);
+                stopping.as_mut().enable();
+                if self.mode() == Mode::Closed {
+                    return;
+                }
+                let result = tokio::select! {
+                    () = &mut stopping => return,
+                    result = link.call_with_stream(&self.name, &self.key.0, fastctx_types::access::Purpose::Agents, initial.call(self.watch, multiplex), feed) => result,
+                };
+                let failure = match result {
+                    Ok(Ok(fastctx_types::remote::RemoteReply::Watched)) => None,
+                    Ok(Ok(_)) => Some(Failure::new("the machine answered something other than a watch")),
+                    Ok(Err(failure)) => Some(failure),
+                    Err(error) => Some(Failure::new(error.to_string())),
+                };
+                self.finish(failure);
+            };
+            if fastctx_platform::task::guarded(serving).await.is_err() {
+                self.finish(Some(Failure::new("the shared watch connection stopped unexpectedly")));
             }
-            let result = tokio::select! {
-                () = &mut stopping => return,
-                result = link.call_with_stream(&self.name, &self.key.0, fastctx_types::access::Purpose::Agents, initial.call(self.watch, multiplex), feed) => result,
-            };
-            let failure = match result {
-                Ok(Ok(fastctx_types::remote::RemoteReply::Watched)) => None,
-                Ok(Ok(_)) => Some(Failure::new("the machine answered something other than a watch")),
-                Ok(Err(failure)) => Some(failure),
-                Err(error) => Some(Failure::new(error.to_string())),
-            };
-            self.finish(failure);
         });
     }
 

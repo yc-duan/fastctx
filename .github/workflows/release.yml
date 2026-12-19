@@ -206,6 +206,10 @@ jobs:
         with:
           name: tests-${{ matrix.target }}
           path: tests
+      - uses: actions/setup-python@v5
+        if: env.DRILLS == 'true' && matrix.target == 'x86_64-pc-windows-msvc'
+        with:
+          python-version: '3.13'
       # With the earlier release's hub too, where it was published for this system.
       - if: env.DRILLS == 'true'
         name: Network drill
@@ -214,7 +218,7 @@ jobs:
           if [[ '${{ matrix.target }}' == x86_64-pc-windows-msvc ]]; then
             curl -fsSL -o "$RUNNER_TEMP/earlier.zip" \
               "https://github.com/${{ github.repository }}/releases/download/v$EARLIER_RELEASE/fastctx-${{ matrix.target }}.zip"
-            unzip -q -o "$RUNNER_TEMP/earlier.zip" -d "$RUNNER_TEMP/earlier"
+            python -m zipfile -e "$RUNNER_TEMP/earlier.zip" "$RUNNER_TEMP/earlier"
             earlier=(--earlier "$(cygpath -m "$RUNNER_TEMP/earlier/fastctx.exe")")
           fi
           first=cuts,restart,freeze,half-open,update-policy,skill-folders,plan-copies
@@ -1779,8 +1783,8 @@ jobs:
           gh release download "v$EARLIER_RELEASE" --repo "${{ github.repository }}" -p "$package" -D earlier
           mkdir -p kernel
           if [ "$RUNNER_OS" = Windows ]; then
-            unzip -q -o "earlier/$package" -d earlier
-            unzip -q -o "signed/$package" -d kernel
+            python -m zipfile -e "earlier/$package" earlier
+            python -m zipfile -e "signed/$package" kernel
             test -f kernel/fastctx.exe.sig
           else
             tar xzf "earlier/$package" -C earlier

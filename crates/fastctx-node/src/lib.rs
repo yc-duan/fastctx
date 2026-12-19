@@ -223,6 +223,7 @@ mod user_images;
 mod voice;
 mod waiting;
 mod watch;
+mod watch_tasks;
 mod watchdog;
 mod who;
 mod workers;

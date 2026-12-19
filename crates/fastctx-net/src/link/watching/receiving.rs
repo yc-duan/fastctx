@@ -211,6 +211,9 @@ impl Pool {
                     if let Some(failure) = failure {
                         let _ = slot.pieces.send(Err(failure));
                     }
+                    // Close an empty pool promptly, even if the caller
+                    // keeps the ended viewer while displaying its error.
+                    remove = state.slots.is_empty();
                 }
                 Event::Ready { .. } => unreachable!("handled Ready"),
             }
