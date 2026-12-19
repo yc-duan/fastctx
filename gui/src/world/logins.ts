@@ -170,7 +170,7 @@ export interface Identified {
 /** Who is logged in, as the agent says without its credentials read. */
 export interface Identity {
   logged_in: boolean;
-  /** Codex "chatgpt" or "apiKey"; Claude Code "claude.ai" (a /login
+  /** Codex "chatgpt", "apiKey" or "apiProvider"; Claude Code "claude.ai" (a /login
    *  subscription login) or "oauth_token" (a long-lived token from the
    *  environment, which names no account and no plan); others as named. */
   method?: string;

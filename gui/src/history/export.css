@@ -22,7 +22,8 @@
   margin:var(--space-3) 0;
   overflow-wrap: anywhere;
 }
-.hb-progress:empty {display:none;}
+.hb-progress { height: 3.3em; overflow-y: auto; }
+.hb-progress:empty { visibility: hidden; }
 .hb-progress[role=alert] { color: var(--wrong); user-select:text; }
 .hb-progress progress { display:block; width:100%; height:7px; accent-color: var(--accent); margin-top:var(--space-2); }
 .hb-package .choice-field { background: var(--bg-elevated); }

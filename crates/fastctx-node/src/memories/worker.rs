@@ -45,8 +45,11 @@ pub(super) async fn serve(node: Arc<Node>, mut selected: Assignment) {
     }
 }
 
-pub(super) fn enabled(node: &Node, library: &Library) -> bool {
-    library.current(node) && library.runner() && crate::background::available(node, &library.settings.runner)
+pub(super) fn enabled(node: &Node, library: &Library, key: &str) -> bool {
+    library.current(node)
+        && library.runner()
+        && library.assigned(key)
+        && crate::background::available(node, library.settings.for_scope(key))
 }
 
 async fn run(node: &Arc<Node>, library: &Arc<Library>, selected: &mut Assignment) -> Result<(), String> {
@@ -55,7 +58,8 @@ async fn run(node: &Arc<Node>, library: &Arc<Library>, selected: &mut Assignment
         wait(selected, None).await;
         return Ok(());
     }
-    if report.status.settings == library.revision
+    if library.settings.import.is_some()
+        && report.status.settings == library.revision
         && let Some(until) = report.status.retry
     {
         let delay = until.duration_since(Timestamp::now()).as_secs();
@@ -106,7 +110,7 @@ async fn follow(
     while library.current(node) && library.runner() && !selected.has_changed().unwrap_or(true) {
         pool.expire(library);
         report.status.pending = 0;
-        let wake = if let Some(letter) = feed.mail.next(library, None).await? {
+        let wake = if let Some(letter) = feed.mail.next(library, None, true).await? {
             letter
         } else if begin_import {
             imports.start()
@@ -123,7 +127,7 @@ async fn follow(
             }
             continue;
         };
-        if !enabled(node, library) {
+        if !enabled(node, library, wake.key()) {
             if !library.current(node) {
                 return Ok(());
             }
@@ -132,8 +136,15 @@ async fn follow(
             report.save(library, Stage::Waiting).await?;
             return Ok(());
         }
-        let mut runner =
-            Runner { node, library, feed: &mut feed, tracker: &mut tracker, imports: &mut imports, report };
+        let mut runner = Runner {
+            node,
+            library,
+            selected: None,
+            feed: &mut feed,
+            tracker: &mut tracker,
+            imports: &mut imports,
+            report,
+        };
         if !pool.process(&mut runner, wake).await? {
             if library.current(node) && library.runner() {
                 report.status.problem = None;

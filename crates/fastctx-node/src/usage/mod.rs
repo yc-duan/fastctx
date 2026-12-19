@@ -14,7 +14,7 @@ pub(crate) use checks_here::logins as login_checks;
 mod background;
 mod claude;
 mod codex;
-pub(crate) use background::{background, live_usage, organizer};
+pub(crate) use background::{background, live_usage};
 mod day_index;
 #[cfg(feature = "storage-drill")]
 pub(crate) mod day_index_drill;

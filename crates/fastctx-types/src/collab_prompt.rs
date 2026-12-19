@@ -21,7 +21,7 @@ pub fn stopped(address: &crate::Address, stopped: bool) -> String {
     format!("=== stop {} on {} ({how}) ===", address.resident, address.machine)
 }
 
-pub const DEFAULT_PROMPT: &str = r#"A colleague is GPT, run by Codex. Use this preset for review, research, isolated experiments or a separate draft. Give it the question, relevant constraints and the evidence you need. Design, changes to shared work and final verification stay with you."#;
+pub const DEFAULT_PROMPT: &str = r#"A colleague is an agent run by Codex. Use this preset for review, research, isolated experiments or a separate draft. Give it the question, relevant constraints and the evidence you need. Design, changes to shared work and final verification stay with you."#;
 
 /// What asking is, whatever the callee is asked for: what each one does is
 /// said under its name (`crate::collab_presets`). `agents` run the callees
@@ -53,15 +53,12 @@ pub fn any_host(agents: &[Option<&str>]) -> bool {
 }
 
 /// The agents that run callees, in the order the opening names them.
-const RUNNERS: [(&str, &str); 3] = [
-    ("codex", "GPT run by Codex"),
-    ("claude", "Claude run by Claude Code"),
-    ("antigravity", "Gemini run by Antigravity"),
-];
+const RUNNERS: [(&str, &str); 3] =
+    [("codex", "Codex"), ("claude", "Claude run by Claude Code"), ("antigravity", "Gemini run by Antigravity")];
 
 /// How the description begins where every callee is Codex's.
 pub const ASK_OPENING: &str =
-    "Ask a colleague to take a piece of work: a GPT agent, run by Codex, that does it on its own while you carry on.";
+    "Ask a colleague to take a piece of work: a Codex agent that does it on its own while you carry on.";
 
 /// The rest of the description, after its opening.
 pub const ASK_DESCRIPTION: &str = r#" The call returns a conversation ID. Include the task, machines, paths and expected result. The new conversation has no copy of this chat. Leave credentials out of the request.
@@ -149,7 +146,7 @@ pub fn preset_host_old(machine: impl std::fmt::Display, name: &str) -> String {
 /// nothing for an agent this release does not know.
 pub fn runs_it(agent: Option<&str>) -> &'static str {
     match agent {
-        None | Some("codex") => "It is GPT, run by Codex. ",
+        None | Some("codex") => "It runs in Codex. ",
         Some("claude") => "It is Claude, run by Claude Code. ",
         Some("antigravity") => "It is Gemini, run by Antigravity. ",
         Some(_) => "",

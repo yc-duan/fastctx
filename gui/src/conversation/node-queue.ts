@@ -69,6 +69,7 @@ export class NodeQueue {
     private readonly english = false,
     private readonly note: HTMLElement = window.document.createElement("span"),
     private readonly openText: ((attachment: Attachment) => void) | null = null,
+    private readonly pictures?: import("./sent-images").SentImages,
   ) {
     this.element = document.createElement("div");
     this.element.className = "send-queue";
@@ -200,7 +201,7 @@ export class NodeQueue {
       field.className = "queue-edit";
       field.rows = 2;
       field.setAttribute("aria-label", this.words.edit);
-      const tray = this.attachWords ? new NodeTray(this.attachWords, this.session, document, this.failed, () => {}, this.openText) : null;
+      const tray = this.attachWords ? new NodeTray(this.attachWords, this.session, document, this.failed, () => {}, this.openText, this.pictures) : null;
       this.editing = { id, document, field, tray, unbind: this.bind(field, document, tray) };
       this.draw();
       field.focus();

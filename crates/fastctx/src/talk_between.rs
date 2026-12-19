@@ -24,6 +24,11 @@ pub(crate) fn run(
         if text.trim().is_empty() {
             bail!("say what the new conversation starts with");
         }
+        if choices.private_chat
+            && !matches!(crate::ask::call(Call::Nodes)?.0,Reply::Nodes(v) if v.facts.as_ref().is_some_and(|f|f.private_chats))
+        {
+            bail!("{}", fastctx_types::memories::PRIVATE_UPGRADE);
+        }
         let call = Call::Open {
             agent: AgentName::try_from(agent.as_str()).map_err(anyhow::Error::msg)?,
             town: town.map(TownName::try_from).transpose().map_err(anyhow::Error::msg)?,

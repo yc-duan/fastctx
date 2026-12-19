@@ -1,10 +1,9 @@
-//! A task has its own settings. A conversation receives only its latest
-//! checked plan card. Losing the right to read it clears the view.
+//! Stream the newest page of plan cards. Losing the right to read a conversation clears its view.
 
 use crate::Shell;
 use fastctx_types::{
     AccountName, Address, HubName,
-    background::{Action, Answer, SETTINGS, brief::Publication},
+    background::{Action, Answer, SETTINGS, brief::Page},
 };
 use std::sync::atomic::Ordering;
 use tauri::ipc::Channel;
@@ -44,7 +43,7 @@ pub(crate) async fn plan_brief_watch(
         page,
         id,
         pieces,
-        |_: &Option<Publication>| Some("summary".into()),
+        |_: &Option<Page>| Some("summary".into()),
         move |pieces, _| {
             let (world, hub, account, owner) = (world.clone(), hub.clone(), account.clone(), owner.clone());
             async move {
@@ -59,10 +58,10 @@ pub(crate) async fn plan_brief_watch(
                     .await;
                     let error = match opened {
                         Ok(mut watch) => loop {
-                            match watch.next().await {
+                            match watch.next_page().await {
                                 Ok(card) => {
                                     again.came();
-                                    if pieces.send(card).is_err() {
+                                    if pieces.send(Some(card)).is_err() {
                                         return;
                                     }
                                 }

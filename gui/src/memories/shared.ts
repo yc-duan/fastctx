@@ -50,21 +50,18 @@ export function reason(error: unknown, t: Words): string {
   if (/assignment changed/i.test(msg)) return t("配置已在别处更新，请重新打开后核对。", "These settings changed elsewhere. Reopen to check them.");
   if (/changed elsewhere/i.test(msg)) return t("记忆已在别处更新。请保留草稿，重新打开后核对。", "Memories changed elsewhere. Keep your draft and reopen to compare.");
   if (/private device|private computer/.test(msg)) return t("请使用登录此账号且没有整机共享的自有设备。", "Choose your own signed-in device without whole-machine sharing.");
-  if (/update the hub|unknown variant|not supported/i.test(msg)) return t("请更新中枢和运行 Codex 的电脑。", "Update the hub and the computer running Codex.");
+  if (/update the hub|unknown variant|not supported/i.test(msg)) return t("请更新中枢和运行智能体的电脑。", "Update the hub and the computer running the agent.");
   if (/project is no longer|project has changed/i.test(msg)) return t("此项目已不可用。", "This project is no longer available.");
   if (/offline|not connected|disconnected|the hub closed/i.test(msg)) return t("连接中断，正在等待重连。", "Disconnected. Waiting to reconnect.");
   if (/timeline/i.test(msg)) return t("等待原对话的记录同步完成。", "Waiting for the source conversation to finish syncing.");
-  if (/GPT cited|GPT returned|attributed|protected memory/i.test(msg)) return t("GPT 的结果未通过来源校验，原记忆已保留。", "The result failed verification. Your memories are unchanged.");
   if (/workbench is closed|no longer installed/i.test(msg)) return t("所选登录不可用。请检查登录、工作台和暂停状态。", "Check the selected login, workbench and pauses.");
-  if (/did not confirm the source/i.test(msg)) return t("有资料尚未确认，已保存的改动会保留。", msg);
   if (/16 unanswered/i.test(msg)) return t("尚有 16 条消息等待回复，请稍后再发。", msg);
-  if (/did not confirm all input/i.test(msg)) return t("模型没有确认读完资料，已保存的改动会保留。", msg);
   if (/collection is full/i.test(msg)) return t("记忆空间已满。请先导出，再移除不需要的内容。", msg);
-  if (/Codex login needs attention/i.test(msg)) return t("请检查所选 Codex 账号是否仍在登录。", msg);
-  if (/cannot use the selected GPT/i.test(msg)) return t("这个登录不支持所选型号或推理强度，请重新选择。", msg);
-  if (/Codex reported a usage limit/i.test(msg)) return t("所选 Codex 登录已达用量上限。请查看额度和重置时间。", msg);
-  if (/could not finish this memory update/i.test(msg)) return t("本次整理未完成，请检查 Codex 登录、型号和来源电脑。", msg);
+  if (/login needs attention/i.test(msg)) return t("请检查所选账号是否仍在登录。", msg);
+  if (/cannot use the selected (?:GPT )?model/i.test(msg)) return t("这个登录不支持所选型号或推理强度，请重新选择。", msg);
+  if (/reported a usage limit/i.test(msg)) return t("所选登录已达用量上限。请查看额度和重置时间。", msg);
+  if (/could not finish this memory update/i.test(msg)) return t("本次整理未完成，请检查登录、型号和来源电脑。", msg);
   if (/model is not available/i.test(msg)) return t("此登录已不提供所选型号，请重新选择。", "Choose another model available in this login.");
-  if (/Codex (memory|could not|took too long|returned no|stopped)/i.test(msg)) return t("Codex 没有完成整理，请检查登录和额度。", "Codex could not finish. Check the login and usage limits.");
+  if (/(?:Codex|Antigravity) (memory|could not|took too long|returned no|stopped)/i.test(msg)) return t("记忆智能体未完成整理，请检查登录和额度。", "The memory agent could not finish. Check the login and usage limits.");
   return msg;
 }

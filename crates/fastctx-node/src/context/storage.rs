@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::{Change, Receipt, words};
 
 /// The limit for file-backed context blocks, including JSON escaping.
-/// History is bounded at its source and always delivered whole.
+/// Archive directories are bounded at the source and always delivered whole.
 const BLOCK_KEPT_BYTES: usize = 4 * 1024 * 1024 - 64 * 1024;
 const BLOCK_COUNT: usize = 12;
 const FACT_BYTES: usize = 1024;
@@ -138,7 +138,7 @@ fn set_mode(
     }
     exists(world, id)?;
     let source = crate::profile::session::hash(text);
-    let (text, fact) = if name == "history" {
+    let (text, fact) = if matches!(name, "history" | "memory") {
         (text.to_string(), change.fact.to_string())
     } else {
         (bounded(text, BLOCK_KEPT_BYTES), bounded(change.fact, FACT_BYTES))
@@ -332,6 +332,9 @@ fn reset_state(state: &mut State, marker: &str, opening: bool) -> fastctx_storag
     }
     state.epoch = next_epoch(state.epoch)?;
     state.seen = if opening { state.opening.clone() } else { BTreeMap::new() };
+    // Native hosts may retain their opening instructions but not later
+    // updates. Re-establish the complete private memory at the next boundary.
+    state.seen.remove("memory");
     state.restored.clear();
     state.settled = false;
     state.compacted = Some(marker.into());

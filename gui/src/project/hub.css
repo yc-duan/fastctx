@@ -251,7 +251,7 @@
     min-height: 48px;
   }
 
-  .ph-row:has(.ph-way:empty) .ph-conversation { min-height:40px; }
+  .ph-conversation .ph-way { min-height:22px; }
   .ph-company {
     position:relative;
     max-width:min(11em, 42cqw);

@@ -107,6 +107,7 @@ pub(crate) fn shared_whole(node: &Node, hub: &HubId) -> bool {
 /// every file whatever its length and time say: a file rewritten keeping
 /// both is seen only so.
 pub(crate) async fn take_in(node: &Arc<Node>, answering: Answering, thorough: bool) -> Result<(), String> {
+    crate::memories::files::check(node, thorough);
     let found = scan(node, answering, thorough).await?;
     send(node, found, answering, None).await;
     crate::town::description_intake::take_in_all(node, answering).await;
@@ -129,6 +130,7 @@ pub(super) async fn at_start(node: &Arc<Node>) -> Result<(), String> {
 /// The account's skill folders and its prompt and subagent files are passed
 /// over soon after, what came of them said to the next command.
 pub(crate) async fn at_end(node: &Arc<Node>) {
+    crate::memories::files::check(node, false);
     crate::skills::folder::poke(node);
     crate::profile::files::poke(node);
     let changes = async {

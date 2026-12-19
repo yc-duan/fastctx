@@ -47,7 +47,7 @@ import { agoSaid, count, dated, dollars, tokens, whole } from "./format";
 import { allotted, fableSaid, lentSpent, modelWindows, official, reckoned } from "./home";
 import { rule } from "./marks";
 import { draw, linkOf, on, say, state, type Tab } from "./state";
-import { inventoryNote, stale } from "./inventory";
+import { retry, stale, status } from "./inventory";
 import { chevron, choices, escape, familyMark, figure, machineOf, menu, toggle } from "./ui";
 import { autoRow, pausedMark, pausedSaid, riskView, usePaused } from "./risk-tab";
 import "./login.css";
@@ -79,6 +79,7 @@ export function loginPage(): string {
   const tab = tabs.some(([id]) => id === wanted) ? wanted : "usage";
   const device = machineOf(login);
   const readOnly = stale(device, login);
+  const currentState = status(device, login);
   // Existing grants belong to the hub and remain editable when a
   // computer is down. Host settings and pause controls need that computer.
   const body = readOnly && (tab === "settings" || tab === "risk")
@@ -92,11 +93,10 @@ export function loginPage(): string {
     <header class="lg-head lg-head-login">
       <a class="lg-back" href="${linkOf({ kind: "quota" })}" aria-label="${en ? "Back" : "返回"}" title="${en ? "Back to agents" : "返回智能体"}">${glyph("back", 18)}</a>
       <span class="lg-head-mark">${familyMark(login, 28)}</span>
-      <div class="lg-ident"><h1 class="lg-title">${escape(login.who)}</h1><p>${escape(familyName(login.family))}　${escape(login.machine)}${plan}${login.token ? (en ? "　Token" : "　长期令牌") : ""}${login.lent ? `${en ? "　From " : "　来自 "}${escape(login.lent.by)}` : ""}</p></div>
+      <div class="lg-ident"><h1 class="lg-title">${escape(login.who)}</h1><p>${escape(familyName(login.family))}　${escape(login.machine)}${currentState ? `　${escape(currentState)}` : plan}${login.token ? (en ? "　Token" : "　长期令牌") : ""}${login.lent ? `${en ? "　From " : "　来自 "}${escape(login.lent.by)}` : ""}</p></div>
       <div class="segmented">${tabs.map(([id, name]) => `<button type="button" class="segment${id === tab ? " chosen" : ""}" aria-label="${name}" data-login-tab="${id}" aria-pressed="${id === tab}" data-go="${linkOf({ kind: "login", id: login.id, tab: id })}">${id === "settings" || id === "risk" ? glyph(id === "risk" ? "shield" : "tune",18) : ""}<span>${name}</span></button>`).join("")}</div>
-      <span class="lg-head-end">${readOnly ? "" : paused ? pausedMark(t("已暂停", "Paused"), pausedSaid(paused)) : `<button type="button" class="lg-go" data-act="new-talk" data-id="${escape(login.id)}">${glyph("plus", 14)}${t("新对话", "New chat")}</button>`}</span>
+      <span class="lg-head-end">${readOnly ? retry(device) : paused ? pausedMark(t("已暂停", "Paused"), pausedSaid(paused)) : `<button type="button" class="lg-go" data-act="new-talk" data-id="${escape(login.id)}">${glyph("plus", 14)}${t("新对话", "New chat")}</button>`}</span>
     </header>
-    ${inventoryNote(device, login)}
     ${body}
   </div>`;
 }
@@ -135,6 +135,7 @@ const big = (name: string, cell: string, said = "") => (cell ? `<div class="lg-b
  *  One given a limit: their own part, the share it is, and what the week
  *  is expected to hold. */
 function nowOf(login: Login): string {
+  if (login.codexApi) return group("API", t("按 Codex 报告的 token 数记录，费用请查服务商账单。","Token counts from Codex. See the provider’s bill for charges."), []);
   const lent = login.lent;
   const days = usable(daysOf(login));
   if (login.family === "claude" && lent && !lent.manages) {
@@ -377,6 +378,8 @@ function settings(login: Login): string {
     ? admin
       ? set(t("套餐", "Plan"), t("长期令牌不提供套餐，由管理员设置显示", "An administrator can label the plan for this token."), choices("plan", planChoices, login.planSet ?? "none", `data-id="${id}"`))
       : set(t("套餐", "Plan"), login.planSet ? `${planNames[login.planSet]}　${t("由管理员设置","Set by an administrator")}` : t("长期令牌不提供套餐", "Long-lived tokens do not report a plan."), "")
+    : login.codexApi
+      ? set(t("接入方式", "Connection"), "Codex API", "")
     : login.plan
       ? set(t("套餐", "Plan"), `${escape(login.plan)}　${t("由", "Reported by")} ${escape(familyName(login.family))}${t(" 报告", "")}`, "")
       : "";
@@ -399,7 +402,7 @@ function settings(login: Login): string {
     ${claude ? set(t("Fable 倍率", "Fable multiplier"), `× ${FABLE_TIMES}　${t("其他型号按 API 价计","Other models use API prices")}`, "") : login.family === "antigravity" ? set(t("计量", "Billing"), t("只记 Antigravity 自己报的用量，不估价", "Reported usage only. Antigravity does not provide prices."), "") : set(t("计量", "Billing"), t("按 Codex 报告的 token 数计量", "Token counts reported by Codex."), "")}
     ${claude ? set(t("重置用量", "Reset usage"), t("按厂商实际重置的比例调整本周用量", "Adjust this week’s usage after a full or partial provider reset."), word("reset-usage", t("重置","Reset"))) : ""}
     ${resets ? `<div class="lg-set lg-set-fold"><div class="lg-set-what"><b>${t("重置记录","Resets")}</b><small>${resets[0] ? `${t("最近","Latest")} ${escape(resets[0].at)}　${escape(resets[0].how)}` : t("暂无记录", "No records")}</small></div><span class="lg-set-end">${resets.length ? `<button type="button" class="lg-word" data-act="show-resets">${state.editing === "resets" ? t("收起", "Hide") : t("查看", "View")}</button>` : ""}</span>${history}</div>` : ""}
-    ${set(t("额度读数", "Reported limits"), login.readAt ? `${t("最近读取","Last read")} ${escape(login.readAt)}` : t("尚未读取", "Not read yet"), word("reread", t("重新读取","Refresh")))}
+    ${login.codexApi ? "" : set(t("额度读数", "Reported limits"), login.readAt ? `${t("最近读取","Last read")} ${escape(login.readAt)}` : t("尚未读取", "Not read yet"), word("reread", t("重新读取","Refresh")))}
     ${login.family === "antigravity" ? set(t("Google 账号", "Google account"), t("更换账号会影响本机同一用户的所有 Antigravity 登录。凭据由系统保存。", "Switching accounts affects every Antigravity login for this user on this computer. The system stores the credentials."), word("sign-in", t("登录…","Sign in…"))) : ""}
     ${set(t("目录", "Folder"), escape(login.dir), word("copy-dir", t("复制","Copy")))}
     ${login.program ? set(t("程序", "Program"), escape(login.program), "") : ""}

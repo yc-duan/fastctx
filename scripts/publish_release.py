@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 from package import VERSION
@@ -32,9 +33,9 @@ def digest(path):
         return 'sha256:' + hashlib.file_digest(file, 'sha256').hexdigest()
 
 
-def check(release, files, *, complete):
-    if release is None or release['tag_name'] != TAG or release['prerelease'] != BETA:
-        raise ValueError(f'Release for {TAG} is missing or on the wrong channel')
+def check(release, files):
+    if release['tag_name'] != TAG or release['prerelease'] != BETA:
+        raise ValueError(f'Unexpected tag or release channel for {TAG}')
     if release['draft'] and release['name'] != TITLE:
         raise ValueError(f'Unexpected draft title for {TAG}')
     missing = set(files)
@@ -43,9 +44,27 @@ def check(release, files, *, complete):
         if name not in missing or asset['state'] != 'uploaded' or asset.get('digest') != files[name]:
             raise ValueError(f'Unexpected or mismatched release asset: {name}. No existing files will be replaced.')
         missing.remove(name)
-    if missing and (complete or not release['draft']):
+    if missing and not release['draft']:
         raise ValueError(f'Incomplete release: {sorted(missing)}')
     return sorted(missing)
+
+
+def read_back(files, *, uploaded_to=None):
+    # GitHub's list can lag behind a successful write. Retry only reads.
+    for delay in (0, 1, 2, 4, 8, 16):
+        if delay:
+            time.sleep(delay)
+        release = find_release()
+        if release is None:
+            continue
+        if uploaded_to is not None and (release['id'] != uploaded_to or not release['draft']):
+            raise ValueError('The release changed while its assets were uploading')
+        missing = check(release, files)
+        if uploaded_to is None or not missing:
+            return release, missing
+    if release is None:
+        raise ValueError(f'Release for {TAG} is still not visible after a successful write')
+    raise ValueError(f'Incomplete release after upload: {missing}')
 
 
 def publish(directory):
@@ -70,17 +89,15 @@ def publish(directory):
     if release is None:
         gh('release', 'create', TAG, '--verify-tag', '--draft', '--title', TITLE,
            '--notes', manifest['notes'], *(['--prerelease'] if BETA else []))
-        release = find_release()
-    missing = check(release, files, complete=False)
+        release, missing = read_back(files)
+    else:
+        missing = check(release, files)
     if not release['draft']:
         print(f'{TAG} is already published with the same {len(files)} assets')
         return
     if missing:
         gh('release', 'upload', TAG, *(str(directory / name) for name in missing))
-    uploaded = find_release()
-    check(uploaded, files, complete=True)
-    if uploaded['id'] != release['id'] or not uploaded['draft']:
-        raise ValueError('The release changed while its assets were uploading')
+    read_back(files, uploaded_to=release['id'])
     gh('release', 'edit', TAG, '--draft=false', '--prerelease' if BETA else '--latest')
     print(f'Published {TAG} with {len(files)} verified assets')
 

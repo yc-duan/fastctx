@@ -52,6 +52,10 @@ pub struct Hints {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "about::Stored")]
 pub struct About {
+    /// Exclude the conversation from background memory intake and research.
+    /// Its foreground agent retains normal read access to the archive.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_chat: bool,
     pub id: ResidentId,
     pub host: Host,
     pub machine: MachineName,

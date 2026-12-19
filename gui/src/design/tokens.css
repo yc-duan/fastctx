@@ -227,7 +227,7 @@
   --text-quote: #c3c2b7;
 
   --accent: #d97757;
-  --accent-bright: #e0a18b;
+  --accent-bright: var(--accent);
   --accent-wash: rgba(217, 119, 87, 0.22);
   --selection: rgba(217, 119, 87, 0.32);
   --focus: rgba(217, 119, 87, 0.6);
@@ -251,7 +251,7 @@
   --del-char: #f8514966;
 
   --alive: #7cb27c;
-  --caution: #d4a85a;
+  --caution: var(--accent);
   --wrong: #c96a6a;
   --scrollbar: #3c3c3c;
   /* The pen's inks, for drawings only, never for text: graphite for the
@@ -259,7 +259,7 @@
      On dark paper the inks lighten what they cross; on light paper they
      darken it, as ink does. */
   --pen-graphite: #9a978d;
-  --pen-clay: #d97757;
+  --pen-clay: var(--accent);
   /* The turn's line: the pencil trace the pen writes over, and the light
      that passes over its word; each must show on this paper. */
   --pen-trace: rgba(154, 151, 141, 0.38);
@@ -317,7 +317,7 @@
   --del-char: #f8514966;
 
   --alive: #7cb27c;
-  --caution: #d4a85a;
+  --caution: var(--accent);
   --wrong: #c96a6a;
   --scrollbar: #2c2c2d;
   --pen-graphite: #8f9092;
@@ -376,7 +376,7 @@
   --del-char: #ff818266;
 
   --alive: #1c9c1c;
-  --caution: #9a6d1a;
+  --caution: var(--accent-bright);
   --wrong: #c92626;
   --scrollbar: #c6c4bd;
   --pen-graphite: #87867f;

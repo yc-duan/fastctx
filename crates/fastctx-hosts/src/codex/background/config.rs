@@ -33,10 +33,10 @@ pub(in crate::codex) async fn restricted(
         }
         config["mcp_servers"][name] = json!({
             "command":assignment.binary, "args":["memory-tools"],
-            "env":{"FASTCTX_HOME":assignment.root, "FASTCTX_ARCHIVE_GRANT":assignment.grant},
+            "env":{"FASTCTX_HOME":assignment.root, "FASTCTX_ARCHIVE_GRANT":assignment.grant, "FASTCTX_ARCHIVE_ROLE":if assignment.dream {"dream"}else{"organizer"}},
             "env_vars":[], "enabled":true, "required":true,
             "default_tools_approval_mode":"approve",
-            "enabled_tools":fastctx_types::memories::TOOLS,
+            "enabled_tools":fastctx_types::memories::archive_tools(assignment.dream),
             "disabled_tools":[], "omit_tools_from":["deferred"],
             "startup_timeout_sec":30, "tool_timeout_sec":60
         });
@@ -90,7 +90,7 @@ fn settings() -> Value {
 
 /// Codex fixes the tool set at the start of a turn. Check the actual
 /// thread before submitting the first input, including on a cold login.
-pub(in crate::codex) async fn ready(server: &AppServer, thread: &str, archive: bool) -> Result<(), String> {
+pub(in crate::codex) async fn ready(server: &AppServer, thread: &str, archive: Option<bool>) -> Result<(), String> {
     let check = async {
         let mut delay = std::time::Duration::from_millis(40);
         loop {
@@ -100,14 +100,14 @@ pub(in crate::codex) async fn ready(server: &AppServer, thread: &str, archive: b
                 json!({"threadId":thread, "detail":"full"}),
             )
             .await?;
-            let mut complete = !archive;
+            let mut complete = archive.is_none();
             for server in &records {
                 let Some(tools) = server["tools"].as_object() else { continue };
                 if tools.is_empty() {
                     continue;
                 }
-                let expected = fastctx_types::memories::TOOLS;
-                if !archive
+                let expected = fastctx_types::memories::archive_tools(archive.unwrap_or(false));
+                if archive.is_none()
                     || server["name"] != "fastctx_archive"
                     || tools.keys().any(|t| !expected.contains(&t.as_str()))
                 {

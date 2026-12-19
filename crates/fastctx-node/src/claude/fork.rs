@@ -132,6 +132,7 @@ pub async fn fork(
     let about = About {
         forked_from: Some(Address { machine: node.machine(), resident: resident.clone() }),
         side,
+        private_chat: source.private_chat,
         mcp_off: source.mcp_off.clone(),
         idle_compaction: Default::default(),
         id: id.clone(),
@@ -169,6 +170,7 @@ pub async fn fork(
             &fastctx_types::agents::SessionOptions {
                 model: model.clone(),
                 reasoning_effort: effort.clone(),
+                private_chat: source.private_chat,
                 mcp_off: source.mcp_off.clone(),
             },
         )

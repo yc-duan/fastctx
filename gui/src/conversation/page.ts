@@ -143,6 +143,12 @@ export type Sent = "turn" | "unseen" | "failed";
 /** A phone's width, where the conversation's measure is its dial alone. */
 const phoneWide = matchMedia("(max-width: 480px)");
 
+function sendingFile(one: Attachment) {
+  const image = one.media_type.startsWith("image/");
+  return {name:one.name, size:one.size, image, preview:null, digest:one.sha256,
+    ...(image || one.media_type.startsWith("text/plain") ? {kept:one} : {})};
+}
+
 export interface PageOptions {
   words: Words;
   here: string;
@@ -161,6 +167,7 @@ export interface PageOptions {
   };
   /** The conversation's pictures, from the machines holding them. */
   pictures?: PictureSeams;
+  firstImages?: readonly import("./model").ShownAttachment[] | undefined;
   conversation: Conversation;
   /** What the user does to the conversation, from the "⋯" in its head
    *  (`app/talk-menu.ts`): opening that menu, and bringing it back when it
@@ -686,7 +693,10 @@ export class ConversationPage {
         seams: options.side,
         english: words.english,
         brief: (item) => {
-          if (this.view.setBrief(item) && !this.left && this.element.isConnected) this.update();
+          const repaint = () => {
+            if (!this.left && this.element.isConnected) this.update();
+          };
+          if (this.view.setBrief(item, repaint)) repaint();
         },
         ...(reading ? { reading } : {}),
         say: (text, detail) => this.say(text, detail ?? ""),
@@ -750,6 +760,12 @@ export class ConversationPage {
         say: (text, detail) => this.say(text, detail ?? ""),
         broken,
       });
+      for (const item of options.firstImages ?? []) {
+        if (item.image && item.kept && item.preview) {
+          this.pictures.sent.remember(item.kept, item.preview);
+          item.preview = null;
+        }
+      }
     }
 
     // It opens in the view it was last read in here (`world-voice.md`).
@@ -1707,7 +1723,7 @@ export class ConversationPage {
         this.onTheirWay.delete(id);
         this.update();
       });
-    }, this.options.words.english, this.textNote, (file) => this.openTextAttachment(file));
+    }, this.options.words.english, this.textNote, (file) => this.openTextAttachment(file), this.pictures?.sent);
     this.queue.element.replaceWith(this.nodeQueue.element);
     // From now on the commands the node holds stand among the words.
     if (this.options.controls) {
@@ -1717,7 +1733,7 @@ export class ConversationPage {
       this.syncControls();
     }
     if (this.options.attach && this.tray) {
-      this.nodeTray = new NodeTray(this.options.attach.words, session, session.draft, say, () => this.drawAction(), (file) => this.openTextAttachment(file));
+      this.nodeTray = new NodeTray(this.options.attach.words, session, session.draft, say, () => this.drawAction(), (file) => this.openTextAttachment(file), this.pictures?.sent);
       const held = this.tray.release();
       this.tray.element.replaceWith(this.nodeTray.element);
       this.nodeTray.adopt(held);
@@ -1762,7 +1778,7 @@ export class ConversationPage {
       this.onTheirWay.set(id, "");
       return;
     }
-    const shown = attachments.map((one) => ({ name: one.name, size: one.size, image: one.media_type.startsWith("image/"), preview: null, digest: one.sha256, ...(one.media_type.startsWith("text/plain") ? { kept: one } : {}) }));
+    const shown = attachments.map(sendingFile);
     this.onTheirWay.set(id, this.options.conversation.sending(text, this.options.here || null, shown));
   }
 
@@ -1962,7 +1978,7 @@ export class ConversationPage {
     const connected = session.state.connected;
     const queued = connected && this.queues();
     const going = session.state.attachmentsOnTheirWay;
-    const shown = (recovered?.attachments ?? (draft?.draft.attachments ?? []).filter((one) => !going.has(one.id))).map((one) => ({ name: one.name, size: one.size, image: one.media_type.startsWith("image/"), preview: null, digest: one.sha256, ...(one.media_type.startsWith("text/plain") ? { kept: one } : {}) }));
+    const shown = (recovered?.attachments ?? (draft?.draft.attachments ?? []).filter((one) => !going.has(one.id))).map(sendingFile);
     let key = queued ? null : conversation.sending(text, here || null, shown);
     if (key && !connected) conversation.sent(key, { state: "waiting", why: session.state.error?.message ?? "" });
     // Words that will wait for the turn to end are in the queue at once, as

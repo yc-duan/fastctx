@@ -41,7 +41,7 @@ DISPATCHERS = {
     "crates/fastctx-types/src/composer/sync.rs::Frame": ("composer_documents", "purpose"),
     "crates/fastctx-types/src/assets.rs::Request": ("asset_sync", "purpose"),
     "crates/fastctx-types/src/storage.rs::Request": ("storage", "purpose"),
-    "crates/fastctx-types/src/account_records.rs::Request": (("storage", "automatic_memory", "background_codex"), "purpose"),
+    "crates/fastctx-types/src/account_records.rs::Request": (("storage", "automatic_memory", "background_codex", "plan_card_history"), "purpose"),
     "crates/fastctx-types/src/memories/source.rs::Request": ("automatic_memory", "purpose"),
     "crates/fastctx-types/src/account_records.rs::Watched": ("storage", "watch_purpose"),
     "crates/fastctx-types/src/skill_files.rs::Request": ("skill_tree", "purpose"),

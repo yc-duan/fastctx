@@ -1,12 +1,11 @@
-//! Read-only research for an assigned organizer. Results carry server-issued
-//! references. Clients never choose raw timeline cursors or evidence authors.
+//! On-demand source reading. No conversation link is saved with an article.
 mod chats;
 mod notes;
 
 use super::{Library, Node, evidence, feed::Feed, organize::Archive, source::Source};
 use fastctx_types::{
     ResidentId,
-    memories::{Origin, Project, source::Passage},
+    memories::{Project, source::Passage},
 };
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -14,7 +13,6 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
 const PAGE: usize = 24_000;
-const HELD: usize = 8 * 1024 * 1024;
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -51,17 +49,9 @@ fn visible(source: &Source) -> bool {
     source.input.as_ref().is_none_or(|(_, at)| *at >= source.entered)
 }
 
-struct Proof {
-    scope: String,
-    passage: Passage,
-    source: Option<Source>,
-}
-
 #[derive(Default)]
 pub(super) struct Research {
     serial: u64,
-    bytes: usize,
-    proofs: BTreeMap<u64, Proof>,
     pages: BTreeMap<u64, chats::Continuation>,
 }
 
@@ -73,56 +63,6 @@ impl Research {
         }
         self.serial += 1;
         self.serial
-    }
-
-    pub(super) fn remember_in(&mut self, scope: &str, passage: Passage, source: Option<Source>) -> u64 {
-        let id = self.issue();
-        self.bytes += passage.text.len() + 1024;
-        self.proofs.insert(id, Proof { scope: scope.into(), passage, source });
-        while self.bytes > HELD {
-            let Some((_, first)) = self.proofs.pop_first() else { break };
-            self.bytes -= first.passage.text.len() + 1024;
-        }
-        id
-    }
-
-    pub fn citable(&self, id: u64) -> Option<&Passage> {
-        self.proofs.get(&id).map(|item| &item.passage)
-    }
-
-    pub async fn verify(
-        &self,
-        node: &Node,
-        library: &Library,
-        project: Option<&Project>,
-        id: u64,
-    ) -> Result<(), String> {
-        let Some(proof) = self.proofs.get(&id) else { return Ok(()) };
-        if proof.scope != project.map_or(fastctx_types::memories::PERSONAL, |p| p.id.as_str()) {
-            return Err("select this citation’s own archive before writing".into());
-        }
-        if let Some(source) = &proof.source
-            && (source.project.as_ref() != project || !source.still_owned(node, library))
-        {
-            return Err("this source has left the current archive".into());
-        }
-        let evidence = &proof.passage.evidence;
-        if let Origin::History { name, version } = &evidence.origin {
-            let account = &library.account().account;
-            let catalog = if let Some(address) = &evidence.address {
-                library.link.shared_conversation_history_catalog(account, address).await?
-            } else {
-                library.link.shared_history_catalog(account, &project.ok_or("missing note project")?.id).await?
-            };
-            if !catalog
-                .documents
-                .iter()
-                .any(|d| d.name == *name && super::import::available(d) && d.version.to_string() == *version)
-            {
-                return Err("the original note changed, read it again".into());
-            }
-        }
-        Ok(())
     }
 }
 

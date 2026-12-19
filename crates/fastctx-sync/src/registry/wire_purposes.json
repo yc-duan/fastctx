@@ -1193,6 +1193,13 @@
   },
   {
     "type": "crates/fastctx-types/src/account_records.rs::Request",
+    "variant": "BriefPage",
+    "purpose": "Observation",
+    "capability": "plan_card_history",
+    "mapping": "crates/fastctx-types/src/account_records.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/account_records.rs::Request",
     "variant": "MemoryIntake",
     "purpose": "Observation",
     "capability": "automatic_memory",

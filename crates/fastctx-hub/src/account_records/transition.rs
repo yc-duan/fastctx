@@ -103,6 +103,7 @@ impl Access<'_> {
         let prior = self.records.entries.get(&(KIND.into(), SETTINGS.into())).filter(|e| !e.metadata.deleted);
         let store = self.hub.store();
         let now = Timestamp::now();
+        let has_routes = value.get("by_project").is_some();
         let finishing = value["finish_import"].as_bool() == Some(true);
         let mut next: Settings = serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
         next.validate()?;
@@ -114,6 +115,11 @@ impl Access<'_> {
         if let Some(prior) = prior {
             let mut old: Settings = serde_json::from_value(storage::read(&self.slot.path(KIND, SETTINGS))?.body)
                 .map_err(|e| e.to_string())?;
+            // A switch written by a client predating per-project assignments
+            // does not clear the assignments it cannot represent.
+            if !has_routes {
+                next.by_project = old.by_project.clone();
+            }
             next.since = if old.on || !next.on { old.since } else { now };
             if finishing {
                 // A rename preserves membership. Re-enrollment does not.
@@ -146,7 +152,7 @@ impl Access<'_> {
             }
         } else {
             if !next.on || finishing {
-                return Err("choose a Codex login before enabling memory".into());
+                return Err("choose a workbench login before enabling memory".into());
             }
             let notes = self.intake(false)?.notes;
             if notes != 0 && next.import.is_none() {
@@ -158,6 +164,20 @@ impl Access<'_> {
             next.since = now;
             next.import = next.import.map(|_| now);
             next.requested = None;
+        }
+        if next.import.is_some() && !next.by_project.is_empty() {
+            return Err("project assignments are available after migration".into());
+        }
+        if next.on {
+            let dir = &store.book.directory;
+            next.by_project.retain(|key, _| {
+                fastctx_types::access::TownId::try_from(key.clone()).is_ok_and(|id| dir.in_project(self.account, &id))
+            });
+            for worker in next.by_project.values_mut() {
+                let m = memories::runner(dir, self.account, &worker.device)
+                    .ok_or("choose a private computer owned by this account")?;
+                worker.machine = m.name.clone();
+            }
         }
         *value = serde_json::to_value(next).map_err(|e| e.to_string())?;
         Ok(())

@@ -2336,7 +2336,8 @@ pub async fn open_here(
     let (id, _opening) = crate::attachments::opening(node, &agent, &opened.acting, town.as_ref(), &attachments).await?;
     crate::placement::location::speaking(node, &id, typed_on)?;
     crate::focus::open(node, &node.world.conversation(&id), &opened.acting, &opened.focus).await?;
-    let _birth = crate::here::born(node, &id, opened.acting.clone(), Origin::User, "claude", opened.home.as_deref());
+    let _birth = crate::here::born(node, &id, opened.acting.clone(), Origin::User, "claude", opened.home.as_deref())
+        .private_chat(options.private_chat);
     // A login assisting another account starts without the browser of this
     // machine (`background::Start::assisting`), as kept now.
     crate::profile::session::ready(node, &opened.acting).await?;
@@ -2358,6 +2359,7 @@ pub async fn open_here(
     let about = About {
         side: false,
         forked_from: None,
+        private_chat: options.private_chat,
         mcp_off: options.mcp_off.clone(),
         idle_compaction: Default::default(),
         id: id.clone(),

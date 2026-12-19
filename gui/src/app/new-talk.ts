@@ -99,6 +99,7 @@ export interface Begun {
   home: string | null;
   /** The account's MCP servers it starts without. */
   mcpOff: string[];
+  privateChat: boolean;
 }
 
 export interface NewTalkOptions {
@@ -190,6 +191,7 @@ export class NewTalk {
   private focus: Focus = noFocus();
   /** The account's MCP servers switched off for the conversation begun. */
   private mcpOff: string[] = [];
+  private privateChat = false;
   /** The project the machines and folders were last set from; changed by
    *  the user since, they are theirs. */
   private focusFrom: { town: string | null } | null = null;
@@ -416,7 +418,7 @@ export class NewTalk {
   }
 
   get empty(): boolean {
-    return !this.busy && !this.input.value && !this.tray?.count && !this.focusTouched && !this.chosenHere && !this.mcpOff.length;
+    return !this.busy && !this.input.value && !this.tray?.count && !this.focusTouched && !this.chosenHere && !this.mcpOff.length && !this.privateChat;
   }
 
   /** Called when the current account's view changes without opening a new page. */
@@ -633,6 +635,12 @@ export class NewTalk {
     }
     const value = target.dataset.value ?? "";
     switch (target.dataset.choice) {
+      case "privacy":
+        this.choose(null);
+        this.privateChat = !this.privateChat;
+        this.draw();
+        this.context.querySelector<HTMLElement>(".talk-privacy")?.focus({preventScroll:true});
+        return;
       case "pick": {
         const selected = this.choices.lookup(value);
         if (!selected || !this.choices.startable(selected.option, selected.line)) return;
@@ -713,7 +721,9 @@ export class NewTalk {
     this.drawPop(lines, logins, towns);
     this.drawModel();
     this.routeFiles(option);
-    this.input.placeholder = words.say(option ? programName(option.agent) : null);
+    this.input.placeholder = this.privateChat
+      ? words.english ? "Private chat. Read memory only" : "隐私会话，可查阅已有记忆"
+      : words.say(option ? programName(option.agent) : null);
     this.input.setAttribute("aria-label", this.input.placeholder);
     this.drawStart();
   }
@@ -757,6 +767,10 @@ ${words.assistantWorks(option.assistant.owner ?? "")}` : said,
           : label("focus", "machine", `<span class="talk-chip-name">${escape(focusWords.none)}</span>`, focusWords.title, " quiet"),
       );
     }
+    const privacy = words.english ? "Private chat" : "隐私会话";
+    const hint = words.english ? "This chat can read memories without contributing to them." : "本次对话不交给记忆智能体，仍可读取已有记忆。";
+    chips.push(`<button type="button" data-choice="privacy" class="talk-chip talk-privacy" aria-label="${privacy}" title="${hint}" aria-pressed="${this.privateChat}">
+      ${glyph(this.privateChat ? "lock" : "shield", 17)}<span>${privacy}</span></button>`);
     const html = chips.join("");
     if (this.context.innerHTML !== html) this.context.innerHTML = html;
   }
@@ -945,7 +959,7 @@ ${words.assistantWorks(option.assistant.owner ?? "")}` : said,
       agent: option.agent, machine: option.written, home: option.home,
       town: this.town, model: this.model, effort: this.effort,
       account: login ? { hub: login.hub, account: login.account } : null,
-      focus: structuredClone(this.focus), mcpOff: [...this.mcpOff],
+      focus: structuredClone(this.focus), mcpOff: [...this.mcpOff], privateChat:this.privateChat,
     };
     const going = [...(this.tray?.held ?? [])];
     // The permission sheet and the uploads are part of the same submission.
@@ -1005,10 +1019,15 @@ ${words.assistantWorks(option.assistant.owner ?? "")}` : said,
       this.focusFrom = null;
       this.focus = noFocus();
       this.mcpOff = [];
+      this.privateChat = false;
       this.focusPanel.set(this.focus);
       this.note.textContent = "";
       const shownSeed = this.starting?.seed() ?? null;
       const seed = shownSeed && { ...shownSeed, delivery };
+      seed?.attached.forEach((item, index) => {
+        const file = going[index]?.ref as Attachment | undefined;
+        if (item.image && file?.sha256) { item.kept = file; item.digest = file.sha256; }
+      });
       if (!this.shown) this.unstage();
       this.busy = false;
       this.options.opened(address, seed, this.shown);

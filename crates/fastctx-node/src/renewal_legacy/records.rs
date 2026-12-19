@@ -12,7 +12,10 @@ pub(super) fn present(reply: &Reply) -> bool {
         },
         Reply::Data(fastctx_types::data::DataReply::Storage { .. }) => true,
         Reply::AccountRecords { response } => match response {
-            Response::MemoryIntake { .. } | Response::FilePage { .. } | Response::Released => true,
+            Response::BriefPage { .. }
+            | Response::MemoryIntake { .. }
+            | Response::FilePage { .. }
+            | Response::Released => true,
             Response::Listed { entries } => entries.iter().any(|metadata| metadata.by.is_none()),
             Response::Read { record } => record.as_ref().is_some_and(|record| record.metadata.by.is_none()),
             Response::Written { metadata } => metadata.by.is_none(),

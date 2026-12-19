@@ -20,6 +20,10 @@ pub struct Reference {
     pub text_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_title_hash: Option<String>,
+    /// Version marker for legacy body conversion. Empty compatibility
+    /// fields below keep older directory readers working during rollout.
+    #[serde(default)]
+    pub plain: bool,
     pub sources: Vec<ResidentId>,
     pub user: bool,
     pub bytes: usize,
@@ -32,10 +36,6 @@ impl Entry {
 
     pub(super) fn title_hash(&self) -> String {
         self.reference.as_ref().and_then(|r| r.full_title_hash.clone()).unwrap_or_else(|| identity(&self.title))
-    }
-
-    pub fn has_user_evidence(&self) -> bool {
-        self.reference.as_ref().map_or_else(|| self.evidence.iter().any(|e| e.user), |r| r.user)
     }
 
     pub fn from_deleted(&self, deleted: impl Fn(&ResidentId) -> bool) -> bool {
@@ -56,18 +56,15 @@ impl Entry {
         if self.reference.is_some() || self.supplemental() {
             return self.clone();
         }
-        let mut sources: Vec<_> =
-            self.evidence.iter().filter_map(|e| e.address.as_ref().map(|a| a.resident.clone())).collect();
-        sources.sort_unstable();
-        sources.dedup();
         let digest = self.stamp();
         let bytes = serde_json::to_vec(self).expect("a topic serializes").len();
         let reference = Reference {
             digest,
             text_hash: self.text_hash(),
             full_title_hash: (self.title.len() > 600).then(|| identity(&self.title)),
-            sources,
-            user: self.has_user_evidence(),
+            plain: self.evidence.is_empty() && self.expires.is_none() && self.terms.is_empty(),
+            sources: Vec::new(),
+            user: false,
             bytes,
         };
         Self {
@@ -98,7 +95,6 @@ impl Book {
             settings: self.settings,
             cleared: self.cleared,
             next: self.next,
-            forgotten: self.forgotten.clone(),
             entries: self.entries.iter().map(Entry::heading).collect(),
         }
     }
@@ -155,7 +151,22 @@ impl Book {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Manual {
-    Save { id: Option<u64>, title: String, text: String },
-    Delete { id: u64 },
+    Format {
+        settings: u64,
+        articles: Vec<super::FormatArticle>,
+    },
+    File {
+        edit: super::FileEdit,
+    },
+    Save {
+        id: Option<u64>,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        text: String,
+    },
+    Delete {
+        id: u64,
+    },
     Clear,
 }

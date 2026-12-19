@@ -1,6 +1,8 @@
 //! One versioned, display-only plan summary. A different account or
 //! device under the same name must not inherit the previous reader's card.
 
+pub(crate) mod history;
+
 use crate::{app::Ctx, view::Sub, who};
 use fastctx_client::background::BriefWatch;
 use fastctx_types::{AccountName, Address, HubName, access::HubId, background::brief::Publication};

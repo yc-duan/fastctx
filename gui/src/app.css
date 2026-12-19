@@ -511,17 +511,7 @@
     display: none;
   }
 
-  /* A refusal does not fit beside the tools on a phone: it takes a line of
-     its own above them, and the tools keep theirs. Otherwise the row never
-     breaks: the model's name gives way, the send button keeps its end. */
-  .composer-row:has(> .composer-note.refused) {
-    flex-wrap: wrap;
-  }
 
-  .composer-row > .composer-note.refused {
-    flex-basis: 100%;
-    order: -1;
-  }
 }
 
 .composer-chip > .glyph {
@@ -547,15 +537,30 @@
   color: var(--text-3);
 }
 
-/* A command the host refused, or that failed: in clay, and read whole,
-   wrapping to a second line where the row is narrow rather than cut. */
-.composer-note.refused {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+/* Keep the composer and its controls fixed when delivery fails. */
+.composer { position: relative; }
+.composer-row > .composer-note.refused:not(:empty),
+.composer > .composer-text-note:not([hidden]):not(:empty) {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  inset-inline: 0;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
   white-space: normal;
+  overflow-wrap: anywhere;
+  max-height: 14dvh;
+  overflow-y: auto;
+  color: var(--accent-bright);
   line-height: var(--leading-ui);
-  color: var(--accent);
+  z-index: 3;
+}
+.composer:has(> .composer-text-note:not([hidden]):not(:empty)) .composer-note.refused {
+  visibility: hidden;
 }
 
 /* The tier the next turn runs at, such as Fast. */

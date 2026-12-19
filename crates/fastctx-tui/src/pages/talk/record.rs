@@ -16,18 +16,18 @@ impl TalkPage {
         let width = body.width as usize;
         let blocks = self.transcript.blocks(ctx, width);
         let height = body.height as usize;
-        let summary = self
-            .summary
-            .as_ref()
-            .filter(|_| self.gone.is_none())
-            .and_then(|update| update.visible(ctx, &self.address))
-            .filter(|publication| publication.brief.is_some())
-            .and_then(|publication| {
-                self.transcript
-                    .plan_position(publication.at)
-                    .map(|index| (index, crate::plan_brief::lines(ctx, publication, inner as usize)))
-            });
-        let position = summary.as_ref().map(|(index, lines)| (*index, lines.len() + 1));
+        let cards = if self.gone.is_some() || blocks.is_empty() {
+            Vec::new()
+        } else {
+            self.summary.visible(ctx, &self.address)
+        };
+        let indices = self.transcript.plan_positions(cards.iter().map(|card| card.at));
+        let summaries = indices
+            .into_iter()
+            .zip(cards)
+            .map(|(at, card)| (at, crate::plan_brief::lines(ctx, card, inner as usize)))
+            .collect::<Vec<_>>();
+        let position = summaries.iter().map(|(index, lines)| (*index, lines.len() + 1)).collect::<Vec<_>>();
         let before = if self.last_summary != position && self.last_width == width {
             self.cursor.and_then(|i| self.rows(i)).map(|(first, _)| first)
         } else {
@@ -36,19 +36,19 @@ impl TalkPage {
         self.last_summary = position;
         self.laid.clear();
         let mut total = 0;
-        let mut summary_at = None;
-        for (index, block) in blocks.iter().enumerate() {
-            if let Some((_, size)) = position.filter(|&(at, _)| at == index) {
-                summary_at = Some(total + 1);
-                total += size;
+        let mut cards = summaries.into_iter().peekable();
+        let mut drawn = Vec::new();
+        for index in 0..=blocks.len() {
+            while let Some((_, lines)) = cards.next_if(|(at, _)| *at == index) {
+                let start = total + 1;
+                total = start + lines.len();
+                drawn.push((start, lines));
             }
-            let rows = block.lines.len() + usize::from(block.blank);
-            self.laid.push((total, rows, block.blank));
-            total += rows;
-        }
-        if let Some((_, size)) = position.filter(|&(at, _)| at == blocks.len()) {
-            summary_at = Some(total + 1);
-            total += size;
+            if let Some(block) = blocks.get(index) {
+                let rows = block.lines.len() + usize::from(block.blank);
+                self.laid.push((total, rows, block.blank));
+                total += rows;
+            }
         }
         if let (Some(previous), Some((current, _)), Some(top)) =
             (before, self.cursor.and_then(|i| self.rows(i)), self.top)
@@ -60,7 +60,7 @@ impl TalkPage {
         self.last_width = width;
         let bottom_top = total.saturating_sub(height);
         let top = self.top.map_or(bottom_top, |top| top.min(bottom_top));
-        if let (Some(at), Some((_, lines))) = (summary_at, summary) {
+        for (at, lines) in drawn {
             for (index, line) in lines.iter().enumerate() {
                 let row = at + index;
                 if (top..top + height).contains(&row) {

@@ -1,15 +1,8 @@
 // Preview-only account state. No model, local files or Tauri IPC are involved.
-import type { Specimen } from "./sessions";
-import { Script } from "./script";
 import type { Endpoint } from "../memories/page";
 import type { Choice, Collection, Dialogue, Entry, Overview, Reader, Settings, Status } from "../world/memories";
 
 const samples = new Map<string, Endpoint>();
-const originals = new Map<string, () => Specimen>();
-
-export function sampleCitation(resident: string): Specimen | undefined {
-  return originals.get(resident)?.();
-}
 const choices: Choice[] = [
   ["desktop", "me@example.com", "C:\\Users\\me\\.codex"],
   ["desktop", "work@example.com", "C:\\Users\\me\\.codex-work"],
@@ -19,6 +12,9 @@ const choices: Choice[] = [
   name: name!, models: ["gpt-6-luna", "gpt-6.1-sol", "gpt-5.4-mini"],
   efforts: { "gpt-6-luna": ["low", "medium", "high"], "gpt-6.1-sol": ["low", "medium", "high", "xhigh"], "gpt-5.4-mini": ["low", "medium", "high"] },
 }));
+
+choices.push({ runner: { machine: "laptop", device: "laptop", dir: "/Users/me/.gemini", host: "antigravity", model: null },
+  name: "studio@example.com", models: ["Gemini Flash"], efforts: { "Gemini Flash": ["low", "high"] } });
 
 export function sampleMemory(params: URLSearchParams, english: boolean): Endpoint {
   function find(reader: Reader) {
@@ -32,7 +28,7 @@ export function sampleMemory(params: URLSearchParams, english: boolean): Endpoin
   }
   return {
     ask: (reader, action) => find(reader).ask(reader, action),
-    note: async (_, proof) => `---\nname: gallery\ndescription: ${english ? "Exhibition handover" : "画展交接"}\n---\n\n${proof.quote}\n`,
+
   };
 }
 
@@ -51,7 +47,7 @@ function specimen(mode: string | null, english: boolean): Endpoint {
     on: mode !== "paused", since: at(8640), requested: null,
   };
   const fresh = mode === "off" || mode === "classic" || mode === "past";
-  const view: Overview = { version: fresh ? null : 1, projects, settings: fresh ? null : settings,
+  const view: Overview = { routing: true, dream: {version:null,schedule:null}, version: fresh ? null : 1, projects, settings: fresh ? null : settings,
     status: fresh ? null : status, collections: [], intake: fresh ? {
       used_classic: mode !== "off", notes: mode === "classic" ? 68 : 0,
       projects: mode === "classic" ? 7 : 0,
@@ -65,21 +61,8 @@ function specimen(mode: string | null, english: boolean): Endpoint {
   function add(key: string, title: string, text: string, category: Entry["category"], quote: string, minutes: number) {
     const b = book(key);
     const changed = at(minutes);
-    const project = key !== "personal";
     const id = ++serial;
-    const address = { machine: project ? "laptop" : "desktop", resident: `codex-memory-${id}` };
-    const turn = `source-${id}`;
-    const user = category !== "lesson";
-    if (quote) originals.set(address.resident, () => {
-      const sample = new Script(changed);
-      sample.heard(turn, { kind: "user", machine: "desktop" }, user ? quote : title);
-      sample.started(turn);
-      sample.say(turn, "message", user ? text : quote);
-      sample.ended(turn, "completed");
-      return { ...address, title, here: "desktop", town: "", agent: "codex", model: "gpt-6-luna", events: sample.events };
-    });
-    b.entries.push({ id, title, text, category, terms: [], pinned: !quote, changed, expires: null,
-      evidence: quote ? [{ user, at: changed, turn, origin: { kind: "conversation" }, quote, address }] : [] });
+    b.entries.push({ id, title, text, category, terms: [], pinned: !quote, changed });
     b.version = serial;
   }
   if (!fresh && mode !== "empty") {
@@ -173,6 +156,22 @@ function specimen(mode: string | null, english: boolean): Endpoint {
     reply: { at: at(20), text: t("会放在同一篇里，用小节保留不同方案和最后的选择。", "I’ll keep the alternatives and the final choice in sections of the same article.") },
   }] });
   return { ask: async (_, change) => {
+    if (change.action === "dream") {
+      const dream = view.dream!;
+      if (dream.version !== change.expected) throw new Error("memory assignment changed");
+      const op = change.change;
+      if (op.action === "configure") {
+        const next = new Date();
+        next.setHours(Math.floor(op.calendar.minute / 60), op.calendar.minute % 60, 0, 0);
+        if (next.getTime() <= Date.now()) next.setDate(next.getDate()+1);
+        dream.schedule = { on:true, runner:op.runner, calendar:op.calendar, next:next.toISOString(), requested:null, active:null, skipped:0, last:null };
+      } else if (dream.schedule) {
+        if (op.action === "enable") dream.schedule.on = op.on;
+        dream.schedule.requested = op.action === "request" ? at() : null;
+      }
+      dream.version = (dream.version ?? 0) + 1;
+      return {kind:"saved"};
+    }
     if (change.action === "dialogue") {
       return { kind: "dialogue", key: change.key, dialogue: structuredClone(dialogues.get(change.key) ?? { earlier: false, letters: [] }) };
     }
@@ -199,7 +198,6 @@ function specimen(mode: string | null, english: boolean): Endpoint {
         if (!e.pinned) e.description ??= e.text;
         e.reference = { digest: String(e.changed), bytes: new TextEncoder().encode(JSON.stringify(e)).length };
         e.text = "";
-        e.evidence = [];
       }
       return { kind: "collection", collection };
     }
@@ -219,7 +217,7 @@ function specimen(mode: string | null, english: boolean): Endpoint {
         case "save":
           b.entries = b.entries.filter((e) => e.id !== change.id);
           b.entries.unshift({ id: change.id ?? ++serial, category: "preference", title: change.title,
-            text: change.text, terms: [], changed: at(), expires: null, pinned: true, evidence: [] });
+            text: change.text, terms: [], changed: at(), description: change.description ?? "", pinned: true });
       }
       b.version = (b.version ?? 0) + 1;
     } else {
@@ -229,14 +227,16 @@ function specimen(mode: string | null, english: boolean): Endpoint {
         Object.assign(settings, { runner: change.runner, on: true });
         view.intake = null;
       }
+      if (change.action === "project_runner") {
+        settings.by_project ??= {};
+        if (change.runner) settings.by_project[change.project] = change.runner;
+        else delete settings.by_project[change.project];
+      }
       if (change.action === "enable") settings.on = change.on;
       if (change.action === "migrate") {
         if (!status.import) {
           add("personal", t("画展交接", "Exhibition handover"), t("原画和装裱后的尺寸分两列记录。", "Original and framed dimensions are recorded separately."),
             "lesson", t("尺寸保留两列。", "Keep both dimensions."), 52);
-          const citation = book("personal").entries.at(-1)!.evidence[0]!;
-          delete citation.address;
-          citation.origin = { kind: "history", name: "gallery", version: "3" };
         }
         status.import = settings.import = at();
         status.stage = "running";

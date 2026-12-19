@@ -1,18 +1,34 @@
 //! The memory thread's dedicated stdio MCP server. There is no fallback
 //! to the workbench connection or to a different account after a restart.
 
+mod editing;
 mod script;
 
 use fastctx_client::Client;
 use fastctx_types::{Call, Reply, ipc::Peer, layout::WorldDir, memories::TOOLS};
 use serde_json::{Value, json};
 
+/// The same installed executable serves an isolated background process.
+/// In particular a text-only role can never fall through to world tools.
+pub fn acp(root: &std::path::Path) -> anyhow::Result<()> {
+    let id = std::env::var("FASTCTX_BACKGROUND_ID")?;
+    anyhow::ensure!(id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()), "invalid task identity");
+    if std::env::var_os("FASTCTX_ARCHIVE_GRANT").is_none() {
+        return tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(
+            fastctx_serve::restricted::serve(Vec::new(), |_, _| async { Err("no tools for this assignment".into()) }),
+        );
+    }
+    let ready = root.join("cache").join("background").join(id).join("archive-ready");
+    fastctx_platform::atomic::publish_new(&ready, b"ready", fastctx_platform::Permissions::Private)?;
+    run()
+}
+
 pub fn run() -> anyhow::Result<()> {
     let grant = std::env::var("FASTCTX_ARCHIVE_GRANT")?;
     anyhow::ensure!(grant.len() == 64, "a memory assignment is required");
     let world = WorldDir::under(&fastctx_platform::fastctx_root()?);
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(fastctx_serve::restricted::serve(
-        tools(),
+        tools(std::env::var("FASTCTX_ARCHIVE_ROLE").as_deref() == Ok("dream")),
         move |tool, input| {
             let (grant, world) = (grant.clone(), world.clone());
             async move {
@@ -43,37 +59,31 @@ async fn request(world: &WorldDir, grant: String, tool: String, input: Value) ->
     }
 }
 
-fn tools() -> Vec<Value> {
-    let [read, revise, remove, reply, browse, run, select, complete] = TOOLS;
+fn tools(dream: bool) -> Vec<Value> {
+    use fastctx_types::memories::directory::{DESCRIPTION_CHARS, NAME_CHARS};
+    let [read, revise, remove, reply, browse, run, select, complete, ..] = TOOLS;
     let number = json!({"type":"integer","minimum":1});
     let words = json!({"type":"string","minLength":1});
-    let list = json!({"type":"array","items":words,"maxItems":12});
-    let proof = json!({"type":"object","required":["passage","quote"],"additionalProperties":false,
-        "properties":{"passage":number,"quote":words}});
-    vec![
+    let list = json!({"type":"array","items":words});
+    let mut tools = vec![
         json!({"name":read,
-        "description":"Use topics for handles or terms for a directory search. An empty query lists the directory. Continue each query with start = next_start, including for multipart records.",
+        "description":"Use topic for numbered lines with optional start_line, end_line and the returned next_offset as offset. Use archives:true to list scopes. Use suggestions:true for pending findings. Use topics for handles or terms for a directory search. An empty query lists the directory. Continue each query with start = next_start, including for multipart records.",
         "inputSchema":{"type":"object","additionalProperties":false,"properties":{
-            "topics":list,"terms":list,"start":{"type":"integer","minimum":0}
+            "topic":words,"start_line":number,"end_line":number,"offset":{"type":"integer","minimum":0},"archives":{"type":"boolean"},"topics":list,"terms":list,"suggestions":{"type":"boolean"},"start":{"type":"integer","minimum":0}
         }}}),
         json!({"name":revise,
-        "description":"Save one revision immediately. Supply title and text to create, or topic to update. Omitted fields keep their previous values. Optional patch replaces a unique passage. Evidence is optional.",
+        "description":"Save an article immediately. Create with title, description and text. To revise, give the existing topic and the fields that change. Use text for a coherent rewrite or patch for one unique passage.",
         "inputSchema":{"type":"object","additionalProperties":false,
 
-            "properties":{"topic":words,"title":words,"description":{"type":"string","description":"Lead with distinguishing symptoms and user wording in the first 36 characters. Cover the full scope, mechanisms and alternate names in up to 1536 UTF-8 bytes."},"section":words,"text":words,
+            "properties":{"topic":words,"title":{"type":"string","minLength":1,"maxLength":NAME_CHARS,"description":"Name the durable subject, not this change."},
+                "description":{"type":"string","maxLength":DESCRIPTION_CHARS,"description":"One short sentence about the article, followed by exact search terms for rg. The entire line fits in 80 characters."},
+                "about_owner":{"type":"boolean","description":"Mark the single personal introduction to the owner. Use only in the personal archive."},"text":{"type":"string","minLength":1,"description":"The finished Markdown article as you would write it today, with corrections integrated throughout."},
                 "patch":{"type":"object","additionalProperties":false,"required":["before","after"],
                     "properties":{"before":words,"after":{"type":"string"}}},
                 "category":{"type":"string","enum":["lesson","preference","decision","handoff"],"description":"Use lesson for technical facts, rules, results and experience. Optional. Defaults to lesson for new articles."},
-                "terms":list,"days":{"type":"integer","minimum":1,"maximum":3650,"description":"Only for handoff. Keep the stated time limit in the article too. Count actual days from the cited source, e.g. 3 for three days. Omit to keep an existing deadline."},
-                "expires_from":{"type":"integer","minimum":1,"description":"With days, the passage number cited in evidence that gives the duration."},
-                "evidence":{"type":"array","items":proof},
-                "keep_quotes":{"type":"array","description":"Optional one-based original citations for this topic. All are retained by default. Only provide this when removing obsolete evidence, keeping sources for every unchanged detail.","items":number},
-                "inherit":{"type":"array","description":"Carry over quotations by number when separating subjects.",
-                    "items":{"type":"object","additionalProperties":false,"required":["topic","quotes"],
-                      "properties":{"topic":words,"quotes":{"type":"array","items":number,"minItems":1}}}},
-                "absorb":{"type":"array","items":words,"maxItems":12,"description":"Merge the named articles and retain their quotations."}
+                "absorb":{"type":"array","items":words,"description":"Merge the named articles into this one. Omit absorb to leave other articles in place."}
             }}}),
-        json!({"name":remove,"description":"Remove an article from the selected archive by its topic handle. The original source stays available.",
+        json!({"name":remove,"description":"Remove an article from the selected archive by its topic handle.",
             "inputSchema":{"type":"object","required":["topic"],"additionalProperties":false,"properties":{"topic":words}}}),
         json!({"name":reply,"description":"Reply to a pending owner message by id. Only that signed-in owner receives the reply.",
             "inputSchema":{"type":"object","required":["id","text"],"additionalProperties":false,"properties":{"id":words,"text":words}}}),
@@ -87,7 +97,9 @@ fn tools() -> Vec<Value> {
             "inputSchema":{"type":"object","required":["key"],"additionalProperties":false,"properties":{"key":words}}}),
         json!({"name":complete,"description":"Declare the entire migration finished now. This permanently switches to normal memory. Save all intended revisions first. Only available during migration.",
             "inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
-        json!({"name":run,"description":"Run JavaScript inside the archive. Use print(value), read(args), browse(args), chats(filter), messages(chat, filter), search(RegExp, filter), around(chat,index,before,after), notes(filter), note(name, chat?), plan(chat), originals(), original(key). Edits: revise(fields), remove(topic), selectArchive(key). Each write commits immediately. The iterators page automatically. No OS access. Example: for (const hit of search(/backup/i, {speaker:'user'})) print(hit). Return selected sources with passage numbers to cite them.",
+        json!({"name":run,"description":"Run JavaScript inside the archive. Use print(value), read(args), browse(args), chats(filter), messages(chat, filter), search(RegExp, filter), around(chat,index,before,after), notes(filter), note(name, chat?), plan(chat), originals(), original(key). Edits: revise(fields), remove(topic), selectArchive(key). Each write commits immediately. The iterators page automatically. No OS access. Example: for (const hit of search(/backup/i, {speaker:'user'})) print(hit).",
             "inputSchema":{"type":"object","required":["code"],"additionalProperties":false,"properties":{"code":words}}}),
-    ]
+    ];
+    editing::extend(&mut tools, dream);
+    tools
 }

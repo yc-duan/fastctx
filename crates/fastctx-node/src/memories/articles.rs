@@ -20,11 +20,6 @@ struct Cache {
 }
 
 impl Articles {
-    pub fn clear(&self) {
-        let previous = std::mem::take(&mut *self.0.lock());
-        drop(previous);
-    }
-
     fn get(&self, key: &str) -> Option<Arc<Entry>> {
         let mut cache = self.0.lock();
         let (at, _, item) = cache.entries.get_mut(key)?;

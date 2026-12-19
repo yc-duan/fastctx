@@ -279,6 +279,7 @@ fn records(base: &'static str, response: &account_records::Response) -> &'static
     use account_records::Response;
     let (done, kind) = match response {
         Response::Read { record } => ("read", record.as_ref().map(|record| record.metadata.kind.as_str())),
+        Response::BriefPage { .. } => ("plan_cards", Some(fastctx_types::background::BRIEF)),
         Response::MemoryIntake { .. } => ("intake", Some(fastctx_types::memories::KIND)),
         Response::FilePage { .. } => ("page", Some(fastctx_types::storage::FILE_KIND)),
         Response::Released => ("released", Some(fastctx_types::storage::FILE_KIND)),

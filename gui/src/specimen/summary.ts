@@ -62,10 +62,13 @@ export function sampleTasks(reader: Reader): Assignment {
         choices: [
           { name: "me@example.com", runner, models: ["gpt-5.5", "gpt-5.4-mini"], efforts: { "gpt-5.5": ["low", "medium", "high"] } },
           { name: "work@example.com", runner: { ...runner, dir: runner.dir + "-work" }, models: ["gpt-5.4-mini"] },
+          { name: "studio@example.com", runner: { machine: "desktop", device: "desktop", dir: "C:\\Users\\me\\.gemini", host: "antigravity", model: null }, models: ["Gemini Flash"], efforts: { "Gemini Flash": ["low", "high"] } },
+          { name: "Studio API", runner: { ...runner, dir: "/Users/me/.codex-api" }, models: ["studio/text-v2:fast", "studio/chat"], efforts: { "studio/text-v2:fast": ["low", "high", "max"], "studio/chat": [] } },
           { name: "studio@example.com", runner: { ...runner, machine: "laptop", device: "laptop", dir: "/Users/me/.codex" }, models: ["gpt-5.5"] },
         ],
       };
       if (action.action === "view") return { kind: "view", view: views[action.role] };
+      if (action.action === "brief_page") return { kind: "brief_page", page: { settings: views.plan.version ?? 0, cards: [], before: null } };
       const old = views[action.role];
       if (old.version !== action.expected) throw new Error("assignment changed");
       const settings = action.action === "configure"
@@ -102,7 +105,8 @@ export function taskSample(owner: Address, version: number, english: boolean, se
         if (role !== "plan") return;
         if (!view?.settings?.on) return take(null);
         const brief = card.brief && view.settings.illustrate === false ? { ...card.brief, picture: null } : card.brief;
-        take({ ...card, settings: view.version ?? 1, brief });
+        const settings = view.version ?? 1;
+        take({ page: { settings, cards: brief ? [{ ...card, published: card.at, revision: 1, settings, brief }] : [], before: null } });
       }),
     });
     return () => show(null);

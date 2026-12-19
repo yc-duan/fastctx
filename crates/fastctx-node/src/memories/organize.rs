@@ -1,9 +1,12 @@
 //! The worker sees only one project and the owner's personal collection.
 //! Each accepted article is durable independently of the host lifetime.
 
+mod batch;
 mod directory;
 mod edit;
+mod find;
 mod intake;
+mod lines;
 mod read;
 mod tools;
 
@@ -17,7 +20,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) fn instructions(project: bool, migrating: bool) -> String {
     let scope = if migrating {
-        "Migrate the owner’s classic notes as a single assignment. Keep the archives of different projects separate."
+        "Keep the archives of different projects separate."
     } else if project {
         "You start in a project archive. Personal topics are references until you select the personal archive."
     } else {
@@ -29,8 +32,7 @@ pub(super) fn instructions(project: bool, migrating: bool) -> String {
 
 pub(super) struct Archive {
     pub version: Option<u64>,
-    opened: Timestamp,
-    valid_until: Option<Timestamp>,
+    assigned: String,
     original: Arc<Book>,
     current: Arc<Book>,
     global: Option<Arc<Book>>,
@@ -40,6 +42,7 @@ pub(super) struct Archive {
     pub received: Vec<Received>,
     pub activity: Option<Activity>,
     pub publication_error: bool,
+    pub dream: Option<String>,
     pub history: Vec<Value>,
     pub research: super::research::Research,
 }
@@ -59,20 +62,9 @@ impl Archive {
             None
         };
         let (version, book) = library.books.versioned(project.as_ref()).ok_or("the project library changed")?;
-        let opened = Timestamp::now();
-        // A topic can expire without a version change. Stop using the
-        // old context if that happens while Codex is still working.
-        let valid_until = book
-            .entries
-            .iter()
-            .chain(global.iter().flat_map(|b| b.entries.iter()).filter(|e| !e.supplemental()))
-            .filter(|e| !e.pinned && e.current(opened))
-            .filter_map(|e| e.expires)
-            .min();
         Ok(Self {
             version,
-            opened,
-            valid_until,
+            assigned: book.key().into(),
             original: book.clone(),
             current: book,
             global,
@@ -82,15 +74,15 @@ impl Archive {
             received: Vec::new(),
             activity: None,
             publication_error: false,
+            dream: None,
             history: Vec::new(),
             research: Default::default(),
         })
     }
 
     pub fn valid(&self, node: &Node, library: &Library) -> bool {
-        self.valid_until.is_none_or(|end| Timestamp::now() < end)
-            && library.current(node)
-            && library.runner()
+        library.current(node)
+            && self.dream.as_deref().map_or_else(|| library.runner(), |token| library.dream.authorized(token))
             && self.removed == library.removed.load(std::sync::atomic::Ordering::Acquire)
             && library.books.versioned(self.project.as_ref()).is_some_and(|(v, _)| v == self.version)
             && self
@@ -109,7 +101,6 @@ impl Archive {
     }
 
     fn topics(&self) -> impl Iterator<Item = (String, &Entry)> {
-        let now = self.opened;
         self.current
             .entries
             .iter()
@@ -124,15 +115,15 @@ impl Archive {
                     .filter(|e| !e.supplemental())
                     .map(|e| (format!("p{}", e.id), e)),
             )
-            .filter(move |(_, e)| e.current(now))
+            .filter(move |(_, e)| self.dream.is_none() || !e.supplemental())
     }
 
     fn summary(&self, name: &str, entry: &Entry) -> Value {
         // An unusually long user title must not prevent the rest of the
         // directory from being delivered. The entry itself is unchanged.
         let title = &entry.title[..entry.title.floor_char_boundary(600)];
-        json!({"topic":name,"title":title,"description":entry.description,"section":entry.section,
-            "terms":entry.terms,"category":entry.category,
+        json!({"topic":name,"title":title,"description":entry.description,"about_owner":entry.about_owner(),
+            "category":entry.category,
             "locked":self.project.is_some() && name.starts_with('p'),"date":entry.changed,"note":entry.supplemental()})
     }
 
@@ -143,17 +134,6 @@ impl Archive {
     pub fn needs_new_thread(&self, directory: &Directory) -> bool {
         let current = self.stamps();
         directory.versions.iter().any(|(k, v)| current.get(k) != Some(v))
-    }
-
-    fn speaker(evidence: &fastctx_types::memories::Evidence) -> &'static str {
-        use fastctx_types::memories::Origin;
-        match evidence.origin {
-            Origin::Conversation if evidence.user => "user",
-            Origin::Conversation => "assistant",
-            Origin::History { .. } => "classic note",
-            Origin::Plan { .. } => "plan",
-            Origin::Note => "assistant note",
-        }
     }
 
     pub(in crate::memories) async fn select(
@@ -173,6 +153,8 @@ impl Archive {
             )
         };
         let mut destination = Self::load(library, project).await?;
+        destination.assigned = self.assigned.clone();
+        destination.dream = self.dream.clone();
         destination.research = std::mem::take(&mut self.research);
         destination.history = std::mem::take(&mut self.history);
         destination.received = std::mem::take(&mut self.received);
@@ -213,7 +195,10 @@ impl Archive {
         result.removed = change.remove.len() as u32;
         result.topics = change.put.iter().take(Activity::LINKS).map(|entry| entry.id).collect();
         let epoch = library.books.epoch();
-        let payload = json!({"changes":change});
+        let mut payload = json!({"changes":change,"assigned":self.assigned});
+        if let Some(id) = &self.dream {
+            payload["dream"] = json!(id);
+        }
         let version =
             memories::write(&library.link, &library.account().account, self.key(), self.version, &payload).await?;
         let headings = self.current.directory();

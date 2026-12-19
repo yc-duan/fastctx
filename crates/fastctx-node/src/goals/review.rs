@@ -44,7 +44,7 @@ Use `advise` only for a supported omission with a useful next step absent from e
 pub(crate) struct Review(pub Weak<Node>);
 
 fn absent() -> Readiness {
-    Readiness::Absent { reason: "No independent Codex reviewer is enabled for this account.".into() }
+    Readiness::Absent { reason: "No independent reviewer is enabled for this account.".into() }
 }
 
 impl Reviewer for Review {
@@ -242,7 +242,7 @@ fn interpret(text: &str) -> Result<Verdict, Failure> {
         saw: String,
         reason: String,
     }
-    let invalid = || Failure::new("Codex returned an incomplete review");
+    let invalid = || Failure::new("The reviewer returned an incomplete review");
     let Opinion { result, looked, saw, reason } = serde_json::from_str(text.trim()).map_err(|_| invalid())?;
     if reason.trim().is_empty()
         || [&looked, &saw, &reason].iter().any(|v| v.len() > 1600 || v.chars().any(char::is_control))

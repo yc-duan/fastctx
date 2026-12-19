@@ -16,7 +16,7 @@ pub(super) fn route(request: &fastctx_types::account_records::Request) -> bool {
 }
 
 impl Access<'_> {
-    fn held(&self, kind: &str, key: &str) -> Result<Option<Record>, String> {
+    pub(super) fn held(&self, kind: &str, key: &str) -> Result<Option<Record>, String> {
         if self.records.entries.get(&(kind.into(), key.into())).is_none_or(|e| e.metadata.deleted) {
             return Ok(None);
         }
@@ -110,7 +110,7 @@ impl Access<'_> {
                         .ok_or("choose a private computer owned by this account")?;
                     settings.runner.machine = pc.name.clone();
                 } else {
-                    settings.runner = before.as_ref().ok_or("choose a Codex login first")?.runner.clone();
+                    settings.runner = before.as_ref().ok_or("choose a workbench login first")?.runner.clone();
                 }
                 // A client changing only the login or the master switch
                 // must not silently start spending calls on artwork.

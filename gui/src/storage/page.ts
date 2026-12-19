@@ -12,7 +12,7 @@ import { Overview } from "./overview";
 import { Files } from "./files";
 import { HistoryList } from "./history";
 import { SpacePanel } from "./space";
-import { busy, button, dismiss, iconButton, label, language, problem, sayError, sections, type Section, type Words } from "./shared";
+import { busy, button, dismiss, iconButton, label, language, problem, sayError, sections, usesMemories, type Section, type Words } from "./shared";
 import "./storage.css";
 
 /** Save only against the policy shown. A stale editor cannot discard a
@@ -137,13 +137,12 @@ export class StoragePage implements Page {
       if (!world) return;
       this.choice.draw(world);
       const login = this.choice.chosen();
+      const hub = login ? world.accounts.hubs.find((h) => h.hub === login.hub) : undefined;
       const list = login
-        ? world.accounts.hubs
-            .find((h) => h.hub === login.hub)
-            ?.members.filter((m) => m.logins.includes(login.account) && (m.home === login.account || m.kind === "phone"))
+        ? hub?.members.filter((m) => m.logins.includes(login.account) && (m.home === login.account || m.kind === "phone"))
             .map((m) => [m.name, m.online, m.since, m.direct])
         : [];
-      const stamp = JSON.stringify(list ?? []);
+      const stamp = JSON.stringify([list ?? [], login && usesMemories(hub, login.account)]);
       const different = stamp !== this.deviceList;
       this.deviceList = stamp;
       if (!this.ready || login !== this.account) {

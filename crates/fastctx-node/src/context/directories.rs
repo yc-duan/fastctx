@@ -30,8 +30,12 @@ impl Basis {
     fn read(revision: u64, text: &str) -> Option<Self> {
         let mut outside = Sha256::new();
         let mut rows = BTreeMap::new();
+        let mut directory = !text.contains("\n[Memory directory]\n");
         for line in text.lines() {
-            if let Some(id) = row(line) {
+            if line == "[Memory directory]" {
+                directory = true;
+            }
+            if directory && let Some(id) = row(line) {
                 if rows.insert(id, Sha256::digest(line.as_bytes()).into()).is_some() {
                     return None;
                 }
@@ -74,8 +78,13 @@ impl Delivered {
             return None;
         }
         let mut changes = String::new();
+        let mut directory = !text.contains("\n[Memory directory]\n");
         for line in text.lines() {
-            if let Some(id) = row(line)
+            if line == "[Memory directory]" {
+                directory = true;
+            }
+            if directory
+                && let Some(id) = row(line)
                 && prior.rows.get(&id) != next.rows.get(&id)
             {
                 changes.push_str(line);

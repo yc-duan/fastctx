@@ -227,6 +227,12 @@ impl World {
         choices: fastctx_types::agents::Choices,
         waiting: Option<impl FnOnce()>,
     ) -> Result<Said, Error> {
+        if choices.private_chat
+            && self.device().is_none()
+            && !self.nodes().await?.facts.is_some_and(|facts| facts.private_chats)
+        {
+            return Err(Error::Other(fastctx_types::memories::PRIVATE_UPGRADE.into()));
+        }
         let call = Call::Open {
             agent,
             town,

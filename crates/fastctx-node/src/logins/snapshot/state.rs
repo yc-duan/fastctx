@@ -102,6 +102,8 @@ fn empty(node: &Node) -> MachineLogins {
         claude: AgentLogins::default(),
         by_login: true,
         background_codex: true,
+        codex_providers: true,
+        memory_dream: true,
         others: BTreeMap::new(),
         folders: Vec::new(),
     }
@@ -148,7 +150,12 @@ fn load(node: &Node, held: &mut Held) -> Result<(), Failure> {
     }
     held.body = serde_json::to_vec(&saved).map_err(|error| Failure::new(error.to_string()))?;
     held.agents = saved.agents.map(Arc::new);
-    held.value = Some(Arc::new(MachineLogins { background_codex: true, ..saved.logins }));
+    held.value = Some(Arc::new(MachineLogins {
+        background_codex: true,
+        codex_providers: true,
+        memory_dream: true,
+        ..saved.logins
+    }));
     held.projected = true;
     Ok(())
 }

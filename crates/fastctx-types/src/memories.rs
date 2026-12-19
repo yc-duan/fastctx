@@ -3,19 +3,28 @@
 //! unchanged archive is never retransmitted just to advance the reader.
 
 mod activity;
+mod assignment;
+pub use assignment::{Host, status_key};
 mod archive;
 mod catalog;
+mod plain;
+pub use plain::FormatArticle;
 pub mod dialogue;
 pub use activity::{Activity, Intake, SourceKind, WorkSource};
 pub mod directory;
+mod document;
+pub mod dream;
 pub use catalog::{INDEX_BYTES, Manual, PAGE_ENTRIES, Reference, TOPIC_BYTES, topic_key};
+pub use document::{FileEdit, OWNER_ARTICLE};
 pub mod problems;
 mod ranking;
 pub use ranking::Ranking;
 mod selection;
 pub use selection::Selection;
 pub mod source;
-pub use archive::{Change, Checkpoint, Origin, Position, Progress, TOOLS, progress_key, scope_key};
+pub use archive::{
+    Change, Checkpoint, Origin, Position, Progress, TOOL_BYTES, TOOLS, archive_tools, progress_key, scope_key,
+};
 mod revision;
 
 use crate::{Address, MachineName, TownName, access::TownId};
@@ -23,21 +32,31 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Folder {
+    Current,
+    Personal,
+}
+
 pub const KIND: &str = "memories";
 pub const SETTINGS: &str = "settings";
 pub const STATUS: &str = "status";
 pub const PERSONAL: &str = "personal";
 /// Maximum JSON payload of a single write or progress shard.
 pub const EDIT_BYTES: usize = 2 * 1024 * 1024;
-pub const UPGRADE: &str = "update the hub and the computer running Codex to use automatic memory";
+pub const PRIVATE_UPGRADE: &str = "Update Fastctx on the client, hub and target computer to open a private chat.";
+pub const UPGRADE: &str = "update the hub and the computer running the agent to use automatic memory";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Runner {
+    #[serde(default, skip_serializing_if = "Host::codex")]
+    pub host: Host,
     /// A membership identity, stable through a rename but not reenrollment.
     pub device: String,
     pub machine: MachineName,
     pub dir: PathBuf,
-    /// None chooses an available GPT model from the official host's catalog.
+    /// None chooses an available model from the official host's catalog.
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
@@ -47,6 +66,9 @@ pub struct Runner {
 pub struct Settings {
     pub on: bool,
     pub runner: Runner,
+    /// A project's immutable ID survives rename and changes on recreation.
+    #[serde(default)]
+    pub by_project: BTreeMap<String, Runner>,
     /// Only new activity schedules work. Research has its own source checks.
     pub since: Timestamp,
     /// Required by beta.33 hubs at the account-record boundary only.
@@ -65,15 +87,15 @@ pub fn compat_daily() -> u16 {
 impl Runner {
     pub fn validate(&self) -> Result<(), String> {
         if self.device.is_empty() || self.dir.as_os_str().is_empty() {
-            return Err("choose a Codex login on one of your computers".into());
+            return Err("choose a workbench login on one of your computers".into());
         }
-        if self.model.as_ref().is_some_and(|m| !gpt(m)) {
-            return Err("only GPT models in the selected Codex login can run this task".into());
+        if self.model.as_ref().is_some_and(|m| !model_id(m)) {
+            return Err("choose a valid model ID for the selected workbench login".into());
         }
         if self.effort.as_ref().is_some_and(|effort| {
             effort.is_empty() || effort.len() > 32 || !effort.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
         }) {
-            return Err("choose a reasoning effort offered by the selected GPT model".into());
+            return Err("choose a reasoning effort offered by the selected model".into());
         }
         Ok(())
     }
@@ -81,11 +103,23 @@ impl Runner {
 
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
-        self.runner.validate()
+        self.runner.validate()?;
+        for (key, runner) in &self.by_project {
+            crate::access::TownId::try_from(key.clone()).map_err(|_| "invalid memory project")?;
+            runner.validate()?;
+        }
+        Ok(())
     }
 }
 
-pub fn gpt(model: &str) -> bool {
+/// Model IDs are opaque provider names. The executing app-server checks
+/// availability and capabilities against its own catalog before use.
+pub fn model_id(model: &str) -> bool {
+    !model.is_empty() && model.len() <= 512 && !model.contains(|c: char| c.is_control() || c.is_whitespace())
+}
+
+/// Hubs and executors through beta.34 accept only these IDs.
+pub fn legacy_model(model: &str) -> bool {
     model.strip_prefix("gpt-").is_some_and(|id| id.starts_with(|c: char| c.is_ascii_digit()))
         && model.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }
@@ -135,12 +169,16 @@ pub struct Status {
     pub active_agents: Vec<WorkSource>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_message: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_suggest: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work: Option<dialogue::Work>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub import_complete: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_completion: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plain: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,8 +196,7 @@ pub enum Category {
     Handoff,
 }
 
-/// A direct quotation checked against text the user or assistant actually
-/// sent. The model cannot supply addresses, timestamps or turn ids.
+/// A passage in transit, also decoded when validating a legacy article digest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,12 +234,6 @@ pub struct Entry {
     pub evidence: Vec<Evidence>,
 }
 
-impl Entry {
-    pub fn current(&self, now: Timestamp) -> bool {
-        self.pinned || self.expires.is_none_or(|at| at > now)
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Book {
@@ -213,8 +244,6 @@ pub struct Book {
     pub entries: Vec<Entry>,
     pub cleared: Option<Timestamp>,
     pub next: u64,
-    /// Only fingerprints survive an explicit removal, never the old text.
-    pub forgotten: Vec<String>,
 }
 
 impl Book {
@@ -251,18 +280,65 @@ impl Book {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
     Overview,
+    Dream {
+        expected: Option<u64>,
+        change: dream::Change,
+    },
     Logins,
-    Directory { key: String },
-    Dialogue { key: String },
-    Tell { key: String, expected: u64, id: String, text: String },
-    Page { key: String, ids: Vec<u64>, version: u64 },
-    Configure { expected: Option<u64>, runner: Runner },
-    Enable { expected: u64, on: bool },
-    Run { expected: u64 },
-    Migrate { runner: Runner },
-    Save { key: String, expected: Option<u64>, id: Option<u64>, title: String, text: String },
-    Delete { key: String, expected: u64, id: u64 },
-    Clear { key: String, expected: u64 },
+    Directory {
+        key: String,
+    },
+    Dialogue {
+        key: String,
+    },
+    Tell {
+        key: String,
+        expected: u64,
+        id: String,
+        text: String,
+    },
+    Page {
+        key: String,
+        ids: Vec<u64>,
+        version: u64,
+    },
+    ProjectRunner {
+        expected: u64,
+        project: String,
+        runner: Option<Runner>,
+    },
+    Configure {
+        expected: Option<u64>,
+        runner: Runner,
+    },
+    Enable {
+        expected: u64,
+        on: bool,
+    },
+    Run {
+        expected: u64,
+    },
+    Migrate {
+        runner: Runner,
+    },
+    Save {
+        key: String,
+        expected: Option<u64>,
+        id: Option<u64>,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+        text: String,
+    },
+    Delete {
+        key: String,
+        expected: u64,
+        id: u64,
+    },
+    Clear {
+        key: String,
+        expected: u64,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -282,11 +358,15 @@ pub struct Summary {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Overview {
+    #[serde(default)]
+    pub routing: bool,
     pub projects: Vec<Project>,
     pub version: Option<u64>,
     pub settings: Option<Settings>,
     pub status: Option<Status>,
     pub collections: Vec<Summary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dream: Option<dream::View>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dialogues: Vec<Summary>,
     #[serde(default)]
@@ -308,12 +388,12 @@ impl Choice {
     pub fn select(self, model: Option<String>, effort: Option<String>) -> Result<Runner, String> {
         if let Some(model) = &model {
             if !self.models.is_empty() && !self.models.contains(model) {
-                return Err("the selected Codex login does not offer that GPT model".into());
+                return Err("the selected workbench login does not offer that model".into());
             }
             if let Some(level) = &effort
                 && self.efforts.get(model).is_some_and(|all| !all.contains(level))
             {
-                return Err("the selected GPT model does not offer that reasoning effort".into());
+                return Err("the selected model does not offer that reasoning effort".into());
             }
         }
         let runner = Runner { model, effort, ..self.runner };

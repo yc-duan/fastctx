@@ -63,10 +63,12 @@ impl CodexHost {
             .or_else(|| entry.model.clone())
             .or_else(|| entry.spec.as_ref().and_then(|spec| spec.started("model")))
             .ok_or("Codex has not reported this thread's model")?;
-        if let Some(models) = &models {
+        if id != "default"
+            && let Some(models) = &models
+        {
             let model =
                 models.iter().find(|offer| offer.id == model).ok_or("the selected model is absent from the catalog")?;
-            if id != "default" && !model.service_tiers.iter().any(|tier| tier.id == id) {
+            if !model.service_tiers.iter().any(|tier| tier.id == id) {
                 return Err(format!("model {} does not offer service tier {id}", model.id));
             }
         }

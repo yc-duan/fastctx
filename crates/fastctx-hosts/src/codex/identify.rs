@@ -167,8 +167,16 @@ pub async fn ask_once(
 
 async fn ask(server: &AppServer, home: &Path, version: Option<String>, limits: bool, models: bool) -> Said {
     let who = super::account::identity(server).await;
+    let provider = super::provider::Provider::read(home);
+    let who = if provider.external_auth && matches!(who, Fact::Known { .. }) {
+        Fact::known(super::provider::api_identity())
+    } else {
+        who
+    };
     let limits = match &who {
-        Fact::Known { value } if value.logged_in && limits => {
+        Fact::Known { value }
+            if value.logged_in && limits && !matches!(value.method.as_deref(), Some("apiProvider" | "apiKey")) =>
+        {
             let at = Timestamp::now();
             Some(server.request("account/rateLimits/read", json!({})).await.map(|answer| (at, answer)))
         }
@@ -177,7 +185,7 @@ async fn ask(server: &AppServer, home: &Path, version: Option<String>, limits: b
     let models = if !models {
         Fact::unavailable("the models are listed for the workbench")
     } else {
-        match super::models::models(server, home).await {
+        match super::models::models(server, home, &provider).await {
             Ok(models) => Fact::known(models),
             Err(error) => Fact::failed(error),
         }

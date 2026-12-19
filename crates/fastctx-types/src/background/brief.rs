@@ -109,3 +109,24 @@ pub struct Publication {
     pub settings: u64,
     pub brief: Option<Brief>,
 }
+
+/// A card's first publication fixes its place. A later illustration of
+/// the same plan version updates the contents, never the placement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edition {
+    pub published: Timestamp,
+    pub revision: u64,
+    #[serde(flatten)]
+    pub card: Publication,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    /// The settings revision authorizing this page. A change invalidates older reads.
+    pub settings: u64,
+    pub cards: Vec<Edition>,
+    pub before: Option<u64>,
+    /// Old hubs can supply only the most recent live card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub latest_only: bool,
+}

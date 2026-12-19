@@ -254,6 +254,12 @@
 .stg-history-row .stg-acts button {
   color: var(--stg-hint);
 }
+.stg-paging, .stg-pages {
+  min-height: var(--touch-target);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .stg-paging {
   color: var(--stg-hint);
   text-align: center;

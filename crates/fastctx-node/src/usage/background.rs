@@ -21,7 +21,7 @@ pub(crate) fn live_usage(node: &Arc<Node>, account: &HubAccount, dir: &Path, pur
             let Some(owner) = node.upgrade() else { break };
             let source = source.clone();
             let result = fastctx_platform::task::spawn_blocking(move || {
-                record(&owner, &source.0, &source.1, &[charge], purpose)
+                record(&owner, &source.0, "codex", &source.1, &[charge], purpose)
             })
             .await;
             if !matches!(result, Ok(Ok(()))) {
@@ -32,26 +32,29 @@ pub(crate) fn live_usage(node: &Arc<Node>, account: &HubAccount, dir: &Path, pur
     send
 }
 
-pub(crate) fn organizer(node: &Node, account: &HubAccount, dir: &Path, answer: &Answer) -> io::Result<()> {
-    background(node, account, dir, answer, "organize_memories")
-}
-
 pub(crate) fn background(
     node: &Node,
     account: &HubAccount,
-    dir: &Path,
+    runner: &fastctx_types::memories::Runner,
     answer: &Answer,
     purpose: &str,
 ) -> io::Result<()> {
-    record(node, account, dir, &answer.charges, purpose)
+    record(node, account, runner.host.name(), &runner.dir, &answer.charges, purpose)
 }
 
-fn record(node: &Node, account: &HubAccount, dir: &Path, charges: &[Arc<Charge>], purpose: &str) -> io::Result<()> {
+fn record(
+    node: &Node,
+    account: &HubAccount,
+    host: &str,
+    dir: &Path,
+    charges: &[Arc<Charge>],
+    purpose: &str,
+) -> io::Result<()> {
     if charges.is_empty() {
         return Ok(());
     }
     let prefix = if purpose == "organize_memories" { "memory" } else { purpose };
-    let path = super::ledger(node, "codex", dir);
+    let path = super::ledger(node, host, dir);
     super::with_book(node, &path, |book| {
         for charge in charges {
             // Both paths use the original usage event's identity. A

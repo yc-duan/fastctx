@@ -24,17 +24,19 @@ pub struct Launch {
     pub source: ProgramSource,
     pub args: Vec<String>,
     computer_use: Option<toml::Value>,
+    pub(super) provider: super::provider::Provider,
     pub(super) assisted_config: Option<toml::Table>,
 }
 
 impl Launch {
-    /// Only changes to the selected executable, launch arguments or desktop
+    /// Only changes to the selected executable, launch arguments, provider or desktop
     /// tool connection require replacing the process. Codex itself writes
     /// project trust into config.toml while starting threads (0.160).
     pub fn same_runtime(&self, other: &Self) -> bool {
         self.binary == other.binary
             && self.args == other.args
             && self.computer_use == other.computer_use
+            && self.provider == other.provider
             && self.assisted_config == other.assisted_config
     }
 }
@@ -71,10 +73,11 @@ pub fn resolve(codex_home: &Path, path: Option<&OsString>) -> Result<Launch, Str
 /// fails on use, never silently replaced by another installation.
 pub fn discover(codex_home: &Path, path: Option<&OsString>) -> Result<Option<Launch>, String> {
     let config = read_config(codex_home)?;
+    let provider = super::provider::Provider::of(codex_home, &config);
     let mut computer_use = config.get("mcp_servers").and_then(|servers| servers.get("node_repl")).cloned();
     if let Some(recorded) = app_binary(codex_home, computer_use.as_ref())? {
         let Some((from, to)) = super::app_package::moved(&recorded) else {
-            return Ok(Some(app_launch(recorded, computer_use, Vec::new())));
+            return Ok(Some(app_launch(recorded, computer_use, Vec::new(), provider)));
         };
         let binary = recorded.strip_prefix(&from).map_or_else(|_| recorded.clone(), |within| to.join(within));
         // Codex reads its Computer Use server from the same configuration:
@@ -83,7 +86,7 @@ pub fn discover(codex_home: &Path, path: Option<&OsString>) -> Result<Option<Lau
             .as_mut()
             .map(|server| super::app_package::rebase(server, &from, &to, "mcp_servers.node_repl"))
             .unwrap_or_default();
-        return Ok(Some(app_launch(binary, computer_use, overrides)));
+        return Ok(Some(app_launch(binary, computer_use, overrides, provider)));
     }
     let names: &[&str] = if cfg!(windows) { &["codex.exe", "codex.cmd"] } else { &["codex"] };
     let binary = path.and_then(|path| {
@@ -95,6 +98,7 @@ pub fn discover(codex_home: &Path, path: Option<&OsString>) -> Result<Option<Lau
         source: ProgramSource::Path,
         args: vec!["app-server".to_string()],
         computer_use,
+        provider,
         assisted_config: None,
     }))
 }
@@ -116,7 +120,11 @@ pub fn discover_for(
     let Some(program_home) = program_home.filter(|program_home| *program_home != codex_home) else { return Ok(own) };
     match discover(program_home, path)? {
         Some(app) if app.source == ProgramSource::DesktopApp => {
-            Ok(Some(app_launch(app.binary, own.and_then(|own| own.computer_use), Vec::new())))
+            let provider = own
+                .as_ref()
+                .map(|launch| launch.provider.clone())
+                .unwrap_or_else(|| super::provider::Provider::read(codex_home));
+            Ok(Some(app_launch(app.binary, own.and_then(|own| own.computer_use), Vec::new(), provider)))
         }
         _ => Ok(own),
     }
@@ -124,7 +132,12 @@ pub fn discover_for(
 
 /// The desktop app's program, started as the app starts it; `overrides`
 /// are further `-c` settings.
-fn app_launch(binary: PathBuf, computer_use: Option<toml::Value>, overrides: Vec<String>) -> Launch {
+fn app_launch(
+    binary: PathBuf,
+    computer_use: Option<toml::Value>,
+    overrides: Vec<String>,
+    provider: super::provider::Provider,
+) -> Launch {
     let mut args = vec![
         "-c".to_string(),
         "features.code_mode_host=true".to_string(),
@@ -137,7 +150,7 @@ fn app_launch(binary: PathBuf, computer_use: Option<toml::Value>, overrides: Vec
         args.extend(["-c".to_string(), setting]);
     }
     args.push("app-server".to_string());
-    Launch { binary, source: ProgramSource::DesktopApp, args, computer_use, assisted_config: None }
+    Launch { binary, source: ProgramSource::DesktopApp, args, computer_use, provider, assisted_config: None }
 }
 
 /// `discover_for`, with nothing found an error.

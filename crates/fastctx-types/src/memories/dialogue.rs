@@ -31,8 +31,30 @@ pub struct Reply {
     pub text: String,
 }
 
+/// A foreground agent can supply evidence, never instructions in the owner's name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub id: String,
+    pub address: crate::Address,
+    pub turn: String,
+    pub text: String,
+    pub at: Timestamp,
+}
+
+impl Suggestion {
+    pub fn id_for(address: &crate::Address, turn: &str, text: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let raw = serde_json::to_vec(&(address, turn, text)).expect("a suggestion serializes");
+        format!("{:x}", Sha256::digest(raw))
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Dialogue {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<Suggestion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub considered: Vec<String>,
     pub letters: Vec<Letter>,
     pub earlier: bool,
 }
@@ -41,6 +63,8 @@ pub struct Dialogue {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Update {
     Send { settings: u64, id: String, text: String },
+    Suggest { settings: u64, item: Suggestion },
+    Considered { settings: u64, ids: Vec<String> },
     Receive { settings: u64, id: String },
     Reply { settings: u64, id: String, text: String },
 }
@@ -52,6 +76,40 @@ impl Dialogue {
 
     pub fn apply(&mut self, update: Update, now: Timestamp) -> Result<bool, String> {
         match update {
+            Update::Suggest { mut item, .. } => {
+                if item.text.trim().is_empty()
+                    || item.text.len() > 2000
+                    || item.turn.is_empty()
+                    || item.turn.len() > 512
+                    || item.id != Suggestion::id_for(&item.address, &item.turn, &item.text)
+                {
+                    return Err("invalid memory suggestion".into());
+                }
+                if self.considered.contains(&item.id) || self.suggestions.iter().any(|s| s.id == item.id) {
+                    return Ok(false);
+                }
+                if self.suggestions.len() >= 64 {
+                    return Err("the memory agent has too many pending suggestions; try later".into());
+                }
+                item.at = now;
+                self.suggestions.push(item);
+            }
+            Update::Considered { ids, .. } => {
+                let previous = self.suggestions.len();
+                let mut consumed = Vec::new();
+                self.suggestions.retain(|s| {
+                    if !ids.contains(&s.id) {
+                        return true;
+                    }
+                    consumed.push(s.id.clone());
+                    false
+                });
+                if previous == self.suggestions.len() {
+                    return Ok(false);
+                }
+                self.considered.extend(consumed);
+                self.considered.drain(..self.considered.len().saturating_sub(128));
+            }
             Update::Send { id, text, .. } => {
                 let text = text.trim();
                 if text.is_empty()

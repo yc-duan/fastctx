@@ -56,9 +56,9 @@ import type { FilesWords } from "../files/words";
 import { controlName } from "./control-queue";
 import { commandDetail, saidHtml } from "./said";
 import { effortLabel } from "./effort-slider";
-import { withBrief } from "../plan/brief/place";
+import { CardHistory } from "../plan/brief/history";
 import { card as summaryCard } from "../plan/brief/card";
-import type { Publication } from "../world/background";
+import type { CardDelivery } from "../world/background";
 import { isThinking, runsOf, startsAgent, type Activity, type Block, type Entry, type Gap, type Say, type SendState, type ShownAttachment } from "./model";
 import { AgentBox } from "./agent-box";
 import { toldSaid, type AgentRun } from "./agents";
@@ -376,14 +376,10 @@ export class ConversationView {
   private ticking = 0;
   /** The blocks laid out, their heights, and the ones on the page. */
   private blocks: Block[] = [];
-  private brief: Publication | null = null;
+  private readonly planCards = new CardHistory();
 
-  setBrief(item: Publication | null): boolean {
-    if (item === this.brief) return false;
-    this.brief = item;
-    const old = this.slots.get("plan-brief");
-    if (old) old.signature = null;
-    return true;
+  setBrief(item: CardDelivery | null, repaint: () => void): boolean {
+    return this.planCards.accept(item, repaint);
   }
   private readonly heights = new Heights();
   private measured = new Map<string, number>();
@@ -577,7 +573,7 @@ export class ConversationView {
     if (this.keptStill) return;
     this.terminal?.update();
     const source = this.mode === "said" ? this.conversation.chatBlocks() : this.conversation.blocks();
-    const blocks = withBrief(source, this.brief);
+    const blocks = this.planCards.place(source);
     this.reading = read;
     // Words already on their way when the page is first drawn (the first
     // words of a conversation just begun) rose where they were sent.
@@ -1711,6 +1707,7 @@ export class ConversationView {
 
   /** Lets go of everything drawn, as the page is left for good. */
   destroy(): void {
+    this.planCards.clear();
     this.terminal?.dialog.dismiss();
     this.stopOpening();
     this.prefetching?.abort();

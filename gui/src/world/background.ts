@@ -29,18 +29,36 @@ export interface Publication {
   brief: Brief | null;
 }
 
+export interface Edition extends Publication {
+  published: string;
+  revision: number;
+}
+
+export interface BriefPage {
+  settings: number;
+  cards: Edition[];
+  before: number | null;
+  latest_only?: boolean;
+}
+
+export interface CardDelivery {
+  page: BriefPage;
+  older?(before: number): Promise<BriefPage>;
+}
+
 export type Action =
+  | { action: "brief_page"; owner: Address; before: number }
   | { action: "view"; role: Role }
   | { action: "logins" }
   | { action: "configure"; role: Role; expected: number | null; runner: Runner; illustrate?: boolean }
   | { action: "enable"; role: Role; expected: number; on: boolean };
 
-export type Answer = { kind: "view"; view: View } | { kind: "logins"; choices: Choice[] } | { kind: "saved" };
+export type Answer = { kind: "view"; view: View } | { kind: "logins"; choices: Choice[] } | { kind: "saved" } | { kind: "brief_page"; page: BriefPage };
 
 export interface Tasks {
   ask(action: Action): Promise<Answer>;
   settings(take: (piece: Piece) => void): Promise<number>;
-  brief(take: (card: Publication | null) => void): Promise<number>;
+  brief(take: (card: BriefPage | null) => void): Promise<number>;
 }
 
 export function assignments(reader: Reader): Pick<Tasks, "ask" | "settings"> {
@@ -54,7 +72,7 @@ export function tasks(reader: Reader, owner: Address): Tasks {
   return {
     ...assignments(reader),
     brief: (take) =>
-      observe<Publication | null, number>(
+      observe<BriefPage | null, number>(
         "plan_brief_watch",
         { ...reader, owner },
         (piece) => take(piece && "kind" in piece ? null : piece),

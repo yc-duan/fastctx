@@ -50,7 +50,7 @@ function start(device: Machine): string {
   </div>`;
 }
 
-function toolStatus(rows: Login[]): string {
+function toolStatus(rows: Login[], readOnly: boolean): string {
   const count = rows.filter((login) => login.standing === "in").length;
   const hasTools = count > 0;
   const enabled = rows.some((login) => login.standing === "in" && login.workbench);
@@ -67,7 +67,7 @@ function toolStatus(rows: Login[]): string {
   return `<div class="at-ready">
     ${connected}
     <div><strong>${claim}</strong><p>${body}</p></div>
-    ${hasTools && deeds?.checkRun ? `<button type="button" class="at-action" data-act="check-run">${glyph("terminal",18)}${t("检查 run","Check run")}</button>` : ""}
+    ${hasTools && deeds?.checkRun ? `<button type="button" class="at-action" data-act="check-run"${readOnly ? " disabled" : ""}>${glyph("terminal",18)}${t("检查 run","Check run")}</button>` : ""}
   </div>`;
 }
 
@@ -161,15 +161,15 @@ export function connection(device?: Machine): string {
       ${device.silent ? `<p class="lg-soft">${escape(device.silent)}</p>` : ""}
       ${retry(device)}</div>`;
   }
-  if (device.loading) return `<div class="lg-body lg-sheet">${waiting({ label:t("正在读取登录","Loading logins"),shape:"rows",rows:4 })}</div>`;
+  if (device.loading && !rows.length) return `<div class="lg-body lg-sheet">${waiting({ label:t("正在读取登录","Loading logins"),shape:"rows",rows:4 })}</div>`;
   if (!device.owner && !rows.length && !device.folders?.length) return start(device);
   const note = device.owner && !rows.length ? t("未提供协助登录", "No logins available for assistance") : device.scanFailed;
   return `<div class="lg-body lg-sheet at-sheet">
-    ${inventoryNote(device)}
-    ${!device.owner && rows.length && !stale(device) ? toolStatus(rows) : ""}
-    ${note ? `<p role="status" class="at-warning">${escape(note)}</p>` : ""}
+    ${!device.owner && rows.length ? toolStatus(rows, stale(device)) : ""}
     ${groups(rows,device)}
     ${device.owner || stale(device) ? "" : folders(device)}
+    ${inventoryNote(device)}
+    ${note ? `<p role="status" class="at-warning">${escape(note)}</p>` : ""}
   </div>`;
 }
 

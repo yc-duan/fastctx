@@ -334,6 +334,7 @@ export interface Choices {
    *  for an agent assisting the user. */
   files_on?: string;
   /** The account's MCP servers it starts without. */
+  private_chat?: boolean;
   mcp_off?: string[];
 }
 

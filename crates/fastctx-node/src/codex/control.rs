@@ -171,8 +171,7 @@ pub async fn control(node: &Arc<Node>, resident: &ResidentId, mut control: Contr
             "status" | "usage" | "skills" => {
                 no_args(args)?;
                 let mut offers = offers(node, resident).await?;
-                // The user asked: the account's limits and usage are read
-                // from OpenAI now.
+                // Subscription limits are available only for eligible logins.
                 if name != "skills" {
                     let mut fresh = codex.read_usage(&thread).await.map_err(Failure::new)?;
                     if let Some(kept) = &offers.usage {
@@ -350,7 +349,8 @@ async fn fork(
         Origin::User,
         source.host.agent.as_str(),
         source.home.as_deref(),
-    );
+    )
+    .private_chat(source.private_chat);
     {
         // Its host mode is recorded on its disk.
         let (recording, assisted, child) = (node.clone(), codex.assisted_cwd().is_some(), id.clone());
@@ -374,6 +374,7 @@ async fn fork(
     let about = About {
         forked_from: Some(Address { machine: node.machine(), resident: parent.clone() }),
         side,
+        private_chat: source.private_chat,
         mcp_off: source.mcp_off.clone(),
         idle_compaction: Default::default(),
         id: id.clone(),

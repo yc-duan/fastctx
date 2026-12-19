@@ -7,6 +7,7 @@ import { ActivityPages } from "./activity-pages";
 import { controls, legacyMemory } from "./controls";
 import { firstUse, migration, phase } from "./migration";
 import { icon, type Words } from "./shared";
+import { dreamPanel, overrides } from "./schedule";
 import "./memory.css";
 import "./desk.css";
 import "./archive.css";
@@ -22,9 +23,11 @@ export function structure(t: Words): string {
     <div class="mem-process"></div>
     <section class="mem-options" id="mem-config">
       <div class="mem-controls"></div>
+      <div class="mem-overrides"></div>
       <div class="mem-classic"></div>
       <div class="mem-classic-error mem-error" role="alert"></div>
     </section>
+    <section class="mem-dream" id="mem-dream"></section>
     <section class="mem-agents" id="mem-agents"></section>
     <section class="mem-activity" id="mem-activity"></section>
     <section class="mem-book" id="mem-archive">
@@ -36,7 +39,7 @@ export function structure(t: Words): string {
           ${icon("book-menu", "more", t("管理记忆", "Manage memories"), true)}
         </div>
         <div class="mem-finding">
-          <label class="mem-search">${glyph("search", 18)}<input type="search" placeholder="${t("搜索记忆和原话", "Search memories and quotes")}" aria-label="${t("搜索记忆", "Search memories")}"></label>
+          <label class="mem-search">${glyph("search", 18)}<input type="search" placeholder="${t("搜索记忆", "Search memories")}" aria-label="${t("搜索记忆", "Search memories")}"></label>
           <button type="button" data-mem="filter" aria-haspopup="menu" class="mem-action"></button>
         </div>
         <div class="mem-scan" role="status"></div>
@@ -104,7 +107,7 @@ export class Desk {
     this.root.dataset.chapter = chapter;
   }
 
-  paint(view: Overview | null, book: Collection | null, offline: boolean, saving: boolean): void {
+  paint(view: Overview | null, book: Collection | null, offline: boolean, saving: boolean, online: string[]): void {
     const { t, root } = this;
     const kind = !this.supported ? "old" : phase(view);
     if (root.dataset.phase === "working" && kind === "library") this.turn("agents");
@@ -118,15 +121,17 @@ export class Desk {
     this.put(".mem-process", working ? migration(view!, t, offline, saving) : "");
     this.put(".mem-controls", kind === "old" ? legacyMemory(t) : working || (library && this.chapter === "config")
       ? controls(t, view, offline, saving) : "");
+    this.put(".mem-dream", library && this.chapter === "dream" ? dreamPanel(view!, t, online, saving) : "");
+    this.put(".mem-overrides", library && this.chapter === "config" ? overrides(view!, t, saving) : "");
     this.put(".mem-chapters", library ? chapters(t, this.chapter) : "");
     const nav = root.querySelector<HTMLElement>(".mem-navigation")!;
     nav.hidden = !library;
-    this.put(".mem-agents", library && this.chapter === "agents" ? agentCards(view!, offline, t) : "");
+    this.put(".mem-agents", library && this.chapter === "agents" ? agentCards(view!, online, t) : "");
     this.put(".mem-activity", working || (library && this.chapter === "activity") ? activity(view!, book, t, working, offline, this.pages) : "");
     root.classList.toggle("shows-classic", kind === "old" || !!view?.intake?.used_classic);
-    for (const chapter of ["archive", "agents", "activity", "config"]) {
+    for (const chapter of ["archive", "agents", "activity", "dream", "config"]) {
       const panel = root.querySelector<HTMLElement>(`#mem-${chapter}`)!;
-      panel.hidden = library ? chapter !== this.chapter : chapter === "archive" || chapter === "agents";
+      panel.hidden = library ? chapter !== this.chapter : chapter === "archive" || chapter === "agents" || chapter === "dream";
       panel.classList.toggle("scroller", library && chapter !== "archive");
       if (library) {
         panel.setAttribute("role", "tabpanel");

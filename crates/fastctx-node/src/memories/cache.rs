@@ -13,7 +13,7 @@ use fastctx_types::{
     memories::{Book, KIND, PERSONAL, Project, SETTINGS, STATUS},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -22,9 +22,17 @@ use tokio::sync::{broadcast::error::RecvError, watch};
 const HOT: usize = 16;
 
 #[derive(Default)]
-pub(crate) struct Libraries(Mutex<BTreeMap<HubId, Arc<Library>>>);
+pub(crate) struct Libraries(Mutex<BTreeMap<HubId, Arc<Library>>>, Mutex<BTreeSet<HubId>>);
 
 impl Libraries {
+    pub(super) fn disabled(&self, hub: &HubId) -> bool {
+        self.1.lock().contains(hub)
+    }
+
+    pub(super) fn active(&self) -> Vec<Arc<Library>> {
+        self.0.lock().values().cloned().collect()
+    }
+
     pub(super) fn assigned(&self, grant: &str) -> Option<Arc<Library>> {
         self.0.lock().values().find(|library| library.inbox.accepts(grant)).cloned()
     }
@@ -95,6 +103,7 @@ impl Libraries {
 #[derive(Default)]
 pub(super) struct Books {
     data: Mutex<Cache>,
+    portrait: Mutex<Option<(String, Arc<str>)>>,
     reading: tokio::sync::Mutex<()>,
     preparing: Mutex<BTreeMap<String, watch::Receiver<()>>>,
 }
@@ -121,7 +130,9 @@ impl Books {
     /// expires. Concurrent openings of the same scope wait on one task.
     pub(super) fn prepare(library: &Arc<Library>, project: Option<Project>) -> Option<watch::Receiver<()>> {
         let books = &library.books;
-        if books.held(project.as_ref()).is_some() && (project.is_none() || books.held(None).is_some()) {
+        if books.held(project.as_ref()).is_some()
+            && books.held(None).is_some_and(|book| books.introduction(&book).is_some())
+        {
             return None;
         }
         let key = project.as_ref().map_or(PERSONAL, |p| p.id.as_str());
@@ -141,12 +152,46 @@ impl Books {
         let library = library.clone();
         fastctx_platform::task::spawn(async move {
             let _pending = pending;
-            let _ = library.books.warm(&library, project.clone()).await;
-            if project.is_some() {
-                let _ = library.books.warm(&library, None).await;
-            }
+            let books = &library.books;
+            let _ = books.warm(&library, None).await;
+            let portrait = async {
+                let Some((version, personal)) = books.versioned(None) else { return };
+                if books.introduction(&personal).is_some() {
+                    return;
+                }
+                let Some(row) = Self::owner_article(&personal) else { return };
+                let stamp = row.stamp();
+                let mut page = Book { entries: vec![row.clone()], ..Book::default() };
+                if library.articles.fill(&library, version, &mut page).await.is_ok()
+                    && books.held(None).is_some_and(|b| Arc::ptr_eq(&personal, &b))
+                    && let Some(entry) = page.entries.pop().filter(|e| e.stamp() == stamp)
+                {
+                    *books.portrait.lock() = Some((stamp, Arc::from(entry.text)));
+                }
+            };
+            let project = async {
+                if project.is_some() {
+                    let _ = books.warm(&library, project).await;
+                }
+            };
+            tokio::join!(portrait, project);
         });
         Some(opened)
+    }
+
+    fn owner_article(book: &Book) -> Option<&fastctx_types::memories::Entry> {
+        book.entries.iter().find(|e| e.about_owner())
+    }
+
+    /// None indicates a cold body. The empty string means no introduction
+    /// has been written. A cached body is never reused for a changed heading.
+    pub(super) fn introduction(&self, personal: &Book) -> Option<Arc<str>> {
+        let Some(entry) = Self::owner_article(personal) else { return Some(Arc::from("")) };
+        if entry.reference.is_none() {
+            return Some(Arc::from(entry.text.as_str()));
+        }
+        let stamp = entry.stamp();
+        self.portrait.lock().as_ref().filter(|(id, _)| *id == stamp).map(|(_, text)| text.clone())
     }
 
     pub(super) fn epoch(&self) -> u64 {
@@ -229,19 +274,36 @@ impl Books {
 
 pub(crate) fn follow(node: &Arc<Node>, link: &Arc<Link>) {
     let (notify, receive) = tokio::sync::watch::channel(None::<Arc<Library>>);
+    let (copies, files) = tokio::sync::watch::channel(None::<Arc<Library>>);
+    let dreams = files.clone();
+    let scheduler = node.clone();
+    fastctx_platform::lasting::spawn(move || super::dream::serve(scheduler.clone(), dreams.clone()));
     let (reader, connection) = (node.clone(), link.clone());
-    fastctx_platform::lasting::spawn(move || follow_link(reader.clone(), connection.clone(), notify.clone()));
+    fastctx_platform::lasting::spawn(move || {
+        follow_link(reader.clone(), connection.clone(), notify.clone(), copies.clone())
+    });
     let worker = node.clone();
-    fastctx_platform::lasting::spawn(move || super::worker::serve(worker.clone(), receive.clone()));
+    let workers = receive;
+    fastctx_platform::lasting::spawn(move || super::worker::serve(worker.clone(), workers.clone()));
+    let reader = node.clone();
+    fastctx_platform::lasting::spawn(move || super::files::serve(reader.clone(), files.clone()));
 }
 
 async fn load(node: &Node, link: &Arc<Link>, who: &Owner) -> Result<Option<Arc<Library>>, String> {
     let (version, settings) = memories::settings(link, &who.account.account).await?;
-    let (Some(revision), Some(settings)) = (version, settings.filter(|s| s.on)) else { return Ok(None) };
     if owner(link).as_ref() != Some(who) || !node.link_of(link.hub()).is_some_and(|l| Arc::ptr_eq(&l, link)) {
         return Err("memory account changed".into());
     }
+    let (Some(revision), Some(settings)) = (version, settings.filter(|s| s.on)) else {
+        node.memories.1.lock().insert(link.hub().clone());
+        return Ok(None);
+    };
     settings.validate()?;
+    if settings.import.is_some() {
+        node.memories.1.lock().insert(link.hub().clone());
+    } else {
+        node.memories.1.lock().remove(link.hub());
+    }
     let library = Arc::new(Library {
         link: link.clone(),
         owner: who.clone(),
@@ -249,9 +311,10 @@ async fn load(node: &Node, link: &Arc<Link>, who: &Owner) -> Result<Option<Arc<L
         settings,
         books: Books::default(),
         articles: Default::default(),
+        files: Default::default(),
         replica: node.assets.as_ref().map(|a| a.library.clone()),
-        listings: Default::default(),
         inbox: Default::default(),
+        dream: Default::default(),
         removed: Default::default(),
     });
     node.memories.0.lock().insert(link.hub().clone(), library.clone());
@@ -270,14 +333,16 @@ fn invalidate(active: &Option<Arc<Library>>, change: &Changed) -> bool {
     if let Some(library) = active
         && change.account == library.account().account
     {
+        if meta.kind == KIND && meta.key == fastctx_types::memories::dream::KEY {
+            library.dream.changed();
+        }
         if meta.kind == KIND && meta.key != STATUS && fastctx_types::memories::scope_key(&meta.key) {
             library.books.changed(Some(&meta.key), Some(meta.version));
+            library.files.changed(Some(&meta.key), library.coordinator() || library.assigned(&meta.key));
         }
         let deleted = meta.kind == fastctx_types::owned_records::KIND && meta.deleted;
         if deleted {
             library.removed.fetch_add(1, std::sync::atomic::Ordering::Release);
-            library.books.changed(None, None);
-            library.articles.clear();
         }
         // A queued document can disappear while its source remains
         // offline. Rebuild the outstanding list without waiting for it.
@@ -288,16 +353,23 @@ fn invalidate(active: &Option<Arc<Library>>, change: &Changed) -> bool {
     false
 }
 
-async fn follow_link(node: Arc<Node>, link: Arc<Link>, selected: tokio::sync::watch::Sender<Option<Arc<Library>>>) {
+async fn follow_link(
+    node: Arc<Node>,
+    link: Arc<Link>,
+    selected: tokio::sync::watch::Sender<Option<Arc<Library>>>,
+    copies: watch::Sender<Option<Arc<Library>>>,
+) {
     let mut changes = link.record_changes();
     let mut status = link.subscribe();
     let mut views = node.views.subscribe();
     let mut active = None;
     let mut observed = None;
     let mut inputs = None;
+    let mut copying = false;
     let mut retry = crate::again::Again::default();
     node.memories.close(&link);
     selected.send_replace(None);
+    copies.send_replace(None);
     loop {
         if matches!(&*status.borrow_and_update(), Status::Stopped { .. })
             || !node.link_of(link.hub()).is_some_and(|l| Arc::ptr_eq(&l, &link))
@@ -308,7 +380,10 @@ async fn follow_link(node: Arc<Node>, link: Arc<Link>, selected: tokio::sync::wa
         if who != observed || (who.is_none() && active.is_some()) {
             node.memories.close(&link);
             active = None;
+            copying = false;
+            crate::replicas::cleanup::schedule(&node);
             selected.send_replace(None);
+            copies.send_replace(None);
             inputs = None;
             let directory = link.view();
             if let Some(who) = &who {
@@ -316,6 +391,7 @@ async fn follow_link(node: Arc<Node>, link: Arc<Link>, selected: tokio::sync::wa
                     Ok(Ok(started)) => {
                         retry = Default::default();
                         active = started;
+                        crate::replicas::cleanup::schedule(&node);
                         inputs = active.as_ref().map(|library| Inputs::of(&directory, &library.account().account));
                         selected.send_replace(active.clone().filter(|l| l.runner()));
                     }
@@ -330,6 +406,17 @@ async fn follow_link(node: Arc<Node>, link: Arc<Link>, selected: tokio::sync::wa
                 }
             }
             observed = who;
+        }
+        // Sharing the whole computer on another network changes the
+        // eligibility of this projection without changing this link.
+        let allowed = active.as_ref().is_some_and(|lib| super::files::enabled(&node, lib));
+        if allowed != copying {
+            copying = allowed;
+            if let Some(lib) = active.as_ref() {
+                lib.files.changed(None, false);
+            }
+            copies.send_replace(if allowed { active.clone() } else { None });
+            crate::replicas::cleanup::schedule(&node);
         }
         tokio::select! {
             result = changes.recv() => match result {
@@ -358,5 +445,7 @@ async fn follow_link(node: Arc<Node>, link: Arc<Link>, selected: tokio::sync::wa
         }
     }
     node.memories.close(&link);
+    crate::replicas::cleanup::schedule(&node);
     selected.send_replace(None);
+    copies.send_replace(None);
 }

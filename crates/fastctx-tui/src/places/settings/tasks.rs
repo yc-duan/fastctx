@@ -86,9 +86,9 @@ impl View for Tasks {
             let (name,what,more)=match task{
                 Task::Goal=>(w.pick("目标复核","Goal review"),
                     w.pick("在对话中设定目标，智能体会持续工作，直到完成、遇到阻碍或目标暂停。","Set a goal in a conversation to keep work going until it is complete, blocked or paused."),
-                    w.pick("开启复核后，意外停下或报告阻碍时，另一位 Codex 会检查还有什么可做。暂停立即生效。","With review on, another Codex checks for unfinished work after an unexpected stop or a blocker. Pauses take effect immediately.")),
+                    w.pick("开启复核后，意外停下或报告阻碍时，复核智能体会检查还有什么可做。暂停立即生效。","With review on, the reviewer checks for unfinished work after an unexpected stop or a blocker. Pauses take effect immediately.")),
                 Task::Plan=>(w.pick("计划概览","Plan summary"),
-                    w.pick("对话中只放一张当前计划的概览，便于回到工作现场时看清进度。","See where work stands when you return to a conversation. Only the latest summary is shown."),
+                    w.pick("每次写完概览，都会在对话中的相应位置显示一张卡片。","Each finished plan summary appears in the conversation at its publication time."),
                     w.pick("保存新版计划时提炼步骤。可选插图，终端只显示步骤。","Saving a new plan refreshes the steps. Illustrations are optional. The terminal shows text.")),
             };
             let setting = self.state[i].as_ref().and_then(|v| v.as_ref().ok()).and_then(|v| v.settings.as_ref());
@@ -111,7 +111,11 @@ impl View for Tasks {
                 rows.push(
                     Row::new(pages::quiet(
                         ctx,
-                        format!("{} · {}", s.runner.machine, s.runner.model.as_deref().unwrap_or("GPT")),
+                        format!(
+                            "{} · {}",
+                            s.runner.machine,
+                            s.runner.model.as_deref().unwrap_or(w.pick("自动选择", "Automatic"))
+                        ),
                     ))
                     .item(i),
                 );

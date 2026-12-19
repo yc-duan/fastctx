@@ -178,6 +178,12 @@ impl KeptLogin {
         {
             launcher.version = earlier.version.clone();
         }
+        // A failed probe after switching providers must not resurrect a
+        // previous account or offer its models to the new provider.
+        let before = before.filter(|old| {
+            let external = |value: &Option<String>| value.as_deref().is_some_and(|s| s.starts_with("provider:"));
+            old.credential == credential || (!external(&old.credential) && !external(&credential))
+        });
         let identified = match before {
             Some(before) if !known(&asked.identified) && known(&before.identified) => before.identified.clone(),
             _ => asked.identified,

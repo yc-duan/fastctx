@@ -8,8 +8,7 @@ use fastctx_types::{
     ResidentId,
     account_records::{Request, Response},
     history,
-    memories::{Evidence, Origin, Project},
-    project::Writer,
+    memories::Project,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -98,6 +97,7 @@ impl Import {
             ticket: None,
             importing: true,
             owner: None,
+            suggestions: Vec::new(),
             plan_changed: false,
         }
     }
@@ -135,17 +135,4 @@ pub(super) fn available(revision: &history::HistoryRevision) -> bool {
         && !super::evidence::private(&revision.name)
         && !super::evidence::private(&revision.description)
         && !super::evidence::opted_out(&revision.description)
-}
-
-pub(super) fn history_proof(document: &history::Document, address: Option<fastctx_types::Address>) -> Evidence {
-    let revision = &document.revision;
-    Evidence {
-        place: None,
-        address,
-        turn: None,
-        at: revision.author.stamp.at,
-        user: matches!(revision.author.stamp.by, Writer::User),
-        origin: Origin::History { name: revision.name.clone(), version: revision.version.to_string() },
-        quote: String::new(),
-    }
 }

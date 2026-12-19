@@ -8,11 +8,12 @@ mod bridge;
 mod cache;
 mod context;
 mod daily;
+mod dream;
 mod evidence;
 mod feed;
+pub(crate) mod files;
 mod import;
 mod inputs;
-mod inspect;
 mod listing;
 mod mail;
 mod organize;
@@ -20,13 +21,13 @@ mod progress;
 mod report;
 mod research;
 mod source;
+mod upgrade;
 mod work;
 mod worker;
 
 pub(crate) use bridge::tool;
 pub(crate) use cache::{Libraries, follow};
 pub(crate) use context::{automatic, note, prepare, project, search};
-pub(crate) use inspect::inspect;
 pub(crate) use source::served;
 
 use crate::Node;
@@ -75,9 +76,10 @@ struct Library {
     settings: Settings,
     books: cache::Books,
     articles: articles::Articles,
+    files: files::Copies,
     replica: Option<fastctx_content::v2::Library>,
-    listings: listing::Listings,
     inbox: bridge::Inbox,
+    dream: dream::Control,
     removed: std::sync::atomic::AtomicU64,
 }
 
@@ -90,10 +92,25 @@ impl Library {
         node.memories.current(self) && owner(&self.link).as_ref() == Some(&self.owner)
     }
 
+    fn device(&self) -> String {
+        self.link.view().me().map(fastctx_net::storage::id).unwrap_or_default()
+    }
+
+    fn coordinator(&self) -> bool {
+        self.settings.runner.device == self.device() && self.runner()
+    }
+
+    fn assigned(&self, scope: &str) -> bool {
+        self.settings.for_scope(scope).device == self.device()
+    }
+
     fn runner(&self) -> bool {
         let view = self.link.view();
-        memories::runner(&view, &self.account().account, &self.settings.runner.device)
-            .is_some_and(|m| m.name == view.me)
+        view.me().is_some_and(|me| {
+            let id = fastctx_net::storage::id(me);
+            self.settings.workers().any(|r| r.device == id)
+                && memories::private(&view, &self.account().account, &view.me)
+        })
     }
 
     fn scope(&self, town: Option<&TownName>) -> Option<Option<Project>> {

@@ -454,7 +454,11 @@ impl Link {
         HubAccounts {
             assist_edits: view.assist_edits,
             automatic_memory: view.automatic_memory,
+            memory_files: view.memory_files,
             background_codex: view.background_codex,
+            codex_providers: view.codex_providers,
+            memory_dream: view.memory_dream,
+            plan_card_history: view.plan_card_history,
             hub: self.membership().id.clone(),
             name: view.hub_name.clone(),
             addresses: self.hub_addresses(),

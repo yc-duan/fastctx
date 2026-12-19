@@ -31,7 +31,8 @@
 .old-jobs-index small, .old-jobs-status { color: var(--text-2); }
 .old-jobs-status {
   padding-top: var(--space-3);
-  max-height: 7em;
+  height: 3.1em;
+  flex: none;
   overflow: auto;
   overflow-wrap: anywhere;
 }

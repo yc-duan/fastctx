@@ -2,7 +2,7 @@ import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { goal } from "../film/attention";
 import { privateDevice } from "../memories/access";
-import { effortName } from "../memories/runner";
+import { effortName, hostName } from "../memories/runner";
 import { reason, type Words } from "../memories/shared";
 import { checklist } from "../plan/brief/paper";
 import { configureTask, taskLabel } from "../side/task-settings";
@@ -32,15 +32,15 @@ function feature(role: Role, t: Words): string {
   const plan = role === "plan";
   const text = plan
     ? t(
-        "Codex 把最新计划概括成最多五步，标出当前进度和下一步。可选纯文字或配图。",
-        "See progress and next steps at a glance. Codex summarizes the plan in up to five steps, with an optional illustration.",
+        "计划智能体把进度和待办概括成最多五步，可选纯文字或配图。",
+        "The plan agent summarizes progress and next steps in up to five steps, with an optional illustration.",
       )
     : t(
-        "目标模式让智能体持续工作，直到完成、受阻或暂停。开启复核后，另一个 Codex 会在它停下时检查遗漏，建议下一步。",
-        "Your agent pursues a goal until it finishes, gets stuck or pauses. If it stops early, a separate Codex reviewer can spot gaps and suggest next steps.",
+        "主智能体停下时，复核智能体对照目标检查遗漏，给出下一步建议。",
+        "Your agent pursues a goal until it finishes, gets stuck or pauses. If it stops early, a separate reviewer can spot gaps and suggest next steps.",
       );
   const where = plan
-    ? t("保存计划后卡片会更新，全文在侧栏。", "Saving updates the card. Read the full plan in the sidebar.")
+    ? t("每张概览写完就插入对话，计划全文在侧栏。", "Each finished card stays in the conversation. Read the full plan in the sidebar.")
     : t("用小旗或 /goal 设定目标，复核可选。", "Set a goal with the flag or /goal. Review is optional.");
   return `<section class="tp-feature" data-role="${role}">
     <figure aria-hidden="true">${plan ? checklist : goal}</figure>
@@ -117,8 +117,8 @@ export class TaskPreferences implements Page {
     note.textContent = problem;
     for (const role of roles) this.render(role, null, problem ? null : undefined);
     if (problem || !reader) return;
-    note.textContent = t(`两项可分别开启，对 ${reader.account}@${reader.hub} 的所有对话生效，使用所选 Codex 登录的额度。`,
-      `Configured separately for all conversations of ${reader.account}@${reader.hub}. Requests use the selected Codex login’s allowance.`);
+    note.textContent = t(`两项可分别开启，对 ${reader.account}@${reader.hub} 的所有对话生效，使用所选登录的额度。`,
+      `Configured separately for all conversations of ${reader.account}@${reader.hub}. Requests use the selected login’s allowance.`);
     const source = this.source = options.sample?.(reader) ?? accountTasks(reader, key);
     this.release = source.follow((role, view, issue) => {
       if (source !== this.source) return;
@@ -141,12 +141,12 @@ export class TaskPreferences implements Page {
     status.classList.toggle("is-on", on);
     const name = taskLabel(role, t);
     const label = !view ? issue === null ? t("暂不可用", "Unavailable") : issue ? t("重试", "Retry") : t("读取中…", "Loading…")
-      : runner ? runner.model || t("自动选择 GPT", "Automatic GPT")
+      : runner ? runner.model || t("自动选择", "Automatic")
         : role === "goal" ? t("设置目标复核", "Set up goal review") : t("设置计划概览", "Set up plan summaries");
     button.disabled = !view && !issue;
     button.title = issue ? reason(issue, t) : runner?.dir ?? "";
     button.setAttribute("aria-label", view && !runner ? label : t(`设置${name}，${label}`, `Configure ${name}, ${label}`));
-    const details = runner ? [runner.machine, runner.dir.split(/[\\/]/).filter(Boolean).at(-1), effortName(runner.effort, t)] : [];
+    const details = runner ? [hostName(runner), runner.machine, runner.dir.split(/[\\/]/).filter(Boolean).at(-1), effortName(runner.effort, t)] : [];
     if (role === "plan" && runner) details.push(view?.settings?.illustrate === false ? t("仅文字", "Text only") : t("图文", "Illustrated"));
     button.innerHTML = `<span>${escape(label)}${runner ? `<small>${escape(details.filter(Boolean).join("　"))}</small>` : ""}</span>
       ${glyph(issue ? "reread" : "back", 16)}`;

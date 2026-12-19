@@ -90,24 +90,28 @@ export class RetentionBlock {
     const { words } = this.options;
     if (!this.machine) return "";
     const head = `<h2 class="mp-sec-title">${escape(words.title)}</h2>`;
-    if (this.problem) return `${head}${setRow(escape(words.own), `<span class="fx-wrong">${escape(words.unread(this.problem))}</span>`, "")}`;
     const answer = this.answer;
-    if (!answer) return `${head}${setRow(escape(words.own), `<span class="fx-quiet">${escape(words.asking)}</span>`, "")}`;
-    const rule = answer.rule;
+    const rule = answer?.rule;
     const choices = (setting: Setting, chosen: number | undefined) => {
       // Set only as its owner: an answer to another is shown, never sent back.
-      const disabled = this.busy || !answer.owner ? " disabled" : "";
+      const disabled = this.busy || !answer?.owner ? " disabled" : "";
       const option = (n: number | null) => {
-        const on = (n ?? undefined) === chosen;
+        const on = !!rule && (n ?? undefined) === chosen;
         const label = n === null ? words.off : words.days(n);
         return `<button type="button" class="choice${on ? " chosen" : ""}" role="radio" aria-checked="${on}" data-act="rt-set" data-setting="${setting}" data-days="${n ?? ""}"${disabled}>${escape(label)}</button>`;
       };
-      return `<div class="choice-options" role="radiogroup">${[null, ...RETENTION_DAYS].map(option).join("")}</div>`;
+      const buttons = [null, ...RETENTION_DAYS].map(option).join("");
+      if (!rule || this.problem) {
+        const label = this.problem ? escape(words.unread(this.problem)) : escape(words.asking);
+        return `<div class="choice-options mp-reading">${buttons}<span class="mp-read-state ${this.problem ? "fx-wrong" : "fx-quiet"}" role="status">${label}</span></div>`;
+      }
+      return `<div class="choice-options" role="radiogroup">${buttons}</div>`;
     };
     const rows = [
-      setRow(escape(words.own), escape(words.ownWhat), choices("own", rule.own_days)),
-      setRow(escape(words.assisted), escape(words.assistedWhat), choices("assisted", rule.assisted_days)),
+      setRow(escape(words.own), escape(words.ownWhat), choices("own", rule?.own_days)),
+      setRow(escape(words.assisted), escape(words.assistedWhat), choices("assisted", rule?.assisted_days)),
     ];
+    if (!answer || !rule) return head + rows.join("");
     const notes: string[] = [];
     if (!answer.owner) notes.push(words.notOwner);
     if (rule.grace_until && Date.parse(rule.grace_until) > Date.now()) {

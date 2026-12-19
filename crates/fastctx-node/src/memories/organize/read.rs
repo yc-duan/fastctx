@@ -8,14 +8,18 @@ use serde::Deserialize;
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Read {
     topics: Vec<String>,
+    suggestions: bool,
     terms: Vec<String>,
     start: usize,
 }
 
 impl Read {
     pub(super) fn checked(mut self) -> Result<Self, String> {
-        if self.topics.len() > 12 || self.terms.len() > 12 || self.terms.iter().any(|t| t.len() > 256 || t.is_empty()) {
-            return Err("read up to twelve topics or search terms".into());
+        if self.suggestions && self.full() {
+            return Err("read suggestions separately from articles".into());
+        }
+        if self.terms.iter().any(|t| t.len() > 256 || t.is_empty()) {
+            return Err("use search terms of 1 to 256 UTF-8 bytes".into());
         }
         for t in &mut self.terms {
             *t = t.to_lowercase();
@@ -99,27 +103,13 @@ impl Archive {
     fn pieces(&self, handle: &str, topic: &Entry) -> Vec<Value> {
         let mut chunks = Vec::new();
         let mut text = topic.text.as_str();
-        let mut quotes = topic.evidence.iter().enumerate().peekable();
         loop {
             let mut row = self.summary(handle, topic);
+            row["version"] = json!(topic.stamp());
             let (part, rest) = text.split_at(part_bytes(text));
             text = rest;
             row["text"] = json!(part);
-            row["expires"] = json!(topic.expires);
-            let mut size = row.to_string().len();
-            let mut sources = Vec::new();
-            while let Some((index, proof)) = quotes.peek() {
-                let evidence = json!({"number":index+1,"speaker":Self::speaker(proof),
-                    "at":proof.at,"source":proof.source(),"quote":proof.quote});
-                size += evidence.to_string().len() + 1;
-                if size > 28_000 && (!sources.is_empty() || !part.is_empty()) {
-                    break;
-                }
-                quotes.next();
-                sources.push(evidence);
-            }
-            row["evidence"] = Value::Array(sources);
-            let more = !text.is_empty() || quotes.peek().is_some();
+            let more = !text.is_empty();
             if more || !chunks.is_empty() {
                 row["part"] = json!(chunks.len() + 1);
                 row["continued"] = json!(more);
@@ -133,6 +123,9 @@ impl Archive {
     }
 
     pub(super) fn read(&mut self, request: Read) -> Result<String, String> {
+        if request.suggestions {
+            return Ok(self.suggestions(request.start).to_string());
+        }
         let mut rows = Vec::new();
         let mut bytes = 0;
         let mut skip = request.start;
@@ -160,7 +153,7 @@ impl Archive {
                 bytes += row.to_string().len() + 1;
                 if bytes > 30_000 || rows.len() >= 80 {
                     if rows.is_empty() {
-                        return Err("this topic's evidence exceeds the archive read window".into());
+                        return Err("this topic exceeds the archive read window".into());
                     }
                     next = Some(request.start + rows.len());
                     break 'topics;
@@ -169,5 +162,25 @@ impl Archive {
             }
         }
         Ok(json!({"topics":rows,"next_start":next}).to_string())
+    }
+}
+
+impl Archive {
+    fn suggestions(&self, start: usize) -> Value {
+        let mut rows = Vec::new();
+        let mut bytes = 0;
+        let mut next = None;
+        for item in
+            self.received.iter().filter(|r| r.wake.key() == self.key()).flat_map(|r| &r.wake.suggestions).skip(start)
+        {
+            if bytes >= 16_000 {
+                next = Some(start + rows.len());
+                break;
+            }
+            let row = json!({"speaker":"assistant","at":item.at,"text":item.text});
+            bytes += row.to_string().len();
+            rows.push(row);
+        }
+        json!({"suggestions":rows,"next_start":next})
     }
 }

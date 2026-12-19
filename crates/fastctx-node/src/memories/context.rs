@@ -3,12 +3,14 @@
 
 use super::{Library, Node, evidence, listing, source::Source};
 use crate::{context::Change, town::caller::Caller};
-use fastctx_net::memories;
 use fastctx_types::{
     ResidentId, TownName,
     access::Acting,
     ipc::Failure,
-    memories::{Book, Category, Entry, Evidence, Origin},
+    memories::{
+        Book,
+        dialogue::{Suggestion, Update},
+    },
     residents::Origin as Birth,
 };
 use jiff::Timestamp;
@@ -48,12 +50,14 @@ pub(crate) fn prepare(
         if !allowed(node, id, &library) {
             return None;
         }
-        super::cache::Books::prepare(&library, library.scope(town)?)
+        let scope = library.scope(town)?;
+        super::files::request(node, &library, scope.as_ref());
+        super::cache::Books::prepare(&library, scope)
     });
     // Only the unused part of this interval may delay a cold turn. A
     // slow read can still finish for the next context update. This
     // never waits for an organizer or sends it a message.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(75);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
     async move {
         if let Some(mut done) = waiting {
             let at = std::time::Instant::now();
@@ -65,9 +69,21 @@ pub(crate) fn prepare(
     }
 }
 
-fn introduction(machine: &fastctx_types::MachineName) -> String {
+fn introduction(machine: &fastctx_types::MachineName, private: bool, files: bool) -> String {
+    let read = if files {
+        "Search the folders below with `rg` or scripts and read matches with `fastctx view`. You can edit the files directly. Fastctx syncs your changes automatically.".to_string()
+    } else {
+        format!("On {machine}, use `fastctx memory search` with keywords or a quoted article ID.")
+    };
+    let intake = if private {
+        "This private chat can read the archive and is excluded from memory intake.".to_string()
+    } else {
+        format!(
+            "After meaningful progress, prefer sending the result, its rationale, or a correction to the memory agent with `fastctx memory note '…'` on {machine}. It will integrate what’s useful."
+        )
+    };
     format!(
-        "Fastctx maintains this private archive automatically. The directory lists topics. When prior context matters, search on {machine} with `fastctx memory search`. Use words, a group like '@SECTION', or a quoted ID ('#p42' personal, '#t42' project). Add --page 2 for the next page, --source 2 with an ID for the messages around citation 2, or --project NAME for another accessible project. Verify important details at the source. Current corrections take priority. Use `fastctx memory note 'one fact'` for missing, non-sensitive findings or corrections.\n"
+        "This archive holds the user’s preferences, project decisions, and lessons from earlier conversations. A background memory agent keeps the Markdown articles up to date. {read} {intake}\n"
     )
 }
 
@@ -80,8 +96,13 @@ pub(crate) fn project(node: &Node, id: &ResidentId, town: Option<&TownName>, act
                 return None;
             }
             let scope = library.scope(town)?;
-            let mut text = introduction(&library.link.view().me);
-            text.push_str(&listing::private(node, id, acting, &library, scope.as_ref()));
+            let private =
+                node.residents.about(id).map_or_else(|| crate::here::private_birth(node, id), |(a, _)| a.private_chat);
+            super::files::request(node, &library, scope.as_ref());
+            let folders = super::files::describe(node, &library, scope.as_ref(), id);
+            let mut text = introduction(&library.link.view().me, private, folders.contains(" on "));
+            text.push_str(&folders);
+            listing::append(&mut text, &library, scope.as_ref());
             Some(text)
         })
         .unwrap_or_default();
@@ -135,6 +156,7 @@ pub(crate) async fn search(
     let (library, source) = own(node, caller)?;
     let scope =
         if let Some(name) = project { library.scope(Some(name)).ok_or_else(closed)? } else { source.project.clone() };
+    super::files::request(node, &library, scope.as_ref());
     let short_output = node
         .residents
         .about(&source.address.resident)
@@ -170,57 +192,23 @@ pub(crate) async fn note(node: &Arc<Node>, caller: &Caller, text: &str) -> Resul
         return Err(Failure::not_run("leave one non-sensitive fact, at most 2000 UTF-8 bytes"));
     }
     let (library, source) = own(node, caller)?;
+    if source.private_chat {
+        return Err(Failure::not_run("private chats do not submit findings to memory"));
+    }
     let Some(turn) = source.running.clone() else {
         return Err(Failure::not_run("only a working conversation can leave an agent note"));
     };
-    let at = Timestamp::now();
-    library.books.warm(&library, source.project.clone()).await.map_err(Failure::new)?;
-    let (version, book) = library.books.versioned(source.project.as_ref()).ok_or_else(closed)?;
-    let mut next = (*book).clone();
-    let entry = Entry {
-        id: 0,
-        title: text.lines().next().unwrap_or_default().chars().take(72).collect(),
+    let item = Suggestion {
+        id: Suggestion::id_for(&source.address, &turn, text),
+        address: source.address.clone(),
+        turn,
         text: text.to_owned(),
-        category: Category::Lesson,
-        description: String::new(),
-        section: String::new(),
-        reference: None,
-        terms: Vec::new(),
-        changed: at,
-        expires: None,
-        pinned: false,
-        evidence: vec![Evidence {
-            place: None,
-            address: Some(source.address.clone()),
-            turn: Some(turn),
-            at,
-            user: false,
-            origin: Origin::Note,
-            quote: text.to_owned(),
-        }],
+        at: Timestamp::now(),
     };
-    if !next.add_note(entry).map_err(Failure::not_run)? {
-        return Ok("The fact is already recorded or was forgotten.".into());
-    }
-    next.validate(source.key()).map_err(Failure::not_run)?;
     if !source.current(node, &library) {
         return Err(closed());
     }
-    let change = fastctx_types::memories::Change::between(&book, &next, library.revision);
-    let epoch = library.books.epoch();
-    let version = memories::write(
-        &library.link,
-        &library.account().account,
-        source.key(),
-        version,
-        &serde_json::json!({"note":true,"changes":change}),
-    )
-    .await
-    .map_err(Failure::new)?;
-    let id = next.next;
-    library.books.published(version, next, epoch);
-    Ok(match source.project {
-        Some(project) => format!("Recorded agent note #t{id} in project {}.", project.name),
-        None => format!("Recorded personal agent note #p{id}."),
-    })
+    let update = Update::Suggest { settings: library.revision, item };
+    super::mail::suggest(&library, source.key(), update).await.map_err(Failure::new)?;
+    Ok("Delivered to the memory agent for consideration.".into())
 }

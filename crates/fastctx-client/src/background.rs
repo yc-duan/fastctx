@@ -5,7 +5,10 @@ use crate::{Error, World};
 use fastctx_types::{
     AccountName, Address, HubName,
     account_records::{Request, Response},
-    background::{self, Action, Answer, Role, Settings, View, brief::Publication},
+    background::{
+        self, Action, Answer, Role, Settings, View,
+        brief::{Edition, Page},
+    },
 };
 use jiff::Timestamp;
 
@@ -25,12 +28,19 @@ pub async fn request(world: &World, hub: &HubName, account: &AccountName, action
         Action::Logins => {
             return Ok(Answer::Logins { choices: crate::memories::choices(world, selected, account).await? });
         }
-        Action::Brief { owner } => return Ok(Answer::Brief { result: target.brief(&owner).await? }),
+        Action::Brief { owner } => return Ok(Answer::Brief { result: target.brief(&owner).await?.map(|e| e.card) }),
+        Action::BriefPage { owner, before } => {
+            if !selected.plan_card_history {
+                return Err(Error::Other("update the hub to read earlier plan cards".into()));
+            }
+            return Ok(Answer::BriefPage { page: target.page(&owner, Some(before)).await? });
+        }
         Action::Configure { role, expected, runner, illustrate } => {
             if role != Role::Plan && illustrate.is_some() {
                 return Err(Error::Other("only a plan summary can have an illustration".into()));
             }
             runner.validate().map_err(Error::Other)?;
+            crate::memories::check_provider(selected, &runner)?;
             (role, expected, Settings { runner, on: true, since: Timestamp::now(), illustrate })
         }
         Action::Enable { role, expected, on } => {
@@ -79,11 +89,27 @@ impl Target<'_> {
         Ok(View { version, settings })
     }
 
-    async fn brief(&self, owner: &Address) -> Result<Option<Publication>, Error> {
+    async fn page(&self, owner: &Address, before: Option<u64>) -> Result<Page, Error> {
+        let response = self.ask(Request::BriefPage { owner: owner.clone(), before }).await?;
+        let Response::BriefPage { page } = response else { return Err(changed()) };
+        if page.cards.len() > 33 || page.before.is_some_and(|next| next == 0 || before.is_some_and(|n| n <= next)) {
+            return Err(Error::Unexpected("invalid plan card continuation".into()));
+        }
+        for row in &page.cards {
+            if &row.card.owner != owner {
+                return Err(changed());
+            }
+            row.card.brief.as_ref().ok_or_else(changed)?.validate().map_err(Error::Other)?;
+        }
+        Ok(page)
+    }
+
+    async fn brief(&self, owner: &Address) -> Result<Option<Edition>, Error> {
         let request = Request::ReadOnce { kind: background::BRIEF.into(), key: owner.resident.to_string() };
         let Response::Read { record } = self.ask(request).await? else { return Err(changed()) };
         let Some(record) = record.filter(|r| !r.metadata.deleted) else { return Ok(None) };
-        let card: Publication = serde_json::from_value(record.body).map_err(|e| Error::Other(e.to_string()))?;
+        let card: background::brief::Publication =
+            serde_json::from_value(record.body).map_err(|e| Error::Other(e.to_string()))?;
         if card.owner.resident != owner.resident {
             return Ok(None);
         }
@@ -105,7 +131,7 @@ impl Target<'_> {
         if let Some(brief) = &card.brief {
             brief.validate().map_err(Error::Other)?;
         }
-        Ok(Some(card))
+        Ok(Some(Edition { published: record.metadata.at, revision: record.metadata.version, card }))
     }
 }
 
@@ -117,6 +143,7 @@ pub struct BriefWatch {
     account: AccountName,
     owner: Address,
     watch: crate::account_records::RecordsWatch,
+    history: Option<bool>,
 }
 
 impl BriefWatch {
@@ -129,12 +156,40 @@ impl BriefWatch {
                 Some(owner.resident.clone()),
             )
             .await?;
-        Ok(Self { world, hub, account, owner, watch })
+        Ok(Self { world, hub, account, owner, watch, history: None })
     }
 
-    pub async fn next(&mut self) -> Result<Option<Publication>, Error> {
+    pub async fn next_page(&mut self) -> Result<Page, Error> {
         self.watch.next().await?;
         let target = Target { world: &self.world, hub: &self.hub, account: &self.account };
-        target.brief(&self.owner).await
+        let history = match self.history {
+            Some(current) => current,
+            None => {
+                let current = self
+                    .world
+                    .accounts()
+                    .await?
+                    .hubs
+                    .iter()
+                    .any(|h| h.name == self.hub && h.logins.contains(&self.account) && h.plan_card_history);
+                self.history = Some(current);
+                current
+            }
+        };
+        if history {
+            return target.page(&self.owner, None).await;
+        }
+        let card = target.brief(&self.owner).await?;
+        Ok(Page {
+            cards: card.into_iter().filter(|e| e.card.brief.is_some()).collect(),
+            latest_only: true,
+            ..Page::default()
+        })
+    }
+
+    pub async fn next(&mut self) -> Result<Option<background::brief::Publication>, Error> {
+        self.watch.next().await?;
+        let target = Target { world: &self.world, hub: &self.hub, account: &self.account };
+        Ok(target.brief(&self.owner).await?.map(|e| e.card))
     }
 }

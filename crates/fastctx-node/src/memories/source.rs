@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Source {
+    pub private_chat: bool,
     pub address: Address,
     pub project: Option<Project>,
     pub entered: Timestamp,
@@ -51,6 +52,7 @@ impl Source {
             .and_then(|n| Some((n.last_turn.clone()?, n.last_end.as_ref().map_or(n.since, |end| end.at))))
             .filter(|(_, at)| at.as_second() >= entered.as_second());
         Some(Self {
+            private_chat: about.private_chat,
             address: Address { machine: machine.clone(), resident: about.id.clone() },
             project,
             entered,
@@ -150,7 +152,7 @@ impl Source {
         since: Timestamp,
     ) -> Result<Told, String> {
         let link = &library.link;
-        if !self.current(node, library) || !library.runner() {
+        if self.private_chat || !self.current(node, library) || !library.runner() {
             return Err("the source has changed".into());
         }
         let ask = Ask::Read { target: target.clone(), after: Box::new(after), since };
@@ -179,13 +181,14 @@ fn authorize(node: &Node, library: &Library, from: &MachineName, target: &Target
     let stale = || Failure::refused("the conversation or memory assignment changed");
     if !library.current(node)
         || target.settings != library.revision
-        || memories::runner(&view, &library.account().account, &library.settings.runner.device)
-            .is_none_or(|m| m.name != *from)
+        || !library.settings.workers().any(|runner| {
+            memories::runner(&view, &library.account().account, &runner.device).is_some_and(|m| m.name == *from)
+        })
     {
         return Err(stale());
     }
     let source = Source::here(node, library, &target.resident).ok_or_else(stale)?;
-    if source.target(library, target.position.plan) != *target {
+    if source.private_chat || source.target(library, target.position.plan) != *target {
         return Err(stale());
     }
     Ok(source)
@@ -205,7 +208,7 @@ pub(crate) async fn served(
         .filter(|library| Arc::ptr_eq(&library.link, link))
         .ok_or_else(|| Failure::refused("memory is off for this source"))?;
     match ask {
-        Ask::Inspect { resident, cite } => super::inspect::serve(node, &library, from, &resident, cite).await,
+        Ask::Inspect { .. } => Err(Failure::not_run("memory articles no longer store conversation references")),
         Ask::Read { target, after, since } => {
             let source = authorize(node, &library, from, &target)?;
             let since = since.max(source.entered);

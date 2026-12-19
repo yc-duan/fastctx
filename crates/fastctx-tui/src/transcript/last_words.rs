@@ -37,6 +37,7 @@ impl Transcript {
             && !answered
         {
             self.push(Item::Prose {
+                at,
                 item: FROM_END.into(),
                 turn: turn.clone(),
                 kind: Prose::Message,

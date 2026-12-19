@@ -876,9 +876,21 @@ pub struct View {
     /// The hub enforces account-private automatic memory and fences its writer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic_memory: bool,
+    /// Validates article edits against the active assignment and the original topic digest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory_files: bool,
     /// Independent workbench Codex tasks and their private result records.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_codex: bool,
+    /// Accepts the selected Codex provider's own model IDs in background assignments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_providers: bool,
+    /// Can coordinate a scheduled, exclusive archive consolidation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory_dream: bool,
+    /// Can page previously published plan cards from the conversation's plan stream.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_card_history: bool,
     /// Understands a request to collect completed job output on a data link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub collect_output: bool,
@@ -1138,7 +1150,11 @@ impl View {
             assist_direct: false,
             assist_edits: false,
             automatic_memory: false,
+            memory_files: false,
             background_codex: false,
+            codex_providers: false,
+            memory_dream: false,
+            plan_card_history: false,
             collect_output: false,
             health: false,
             trial: Vec::new(),

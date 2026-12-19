@@ -49,26 +49,26 @@ pub(crate) async fn tool(node: &Arc<Node>, grant: String, name: String, input: V
     if name == "run"
         || grant.len() != 64
         || !fastctx_types::memories::TOOLS.contains(&name.as_str())
-        || fastctx_types::json_size(&input).map_or(true, |size| size > 64 * 1024)
+        || fastctx_types::json_size(&input).map_or(true, |size| size > fastctx_types::memories::TOOL_BYTES)
     {
         return Err(Failure::refused("invalid archive tool request"));
     }
     let library = node.memories.assigned(&grant).ok_or_else(closed)?;
-    if !library.current(node) || !library.runner() {
+    if !library.current(node) || !(library.runner() || library.dream.accepts(&grant, &name)) {
         return Err(closed());
     }
     let (reply, answer) = oneshot::channel();
     {
         let guard = library.inbox.0.lock();
         let sender = guard.get(&grant).ok_or_else(closed)?;
-        sender.try_send(Invocation { name, input, reply }).map_err(|_| closed())?;
+        sender.try_send(Invocation { name: name.clone(), input, reply }).map_err(|_| closed())?;
     }
     let text = tokio::time::timeout(Duration::from_secs(45), answer)
         .await
         .map_err(|_| Failure::new("the archive did not respond in time"))?
         .map_err(|_| closed())?
         .map_err(Failure::not_run)?;
-    if !library.current(node) || !library.runner() {
+    if !library.current(node) || !(library.runner() || library.dream.accepts(&grant, &name)) {
         return Err(closed());
     }
     Ok(text)

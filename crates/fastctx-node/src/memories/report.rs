@@ -4,7 +4,7 @@
 use super::{Library, Node};
 use fastctx_net::memories;
 use fastctx_types::{
-    memories::{STATUS, Stage, Status, problems},
+    memories::{Stage, Status, problems},
     session::TurnTokens,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -19,11 +19,14 @@ pub(super) struct Report {
 
 impl Report {
     pub async fn open(library: &Library) -> Result<Self, String> {
-        let (version, status) = memories::status(&library.link, &library.account().account).await?;
+        let key = library.settings.status_key(&library.device());
+        let (version, status) = memories::read::<Status>(&library.link, &library.account().account, &key).await?;
+        let status = status.unwrap_or_default();
         let mut report = Self { version, status, attempted: false, child: None };
         report.status.active_agents.clear();
         report.renew();
         if report.status.settings != library.revision {
+            report.status.plain = false;
             report.status.retry = None;
             report.status.problem = None;
             report.status.failures = 0;
@@ -72,12 +75,21 @@ impl Report {
             self.status.work = None;
         }
         self.status.can_message = true;
+        self.status.can_suggest = library.settings.import.is_none();
         self.status.at = Some(Timestamp::now());
         self.status.stage = stage;
         self.status.settings = library.revision;
         self.status.requested = library.settings.requested;
-        self.version =
-            Some(memories::write(&library.link, &library.account().account, STATUS, self.version, &self.status).await?);
+        self.version = Some(
+            memories::write(
+                &library.link,
+                &library.account().account,
+                &library.settings.status_key(&library.device()),
+                self.version,
+                &self.status,
+            )
+            .await?,
+        );
         Ok(())
     }
 
@@ -156,6 +168,7 @@ impl Report {
         &mut self,
         node: &Arc<Node>,
         library: &Library,
+        runner: &fastctx_types::memories::Runner,
         answer: fastctx_hosts::codex::background::Answer,
     ) -> Result<(), String> {
         self.renew();
@@ -170,9 +183,10 @@ impl Report {
                 self.status.output = self.status.output.saturating_add(*output_tokens);
             }
         }
-        let (writing, who, dir) = (node.clone(), library.account().clone(), library.settings.runner.dir.clone());
+        let (writing, who, runner) = (node.clone(), library.account().clone(), runner.clone());
         fastctx_platform::task::blocking(move || {
-            crate::usage::organizer(&writing, &who, &dir, &answer).map_err(|_| "Could not save memory usage.")?;
+            crate::usage::background(&writing, &who, &runner, &answer, "organize_memories")
+                .map_err(|_| "Could not save memory usage.")?;
             Ok(())
         })
         .await

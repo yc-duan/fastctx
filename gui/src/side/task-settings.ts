@@ -6,7 +6,7 @@ import { goal as goalDrawing } from "../film/attention";
 import { checklist } from "../plan/brief/paper";
 import { runnerFields, selectRunner } from "../memories/runner";
 import { reason, type Words } from "../memories/shared";
-import type { Action, Publication, Role, View } from "../world/background";
+import type { Action, CardDelivery, Role, View } from "../world/background";
 import type { Assignment, Source, SourceOf } from "./task-source";
 import "./task-settings.css";
 
@@ -22,12 +22,12 @@ export function configureTask(source: Assignment, role: Role, view: View, t: Wor
   const { hub, account } = source.reader;
   const words = plan
     ? t(
-        "下次保存计划时，Codex 会在对话里列出进度和待办。只显示最新一张概览。",
-        "The next time you save a plan, Codex adds progress and next steps to the chat. Only the latest summary is shown.",
+        "每次保存新版计划，计划智能体都会把进度和待办写成概览，完成后插入对话。",
+        "After a plan is saved, the agent adds the finished summary to the conversation. Earlier cards stay in place.",
       )
     : t(
-        "智能体停下时，Codex 会对照目标检查遗漏。复核只提建议，不能判定完成或解除暂停。",
-        "When your agent stops, Codex checks for unfinished work. It can offer advice but cannot complete or resume a goal.",
+        "主智能体停下时，复核智能体对照目标检查遗漏。它只提建议，不能判定完成或解除暂停。",
+        "When your agent stops, the reviewer checks for unfinished work. It can offer advice but cannot complete or resume a goal.",
       );
   const ctx = {
     t,
@@ -112,7 +112,7 @@ export function taskSettings(
   english: boolean,
   plan: HTMLElement,
   goal: HTMLElement | null,
-  present: (item: Publication | null) => void,
+  present: (item: CardDelivery | null) => void,
 ): () => void {
   const t: Words = (zh, en) => (english ? en : zh);
   const button = (role: Role) => {

@@ -6,8 +6,27 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const TOOLS: [&str; 8] =
-    ["read", "revise", "remove", "reply", "browse", "run", "select_archive", "complete_migration"];
+pub const TOOLS: [&str; 13] = [
+    "read",
+    "revise",
+    "remove",
+    "reply",
+    "browse",
+    "run",
+    "select_archive",
+    "complete_migration",
+    "write",
+    "edit",
+    "batch",
+    "rg",
+    "pending",
+];
+
+pub fn archive_tools(dream: bool) -> &'static [&'static str] {
+    if dream { &["read", "remove", "run", "select_archive", "write", "edit", "batch", "rg"] } else { &TOOLS }
+}
+
+pub const TOOL_BYTES: usize = 512 * 1024 + 16 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

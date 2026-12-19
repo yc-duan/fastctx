@@ -28,6 +28,8 @@ impl crate::tolerant::Tolerant for Form {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MachineFacts {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_chats: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_runtime: bool,
     /// Opens a colleague's goal before its first input, without an ordinary initial-turn reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

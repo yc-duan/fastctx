@@ -2254,12 +2254,15 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let caller = caller::of(node, peer)?;
             crate::memories::note(node, &caller, &text).await.map(|text| Reply::Recalled { text })
         }
-        Call::Recall { query, project, page, source } => {
+        Call::Recall { query, project, page, source, folder } => {
             let caller = caller::of(node, peer)?;
-            if let Some(number) = source {
-                return crate::memories::inspect(node, &caller, &query, project.as_ref(), number)
+            if let Some(folder) = folder {
+                return crate::memories::files::lookup(node, &caller, folder, project.as_ref())
                     .await
                     .map(|text| Reply::Recalled { text });
+            }
+            if source.is_some() {
+                return Err(Failure::not_run("memory articles no longer store conversation references"));
             }
             crate::memories::search(node, &caller, &query, project.as_ref(), page.unwrap_or(std::num::NonZeroU32::MIN))
                 .await
@@ -2945,6 +2948,7 @@ async fn write(
                 .await?
         }
     };
+    crate::memories::files::after_write(node, &outcome);
     let mut action = crate::write::action(&op, &outcome, &here, started_at);
     action.turn = turn;
     let world = node.world.clone();

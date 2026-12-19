@@ -48,6 +48,7 @@ mod notifications;
 mod offers;
 mod preparing;
 mod presentation;
+mod provider;
 mod real;
 mod server;
 mod steering;
@@ -1209,7 +1210,8 @@ impl CodexHost {
                 }
                 Some((server, _)) => {
                     (self.log)(
-                        "the Codex program or desktop tool connection changed; restarting the app-server".to_string(),
+                        "the Codex program, provider or desktop tool connection changed; restarting the app-server"
+                            .to_string(),
                     );
                     server.kill();
                     let replaced = server.clone();

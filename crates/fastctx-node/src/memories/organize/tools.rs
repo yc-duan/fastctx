@@ -1,6 +1,6 @@
 //! Reads carry exact evidence. A successful revision already has a hub receipt.
 
-use super::{Archive, Library, Node, Value, edit::Revision, json, read::Read};
+use super::{Archive, Library, Node, Value, json, read::Read};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::sync::Arc;
 
@@ -11,12 +11,12 @@ struct Response {
     text: String,
 }
 
-fn parse<T: DeserializeOwned>(input: Value) -> Result<T, String> {
+pub(super) fn parse<T: DeserializeOwned>(input: Value) -> Result<T, String> {
     serde_json::from_value(input).map_err(|_| "use only the documented fields and types for this tool".into())
 }
 
 impl Archive {
-    async fn commit(&mut self, node: &Node, library: &Library) -> Result<(), String> {
+    pub(super) async fn commit(&mut self, node: &Node, library: &Library) -> Result<(), String> {
         match self.publish(node, library).await {
             Ok(change) => {
                 self.activity = Some(change);
@@ -40,8 +40,26 @@ impl Archive {
         if !self.valid(node, library) {
             return Err("this assignment or its sources changed".into());
         }
+        if self.dream.is_some()
+            && (!fastctx_types::memories::archive_tools(true).contains(&tool) || input.get("suggestions").is_some())
+        {
+            return Err("Dream works only in existing memory archives".into());
+        }
         match tool {
             "read" => {
+                if input["archives"] == true {
+                    let view = library.link.view();
+                    let start = input["start"].as_u64().unwrap_or(0) as usize;
+                    let mut projects = fastctx_net::memories::projects(&view, &library.account().account).skip(start);
+                    let rows = projects.by_ref().take(100).collect::<Vec<_>>();
+                    let next = projects.next().map(|_| start + rows.len());
+                    return Ok(
+                        json!({"personal":"personal","selected":self.key(),"rows":rows,"next_start":next}).to_string()
+                    );
+                }
+                if input.get("topic").is_some() {
+                    return self.read_lines(library, input).await;
+                }
                 let query = parse::<Read>(input)?.checked()?;
                 self.load_topics(library, &query).await?;
                 if !self.valid(node, library) {
@@ -49,33 +67,18 @@ impl Archive {
                 }
                 self.read(query)
             }
-            "remove" => {
-                let handle = input.get("topic").and_then(Value::as_str).ok_or("choose a topic")?;
-                let Some(entry) = self.current.entries.iter().find(|e| self.handle(e.id) == handle) else {
-                    return Err("that topic is not in this archive".into());
-                };
-                let id = entry.id;
-                let mut next = (*self.current).clone();
-                next.entries.retain(|e| e.id != id);
-                self.current = Arc::new(next);
-                self.loaded.remove(handle);
-                self.commit(node, library).await?;
-                Ok(json!({"removed":handle}).to_string())
-            }
-            "revise" => {
-                for citation in input.get("evidence").and_then(Value::as_array).into_iter().flatten() {
-                    if let Some(id) = citation["passage"].as_u64() {
-                        self.research.verify(node, library, self.project.as_ref(), id).await?;
-                    }
-                }
-                let change = parse::<Revision>(input)?;
-                for handle in change.targets() {
-                    let query = parse::<Read>(json!({"topics":[handle]}))?.checked()?;
-                    self.load_topics(library, &query).await?;
-                }
-                let handle = self.revise(change)?;
-                self.commit(node, library).await?;
-                Ok(json!({"saved":handle}).to_string())
+            "remove" | "revise" | "write" | "edit" | "batch" => self.apply(node, library, tool, input).await,
+            "rg" => self.find(library, input).await,
+            "pending" => {
+                let messages: Vec<_> = self
+                    .received
+                    .iter()
+                    .filter(|r| !r.done)
+                    .filter_map(|r| {
+                        r.wake.owner.as_ref().map(|m| json!({"id":m.id,"text":m.text,"scope":r.wake.key()}))
+                    })
+                    .collect();
+                Ok(json!({"messages":messages}).to_string())
             }
             "reply" => {
                 let response = parse::<Response>(input)?;

@@ -154,6 +154,7 @@ pub fn fixtures() -> Fixtures {
                 reasoning_effort: Some("medium".into()),
                 attachments: Vec::new(),
                 choices: fastctx_types::agents::Choices {
+                    private_chat: false,
                     mcp_off: Default::default(),
                     account: Some(fastctx_types::access::HubAccount {
                         hub: "w-0123456789abcdef".parse().unwrap(),
@@ -224,6 +225,7 @@ pub fn fixtures() -> Fixtures {
         remote_calls: vec![
             RemoteCall::Agents,
             RemoteCall::Open {
+                private_chat: false,
                 mcp_off: Default::default(),
                 agent: "claude".parse().unwrap(),
                 town: None,

@@ -110,7 +110,12 @@ impl Assignment {
             }
         }
         let mut fields = vec![
-            Field::choice("model", "GPT", models, prior.and_then(|r| r.model.as_deref()).unwrap_or("")),
+            Field::choice(
+                "model",
+                w.pick("型号", "Model"),
+                models,
+                prior.and_then(|r| r.model.as_deref()).unwrap_or(""),
+            ),
             Field::choice(
                 "effort",
                 w.pick("推理强度", "Effort"),
@@ -124,7 +129,7 @@ impl Assignment {
         }
         self.form = Some((
             choice,
-            Form::new(w.pick("选定 Codex", "Choose Codex"), w.pick("保存并开启", "Save and enable"), fields),
+            Form::new(w.pick("选择登录", "Choose a login"), w.pick("保存并开启", "Save and enable"), fields),
         ));
     }
 
@@ -132,12 +137,12 @@ impl Assignment {
         let w = &ctx.words;
         match self.role {
             Role::Plan => w.pick(
-                "Codex 把新版计划整理成最多五个步骤。关闭绘制插图后只生成文字，节省绘图用量。此设置适用于本账号的所有对话，终端始终只显示文字。",
-                "Codex summarizes each new plan in up to five steps. Turn off illustrations to skip drawing calls. Applies across this account. The terminal always displays text only.",
+                "计划智能体把新版计划整理成最多五个步骤。关闭绘制插图后只生成文字，节省绘图用量。此设置适用于本账号的所有对话，终端始终只显示文字。",
+                "The plan agent summarizes each new plan in up to five steps. Turn off illustrations to skip drawing calls. Applies across this account. The terminal always displays text only.",
             ),
             Role::Goal => w.pick(
-                "本网络中，此账号的所有对话共用这个设置。工作意外停止或智能体报告阻碍时，Codex 会复核目标、计划和近期工作。使用所选登录的额度。关闭复核不影响目标。",
-                "Applies to this account across the network. On an unexpected stop or blocker, Codex checks the goal, plan and recent work using this login’s allowance. Goals work without it.",
+                "本网络中，此账号的所有对话共用这个设置。工作意外停止或智能体报告阻碍时，复核智能体会检查目标、计划和近期工作。使用所选登录的额度。关闭复核不影响目标。",
+                "Applies to this account across the network. On an unexpected stop or blocker, the reviewer checks the goal, plan and recent work using this login’s allowance. Goals work without it.",
             ),
         }
     }
@@ -172,9 +177,7 @@ impl View for Assignment {
         match reply {
             Ok(Answer::View { view }) => self.selection = Some(view),
             Ok(Answer::Logins { choices }) if choices.is_empty() => {
-                self.note = Some(
-                    ctx.words.pick("没有可用的工作台 Codex 登录", "No eligible workbench Codex login").to_string(),
-                );
+                self.note = Some(ctx.words.pick("没有可用的工作台登录", "No eligible workbench login").to_string());
             }
             Ok(Answer::Logins { choices }) => {
                 let items = choices
@@ -273,7 +276,7 @@ impl View for Assignment {
                     "{} · {} · {}",
                     if s.on { w.kit_on() } else { w.kit_off() },
                     s.runner.machine,
-                    s.runner.model.as_deref().unwrap_or("GPT")
+                    s.runner.model.as_deref().unwrap_or(w.pick("自动选择", "Automatic"))
                 ),
                 Ink::Text,
             );

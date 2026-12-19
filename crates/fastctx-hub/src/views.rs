@@ -254,7 +254,11 @@ pub(crate) fn view_for_in(
         assist_direct: true,
         assist_edits: true,
         automatic_memory: true,
+        memory_files: true,
         background_codex: true,
+        codex_providers: true,
+        memory_dream: true,
+        plan_card_history: true,
         collect_output: true,
         // Its machines tell how their own work goes with each heartbeat
         // (`crate::strain`).

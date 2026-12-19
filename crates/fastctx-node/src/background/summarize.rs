@@ -9,7 +9,7 @@ use fastctx_types::background::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(super) const INVALID: &str = "Codex returned an invalid plan summary";
+pub(super) const INVALID: &str = "The plan agent returned an invalid plan summary";
 pub(super) fn instructions(illustrate: bool) -> &'static str {
     if illustrate {
         concat!(include_str!("summary.txt"), "\n", include_str!("composition.txt"))

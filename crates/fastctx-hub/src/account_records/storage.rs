@@ -33,6 +33,8 @@ pub(super) struct Summary {
 
 #[derive(Default)]
 pub(crate) struct Account {
+    /// Freeze the visible set of the legacy archive when opening the store.
+    pub(super) legacy_at: Option<Timestamp>,
     pub entries: BTreeMap<(String, String), Entry>,
     /// A derived index, rebuilt when loading the account.
     pub(super) summarized: BTreeMap<String, Summary>,
@@ -178,7 +180,7 @@ impl Records {
             }
             Err(error) => return Err(error),
         };
-        let mut read = Account::default();
+        let mut read = Account { legacy_at: Some(Timestamp::now()), ..Default::default() };
         let mut owned = Vec::new();
         let mut staged = Vec::new();
         for file in files {

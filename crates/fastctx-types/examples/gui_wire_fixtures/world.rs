@@ -95,6 +95,7 @@ fn residents() -> Vec<ResidentNow> {
             about: About {
                 side: false,
                 forked_from: None,
+                private_chat: false,
                 mcp_off: Default::default(),
                 idle_compaction: fastctx_types::logins::idle::IdleChoice {
                     on: Some(true),
@@ -369,6 +370,7 @@ fn nodes() -> Vec<NodesReply> {
         path_separator: if os == "windows" { '\\' } else { '/' },
         case_sensitive: os != "windows",
         version: "fixture-version".into(),
+        private_chats: true,
         mcp: true,
         mcp_import: true,
         mcp_bridge: true,

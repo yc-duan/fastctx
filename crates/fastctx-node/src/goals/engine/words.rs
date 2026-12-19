@@ -18,7 +18,7 @@ pub(super) const STANDING_UNWOKEN: &str = "The standing goal stopped twice in a 
 pub(super) const WAITING_CHANGED: &str = "The colleague's current goal changed what this conversation is waiting for.";
 pub(super) const REVIEW_EXHAUSTED: &str =
     "The reviewer has already made two consecutive suggestions. This stop stands.";
-pub(super) const REVIEW_FAILED: &str = "Codex could not review this stop after three attempts.";
+pub(super) const REVIEW_FAILED: &str = "The reviewer could not review this stop after three attempts.";
 pub(super) const UNREVIEWED: &str = "This stop stands without an independent review.";
 pub(super) const RETRY_LIMIT: &str = "The goal has failed for six hours while this machine was online.";
 pub(super) const QUOTA_RECOVERED: &str = "The goal's usage pause has ended.";
@@ -55,7 +55,7 @@ pub(super) fn review(cause: ReviewCause, verdict: &Verdict) -> String {
                 ReviewCause::Paused => "when you marked it paused",
             };
             format!(
-                "The user's Codex reviewer checked the stop {why}.\nEvidence reviewed — {looked}\nFinding — {saw}\nSuggestion — {thinks}\nDecide for yourself."
+                "The user's goal reviewer checked the stop {why}.\nEvidence reviewed — {looked}\nFinding — {saw}\nSuggestion — {thinks}\nDecide for yourself."
             )
         }
     }

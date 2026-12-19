@@ -5,6 +5,12 @@ import { detailOf, enProblems, failure, zhProblems } from "../app/problem";
 import type { Machine } from "../film/picture";
 import type { Device, History, StoragePolicy, StorageView } from "../world/storage";
 
+/** The account's switch is one-way. Classic notes and the new private
+ * archive are never advertised as two simultaneously synced libraries. */
+export function usesMemories(hub: import("../world/accounts").HubAccounts | undefined, account: string): boolean {
+  return !!hub?.automatic_memory && !hub.history?.includes(account);
+}
+
 export type Section = "overview" | "files" | "history" | "device";
 export const sections: Section[] = ["overview", "files", "history", "device"];
 export type Words = (zh: string, en: string) => string;

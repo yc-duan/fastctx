@@ -70,6 +70,15 @@ pub enum Opened {
     Loaded(Vec<Value>),
 }
 
+struct Startup(Option<Arc<Conversation>>);
+impl Drop for Startup {
+    fn drop(&mut self) {
+        if let Some(c) = self.0.take() {
+            c.kill();
+        }
+    }
+}
+
 pub struct Conversation {
     connection: Arc<Connection>,
     name: String,
@@ -220,6 +229,9 @@ impl Conversation {
             "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
             "clientInfo": { "name": "fastctx", "title": "Fastctx", "version": env!("CARGO_PKG_VERSION") },
         });
+        // Dropping the greeting (for example on revocation) must not leave
+        // the inbound pump holding a child no caller can reach.
+        let mut opening = Startup(Some(conversation.clone()));
         let greeted = match conversation.connection.ask("initialize", greeting, Some(SETTING_UP)).await {
             Ok(greeted) => greeted,
             Err(error) => {
@@ -234,6 +246,7 @@ impl Conversation {
                 launch.name, greeted["protocolVersion"]
             ));
         }
+        opening.0.take();
         let _ = conversation.agent.set(greeted);
         Ok((conversation, receiver))
     }

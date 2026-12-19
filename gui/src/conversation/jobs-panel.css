@@ -5,12 +5,14 @@
   z-index: 6;
   display: flex;
   flex-direction: column;
-  max-width: 35rem;
+  max-width: 29em;
   max-height: min(58dvh, 460px);
   overflow: hidden;
   background: var(--bg-elevated);
   color: var(--text);
-  border: 1px solid var(--hairline);
+  border: 0;
+  font-size: var(--body-size);
+  font-family: inherit;
   border-radius: var(--radius-l);
   box-shadow: var(--shadow-pop);
   opacity: var(--shown);
@@ -23,12 +25,12 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 0;
 }
-.jobs-mark { display: inline-flex; color: var(--accent-bright); }
+.jobs-mark { display: inline-flex; color: var(--text-2); }
 .jobs-heading h2 {
   margin: 0;
-  font: 400 var(--size-text) / var(--leading-heading) var(--font-emphasis);
+  font: inherit;
   color: var(--text-strong);
 }
 .jobs-total, .job-where, .job-row time { color: var(--text-2); font-variant-numeric: tabular-nums; }
@@ -41,7 +43,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.job-item + .job-item { border-top: 1px solid var(--hairline); }
+.job-item + .job-item { margin-top: var(--space-1); }
 .job-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content auto;
@@ -62,12 +64,12 @@
   text-align: start;
   gap: 3px;
   color: var(--text-strong);
+  font: inherit;
 }
 .jobs-pop .job-command {
   color: var(--text-strong);
-  font-family: var(--font-code);
-  font-size: var(--size-text);
-  line-height: 1.42;
+  font: inherit;
+  line-height: var(--leading-ui);
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;

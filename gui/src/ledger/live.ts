@@ -231,11 +231,12 @@ export function limitOf(assist: AssistSeen, plate: number): number | null {
 function loginOf(world: WorldNow | null, machine: Pickable, agent: string, side: AgentLogins, one: WorldLogin, listed: boolean, now: Date, plate: number): Login {
   const identity = one.identity?.who.kind === "known" ? one.identity.who.value : null;
   const token = identity?.method === "oauth_token";
+  const api = agent === "codex" && (identity?.method === "apiKey" || identity?.method === "apiProvider");
   const plan = planOf(world, machine, agent, one);
   const id = idOf(machine.written, agent, one.dir);
   const grouped = agent === "antigravity";
-  const five = grouped ? undefined : reading(windowOf(one.limits, 300, now), now);
-  const week = grouped ? undefined : reading(windowOf(one.limits, 10080, now), now);
+  const five = grouped || api ? undefined : reading(windowOf(one.limits, 300, now), now);
+  const week = grouped || api ? undefined : reading(windowOf(one.limits, 10080, now), now);
   const reported = grouped ? windowsShort(one.limits, now.getTime(), agent).map((window) => ({
     label: window.label,
     reading: { used: window.width, reset: window.reset, resets: window.at ? resetsSaid(new Date(window.at), now) : "" },
@@ -258,7 +259,8 @@ function loginOf(world: WorldNow | null, machine: Pickable, agent: string, side:
     ...(one.refresh_pending ? { pending: one.refresh_pending } : {}),
     dir: one.dir,
     who: identity?.email ?? loginName(agent, one),
-    plan: token ? (plan ? planNames[plan] : null) : identity?.plan ? planShown(identity.plan) : null,
+    ...(api ? { codexApi: true } : {}),
+    plan: api ? "API" : token ? (plan ? planNames[plan] : null) : identity?.plan ? planShown(identity.plan) : null,
     standing: one.integration === "old" || one.drift ? "renew" : listed ? "in" : "found",
     workbench: listed && !!one.workbench,
     ...(one.default ? { isDefault: true } : {}),

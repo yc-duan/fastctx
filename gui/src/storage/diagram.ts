@@ -2,7 +2,7 @@ import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { conversation, machine, pages, picture, thread } from "../film/picture";
 import type { Device, History } from "../world/storage";
-import { chosenComputer, deviceIcon, shortHistory, type Words } from "./shared";
+import { chosenComputer, deviceIcon, shortHistory, usesMemories, type Words } from "./shared";
 import type { Context } from "./context";
 
 export const next = glyph("chevron", 14);
@@ -121,6 +121,8 @@ export function historyPaths(ctx: Context): string {
 
 export function overviewMap(ctx: Context): string {
   const { t } = ctx;
+  const hub = ctx.options.store.world.peek()?.accounts.hubs.find((h) => h.hub === ctx.login.hub);
+  const memory = usesMemories(hub, ctx.login.account);
   return `<section class="stg-map-group">
       <h2>${t("文件原件", "Original files")} <small>${t("每份只存一处", "One location per file")}</small></h2>
       ${filePaths(ctx)}
@@ -132,7 +134,7 @@ export function overviewMap(ctx: Context): string {
     <section class="stg-map-group">
       <h2>${t("随身资料", "Essentials")}</h2>
       <a class="stg-essentials film-path" href="#/sync">
-        ${pages}<span>${t("笔记、计划与技能", "Notes, plans & skills")}</span>
+        ${pages}<span>${memory ? t("记忆、计划与技能", "Memories, plans & skills") : t("笔记、计划与技能", "Notes, plans & skills")}</span>
         ${thread}<span class="stg-place">${t("自动同步", "Auto-sync")}${next}</span>
       </a>
     </section>`;

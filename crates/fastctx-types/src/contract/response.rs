@@ -315,6 +315,7 @@ impl Call {
                 use crate::account_records::Request;
                 match request {
                     Request::SummaryWork { .. }
+                    | Request::BriefPage { .. }
                     | Request::MemoryIntake { .. }
                     | Request::MemoryPage { .. }
                     | Request::ReadOnce { .. }

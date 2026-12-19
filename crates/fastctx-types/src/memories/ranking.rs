@@ -95,11 +95,7 @@ impl Ranking {
         if !self.literal.is_empty() {
             let title = format!("{} {} {} {}", entry.title, entry.description, entry.section, entry.terms.join(" "))
                 .to_lowercase();
-            let mut body = entry.text.to_lowercase();
-            for source in &entry.evidence {
-                body.push(' ');
-                body.push_str(&source.quote.to_lowercase());
-            }
+            let body = entry.text.to_lowercase();
             candidate.exact = title.contains(&self.literal) || body.contains(&self.literal);
             candidate.hits = self.words.in_entry(&title, &body);
             if !candidate.exact && candidate.hits.is_empty() {

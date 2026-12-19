@@ -1,0 +1,118 @@
+.mem-desk[data-phase=library] .mem-dream {
+  flex: 1;
+  min-height: 0;
+}
+.md-content {
+  width: min(100%, 38em);
+  margin-inline: auto;
+  padding: var(--space-4) min(2cqi, var(--space-3)) var(--space-5);
+}
+.md-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: center;
+  gap: var(--space-4);
+  margin-block: var(--space-4);
+  text-wrap: pretty;
+}
+.md-intro .film-picture { width: 100%; display: block; }
+.md-intro p + p { margin-top: var(--space-2); }
+.md-schedule, .md-choice {
+  display: grid;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: start;
+  width: 100%;
+}
+.md-schedule {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto;
+  background: var(--fill);
+  padding: var(--space-4);
+  border-radius: var(--radius-m);
+  margin-block: var(--space-4) var(--space-2);
+}
+.md-schedule > :first-child { display: grid; gap: 3px; font-variant-numeric: tabular-nums; }
+.md-schedule:hover:enabled, .md-choice > button:first-child:hover { background: var(--fill-strong); }
+.md-calendar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-3); }
+.md-calendar input, .md-calendar label { min-width: 0; width: 100%; }
+.md-choice .mem-engine > *, .md-schedule small, .md-schedule .mem-engine > *,
+.mem-options .mem-engine > * {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.md-result, .mem-overrides:not(:empty) {
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--rule);
+}
+.md-result {
+  color: var(--text-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+.md-choice {
+  grid-template-columns: minmax(0,1fr) auto;
+  margin-top: var(--space-2);
+}
+.md-choice > button:first-child { padding: var(--space-2); text-align: start; border-radius: var(--radius-m); }
+.md-choice > button:first-child > span:first-child {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.md-choice > button:first-child .glyph { flex: none; color: var(--accent-bright); }
+.md-choice .text-button, .mem-overrides .text-button { padding-inline-end: 0; }
+.mem-overrides:empty { display: none; }
+.mem-desk[data-phase=library] { position: relative; }
+.mem-desk[data-phase=library] > .mem-alerts {
+  position: absolute;
+  inset-inline: var(--space-3);
+  bottom: var(--space-3);
+  width: fit-content;
+  margin: auto;
+  max-width: calc(100% - 2 * var(--space-3));
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-m);
+  background: var(--surface-header);
+  box-shadow: var(--shadow-float);
+  z-index: 2;
+}
+.ma-current { min-height: 2.3em; display: flex; align-items: center; }
+.ma-current > .mem-working { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container memories (max-width: 33em) {
+  .md-intro { grid-template-columns: minmax(0,1fr); gap: var(--space-2); }
+  .md-intro > div:first-child { max-width: 9em; width: 50%; margin-inline: auto; }
+  .md-schedule { grid-template-columns: minmax(0,1fr) auto; }
+  .md-schedule .glyph { grid-area: 1 / 2 / 3 / 3; }
+  .md-schedule > :first-child { grid-template-columns: auto minmax(0,1fr); gap: var(--space-3); }
+  .mem-desk .mem-chapters { overflow-x: auto; scrollbar-width: none; }
+  .mem-desk .mem-chapters > button { flex: 1 0 auto; padding-inline: var(--space-2); }
+}
+
+.mem-navigation .mem-chapters > button > .glyph { display: none; }
+@container memories (max-width: 23em) {
+  .mem-navigation .mem-chapters.segmented > button[role=tab] {
+    flex: 1 0 auto;
+    min-width: var(--touch-target);
+    justify-content: center;
+    padding-inline: var(--space-1);
+  }
+  .mem-navigation .mem-chapters > button[aria-selected=false] > span { display: none; }
+  .mem-navigation .mem-chapters > button[aria-selected=false] > .glyph { display: block; }
+}
+
+@container memories (max-width: 22em) {
+  .md-schedule > :first-child { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .md-schedule > :first-child, .md-schedule .mem-engine { min-width: 0; }
+}
+
+.mem-sheet .mem-fields .mem-login-info { min-height: 1.8em; }
+.mem-sheet .mem-fields .mem-login-info:empty { display: block; visibility: hidden; }
+.mem-form > .mem-error[role=alert] { min-height: 1.6em; max-height: 5.5em; overflow: auto; margin: 0; }
+.mem-form > .mem-error[role=alert][hidden] { display: block; visibility: hidden; }
+@media (max-height: 550px) {
+  .mem-sheet .mem-fields .mem-login-info:empty { display: none; }
+}

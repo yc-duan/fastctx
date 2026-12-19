@@ -67,7 +67,13 @@ pub(super) async fn asked(
     Asked {
         // The files say who; the program only where they cannot, a sign-in
         // kept in the system's keyring.
-        identified: if matches!(read.identified.who, Fact::Known { .. }) { read.identified } else { said.identified },
+        identified: if matches!(&said.identified.who, Fact::Known { value } if value.method.as_deref() == Some("apiProvider"))
+            || !matches!(read.identified.who, Fact::Known { .. })
+        {
+            said.identified
+        } else {
+            read.identified
+        },
         // The program's own version where it gave one, else as found on disk.
         launcher: match said.launcher {
             Some(launcher) if launcher.version.is_some() => Some(launcher),

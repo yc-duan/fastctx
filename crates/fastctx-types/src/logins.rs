@@ -122,6 +122,12 @@ pub struct MachineLogins {
     /// This node can run independent, restricted Codex assignments.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_codex: bool,
+    /// Accepts the selected Codex provider's own model IDs in background assignments.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_providers: bool,
+    /// Can coordinate a scheduled, exclusive archive consolidation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub memory_dream: bool,
     /// The other agents found here, connected through their configuration
     /// alone (`world-layers.md`, 支持尽可能多的智能体), by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -375,7 +381,7 @@ pub struct Identified {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub logged_in: bool,
-    /// How, as the agent names it: Codex `chatgpt` or `apikey`; Claude
+    /// How, as the agent names it: Codex `chatgpt`, `apiKey` or `apiProvider`; Claude
     /// Code `claude.ai` (a `/login` subscription login) or `oauth_token` (a
     /// long-lived token from the environment, such as `setup-token`'s, which
     /// names no account and no plan), and others as it names them.

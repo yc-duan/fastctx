@@ -128,6 +128,8 @@ export interface Login {
   /** What keeps it from working: logged out, its program too old, its
    *  connection changed by hand, a change under way. */
   loggedOut?: boolean;
+  /** API providers report usage independently of ChatGPT subscriptions. */
+  codexApi?: boolean;
   tooOld?: string;
   drift?: string;
   busy?: string;

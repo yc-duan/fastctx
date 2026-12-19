@@ -187,7 +187,9 @@ function quotaBody(): string {
     const lent = login.lent;
     const grouped = login.family === "antigravity";
     const cells = grouped ? [] : login.family === "claude" && lent && !lent.manages ? ["", ...allotted(login)] : windows(login);
-    const gauges = grouped
+    const gauges = login.codexApi
+      ? `<span class="lg-model-windows lg-api">${t("用量由服务商计量", "Usage metered by provider")}</span>`
+      : grouped
       ? `<span class="lg-model-windows">${modelWindows(login).map(({ name, cell }) => `<span><small>${name}</small>${cell}</span>`).join("")}</span>`
       : cells.map((drawn, at) => cell(drawn, heads[at] ?? "")).join("");
     const device = machineOf(login);
@@ -199,7 +201,7 @@ function quotaBody(): string {
       : [escape(login.machine), ...(login.plan ? [escape(login.plan)] : [])];
     if (info) parts.push(escape(info));
     if (grouped && login.readAt) parts.push(escape(login.readAt));
-    const under = parts.map((part) => `<span>${part}</span>`).join("　");
+    const under = parts.join("　");
     // The reader's own use paused, the row is washed as a warning and its
     // end says so where a conversation would begin; to one who holds its
     // machine, how many uses of it stand paused.
@@ -209,7 +211,7 @@ function quotaBody(): string {
       ? pausedMark(t("已暂停","Paused"), pausedSaid(paused))
       : `${others?.count ? `<span class="rk-mark rk-count${others.event ? "" : " rk-quiet"}" title="${t(`${others.count} 项使用已暂停`,`${others.count} paused`)}">${glyph("pause", 16)}<span>${others.count}</span></span>` : ""}<button type="button" class="lg-word" data-act="new-talk" data-id="${escape(login.id)}">${t("新对话","New chat")}</button>`;
     return `<div class="lg-row lg-cols${state.fresh === login.id ? " fresh" : ""}${paused ? " lg-paused" : ""}" role="link" tabindex="0" data-go="${loginPlace(login)}">
-      <span class="lg-who"><b title="${escape(login.who)}">${lent ? `<span class="lg-source" role="img" aria-label="${escape(familyName(login.family))}" title="${escape(familyName(login.family))}">${agentGlyph(login.family, 17)}</span>` : ""}${escape(login.who)}</b><small>${under}</small></span>
+      <span class="lg-who"><b title="${escape(login.who)}">${lent ? `<span class="lg-source" role="img" aria-label="${escape(familyName(login.family))}" title="${escape(familyName(login.family))}">${agentGlyph(login.family, 17)}</span>` : ""}${escape(login.who)}</b><small title="${under}">${under}</small></span>
       ${gauges}
       <span class="lg-row-end${stale(device, login) ? " lg-retry" : paused || others?.count ? " rk-stays" : ""}">${end}</span>
     </div>`;
@@ -224,17 +226,18 @@ function quotaBody(): string {
   const five = t("5 小时","5 hours");
   const week = t("7 天","7 days");
   const limited: [string,string,string] = [five,week,t("Fable 推算","Fable estimate")];
-  const missingMachines = machines.filter((device) => device.loading || (device.silent && !logins.some((one) => one.machine === device.id)));
-  const pending = missingMachines.filter((device) => device.loading).length;
-  const loading = pending ? `<div class="lg-reminder" role="status">${t(`正在读取 ${pending} 台机器的登录…`, `Reading logins on ${pending} more…`)}</div>` : "";
-  const notices = missingMachines.filter((device) => !device.loading)
+  const pending = machines.some((device) => device.loading);
+  const notices = machines.filter((device) => !device.loading && device.silent && !logins.some((one) => one.machine === device.id))
     .map((device) => `<div class="lg-reminder"><span>${escape(device.id)}　${t("暂时无法读取登录","Logins unavailable")}</span>${retry(device)}</div>`).join("");
-  return `<div class="lg-body lg-sheet"><div class="lg-quota">
+  if (pending && !working.length && !lent.length && !notices) {
+    return `<div class="lg-body lg-sheet">${waiting({ label:t("正在读取额度", "Loading limits"),shape:"rows",rows:4 })}</div>`;
+  }
+  return `<div class="lg-body lg-sheet"><div class="lg-quota" aria-busy="${pending}">
     ${group(familyName("claude"), agentGlyph("claude", 20), working.filter((login) => login.family === "claude"), limited, 1)}
     ${group(familyName("codex"), agentGlyph("codex", 20), working.filter((login) => login.family === "codex"), [five, week, ""], 2)}
     ${group(familyName("antigravity"), agentGlyph("antigravity", 20), working.filter((login) => login.family === "antigravity"), [t("按模型组", "By model group"), "", ""], 1)}
     ${group(t("协助我的","Shared logins"), glyph("colleague", 20), lent, limited, 3)}
-    ${loading}${notices}
+    ${notices}
   </div></div>`;
 }
 

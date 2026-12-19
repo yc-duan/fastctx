@@ -758,7 +758,7 @@ class AccountView {
           title: t(`${login.machine} 上的 ${login.who}`, `${login.who} on ${login.machine}`),
           step: (step) => options.signIn(machine, agent, dir, step),
           done: () => {
-            if (!login.workbench) return;
+            if (!login.workbench || login.codexApi) return;
             forget(login);
             refreshed(machine, options.limits(machine, agent, dir)).catch((error: unknown) => toast(error instanceof Error ? error.message : t("读取失败", "Could not load data")));
           },

@@ -186,6 +186,7 @@ pub fn fixtures() -> Fixtures {
                 id: Some("words-1".into()),
             },
             RemoteCall::Open {
+                private_chat: false,
                 mcp_off: Default::default(),
                 agent: "codex".parse().unwrap(),
                 town,

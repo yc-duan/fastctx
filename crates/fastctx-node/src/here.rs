@@ -55,6 +55,7 @@ fn keep_dispatched(node: &Node, resident: &ResidentId, dispatch: Dispatch) -> st
 pub struct Births(Mutex<HashMap<ResidentId, Born>>);
 
 struct Born {
+    private_chat: bool,
     acting: Acting,
     origin: Origin,
     /// The agent it runs on, and its login's directory, none for the
@@ -68,6 +69,18 @@ struct Born {
 pub(crate) struct Birth {
     node: Arc<Node>,
     id: ResidentId,
+}
+
+impl Birth {
+    pub(crate) fn private_chat(self, private: bool) -> Self {
+        if private && let Some(born) = self.node.births.0.lock().get_mut(&self.id) {
+            born.private_chat = true;
+        }
+        self
+    }
+}
+pub(crate) fn private_birth(node: &Node, id: &ResidentId) -> bool {
+    node.births.0.lock().get(id).is_some_and(|born| born.private_chat)
 }
 
 impl Drop for Birth {
@@ -87,7 +100,13 @@ pub(crate) fn born(
     agent: &str,
     home: Option<&std::path::Path>,
 ) -> Birth {
-    let born = Born { acting, origin, agent: agent.to_string(), home: home.map(std::path::Path::to_path_buf) };
+    let born = Born {
+        private_chat: false,
+        acting,
+        origin,
+        agent: agent.to_string(),
+        home: home.map(std::path::Path::to_path_buf),
+    };
     node.births.0.lock().insert(id.clone(), born);
     Birth { node: node.clone(), id: id.clone() }
 }

@@ -17,16 +17,21 @@ use serde_json::Value;
 /// plan. With no `auth.json` no one is, unless the provider configured
 /// needs no OpenAI login, or the sign-in is kept where no file shows it.
 pub fn identity(home: &Path) -> Fact<Identity> {
+    let config = match super::launch::read_config(home) {
+        Ok(config) => config,
+        Err(error) => return Fact::failed(error),
+    };
+    if super::provider::Provider::of(home, &config).external_auth {
+        return Fact::known(super::provider::api_identity());
+    }
     let path = home.join("auth.json");
     let bytes = match fastctx_platform::disk::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let config = Config::read(home);
-            return match config.store.as_deref() {
+            return match config.get("cli_auth_credentials_store").and_then(toml::Value::as_str) {
                 Some("keyring" | "auto" | "ephemeral") => {
                     Fact::unavailable("its sign-in is kept in the system's keyring")
                 }
-                _ if !config.needs_openai_login() => Fact::known(Identity { logged_in: true, ..Identity::default() }),
                 _ => Fact::known(Identity::default()),
             };
         }
@@ -78,37 +83,13 @@ fn claims(token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-/// What `config.toml` says of signing in: where credentials are kept, and
-/// which provider the models come from, the profile chosen there first.
-struct Config {
-    store: Option<String>,
-    provider: Option<String>,
-    requires_openai_auth: Option<bool>,
+/// A provider with its own authentication is independent of any old
+/// OpenAI credentials in this home. Only its digest leaves the reader.
+pub fn provider_credential(home: &Path) -> Option<[u8; 32]> {
+    super::provider::Provider::read(home).credential()
 }
 
-impl Config {
-    fn read(home: &Path) -> Self {
-        let table: toml::Table = fastctx_platform::disk::read_to_string(home.join("config.toml"))
-            .ok()
-            .and_then(|text| toml::from_str(&text).ok())
-            .unwrap_or_default();
-        let text = |value: Option<&toml::Value>| value.and_then(toml::Value::as_str).map(str::to_owned);
-        let profile = text(table.get("profile"))
-            .and_then(|name| table.get("profiles").and_then(|profiles| profiles.get(&name)).cloned());
-        let provider = text(profile.as_ref().and_then(|profile| profile.get("model_provider")))
-            .or_else(|| text(table.get("model_provider")));
-        let requires_openai_auth = provider
-            .as_ref()
-            .and_then(|provider| table.get("model_providers")?.get(provider)?.get("requires_openai_auth")?.as_bool());
-        Self { store: text(table.get("cli_auth_credentials_store")), provider, requires_openai_auth }
-    }
-
-    /// Whether the provider configured needs an OpenAI login: OpenAI's own
-    /// does, one of the user's own only when it says so.
-    fn needs_openai_login(&self) -> bool {
-        match self.provider.as_deref() {
-            None | Some("openai") => true,
-            Some(_) => self.requires_openai_auth.unwrap_or(false),
-        }
-    }
+/// An explicitly configured model catalog also invalidates model discovery.
+pub fn model_catalog(home: &Path) -> Option<std::path::PathBuf> {
+    super::provider::Provider::read(home).catalog
 }

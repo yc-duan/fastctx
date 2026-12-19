@@ -36,7 +36,9 @@ pub(super) fn now(context: &Context, agent: &str, dir: &Path) -> Vec<Option<File
 /// long-lived token is put.
 pub(super) fn files(context: &Context, agent: &str, dir: &Path) -> Vec<PathBuf> {
     if agent == "codex" {
-        return vec![dir.join("auth.json")];
+        let mut paths = vec![dir.join("auth.json"), dir.join("config.toml")];
+        paths.extend(fastctx_hosts::codex::login_files::model_catalog(dir));
+        return paths;
     }
     // As Claude Code places them: an empty value is its default directory.
     let secure = match context.env.iter().find(|(name, _)| name.eq_ignore_ascii_case("CLAUDE_SECURESTORAGE_CONFIG_DIR"))
@@ -78,9 +80,19 @@ pub(super) fn credential(context: &Context, agent: &str, dir: &Path) -> Option<S
 pub(super) const CREDENTIAL_RULE: u8 = 1;
 
 fn credential_in(context: &Context, agent: &str, dir: &Path) -> Option<String> {
+    if agent == "codex"
+        && let Some(provider) = fastctx_hosts::codex::login_files::provider_credential(dir)
+    {
+        return Some(format!("provider:{:x}", Sha256::digest(provider)));
+    }
     let mut digest = Sha256::new();
     let mut any = false;
     for (index, file) in files(context, agent, dir).iter().enumerate() {
+        // Config and catalog edits require rediscovery, but do not change
+        // the owner of an OpenAI sign-in.
+        if agent == "codex" && index != 0 {
+            break;
+        }
         let Ok(bytes) = fastctx_platform::disk::read(file) else { continue };
         let part = if file.file_name().is_some_and(|name| name == "settings.json") {
             settings_sign_in(&bytes)
@@ -226,7 +238,15 @@ pub(super) async fn refresh(node: &Arc<Node>) -> crate::passes::Left {
     let kept = fastctx_platform::task::spawn_blocking(move || {
         kept::change(&keeping, |record| {
             for (login, asked) in answers {
+                let active = record.of(login.agent).workbench.iter().any(|d| crate::homes::same_dir(d, &login.dir));
                 let logins = &mut record.of_mut(login.agent).logins;
+                if active
+                    && login.identified_at == jiff::Timestamp::MIN
+                    && !logins.iter().any(|item| crate::homes::same_dir(&item.dir, &login.dir))
+                {
+                    logins.push(KeptLogin::asked(login.dir, login.found, asked, login.signed, login.credential, None));
+                    continue;
+                }
                 // A scan since may have found it gone.
                 if let Some(known) = logins.iter_mut().find(|known| crate::homes::same_dir(&known.dir, &login.dir))
                     && asked.identified.at >= known.identified.at
@@ -284,6 +304,24 @@ fn changed(node: &Node) -> Result<ToRead, Failure> {
     let record = kept::read(node).map_err(|error| Failure::new(format!("reading the agents' logins: {error}")))?;
     let mut changed = Vec::new();
     let mut unmarked = Vec::new();
+    // A newly opened workbench may predate the first explicit scan.
+    // Probe just its own home, never every candidate folder.
+    for dir in &record.codex.workbench {
+        if !record.codex.logins.iter().any(|l| crate::homes::same_dir(&l.dir, dir))
+            && fastctx_platform::disk::is_dir(dir)
+        {
+            let default = crate::homes::same_dir(dir, context.default_of("codex"));
+            changed.push(Changed {
+                agent: "codex",
+                dir: dir.clone(),
+                found: if default { Found::Default } else { Found::Added },
+                default,
+                signed: now(&context, "codex", dir),
+                credential: credential(&context, "codex", dir),
+                identified_at: jiff::Timestamp::MIN,
+            });
+        }
+    }
     for agent in AGENTS {
         for login in &record.of(agent).logins {
             // Kept before sign-ins were: asked again only by the next asking.

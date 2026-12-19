@@ -28,6 +28,7 @@ function recent(view: Overview, key: string) {
 export function statusLine(view: Overview, scope: string, offline: boolean, t: Words): string {
   const s = view.status;
   if (!view.settings?.on) return t("整理已暂停", "Paused");
+  if (view.dream?.schedule?.active) return t("等待 Dream 完成，新消息已排队", "Waiting for Dream. New messages are queued.");
   if (offline) return t("执行电脑离线，消息会在上线后送达", "Offline, messages will wait for reconnection");
   if (!s || s.settings !== view.version) return t("正在连接整理电脑…", "Connecting to the organizer…");
   if (working(view,scope,offline)) {

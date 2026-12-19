@@ -99,7 +99,7 @@ on("line-more", (anchor) => {
     anchor,
     login.who,
     [
-      ...(login.workbench ? [{ act: "usage", icon: "rows" as const, label: t("用量与调用", "Usage and calls") }, { act: "talk", icon: "plus" as const, label: t("新对话", "New chat") }, { act: "reread", icon: "scan" as const, label: t("重新读取额度", "Refresh limits") }] : []),
+      ...(login.workbench ? [{ act: "usage", icon: "rows" as const, label: t("用量与调用", "Usage and calls") }, { act: "talk", icon: "plus" as const, label: t("新对话", "New chat") }, ...(login.codexApi ? [] : [{ act: "reread", icon: "scan" as const, label: t("重新读取额度", "Refresh limits") }])] : []),
       ...(login.family === "claude" && login.standing === "in" ? [{ act: "models", icon: "tune" as const, label: t("模型…", "Models…") }] : []),
       ...(login.family === "antigravity" ? [{ act: "sign-in", icon: "key" as const, label: t("登录 Google 账号…", "Sign in with Google…") }] : []),
       { act: "copy", icon: "copy" as const, label: t("复制目录", "Copy folder path") },

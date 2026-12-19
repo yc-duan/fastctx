@@ -744,6 +744,7 @@ pub fn facts(node: &Node) -> MachineFacts {
         attachment_references: true,
         stats: true,
         checks: true,
+        private_chats: true,
         mcp: true,
         mcp_import: true,
         mcp_bridge: true,
@@ -1295,10 +1296,18 @@ impl fastctx_net::link::Node for Handler {
                         home,
                         files_on,
                         mcp_off,
+                        private_chat,
                     } => {
                         let options =
                             fastctx_types::agents::SessionOptions { model, reasoning_effort, ..Default::default() };
-                        let choices = fastctx_types::agents::Choices { account: None, focus, home, files_on, mcp_off };
+                        let choices = fastctx_types::agents::Choices {
+                            account: None,
+                            focus,
+                            home,
+                            files_on,
+                            mcp_off,
+                            private_chat,
+                        };
                         let (resident, landed) = crate::talk::submission::open_here(
                             &node,
                             &from,

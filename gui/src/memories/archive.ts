@@ -1,7 +1,6 @@
 import { arrive } from "../app/arrive";
 import { layerOpened, layerStands, type Layer } from "../app/back";
 import { glyph } from "../conversation/glyphs";
-import type { Bookmark } from "./visit";
 import type { Entry } from "../world/memories";
 import type { Articles } from "./articles";
 import { article, blank, matches, progress, topic, type Filter } from "./collection";
@@ -28,7 +27,6 @@ export class Archive {
   private lastArticle?: Entry | null;
   private lastHead: Entry | undefined;
   private lastError = "";
-  private lastProof = false;
   private readonly layer: Layer = {
     isOpen: () => this.explicit && !this.wide && !this.root.hidden && this.root.isConnected,
     close: () => this.back(),
@@ -79,36 +77,6 @@ export class Archive {
   destroy(): void {
     this.resize.disconnect();
     this.clear();
-  }
-
-  position(): Pick<Bookmark, "listTop" | "articleTop"> {
-    return { listTop: this.wide ? this.topics.scrollTop : this.hiddenTop, articleTop: this.paper.scrollTop };
-  }
-
-  restore(shelf: Articles, head: Entry, mark: Bookmark): void {
-    this.explicit = true;
-    void shelf.returnTo(head).then((article) => {
-      if (!article) return;
-      requestAnimationFrame(() => {
-        if (this.shelf !== shelf || shelf.article !== article || !this.explicit || !this.root.isConnected) return;
-        // The first response can arrive before the first ResizeObserver
-        // delivery. Settle the pane layout before restoring either offset.
-        const wide = this.root.clientWidth >= SPLIT;
-        if (wide !== this.wide) {
-          this.wide = wide;
-          this.redraw();
-        }
-        this.hiddenTop = mark.listTop;
-        if (wide) this.topics.scrollTop = mark.listTop;
-        this.paper.scrollTop = mark.articleTop;
-        const link = this.paper.querySelector<HTMLElement>(`[data-citation="${mark.citation}"]`);
-        link?.focus({ preventScroll: true });
-        if (this.wide) this.topics.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
-        const box = this.paper.getBoundingClientRect();
-        const where = link?.getBoundingClientRect();
-        if (where && (where.bottom <= box.top || where.top >= box.bottom)) link?.scrollIntoView({ block: "nearest" });
-      });
-    });
   }
 
   reset(): void {
@@ -188,11 +156,10 @@ export class Archive {
       this.patch(this.paper, split ? `<p class="mem-muted">${t("选择一个主题阅读", "Choose a topic to read")}</p>` : "");
       return;
     }
-    if (head === this.lastHead && shelf.article === this.lastArticle && shelf.proof === this.lastProof && shelf.error === this.lastError) return;
+    if (head === this.lastHead && shelf.article === this.lastArticle && shelf.error === this.lastError) return;
     const changed = this.lastHead?.id !== head.id;
     this.lastHead = head;
     this.lastArticle = shelf.article;
-    this.lastProof = shelf.proof;
     this.lastError = shelf.error;
     this.patch(this.paper, article(shelf, head, t));
     if (changed) {
@@ -269,15 +236,6 @@ export class Archive {
         const at = this.found.findIndex((e) => e.id === shelf.selected);
         const head = this.found[at + (act === "next" ? 1 : -1)];
         if (head) this.read(head);
-        break;
-      }
-      case "proof": {
-        const head = this.lastHead;
-        if (!head) break;
-        void shelf.open(head, "proof").then(() => {
-          if (shelf === this.shelf && shelf.selected === head.id && shelf.proof)
-            this.paper.querySelector(".mem-sources")?.scrollIntoView({ block: "nearest" });
-        });
         break;
       }
       default: return false;

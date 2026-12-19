@@ -335,6 +335,7 @@ pub async fn ask_here(
     }
     crate::collab::keep(node, &id, &started).await?;
     let options = fastctx_types::agents::SessionOptions {
+        private_chat: false,
         mcp_off: Default::default(),
         model: started.callee.model.clone(),
         reasoning_effort: started.callee.effort.clone(),
@@ -398,6 +399,7 @@ pub async fn ask_here(
     let about = About {
         side: false,
         forked_from: None,
+        private_chat: false,
         mcp_off: Default::default(),
         idle_compaction: Default::default(),
         id: id.clone(),

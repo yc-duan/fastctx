@@ -95,7 +95,12 @@ impl Mailbox {
         self.changed.insert(scope.to_owned());
     }
 
-    pub async fn next(&mut self, library: &Library, only: Option<&str>) -> Result<Option<Wake>, String> {
+    pub async fn next(
+        &mut self,
+        library: &Library,
+        only: Option<&str>,
+        starting: bool,
+    ) -> Result<Option<Wake>, String> {
         loop {
             let scope = match only {
                 Some(k) if self.changed.remove(k) => k.to_owned(),
@@ -105,6 +110,9 @@ impl Mailbox {
                     None => return Ok(None),
                 },
             };
+            if !library.assigned(&scope) {
+                continue;
+            }
             let project = if scope == PERSONAL {
                 None
             } else {
@@ -117,14 +125,28 @@ impl Mailbox {
                 Some(project)
             };
             let (_, mail) = read(library, &scope).await?;
-            let Some(message) = mail.pending() else { continue };
-            let owner = Incoming { id: message.id.clone(), text: message.text.clone(), previous: context(&mail) };
+            let owner = mail.pending().map(|message| Incoming {
+                id: message.id.clone(),
+                text: message.text.clone(),
+                previous: context(&mail),
+            });
+            // Owner mail can steer immediately. A fact belongs to the next
+            // request's initial input so a late steer cannot discard it.
+            let suggestions = if starting && owner.is_none() && library.settings.import.is_none() {
+                mail.suggestions
+            } else {
+                Vec::new()
+            };
+            if owner.is_none() && suggestions.is_empty() {
+                continue;
+            }
             return Ok(Some(Wake {
                 project,
-                reason: "owner",
+                reason: if owner.is_some() { "owner" } else { "suggestions" },
                 source: None,
                 ticket: None,
-                owner: Some(owner),
+                owner,
+                suggestions,
                 plan_changed: false,
                 importing: false,
             }));
@@ -184,4 +206,20 @@ pub(super) async fn receipt(library: &Library, scope: &str, id: &str, reply: Opt
         }
     }
     Err("organizer mailbox changed repeatedly".into())
+}
+
+/// Retry only optimistic conflicts. A lost response is safe to retry with
+/// the same suggestion ID, even after the organizer has handled it.
+pub(super) async fn suggest(library: &Library, scope: &str, update: Update) -> Result<(), String> {
+    let body = serde_json::to_value(update).map_err(|e| e.to_string())?;
+    for _ in 0..5 {
+        let (expected, _) = read(library, scope).await?;
+        let request = Request::Write { kind: KIND.into(), key: dialogue::key(scope), expected, body: body.clone() };
+        match library.link.account_records(&library.account().account, request).await? {
+            Response::Written { .. } => return Ok(()),
+            Response::Conflict { .. } => continue,
+            _ => return Err("missing suggestion receipt".into()),
+        }
+    }
+    Err("the memory agent's mailbox changed repeatedly".into())
 }

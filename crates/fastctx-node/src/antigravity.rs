@@ -5,6 +5,7 @@
 //! go once its model rested (`lifecycle::retention`) and started again with
 //! the next words, its session taken up without its history told again.
 
+pub(crate) mod background;
 pub(crate) mod calls;
 pub(crate) mod control;
 mod events;

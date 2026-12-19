@@ -1,11 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { observe } from "./delivery";
-import type { Address } from "./wire";
 
 export interface Reader { hub: string; account: string }
-export interface Runner { device: string; machine: string; dir: string; model: string | null; effort?: string | null }
+export interface Runner { host?: "codex" | "antigravity"; device: string; machine: string; dir: string; model: string | null; effort?: string | null }
 export interface Choice { runner: Runner; name: string | null; models: string[]; efforts?: Record<string, string[]> }
-export interface Settings { on: boolean; runner: Runner; since: string; requested: string | null; import?: string | null }
+export interface Settings { by_project?: Record<string, Runner>; on: boolean; runner: Runner; since: string; requested: string | null; import?: string | null }
 export interface Intake { used_classic: boolean; notes: number; projects: number }
 export interface WorkSource { direct?: boolean; project: string | null; kind: "conversation" | "plan" | "note" }
 export interface Activity {
@@ -42,7 +41,24 @@ export interface Status {
   pending: number;
 }
 export interface Project { id: string; name: string }
+export interface Calendar { every_days: number; minute: number; zone: string }
+export interface Schedule {
+  on: boolean;
+  runner: Runner;
+  calendar: Calendar;
+  next: string;
+  requested: string | null;
+  skipped: number;
+  active: { started: string; until: string; accepted: boolean; revised: number; removed: number } | null;
+  last: { at: string; end: "completed" | "cancelled" | "interrupted" | "failed"; revised: number; removed: number } | null;
+}
+export type DreamChange =
+  | { action: "configure"; runner: Runner; calendar: Calendar }
+  | { action: "enable"; on: boolean }
+  | { action: "request" | "cancel" };
 export interface Overview {
+  dream?: { version: number | null; schedule: Schedule | null } | null;
+  routing?: boolean;
   intake?: Intake | null;
   version: number | null;
   projects: Project[];
@@ -61,14 +77,6 @@ export interface Letter {
 }
 export interface Dialogue { letters: Letter[]; earlier: boolean }
 
-export interface Evidence {
-  address?: Address;
-  origin?: { kind: "conversation" | "note" } | { kind: "history"; name: string; version: string } | { kind: "plan"; version: number };
-  turn: string | null;
-  at: string;
-  user: boolean;
-  quote: string;
-}
 export interface Entry {
   id: number;
   category: "preference" | "decision" | "lesson" | "handoff";
@@ -79,17 +87,17 @@ export interface Entry {
   reference?: { digest: string; bytes: number };
   terms: string[];
   changed: string;
-  expires: string | null;
   pinned: boolean;
-  evidence: Evidence[];
 }
 export interface Collection { key: string; version: number | null; project: Project | null; entries: Entry[] }
 export type Edit =
+  | { action: "dream"; expected: number | null; change: DreamChange }
+  | { action: "project_runner"; expected: number; project: string; runner: Runner | null }
   | { action: "configure"; expected: number | null; runner: Runner }
   | { action: "enable"; expected: number; on: boolean }
   | { action: "run"; expected: number }
   | { action: "migrate"; runner: Runner }
-  | { action: "save"; key: string; expected: number | null; id: number | null; title: string; text: string }
+  | { action: "save"; key: string; expected: number | null; id: number | null; title: string; description?: string; text: string }
   | { action: "delete"; key: string; expected: number; id: number }
   | { action: "clear"; key: string; expected: number };
 export type Action = Edit | { action: "overview" } | { action: "logins" }

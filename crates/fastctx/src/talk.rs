@@ -52,6 +52,9 @@ pub struct TalkArgs {
     /// With --open: one of the account's MCP servers it runs without.
     #[arg(long = "without-mcp", value_name = "NAME", requires = "open")]
     without_mcp: Vec<String>,
+    /// Keep this conversation out of memory intake. It can still read the archive.
+    #[arg(long = "private", requires = "open")]
+    private_chat: bool,
     /// Reuse this ID only to retry the identical message and files from
     /// this computer. Applies to a single send to an existing conversation.
     #[arg(long, conflicts_with = "open", value_name = "ID")]
@@ -217,6 +220,7 @@ fn choices(args: &TalkArgs) -> anyhow::Result<fastctx_types::agents::Choices> {
     Ok(fastctx_types::agents::Choices {
         account,
         home: args.home.clone(),
+        private_chat: args.private_chat,
         mcp_off: args.without_mcp.iter().cloned().collect(),
         ..Default::default()
     })

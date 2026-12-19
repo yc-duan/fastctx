@@ -158,10 +158,10 @@ Failed jobs still report their exit status. If a computer’s registration is re
 
 ### Plan summaries and goal reviews
 
-Open **Conversation settings → Goals & plans**. You can also use the side panel at the top right of a conversation, or **⋯ → Overview** on a phone. **Plan summaries and goal reviews are both off by default. Each applies across your account on this network.** Each has its own choice of computer, Codex login with Workbench enabled, GPT model and reasoning effort. Your chosen computer sends the relevant material to the model provider using that login’s allowance.
+Open **Conversation settings → Goals & plans**. You can also use the side panel at the top right of a conversation, or **⋯ → Overview** on a phone. **Plan summaries and goal reviews are both off by default. Each applies across your account on this network.** Each has its own choice of computer, Workbench login, model and reasoning effort. Choose Codex or Antigravity. Codex also supports third-party providers configured in that login. Your chosen computer sends the relevant material to the model provider using that login’s allowance.
 
-- Enable **Plan summary**. Starting with the next saved revision, Codex summarizes progress and next steps in up to five lines. Turn off **Draw illustrations** for text only, with no drawing requests. Otherwise, Codex can reuse the illustration or add a new one after the text appears. Each conversation shows just the latest card, dated when the plan was saved. Long plans, drawings and corrections can take additional model calls.
-- Under **Goal**, enable **Goal review**. If work stops unexpectedly or the agent reports a blocker, Codex checks the goal, the plan if available and recent work for a next step. You and the agent can pause and resume the goal. A pause takes effect without review. Goals work with both reviews and memory turned off.
+- Enable **Plan summary**. Starting with the next saved revision, the plan agent summarizes progress and next steps in up to five lines. Turn off **Draw illustrations** for text only, with no drawing requests. Otherwise, it can reuse the illustration or add a new one after the text appears. Each finished summary appears at its publication time in the conversation. An illustration added later updates that card in place. Long plans, drawings and corrections can take additional model calls.
+- Under **Goal**, enable **Goal review**. If work stops unexpectedly or the agent reports a blocker, the reviewer checks the goal, the plan if available and recent work for a next step. You and the agent can pause and resume the goal. A pause takes effect without review. Goals work with both reviews and memory turned off.
 
 Each conversation has its own summary context. Edits close together can reuse the summary thread. Each revision supplies the updated plan. If the steps change but the work has the same focus, an illustration in progress can finish on the latest card.
 
@@ -169,7 +169,7 @@ In a terminal, see `fastctx plan summary configure --help` and `fastctx goal rev
 
 ### Memory
 
-Memory is off by default. In the Workbench sidebar, open **Memory**. Choose a computer you own, a Codex login with Workbench enabled, a GPT model and a reasoning effort. Migration, ongoing work and replies to your messages use that login’s allowance. You can keep working while the selected computer is offline.
+Memory is off by default. In the Workbench sidebar, open **Memory**. Choose a computer you own, a Workbench login, one of its models and a reasoning effort if supported. Migration, ongoing work and replies to your messages use that login’s allowance. You can keep working while the selected computer is offline.
 
 **If you have classic notes, choose whether to migrate.** You can keep using classic notes or leave both features off. **Start migration** makes the switch permanent. The originals remain available for export. Other project members make their own choice. New accounts without classic notes see only memory.
 
@@ -179,16 +179,13 @@ Personal work and each project have separate memory agents. **Memory agents** sh
 
 **The selected computer sends the text it retrieves to the model provider.** Assisted conversations, computers shared with another account, tool calls, command output, internal reasoning and attachment contents are excluded. Messages may quote files or command results.
 
-- Browse the **Archive** by project or category. When a source is available, check the original wording and choose **Back to memory** to return to the article. **Activity** lists recent changes by date.
-- Memory agents can create, revise, merge and delete articles, including entries you edited. The main agent gets a directory of personal and current project topics and chooses what to open. Large directories show titles or sections. Record an important finding with `fastctx memory note "one short fact"`.
-- In a terminal, check `fastctx memory status` and `fastctx memory logins`, then see `fastctx memory configure --help` for setup and migration. As the signed-in owner, run `fastctx memory organizer` to read the chat, add `--project NAME` to select a project and `--send "message"` to write to the agent.
-- Run `fastctx memory search` to browse topics, add `--page 2` to continue, or search text and quotations with `fastctx memory search WORDS`. In a Workbench conversation, `fastctx memory search '#p42'` opens a personal topic and `'#t42'` opens a project topic. Add `--source 1` for messages around the first citation when the original conversation is accessible. Lookups do not call a model.
-- Summaries can be wrong. You can correct or delete entries. Switching memory off stops processing and agent access while keeping your entries. Deleting a memory leaves the original conversation, notes and plans intact. It cannot retract text that already reached a conversation.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/memory-dark.png">
-  <img src="docs/readme/en/memory-light.png" alt="The memory archive and the original words behind a preference for transcribing interviews" width="100%">
-</picture>
+- Choose the default memory agent in **Settings**. Each project can override its computer, login, model and effort independently or inherit the default again. Choose Codex or Antigravity. For archive tasks, use an Antigravity login with only Fastctx enabled in the global MCP settings. The selected agent can consult private Workbench material available to this account.
+- Select the shield above the input in a new chat, or use `fastctx talk --open codex --private`, to exclude that conversation from memory intake. Its agent can consult existing memories. This option leaves conversation history, sync, plan summaries and goal reviews unchanged.
+- The main agent receives the personal introduction and the full directory of personal and current project articles. Locate the Markdown folder with `fastctx memory files` and search with `rg`. Direct file edits sync automatically. Delete articles in the Archive or use `fastctx memory delete`. Send a useful finding to the memory agent with `fastctx memory note "a finding"`.
+- Run `fastctx memory search` to browse, add keywords to search the text or use `--page 2` to continue. From a Workbench chat use `fastctx memory search '#p42'` for personal articles or `'#t42'` for project articles. Lookups make no model calls.
+- **Dream** is off by default. Choose a separate login, local time and interval in days. Once all memory agents are idle it reviews all archives and revises, merges or removes existing articles. A later due time supersedes a pending one. New messages wait until Dream finishes.
+- Check `fastctx memory status` and `fastctx memory logins`. See `fastctx memory configure --help` and `fastctx memory dream --help`. Use `fastctx memory organizer` to read the chat, `--project NAME` to select a project and `--send "message"` to write to the agent.
+- Articles are independent of the original chats. Upgrading an enabled archive preserves article IDs and text. The selected agent repairs missing or overlong headings. Organizers can make mistakes. You can edit or remove any article. Disabling memory retains the archive and stops automatic organization and agent access.
 
 ### Storage & sync
 

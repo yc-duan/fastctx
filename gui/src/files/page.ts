@@ -109,7 +109,7 @@ export class FilesPage implements Page {
     this.placeStatus.className = "fb-book";
     this.placeStatus.hidden = true;
     this.placeStatus.addEventListener("click", () => void this.loadPlaces());
-    this.element.querySelector(".fb-crumbs")!.after(this.placeStatus);
+    this.element.querySelector(".fb-tree")!.after(this.placeStatus);
     this.tree = new FileTree({
       words,
       list: options.list ? (path, cursor, live) => options.list!(this.machine, path, cursor, live) : null,

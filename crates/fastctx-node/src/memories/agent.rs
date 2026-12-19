@@ -1,4 +1,4 @@
-//! Each project gets its own Codex context. Idle threads are disposable;
+//! Each project gets its own host context. Idle threads are disposable;
 //! the durable archive, never a host's compacted synopsis, is authoritative.
 
 mod dispatch;
@@ -13,7 +13,8 @@ use super::{
     work::{self, Wake},
     worker::enabled,
 };
-use fastctx_hosts::codex::background::{self, Assignment};
+use crate::background::host::Background;
+use fastctx_hosts::codex::background::ArchiveTools;
 use fastctx_types::memories::Project;
 use std::{
     collections::BTreeMap,
@@ -25,7 +26,7 @@ const IDLE: Duration = Duration::from_secs(75 * 60);
 const THREADS: usize = 4;
 
 struct Thread {
-    host: background::Background,
+    host: Background,
     grant: String,
     directory: Directory,
     accessed: Instant,
@@ -37,28 +38,18 @@ impl Thread {
     async fn open(node: &Arc<Node>, library: &Library, project: Option<Project>) -> Result<Self, String> {
         let grant = fastctx_net::sign::random::<32>().map_err(|_| "could not open an archive grant")?;
         let grant = grant.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let runner = &library.settings.runner;
-        let (checking, dir) = (node.clone(), runner.dir.clone());
-        fastctx_platform::task::blocking(move || crate::logins::listed(&checking, "codex", Some(&dir)))
-            .await
-            .map_err(|_| "the selected Codex login is not installed")?;
-        let codex = node.codex.home(Some(&runner.dir)).map_err(|_| "the Codex login is not available")?;
-        let host = codex
-            .open_background(Assignment {
-                selected: runner.model.as_deref(),
-                effort: runner.effort.as_deref(),
-                instructions: &organize::instructions(project.is_some(), library.settings.import.is_some()),
-                usage: crate::usage::live_usage(node, library.account(), &runner.dir, "organize_memories"),
-                tools: Some(background::ArchiveTools { binary: &node.fastctx, root: &node.root, grant: &grant }),
-            })
-            .await
-            .map_err(|error| {
-                if error.contains("GPT model") {
-                    "the requested model or effort is unavailable"
-                } else {
-                    "could not start the Codex archive thread"
-                }
-            })?;
+        let runner =
+            library.settings.for_scope(project.as_ref().map_or(fastctx_types::memories::PERSONAL, |p| p.id.as_str()));
+        let host = Background::open(
+            node,
+            library.account(),
+            runner,
+            "organize_memories",
+            &organize::instructions(project.is_some(), library.settings.import.is_some()),
+            Some(ArchiveTools { binary: &node.fastctx, root: &node.root, grant: &grant, dream: false }),
+            None,
+        )
+        .await?;
         Ok(Self {
             directory: Directory::new(host.window),
             host,
@@ -111,6 +102,8 @@ impl Pool {
         let library = worker.library;
         let node = worker.node;
         let key = first.key().to_string();
+        worker.selected = Some(key.clone());
+        let selected = library.settings.for_scope(&key);
         self.expire(library);
         let mut archive = Archive::load(library, first.project.clone()).await?;
         if let Some(source) = &first.source {
@@ -127,7 +120,7 @@ impl Pool {
                 Thread::open(node, library, first.project.clone()).await?
             }
         };
-        if !enabled(node, library) || !first.valid(node, library) {
+        if !enabled(node, library, &key) || !first.valid(node, library) {
             return Ok(false);
         }
         if thread.host.take_compaction() {
@@ -148,10 +141,10 @@ impl Pool {
         }
         let mut tools = Inbox::bind(library, &thread.grant);
         worker.report.working(library).await?;
-        if !enabled(node, library) || !archive.valid(node, library) {
+        if !enabled(node, library, &key) || !archive.valid(node, library) {
             return Ok(false);
         }
-        let mut turn = thread.host.start(&input, None).await.map_err(|_| "Codex could not start the memory turn")?;
+        let mut turn = thread.host.start(&input, None).await.map_err(|_| "the host could not start the memory turn")?;
         if let Some(id) = &direct {
             super::mail::receipt(library, &key, id, None).await?;
         }
@@ -166,7 +159,7 @@ impl Pool {
                     biased;
                     answer=turn.finish()=>break answer,
                     _=check.tick()=>{
-                        if !enabled(node,library) || !archive.valid(node,library){
+                        if !enabled(node,library,&key) || !archive.valid(node,library){
                             break turn.stop().await;
                         }
                     }
@@ -174,7 +167,7 @@ impl Pool {
                         // A compacted host may finish without making another
                         // tool call. Offer the index as soon as it signals.
                         if !thread.host.take_compaction(){ continue; }
-                        if !enabled(node,library) || !archive.valid(node,library) {break turn.stop().await;}
+                        if !enabled(node,library,&key) || !archive.valid(node,library) {break turn.stop().await;}
                         let input=archive.refresh(&mut thread.directory);
                         if turn.steer(&input).await.is_err(){
                             break turn.stop().await;
@@ -183,7 +176,7 @@ impl Pool {
                     call=tools.receive.recv()=>{
                         let Some(call)=call else{break turn.stop().await};
                         if thread.host.take_compaction() {
-                            if !enabled(node, library) || !archive.valid(node, library) {
+                            if !enabled(node, library,&key) || !archive.valid(node, library) {
                                 break turn.stop().await;
                             }
                             let input = archive.refresh(&mut thread.directory);
@@ -202,9 +195,9 @@ impl Pool {
                             Err(error) => {
                                 let _ = call.reply.send(Err("the organizer needs to reopen its latest checkpoint".into()));
                                 if let Ok(answer) = turn.stop().await {
-                                    worker.report.settle(node, library, answer).await?;
+                                    worker.report.settle(node, library, selected, answer).await?;
                                 }
-                                if !enabled(node, library) || !archive.valid(node, library) { return Ok(false); }
+                                if !enabled(node, library,&key) || !archive.valid(node, library) { return Ok(false); }
                                 return Err(error);
                             }
                         }
@@ -212,9 +205,9 @@ impl Pool {
                     signal=worker.feed.signal()=>{
                         let Ok(signal)=signal else{break turn.stop().await};
                         worker.feed.update(node,library,signal).await;
-                        if !enabled(node,library) { continue; }
+                        if !enabled(node,library,&key) { continue; }
                         let letter = if archive.owner_id().is_none() {
-                            worker.feed.mail.next(library, Some(&key)).await?
+                            worker.feed.mail.next(library, Some(&key), false).await?
                         } else { None };
                         let wake = if let Some(letter) = letter {
                             letter
@@ -249,7 +242,7 @@ impl Pool {
                 || worker.report.status.import_complete && library.settings.import.is_some()
                 || answer.result.is_err()
                 || !missed
-                || !enabled(node, library)
+                || !enabled(node, library, &key)
                 || !archive.valid(node, library)
             {
                 if missed {
@@ -257,22 +250,22 @@ impl Pool {
                 }
                 break answer;
             }
-            worker.report.settle(node, library, answer).await?;
-            if !enabled(node, library) || !archive.valid(node, library) {
+            worker.report.settle(node, library, selected, answer).await?;
+            if !enabled(node, library, &key) || !archive.valid(node, library) {
                 return Ok(false);
             }
             let input = archive.refresh(&mut thread.directory);
-            turn = thread.host.start(&input, None).await.map_err(|_| "Codex could not resume the memory turn")?;
+            turn = thread.host.start(&input, None).await.map_err(|_| "the host could not resume the memory turn")?;
             recovered = true;
         };
         drop(tools);
         let finished = answer.result.clone();
         let answer_text = answer.text.clone();
-        worker.report.settle(node, library, answer).await?;
+        worker.report.settle(node, library, selected, answer).await?;
         // A manual change, especially a note from the foreground, can
         // race any tool or the final response. Reopen from the committed
         // checkpoint instead of treating the cancellation as a host fault.
-        if !enabled(node, library) || !archive.valid(node, library) {
+        if !enabled(node, library, &key) || !archive.valid(node, library) {
             return Ok(false);
         }
         if worker.report.status.import_complete && library.settings.import.is_some() {
@@ -292,6 +285,13 @@ impl Pool {
             archive.received.retain(|r| r.wake.owner.is_none());
         }
         for event in std::mem::take(&mut archive.received) {
+            if !event.wake.suggestions.is_empty() {
+                let update = fastctx_types::memories::dialogue::Update::Considered {
+                    settings: library.revision,
+                    ids: event.wake.suggestions.iter().map(|s| s.id.clone()).collect(),
+                };
+                super::mail::suggest(library, event.wake.key(), update).await?;
+            }
             if let Some(ticket) = event.wake.ticket {
                 worker.tracker.save(library, &ticket.name, ticket.checkpoint).await?;
             }
@@ -308,6 +308,7 @@ impl Pool {
 pub(super) struct Runner<'a> {
     pub node: &'a Arc<Node>,
     pub library: &'a Arc<Library>,
+    pub selected: Option<String>,
     pub feed: &'a mut Feed,
     pub tracker: &'a mut Tracker,
     pub imports: &'a mut super::import::Import,

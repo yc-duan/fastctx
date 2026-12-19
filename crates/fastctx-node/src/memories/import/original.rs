@@ -1,15 +1,10 @@
 //! Reading an original neither selects a destination nor closes the import.
-use super::{Import, available, history_proof};
-use crate::memories::{agent::Runner, evidence, organize::Archive, research::excerpt};
-use fastctx_types::memories::source::Passage;
+use super::{Import, available};
+use crate::memories::{agent::Runner, evidence, research::excerpt};
 use serde_json::{Value, json};
 
 impl Import {
-    pub(in crate::memories) async fn original(
-        runner: &mut Runner<'_>,
-        archive: &mut Archive,
-        input: &Value,
-    ) -> Result<String, String> {
+    pub(in crate::memories) async fn original(runner: &mut Runner<'_>, input: &Value) -> Result<String, String> {
         let key = input["note"].as_str().ok_or("choose the key of an original")?;
         let start = input["start"].as_u64().unwrap_or(0) as usize;
         let item = runner.imports.originals.get_mut(key).ok_or("unknown original")?;
@@ -48,12 +43,7 @@ impl Import {
         }
         let (part, next) = excerpt(&doc.text, start)?;
         let project = item.project.as_ref().or_else(|| source.and_then(|s| s.project.as_ref()));
-        let scope = project.map_or(fastctx_types::memories::PERSONAL, |p| p.id.as_str());
-        let proof = history_proof(&doc, source.map(|s| s.address.clone()));
-        let passage =
-            archive.research.remember_in(scope, Passage { evidence: proof, text: part.into() }, source.cloned());
-        let result =
-            json!({"passage":passage,"project":project,"note":key,"text":part,"version":version,"next_start":next});
+        let result = json!({"project":project,"note":key,"text":part,"version":version,"next_start":next});
         Ok(result.to_string())
     }
 }

@@ -50,14 +50,55 @@ pub async fn request(world: &World, hub: &HubName, account: &AccountName, action
         return Err(Error::Other("finish migrating classic notes before reading memories".into()));
     }
     match action {
+        Action::Dream { expected, change } => {
+            use fastctx_types::memories::dream::{Change, KEY, Update};
+            if !hub.memory_dream {
+                return Err(Error::Other("update the hub to use Dream".into()));
+            }
+            if let Change::Configure { runner, calendar } = &change {
+                runner.validate().map_err(Error::Other)?;
+                calendar.first(Timestamp::now()).map_err(Error::Other)?;
+            }
+            reader.write(KEY, expected, &Update::Manage { change }).await
+        }
         Action::Overview => Ok(Answer::Overview { view: Box::new(reader.overview().await?) }),
         Action::Logins => Ok(Answer::Logins { choices: reader.logins().await? }),
         Action::Directory { key } => reader.collection(&key).await,
         Action::Dialogue { key } => reader.dialogue(key).await,
         Action::Tell { key, expected, id, text } => reader.tell(key, expected, id, text).await,
         Action::Page { key, ids, version } => reader.page(&key, ids, version).await,
+        Action::ProjectRunner { expected, project, runner } => {
+            if !hub.memory_dream {
+                return Err(Error::Other(UPGRADE.into()));
+            }
+            if reader.project(&project)?.is_none() {
+                return Err(Error::Other("choose a project".into()));
+            }
+            let (version, old) = reader.read::<Settings>(SETTINGS).await?;
+            let mut settings = old
+                .filter(|s| version == Some(expected) && s.import.is_none())
+                .ok_or_else(|| Error::Other(CHANGED.into()))?;
+            if let Some(runner) = runner {
+                runner.validate().map_err(Error::Other)?;
+                check_provider(hub, &runner)?;
+                settings.by_project.insert(project, runner);
+            } else {
+                settings.by_project.remove(&project);
+            }
+            reader.write(SETTINGS, version, &settings).await
+        }
         Action::Configure { expected, runner } => {
+            let by_project = if let Some(version) = expected {
+                let (v, old) = reader.read::<Settings>(SETTINGS).await?;
+                if v != Some(version) {
+                    return Err(Error::Other(CHANGED.into()));
+                }
+                old.map(|s| s.by_project).unwrap_or_default()
+            } else {
+                Default::default()
+            };
             let settings = Settings {
+                by_project,
                 on: true,
                 runner,
                 legacy_allowance: fastctx_types::memories::compat_daily(),
@@ -66,11 +107,13 @@ pub async fn request(world: &World, hub: &HubName, account: &AccountName, action
                 import: None,
             };
             settings.validate().map_err(Error::Other)?;
+            check_provider(hub, &settings.runner)?;
             reader.write(SETTINGS, expected, &settings).await
         }
         Action::Migrate { runner } => {
             let now = Timestamp::now();
             let settings = Settings {
+                by_project: Default::default(),
                 on: true,
                 runner,
                 legacy_allowance: fastctx_types::memories::compat_daily(),
@@ -79,14 +122,29 @@ pub async fn request(world: &World, hub: &HubName, account: &AccountName, action
                 import: Some(now),
             };
             settings.validate().map_err(Error::Other)?;
+            check_provider(hub, &settings.runner)?;
             reader.write(SETTINGS, None, &settings).await
         }
         Action::Enable { expected, on } => reader.switch(expected, Some(on)).await,
         Action::Run { expected } => reader.switch(expected, None).await,
-        Action::Save { key, expected, id, title, text } => reader.save(&key, expected, id, title, text).await,
+        Action::Save { key, expected, id, title, description, text } => {
+            reader.save(&key, expected, id, title, description, text).await
+        }
         Action::Delete { key, expected, id } => reader.write(&key, Some(expected), &Manual::Delete { id }).await,
         Action::Clear { key, expected } => reader.write(&key, Some(expected), &Manual::Clear).await,
     }
+}
+
+pub(crate) fn check_provider(hub: &HubAccounts, runner: &Runner) -> Result<(), Error> {
+    if !runner.host.codex() && !hub.memory_dream {
+        return Err(Error::Other(UPGRADE.into()));
+    }
+    if !hub.codex_providers && runner.model.as_deref().is_some_and(|m| !fastctx_types::memories::legacy_model(m)) {
+        return Err(Error::Other(
+            "update the hub and the computer running Codex to select this provider's model".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) async fn choices(world: &World, hub: &HubAccounts, account: &AccountName) -> Result<Vec<Choice>, Error> {
@@ -197,9 +255,13 @@ impl Reader<'_> {
         expected: Option<u64>,
         id: Option<u64>,
         title: String,
+        description: Option<String>,
         text: String,
     ) -> Result<Answer, Error> {
-        let edit = Manual::Save { id, title, text };
+        if !self.hub.memory_files && description.as_deref().is_some_and(|s| !s.is_empty()) {
+            return Err(Error::Other("update the hub to edit memory descriptions".into()));
+        }
+        let edit = Manual::Save { id, title, description, text };
         let mut revision = expected;
         for _ in 0..3 {
             match self.write(key, revision, &edit).await {
@@ -229,7 +291,7 @@ impl Reader<'_> {
         if version != Some(expected) {
             return Err(Error::Other(CHANGED.into()));
         }
-        let mut settings = settings.ok_or_else(|| Error::Other("choose a Codex login first".into()))?;
+        let mut settings = settings.ok_or_else(|| Error::Other("choose a workbench login first".into()))?;
         if let Some(enabled) = on {
             settings.on = enabled;
             settings.requested = None;
@@ -248,6 +310,14 @@ impl Reader<'_> {
             tokio::try_join!(self.read::<Settings>(SETTINGS), self.read::<Status>(STATUS), listing)?;
         let Response::Listed { entries } = listed else {
             return Err(Error::Unexpected("expected the memory index".into()));
+        };
+        let dream = if self.hub.memory_dream {
+            use fastctx_types::memories::dream::{KEY, Schedule, View};
+            let (version, schedule) =
+                if entries.iter().any(|m| m.key == KEY) { self.read::<Schedule>(KEY).await? } else { (None, None) };
+            Some(View { version, schedule })
+        } else {
+            None
         };
         let dialogues = entries
             .iter()
@@ -271,10 +341,32 @@ impl Reader<'_> {
         } else {
             None
         };
+        let mut status = state.1;
+        if let (Some(settings), Some(version)) = (&settings, version)
+            && !settings.by_project.is_empty()
+            && settings.import.is_none()
+        {
+            let workers =
+                settings.workers().map(|r| (&r.device, &r.machine)).collect::<std::collections::BTreeMap<_, _>>();
+            for (device, machine) in workers {
+                if device == &settings.runner.device {
+                    continue;
+                }
+                let (_, worker) = self.read::<Status>(&settings.status_key(device)).await?;
+                let Some(worker) = worker.filter(|s| s.settings == version) else { continue };
+                let online = self.hub.members.iter().any(|m| m.name == *machine && m.online);
+                if status.as_ref().is_none_or(|s| s.settings != version) {
+                    status = Some(Status { settings: version, ..Default::default() });
+                }
+                status.as_mut().unwrap().include_worker(worker, online);
+            }
+        }
         Ok(Overview {
+            routing: self.hub.memory_dream,
             version,
             settings,
-            status: state.1,
+            status,
+            dream,
             collections,
             dialogues,
             projects: self.projects().collect(),
@@ -298,27 +390,47 @@ impl Reader<'_> {
             if self.hub.shares.iter().any(|s| s.machine == device.name && s.account != *self.account) {
                 continue;
             }
-            for login in logins.codex.listed.into_iter().filter(|l| l.workbench) {
-                let name = match login.identity.map(|id| id.who) {
+            use fastctx_types::memories::Host;
+            let supports_acp = self.hub.memory_dream && logins.memory_dream;
+            let codex = logins.codex.listed.iter().map(|l| (Host::Codex, l));
+            let gravity = logins
+                .of("antigravity")
+                .filter(|_| supports_acp)
+                .into_iter()
+                .flat_map(|a| a.listed.iter())
+                .map(|l| (Host::Antigravity, l));
+            for (host, login) in codex.chain(gravity).filter(|(_, l)| l.workbench) {
+                let name = match login.identity.as_ref().map(|id| &id.who) {
                     Some(Fact::Known { value }) if !value.logged_in => continue,
-                    Some(Fact::Known { value }) => value.email,
+                    Some(Fact::Known { value }) => value.email.clone(),
                     _ => None,
                 };
                 let runner = Runner {
+                    host,
                     device: device.id.clone(),
                     machine: device.name.clone(),
-                    dir: login.dir,
+                    dir: login.dir.clone(),
                     model: None,
                     effort: None,
                 };
-                let efforts = login
-                    .models
-                    .iter()
-                    .filter(|m| fastctx_types::memories::gpt(&m.model))
-                    .map(|m| (m.model.clone(), m.reasoning_efforts.iter().map(|n| n.effort.clone()).collect()))
-                    .collect();
-                let models =
-                    login.models.into_iter().map(|m| m.model).filter(|m| fastctx_types::memories::gpt(m)).collect();
+                let had_catalog = !login.models.is_empty();
+                let extended = self.hub.codex_providers && logins.codex_providers;
+                let mut models = Vec::new();
+                let mut efforts = std::collections::BTreeMap::new();
+                for model in &login.models {
+                    if !fastctx_types::memories::model_id(&model.model)
+                        || (!extended && !fastctx_types::memories::legacy_model(&model.model))
+                    {
+                        continue;
+                    }
+                    let levels = model.reasoning_efforts.iter().map(|n| n.effort.clone()).collect();
+                    if efforts.insert(model.model.clone(), levels).is_none() {
+                        models.push(model.model.clone());
+                    }
+                }
+                if models.is_empty() && !extended && had_catalog {
+                    continue;
+                }
                 choices.push(Choice { runner, name, models, efforts });
             }
         }

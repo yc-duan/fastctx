@@ -97,6 +97,8 @@ pub(super) async fn all(
         claude: AgentLogins::default(),
         by_login: true,
         background_codex: true,
+        codex_providers: true,
+        memory_dream: true,
         others: prior.map(|prior| prior.others.clone()).unwrap_or_default(),
         folders: prior.map(|prior| prior.folders.clone()).unwrap_or_default(),
     };

@@ -93,6 +93,7 @@ const GOAL_FACTS: &[(&str, GoalFact)] = &[
     ("The reviewer has already made two consecutive suggestions. This stop stands.", GoalFact::ReviewExhausted),
     ("The goal's sentinel could not judge this stop after three attempts.", GoalFact::ReviewFailed),
     ("Codex could not review this stop after three attempts.", GoalFact::ReviewFailed),
+    ("The reviewer could not review this stop after three attempts.", GoalFact::ReviewFailed),
     ("No sentinel checks this goal, so the stop stands for the user to look at.", GoalFact::Unreviewed),
     ("This stop stands without an independent review.", GoalFact::Unreviewed),
     ("The goal has failed for six hours while this machine was online.", GoalFact::RetryLimit),
@@ -151,6 +152,7 @@ pub fn world_said(body: &str) -> Option<WorldSaid> {
         return goal(GoalFact::Stopped, detail, category);
     }
     if text.starts_with("The user's Codex reviewer checked the stop")
+        || text.starts_with("The user's goal reviewer checked the stop")
         || text.starts_with("The goal's sentinel, a smaller model that checks this goal")
     {
         return goal(GoalFact::Advice, text, "");

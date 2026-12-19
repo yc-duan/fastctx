@@ -47,11 +47,8 @@ impl Archive {
         // Category and evidence dates are available on demand. Keep the
         // ordinary wake lean enough to deliver more descriptive headings.
         let mut row = json!({"topic":name,"title":entry.title,"description":entry.description});
-        if !entry.section.is_empty() {
-            row["section"] = json!(entry.section);
-        }
-        if !entry.terms.is_empty() {
-            row["terms"] = json!(entry.terms);
+        if entry.about_owner() {
+            row["about_owner"] = json!(true);
         }
         if self.project.is_some() && name.starts_with('p') {
             row["locked"] = json!(true);

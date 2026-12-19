@@ -18,7 +18,7 @@ export function setup(ctx: Account, view: Overview) {
     ${runnerFields(t)}
     <div class="mem-disclosure">
       ${migrating ? `<p>${t(`先整理 ${view.intake!.notes} 篇经典笔记，保留原件。`,
-        `Codex reviews ${view.intake!.notes} classic notes first. Originals are kept.`)}</p>` : ""}
+        `The agent reviews ${view.intake!.notes} classic notes first. Originals are kept.`)}</p>` : ""}
       <p>${t("整理器可查阅你的私人工作台对话、经典笔记和当前计划。选取的文字会发给模型服务商，使用所选登录的额度。",
         "The organizer can look up private chats, classic notes and current plans. Selected text goes to the model provider using this login’s allowance.")}</p>
       <details class="mem-path">

@@ -1,6 +1,5 @@
 //! Notes can be cited at an exact revision. A plan is consulted live only.
-use super::{Feed, Library, Node, PAGE, Passage, Project, Query, Research, Value, evidence, excerpt, json};
-use crate::memories::import::history_proof;
+use super::{Feed, Library, Node, PAGE, Project, Query, Research, Value, evidence, excerpt, json};
 
 pub(super) async fn current_plan(q: &Query, node: &Node, library: &Library, feed: &mut Feed) -> Result<Value, String> {
     let source = q.source(node, library, feed)?;
@@ -92,13 +91,7 @@ impl Research {
         if (q.start != 0 || q.version.is_some()) && q.version.as_deref() != Some(&version) {
             return Err("the original changed, read the latest version".into());
         }
-        let proof = history_proof(&document, source.map(|s| s.address.clone()));
         let (part, next) = excerpt(&document.text, q.start)?;
-        let passage = self.remember_in(
-            project.map_or(fastctx_types::memories::PERSONAL, |p| p.id.as_str()),
-            Passage { evidence: proof, text: part.into() },
-            source.cloned(),
-        );
-        Ok(json!({"passage":passage,"note":name,"version":version,"text":part,"next_start":next}))
+        Ok(json!({"note":name,"version":version,"text":part,"next_start":next}))
     }
 }

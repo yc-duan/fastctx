@@ -96,6 +96,32 @@ impl Write<'_> {
                     fastctx_net::memories::runner(directory, account, device)
                         .ok_or("choose a private computer owned by this account")?;
                 }
+                if kind == fastctx_types::memories::KIND
+                    && key == fastctx_types::memories::SETTINGS
+                    && record.body["on"] == true
+                    && let Some(routes) = record.body["by_project"].as_object()
+                {
+                    for (project, target) in routes {
+                        if !memories::visible(directory, account, project)
+                            || target["device"]
+                                .as_str()
+                                .and_then(|d| fastctx_net::memories::runner(directory, account, d))
+                                .is_none()
+                        {
+                            return Err("a memory project or computer is no longer available".into());
+                        }
+                    }
+                }
+                if kind == fastctx_types::memories::KIND
+                    && key == fastctx_types::memories::dream::KEY
+                    && record.body["on"] == true
+                    && (record.body["active"].is_object()
+                        || self.previous.is_none_or(|old| old.body["runner"] != record.body["runner"]))
+                {
+                    let device = record.body["runner"]["device"].as_str().ok_or("Dream needs a private computer")?;
+                    fastctx_net::memories::runner(directory, account, device)
+                        .ok_or("Dream needs a private computer")?;
+                }
                 if kind == background::BRIEF {
                     let owner: fastctx_types::Address =
                         serde_json::from_value(record.body["owner"].clone()).map_err(|e| e.to_string())?;

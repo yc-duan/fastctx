@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use fastctx_types::session::control::{
-    CommandArguments, CommandOffer, ContextUsage, ControlKind, Limit, ModelOffer, Offers, ServiceTierOffer, Usage,
+    CommandArguments, CommandOffer, ContextUsage, ControlKind, Limit, ModelOffer, Offers, Usage,
 };
 use serde_json::{Value, json};
 
@@ -78,7 +78,7 @@ impl CodexHost {
     /// The models the app-server lists, kept until it is replaced: the
     /// catalog is read when the conversation is looked at, never for a choice.
     pub(super) async fn models(&self, server: &AppServer) -> Result<Vec<ModelOffer>, String> {
-        let models = listed(server).await?;
+        let models = super::models::offers(server, &self.provider()).await?;
         self.lock().catalog = Some(models.clone());
         Ok(models)
     }
@@ -293,6 +293,16 @@ impl CodexHost {
     /// when the user asks (`/usage`, `/status`).
     pub async fn read_usage(self: &Arc<Self>, thread: &str) -> Result<Usage, String> {
         let server = self.server().await?;
+        if self.provider().external_auth
+            || self
+                .limits_owner
+                .lock()
+                .identity
+                .as_ref()
+                .is_some_and(|(_, id)| matches!(id.method.as_deref(), Some("apiProvider" | "apiKey")))
+        {
+            return Ok(Usage { raw: json!({"subscriptionLimits":"notApplicable"}), ..Usage::default() });
+        }
         let read_at = jiff::Timestamp::now();
         let limits = server.request("account/rateLimits/read", json!({})).await?;
         self.limits_heard(read_at, super::account::LimitsHow::Read(limits.clone()));
@@ -358,51 +368,6 @@ impl CodexHost {
         };
         self.start_control(thread, "review/start", json!({"threadId":thread,"target":target,"delivery":"inline"})).await
     }
-}
-
-async fn listed(server: &AppServer) -> Result<Vec<ModelOffer>, String> {
-    let entries = pages(server, "model/list", json!({"includeHidden":false})).await?;
-    entries
-        .iter()
-        .map(|model| {
-            Ok(ModelOffer {
-                id: string(model, "model")?,
-                input_modalities: model["inputModalities"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect(),
-                name: model["displayName"].as_str().map(str::to_string),
-                description: model["description"].as_str().map(str::to_string),
-                efforts: model["supportedReasoningEfforts"]
-                    .as_array()
-                    .ok_or("model has no supportedReasoningEfforts")?
-                    .iter()
-                    .map(|effort| string(effort, "reasoningEffort"))
-                    .collect::<Result<_, _>>()?,
-                default_effort: model["defaultReasoningEffort"].as_str().map(str::to_string),
-                default: model["isDefault"].as_bool().ok_or("model has no isDefault")?,
-                service_tiers: match model.get("serviceTiers") {
-                    None => Vec::new(),
-                    Some(value) => value
-                        .as_array()
-                        .ok_or("model has no serviceTiers array")?
-                        .iter()
-                        .map(|tier| {
-                            Ok(ServiceTierOffer {
-                                id: string(tier, "id")?,
-                                name: string(tier, "name")?,
-                                description: string(tier, "description")?,
-                            })
-                        })
-                        .collect::<Result<_, String>>()?,
-                },
-                default_service_tier: model["defaultServiceTier"].as_str().map(str::to_string),
-                context_window: None,
-            })
-        })
-        .collect()
 }
 
 /// Every window of an `account/rateLimits/read` answer, each bucket named.

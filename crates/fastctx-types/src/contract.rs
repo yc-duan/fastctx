@@ -439,6 +439,7 @@ impl Call {
             Self::AccountRecords {
                 request:
                     crate::account_records::Request::SummaryWork { .. }
+                    | crate::account_records::Request::BriefPage { .. }
                     | crate::account_records::Request::MemoryIntake { .. }
                     | crate::account_records::Request::MemoryPage { .. }
                     | crate::account_records::Request::ReadOnce { .. }

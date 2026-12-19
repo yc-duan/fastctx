@@ -1,6 +1,4 @@
-//! Reading a memory keeps the list next to its text and the original
-//! quotation on wide terminals. The same material follows the narrow list.
-
+//! The article stays beside its directory on wide terminals.
 use super::*;
 use crate::{
     design::Role,
@@ -35,7 +33,7 @@ impl Memories {
             migration = settings.is_some_and(|s| s.import.is_some());
             let chapter = if migration && self.chapter == Chapter::Archive { Chapter::Setup } else { self.chapter };
             journal = chapter == Chapter::Activity;
-            settings_page = chapter == Chapter::Setup;
+            settings_page = matches!(chapter, Chapter::Setup | Chapter::Dream);
             rows.push(journal::chapters(ctx, chapter, width_beside(area)));
             rows.push(Row::blank());
             let label = if migration && !on {
@@ -56,15 +54,35 @@ impl Memories {
                     None => w.pick("等待电脑确认", "Waiting for computer"),
                 }
             };
-            if settings_page {
+            if chapter == Chapter::Dream {
+                rows.extend(super::schedule::rows(ctx, view, width_beside(area)));
+            } else if settings_page {
                 rows.push(Row::new(Span::styled(label, normal)));
                 if let Some(settings) = settings {
-                    let model = settings.runner.model.as_deref().unwrap_or("GPT");
-                    let effort = settings.runner.effort.as_deref().unwrap_or_else(|| w.pick("自动", "Auto"));
-                    let login = settings.runner.dir.file_name().and_then(|s| s.to_str()).unwrap_or("Codex");
+                    let runner = settings.for_scope(&self.scope);
+                    if !migration && view.routing {
+                        let label = reading
+                            .book
+                            .project
+                            .as_ref()
+                            .map_or(w.pick("默认智能体", "Default agent"), |p| p.name.as_str());
+                        let mode = if settings.by_project.contains_key(&self.scope) {
+                            w.pick("单独设置", "Override")
+                        } else {
+                            w.pick("默认设置", "Default")
+                        };
+                        rows.push(Row::new(quiet(ctx, format!("{label}    {mode}"))));
+                        rows.push(Row::new(quiet(
+                            ctx,
+                            w.pick("p 选择项目    i 恢复默认", "p Choose project    i Inherit"),
+                        )));
+                    }
+                    let model = runner.model.as_deref().unwrap_or(w.pick("自动选择", "Automatic"));
+                    let effort = runner.effort.as_deref().unwrap_or_else(|| w.pick("自动", "Auto"));
+                    let login = runner.dir.file_name().and_then(|s| s.to_str()).unwrap_or(runner.host.label());
                     rows.push(Row::new(quiet(
                         ctx,
-                        format!("{} · {login} · {model} · {effort}", settings.runner.machine),
+                        format!("{}   {}   {login}   {model}   {effort}", runner.host.label(), runner.machine),
                     )));
                     if let Some(status) = &view.status {
                         let total = status.input.saturating_add(status.output);
@@ -83,16 +101,16 @@ impl Memories {
                             && let Some(issue) = status.problem.as_deref()
                         {
                             let reason = match issue {
-                                problems::WORKBENCH => w.pick("请检查 Codex 登录和工作台开关。", problems::WORKBENCH),
+                                problems::WORKBENCH => w.pick("请检查 工作台登录和工作台开关。", problems::WORKBENCH),
                                 problems::UNCONFIRMED => {
                                     w.pick("有资料尚未确认，已保存的改动会保留。", problems::UNCONFIRMED)
                                 }
                                 problems::UNFINISHED => {
-                                    w.pick("整理未完成，请检查 Codex 登录、型号和来源电脑。", problems::UNFINISHED)
+                                    w.pick("整理未完成，请检查 工作台登录、型号和来源电脑。", problems::UNFINISHED)
                                 }
-                                problems::LOGIN => w.pick("请确认所选 Codex 账号仍在登录。", problems::LOGIN),
-                                problems::MODEL => w.pick("请重新选择可用的 GPT 型号和推理强度。", problems::MODEL),
-                                problems::LIMIT => w.pick("所选 Codex 登录已达用量上限。", problems::LIMIT),
+                                problems::LOGIN => w.pick("请确认所选 账号仍在登录。", problems::LOGIN),
+                                problems::MODEL => w.pick("请重新选择可用的型号和推理强度。", problems::MODEL),
+                                problems::LIMIT => w.pick("所选 工作台登录已达用量上限。", problems::LIMIT),
                                 problems::FULL => w.pick("记忆已满。请先导出，再移除过期内容。", problems::FULL),
                                 _ => issue,
                             };
@@ -118,7 +136,7 @@ impl Memories {
                     rows.push(Row::blank());
                     rows.extend(text::wrap_plain(message, muted, width_beside(area)).into_iter().map(Row::new));
                 }
-                let note = w.pick("记忆由所选的 Codex 登录整理。项目各自保存，无项目对话共用个人记忆。关闭后保留档案，停止自动整理和引用。","Your chosen Codex login organizes each project separately. Conversations outside projects share personal memories. Switching off keeps the archive and stops organization and recall.");
+                let note = w.pick("所选智能体负责整理记忆。项目各自保存，无项目对话共用个人记忆。关闭后保留档案，停止自动整理和引用。","Your chosen login organizes each project separately. Conversations outside projects share personal memories. Switching off keeps the archive and stops organization and recall.");
                 detail.push(Row::new(crate::pages::title(ctx, w.pick("整理范围", "What gets organized"))));
                 detail.push(Row::blank());
                 detail.extend(text::wrap_plain(note, muted, room).into_iter().map(Row::new));
@@ -163,29 +181,9 @@ impl Memories {
                     } else {
                         let end = entry.text.floor_char_boundary(2400);
                         detail.extend(text::wrap_plain(&entry.text[..end], normal, room).into_iter().map(Row::new));
-                        if end < entry.text.len() || entry.evidence.len() > 2 {
-                            detail.insert(
-                                1,
-                                Row::new(quiet(
-                                    ctx,
-                                    w.pick("空格键  阅读全文和所有引文", "Space  Full text and all quotes"),
-                                )),
-                            );
+                        if end < entry.text.len() {
+                            detail.insert(1, Row::new(quiet(ctx, w.pick("空格键  阅读全文", "Space  Full text"))));
                         }
-                    }
-                    if let Some(expires) = entry.expires {
-                        detail.push(Row::new(quiet(
-                            ctx,
-                            format!("{} · {}", w.pick("有效至", "Expires"), expires.strftime("%Y-%m-%d")),
-                        )));
-                    }
-                    for proof in entry.evidence.iter().take(2) {
-                        detail.push(Row::blank());
-                        detail.push(Row::new(quiet(
-                            ctx,
-                            format!("{} · {}", proof.source(), proof.at.strftime("%Y-%m-%d")),
-                        )));
-                        detail.extend(text::wrap_plain(&proof.quote, muted, room).into_iter().map(Row::new));
                     }
                 } else {
                     rows.push(Row::new(quiet(ctx, w.pick("没有记忆", "No memories"))));
@@ -200,10 +198,10 @@ impl Memories {
                 }
                 rows.push(Row::blank());
                 for text in [
-                    w.pick("p 切换范围   / 搜索   v 原对话", "p Scope   / Search   v Source"),
+                    w.pick("p 切换范围   / 搜索", "p Scope   / Search"),
                     w.pick(
-                        "a 添加   Enter 修订   x 忘记   X 清空   e 导出",
-                        "a Add   Enter Edit   x Forget   X Clear   e Export",
+                        "a 添加   Enter 修订   x 删除   X 清空   e 导出",
+                        "a Add   Enter Edit   x Delete   X Clear   e Export",
                     ),
                 ] {
                     rows.extend(crate::text::wrap_plain(text, muted, width_beside(area)).into_iter().map(Row::new));
@@ -238,6 +236,9 @@ impl Memories {
             if journal {
                 keys.push(("Enter", w.pick("查看", "Open")));
                 keys.push(("[ ]", w.pick("换天", "Day")));
+            } else if self.chapter == Chapter::Dream {
+                keys.push(("t", w.pick("开关", "Toggle")));
+                keys.push(("o", w.pick("启动或取消", "Run or cancel")));
             } else if migration || settings_page {
                 let on = reading.view.settings.as_ref().is_some_and(|s| s.on);
                 keys.push(("t", if on { w.pick("暂停", "Pause") } else { w.pick("继续", "Resume") }));
@@ -269,7 +270,6 @@ impl Memories {
         }
         match &mut self.form {
             Some(Over::Projects(menu)) => menu.draw(ctx, frame, area),
-            Some(Over::Sources(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Login(menu)) => menu.draw(ctx, frame, area),
             Some(Over::Form(_, form)) => form.draw_panel(ctx, frame, area, None),
             Some(Over::Confirm(_, confirm)) => confirm.draw(ctx, frame, area),

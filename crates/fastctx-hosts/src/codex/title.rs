@@ -99,6 +99,7 @@ impl CodexHost {
             return Ok(None);
         }
         let server = self.server().await?;
+        let custom = self.provider().custom;
         let (model, cwd) = {
             let mut state = self.lock();
             let (cwd, current) = state
@@ -106,8 +107,8 @@ impl CodexHost {
                 .get(thread)
                 .map(|entry| (entry.spec.as_ref().map(|spec| spec.cwd.clone()), entry.model.clone()))
                 .unwrap_or_default();
-            let lists_luna =
-                state.catalog.as_ref().is_some_and(|models| models.iter().any(|offer| offer.id == TITLE_MODEL));
+            let lists_luna = !custom
+                && state.catalog.as_ref().is_some_and(|models| models.iter().any(|offer| offer.id == TITLE_MODEL));
             (if lists_luna { Some(TITLE_MODEL.to_string()) } else { current }, cwd)
         };
         let cwd = cwd.unwrap_or_else(|| self.workdir.clone());
@@ -133,7 +134,7 @@ impl CodexHost {
             .and_then(Value::as_str)
             .ok_or("the hidden title thread started without an id")?
             .to_string();
-        if let Err(error) = super::background::config::ready(&server, &temp, false).await {
+        if let Err(error) = super::background::config::ready(&server, &temp, None).await {
             let _ = server.request("thread/unsubscribe", json!({ "threadId": temp })).await;
             return Err(error);
         }
@@ -141,7 +142,7 @@ impl CodexHost {
             let _ = server.request("thread/unsubscribe", json!({ "threadId": temp })).await;
             return Err(NOT_ASKED.to_string());
         }
-        let luna = model.as_deref() == Some(TITLE_MODEL);
+        let luna = !custom && model.as_deref() == Some(TITLE_MODEL);
         let effort = if luna {
             Some("low".to_string())
         } else {

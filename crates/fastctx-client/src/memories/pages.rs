@@ -6,7 +6,6 @@ use fastctx_types::{
     AccountName, HubName,
     memories::{Book, Collection, Entry},
 };
-use jiff::Timestamp;
 use std::{
     collections::HashSet,
     io::{self, Write},
@@ -59,7 +58,6 @@ impl<'a> Pages<'a> {
                 if [&entry.title, &entry.description, &entry.section, &entry.text]
                     .into_iter()
                     .chain(&entry.terms)
-                    .chain(entry.evidence.iter().map(|p| &p.quote))
                     .any(|s| s.to_lowercase().contains(&query))
                 {
                     found.insert(entry.id);
@@ -83,9 +81,7 @@ impl<'a> Pages<'a> {
         let mut send = |part: &[u8]| emit(part).map_err(|e| e.to_string());
         let ranked;
         let entries = if let Some(words) = words {
-            let mut book = self.book(&self.directory.entries);
-            let now = Timestamp::now();
-            book.entries.retain(|e| e.current(now));
+            let book = self.book(&self.directory.entries);
             ranked = ordered(book, words, &|batch| self.fill(batch)).await?;
             &ranked.entries
         } else {
@@ -107,7 +103,9 @@ impl<'a> Pages<'a> {
                     send(b",\n")?;
                 }
                 first = false;
-                send(&serde_json::to_vec_pretty(&entry).map_err(|e| e.to_string())?)?;
+                let document = serde_json::json!({"id":entry.id,"name":entry.title,"description":entry.description,
+                    "text":entry.text,"changed":entry.changed,"category":entry.category,"about_owner":entry.about_owner()});
+                send(&serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?)?;
             }
         }
         send(b"\n]")?;

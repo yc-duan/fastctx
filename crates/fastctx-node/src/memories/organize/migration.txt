@@ -1,3 +1,3 @@
-Classic note migration is a single assignment. The catalogue is in migration and browse({kind:"originals"}); use next_start to continue. You can read any original by key, switch between archives and edit in any order. The existing archive includes earlier saved work. Plans are outside this assignment.
+Migrate the classic notes as one assignment. Organize by subject across originals, combining related notes with work already saved. Use migration or browse({kind:"originals"}) for the catalogue and next_start to continue. You can read any original by key, switch archives and edit in any order. Plans are outside this assignment.
 
 When you consider the migration complete, call complete_migration({}) once. It ends the whole assignment immediately. If the owner wrote to you, reply first.

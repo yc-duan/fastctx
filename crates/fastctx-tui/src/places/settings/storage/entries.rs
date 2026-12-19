@@ -34,7 +34,7 @@ impl Storage {
     pub(super) fn entries(&self, ctx: &Ctx) -> Vec<LineItem> {
         let w = &ctx.words;
         let mut rows = match self.area {
-            Area::Overview => self.overview(w),
+            Area::Overview => self.overview(ctx),
             Area::Devices => self.devices(w),
             Area::History => self.history(w),
             Area::Files => self.files(w),
@@ -51,7 +51,8 @@ impl Storage {
         }
         rows
     }
-    fn overview(&self, w: &Words) -> Vec<LineItem> {
+    fn overview(&self, ctx: &Ctx) -> Vec<LineItem> {
+        let w = &ctx.words;
         let mut result = Vec::new();
         if let Some(view) = self.content.view.as_ref().filter(|v| v.supported) {
             let p = &view.policy;
@@ -88,15 +89,29 @@ impl Storage {
                 "Check disk usage, set retention and clear the viewer cache or working files.",
             ),
         ));
-        if self.account.is_some() {
+        if let Some(who) = &self.account {
+            let memory = ctx.world.as_ref().is_some_and(|world| {
+                world
+                    .accounts
+                    .hubs
+                    .iter()
+                    .any(|h| h.hub == who.id && h.automatic_memory && !h.history.contains(&who.account))
+            });
             result.push(LineItem::new(
                 Action::Sync,
                 w.here_sync(),
                 w.here_open(),
-                w.pick(
-                    "项目、笔记、计划、技能及偏好会自动同步。",
-                    "Projects, notes, plans, skills and preferences sync automatically.",
-                ),
+                if memory {
+                    w.pick(
+                        "项目、记忆、计划、技能及偏好会自动同步。",
+                        "Projects, memories, plans, skills and preferences sync automatically.",
+                    )
+                } else {
+                    w.pick(
+                        "项目、笔记、计划、技能及偏好会自动同步。",
+                        "Projects, notes, plans, skills and preferences sync automatically.",
+                    )
+                },
             ));
         }
         result

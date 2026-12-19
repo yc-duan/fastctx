@@ -190,18 +190,6 @@
   margin: 0 0 var(--space-5);
 }
 .mem-meta span + span { overflow-wrap: anywhere; }
-.mem-sources {
-  margin-top: var(--space-6);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--rule);
-}
-.mem-sources .mem-origin {
-  padding-inline: var(--space-2);
-  color: var(--text-2);
-}
-.mem-sources .mem-origin span { font-variant-numeric: tabular-nums; }
-.mem-sources blockquote + blockquote { margin-top: var(--space-2); }
-
 @container catalogue (max-width: 23em) {
   .mem-directory .mem-finding .mem-action { width: 42px; padding: 0; }
   .mem-directory .mem-finding .mem-action > :first-child { display: block; }
@@ -218,7 +206,7 @@
     padding-inline: var(--space-1);
     white-space: nowrap;
   }
-  .mem-book .icon-button, .mem-read-nav .mem-back, .mem-origin { width: auto; min-width: 42px; min-height: 44px; }
+  .mem-book .icon-button, .mem-read-nav .mem-back { width: auto; min-width: 42px; min-height: 44px; }
   .mem-topic { padding-inline: var(--space-2); }
 }
 @media (max-height: 520px) {

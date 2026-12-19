@@ -181,6 +181,7 @@ pub(crate) fn works(node: &Node, about: &About) -> Result<(), Failure> {
 pub(crate) fn set(node: &Node, agent: &str, dir: &Path, open: bool) -> std::io::Result<()> {
     if !open && agent == crate::antigravity::HOST {
         crate::antigravity::limits::invalidate(node);
+        crate::antigravity::background::release(dir);
     }
     // What the workbench's conversations needed in the login goes with it,
     // however it is closed.

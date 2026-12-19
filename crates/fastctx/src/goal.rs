@@ -29,7 +29,7 @@ pub struct GoalArgs {
 
 #[derive(Subcommand)]
 enum GoalCommand {
-    /// Choose an optional Codex login to review unexplained stops or main-agent claims.
+    /// Choose an optional workbench login to review unexplained stops or main-agent claims.
     Reviewer(crate::background::Options),
     Complete {
         #[arg(long, value_parser = crate::paths::parser())]

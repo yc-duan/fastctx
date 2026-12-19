@@ -723,6 +723,7 @@ impl Residents {
         let about = About {
             side: false,
             forked_from: None,
+            private_chat: false,
             mcp_off: Default::default(),
             idle_compaction: Default::default(),
             id: resident.clone(),

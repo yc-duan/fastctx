@@ -462,6 +462,7 @@ impl Device {
                     node.ok_or_else(|| failed("choose a machine to open a conversation; no agents live on a device"))?;
                 chosen = choices.account;
                 let open = RemoteCall::Open {
+                    private_chat: choices.private_chat,
                     mcp_off: choices.mcp_off.clone(),
                     agent,
                     town,
@@ -703,6 +704,13 @@ impl Device {
                 .map_err(failed)?;
             if !matches!(facts, RemoteReply::Facts(facts) if facts.collaboration_tree) {
                 return Err(failed(fastctx_types::collab_prompt::TREE_MACHINE_OLD));
+            }
+        }
+        if matches!(&remote, RemoteCall::Open { private_chat: true, .. }) {
+            let supported = session.link.view().memory_dream
+                && matches!(session.link.call(&machine,&account,fastctx_types::access::Purpose::Look,RemoteCall::Facts).await,Ok(Ok(RemoteReply::Facts(f))) if f.private_chats);
+            if !supported {
+                return Err(failed(fastctx_types::memories::PRIVATE_UPGRADE));
             }
         }
         let needs_profile = match &remote {

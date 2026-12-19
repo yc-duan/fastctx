@@ -2,10 +2,13 @@
 //! serializes its own operations; disk work never holds the registry lock.
 
 mod background;
+mod cards;
+mod dream;
 mod files;
 pub(crate) mod history;
 mod history_submission;
 mod memories;
+mod plain;
 mod preferences;
 mod publication;
 pub(crate) mod revisions;
@@ -231,6 +234,27 @@ async fn asked_of(
             memories::reader(&store.book.directory, &account, &from)?;
         }
         let response = match request {
+            Request::BriefPage { owner, before } => {
+                let kind = fastctx_types::background::BRIEF;
+                let probe = probe(&slot, &records, kind, owner.resident.as_str(), Value::Null)?;
+                caught_up(&hub, &slot, &mut records, &account, opened, &probe)?;
+                let source = memories::Access {
+                    hub: &hub,
+                    from: &from,
+                    account: &account,
+                    opened,
+                    slot: &slot,
+                    records: &records,
+                };
+                let page = source.cards(&owner, before)?;
+                authorized(&hub, &from, &member_key, &account, opened)?;
+                let current = hub.store();
+                memories::reader(&current.book.directory, &account, &from)?;
+                if !fastctx_net::memories::private(&current.book.directory, &account, &owner.machine) {
+                    return Err("the conversation is no longer private".into());
+                }
+                Response::BriefPage { page }
+            }
             Request::SummaryWork { settings, after, only } => {
                 let source = memories::Access {
                     hub: &hub,

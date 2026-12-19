@@ -3,7 +3,7 @@ import { effect } from "../app/signals";
 import { bareName, type Store } from "../app/store";
 import { privateDevice } from "../memories/access";
 import { after } from "../world/again";
-import { assignments, tasks, type Action, type Answer, type Publication, type Role, type Tasks, type View } from "../world/background";
+import { assignments, tasks, type Action, type Answer, type BriefPage, type CardDelivery, type Role, type Tasks, type View } from "../world/background";
 import type { Piece, Reader } from "../world/memories";
 import type { Address } from "../world/wire";
 import { recordWatch } from "./record-watch";
@@ -12,7 +12,7 @@ export interface Source {
   reader: Reader;
   ask(action: Action): Promise<Answer>;
   follow(render: (role: Role, view: View | null, problem?: string) => void): () => void;
-  brief(show: (item: Publication | null) => void): () => void;
+  brief(show: (item: CardDelivery | null) => void): () => void;
   retry(): void;
 }
 export type Assignment = Omit<Source, "brief">;
@@ -160,7 +160,12 @@ export function liveTasks(store: Store, address: Address): SourceOf {
       show({
         ...accountTasks(reader, key),
         brief: (take) => {
-          const watch = recordWatch<Publication | null>(api.brief, take, () => take(null));
+          const older = async (before: number): Promise<BriefPage> => {
+            const answer = await api.ask({ action: "brief_page", owner: { resident: address.resident, machine: source }, before });
+            if (answer.kind !== "brief_page") throw new Error("Missing plan card page");
+            return answer.page;
+          };
+          const watch = recordWatch<BriefPage | null>(api.brief, (page) => take(page ? { page, older } : null), () => take(null));
           return () => watch.stop();
         },
       });

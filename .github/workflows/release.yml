@@ -44,7 +44,7 @@ env:
   TAURI_CLI: '@tauri-apps/cli@2.12.1'
   # The release before this one: the network drill runs its hub with this one's machines on every
   # system it was published for, and its node on this one's hub on Linux.
-  EARLIER_RELEASE: 1.0.1-beta.33
+  EARLIER_RELEASE: 1.0.1-beta.34
   # The drills run on a ci/ branch, never for a version tag.
   DRILLS: ${{ github.ref_type == 'branch' }}
 
@@ -352,7 +352,9 @@ jobs:
           & scripts/window-shot.ps1 -ProcessId $process.Id -Path "shots/windows-x64.png"
           Stop-Process -Id $process.Id
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
         with:
           name: shot-windows-x64
           path: shots
@@ -665,7 +667,9 @@ jobs:
         if: env.DRILLS == 'true'
         run: python scripts/old-linux.py kernel/fastctx --cache .old-linux-cache --work "$RUNNER_TEMP/centos7"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
         with:
           name: centos7-lifecycle-logs
           path: |
@@ -730,13 +734,6 @@ jobs:
           sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string >> measure/memory.log || true
           cp -R target/cargo-timings measure/ || true
           exit "$built"
-      - name: Upload the build's timings and memory
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-measure-${{ matrix.target }}
-          path: measure
-          if-no-files-found: warn
       - name: Package the verified native program
         run: |
           binary="target/${{ matrix.target }}/release/fastctx"
@@ -761,6 +758,16 @@ jobs:
           name: tests-${{ matrix.target }}
           path: tests
           if-no-files-found: error
+      # Publish required artifacts first. Diagnostics are best-effort even when a build fails.
+      - name: Upload the build's timings and memory
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-measure-${{ matrix.target }}
+          path: measure
+          if-no-files-found: warn
 
   # Linux and Windows run these on every CI branch. Keep the extra Mac
   # runners available for renewal unless explicitly requested.
@@ -916,7 +923,9 @@ jobs:
           pkill -x fastctx-app || true
           cat app.log
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
         with:
           name: shot-macos-x64
           path: shots
@@ -1129,18 +1138,20 @@ jobs:
             kernel/fastctx.exe
             kernel/fastctx.exe.sig
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.arch == 'arm64'
-        with:
-          name: shot-windows-${{ matrix.arch }}
-          path: shots
-          if-no-files-found: ignore
       - name: Upload the installer
         uses: actions/upload-artifact@v4
         with:
           name: gui-windows-${{ matrix.arch }}
           path: dist/gui/*-setup.exe*
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.arch == 'arm64' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: shot-windows-${{ matrix.arch }}
+          path: shots
+          if-no-files-found: ignore
 
   gui-macos:
     needs: sync-architecture
@@ -1318,12 +1329,6 @@ jobs:
           screencapture -x "shots/macos-${{ matrix.arch }}.png" || true
           pkill -x fastctx-app || true
           cat app.log
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.target == 'aarch64-apple-darwin'
-        with:
-          name: shot-macos-${{ matrix.arch }}
-          path: shots
-          if-no-files-found: ignore
       - name: Upload the application
         uses: actions/upload-artifact@v4
         with:
@@ -1332,6 +1337,14 @@ jobs:
             dist/gui/*.dmg
             dist/gui/*.app.tar.gz*
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.target == 'aarch64-apple-darwin' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: shot-macos-${{ matrix.arch }}
+          path: shots
+          if-no-files-found: ignore
 
   gui-linux:
     needs: sync-architecture
@@ -1484,12 +1497,6 @@ jobs:
             done
           fi
           exit $status
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shot-linux-x64
-          path: shots
-          if-no-files-found: ignore
       - name: Upload the packages
         # Also when opening them failed, so the very package that failed can be opened elsewhere.
         if: ${{ !cancelled() }}
@@ -1500,6 +1507,14 @@ jobs:
             dist/gui/*.AppImage*
             dist/gui/*.deb*
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          name: shot-linux-x64
+          path: shots
+          if-no-files-found: ignore
 
   android:
     needs: sync-architecture

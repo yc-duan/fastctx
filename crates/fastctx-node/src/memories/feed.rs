@@ -130,6 +130,9 @@ impl Feed {
             return;
         }
         let Some(source) = self.sources.get(id) else { return };
+        if !library.assigned(source.key()) {
+            return;
+        }
         let since = source.entered.max(library.settings.since);
         let input = source.input.as_ref().is_some_and(|v| v.1 >= since);
         let ended = source.ended.as_ref().is_some_and(|v| v.1 >= since);
@@ -140,7 +143,7 @@ impl Feed {
     }
 
     fn observe(&mut self, library: &Library, id: ResidentId, source: Option<Source>) {
-        let Some(source) = source else {
+        let Some(source) = source.filter(|s| !s.private_chat) else {
             self.sources.remove(&id);
             self.retry.remove(&id);
             return;
@@ -167,7 +170,7 @@ impl Feed {
         }
         if !view
             .member(machine)
-            .is_some_and(|member| member.online && member.home.as_ref() == Some(&library.account().account))
+            .is_some_and(|member| member.online && fastctx_net::storage::owned(member, &library.account().account))
         {
             self.replace(library, machine, Vec::new());
             return;
@@ -211,13 +214,20 @@ impl Feed {
             Signal::Snapshot => {
                 let view = library.link.view();
                 self.sources.retain(|_, s| view.is_me(&s.address.machine));
-                for m in view.machines().filter(|m| m.online && m.home.as_ref() == Some(&library.account().account)) {
+                for m in
+                    view.machines().filter(|m| m.online && fastctx_net::storage::owned(m, &library.account().account))
+                {
                     self.remote(library, &m.name);
                 }
             }
             Signal::Remote(machine, None) => self.remote(library, &machine),
             Signal::Remote(machine, Some(id)) => {
-                if library.link.view().is_me(&machine) {
+                let view = library.link.view();
+                if view.is_me(&machine)
+                    || view
+                        .member(&machine)
+                        .is_none_or(|member| !fastctx_net::storage::owned(member, &library.account().account))
+                {
                     return;
                 }
                 let row = library.link.activity_of(&Address { machine: machine.clone(), resident: id.clone() });

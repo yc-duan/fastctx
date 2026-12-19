@@ -35,7 +35,7 @@ const marks: Record<State, [string, string, string, string]> = {
   waiting: ["q", waiting, "等待", "Waiting"],
 };
 
-/** Only the plan's time is known. A summary is not a live report from the agent. */
+/** The time the finished text first appeared, independent of the drawing. */
 function moment(at: number, english: boolean): string {
   const saved = new Date(at);
   const sameDay = saved.toDateString() === new Date().toDateString();
@@ -61,7 +61,7 @@ export function card(brief: Brief, at: number, english: boolean): string {
     <div class="summary-paper${cover === null ? " summary-text" : ""}">
       ${cover === null ? "" : `<figure aria-hidden="true">${cover}</figure>`}
       <div class="summary-list"><div class="lead"><h2>${escape(brief.title)}</h2>
-        <time datetime="${new Date(at).toISOString()}">${english ? "Plan updated" : "计划更新于"} ${escape(time)}</time>
+        <time datetime="${new Date(at).toISOString()}">${english ? "Summary" : "计划概览"} ${escape(time)}</time>
       </div><ul>${rows.join("")}</ul></div>
     </div></article>`;
 }

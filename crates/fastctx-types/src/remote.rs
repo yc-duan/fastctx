@@ -626,6 +626,8 @@ pub enum RemoteCall {
     Open {
         #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
         mcp_off: std::collections::BTreeSet<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        private_chat: bool,
         agent: AgentName,
         town: Option<TownName>,
         text: String,

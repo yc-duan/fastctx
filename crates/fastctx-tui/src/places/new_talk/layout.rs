@@ -125,6 +125,10 @@ impl NewTalkPage {
                     rows.extend(project.record.machines.iter().take(height).map(|m| line(m.to_string())));
                 }
             }
+            Setting::Privacy => {
+                rows.push(line(ctx.words.pick("本次对话不交给记忆智能体。", "Exclude this chat from memory.").into()));
+                rows.push(line(ctx.words.pick("仍可查阅已有记忆。", "Existing memories stay available.").into()));
+            }
             Setting::Mcp => {
                 for server in &self.servers {
                     let state = if self.mcp_off.contains(&server.name) { "◦" } else { "•" };

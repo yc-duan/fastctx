@@ -223,6 +223,8 @@ pub fn fixtures() -> Fixtures {
     };
     let record = MachineLogins {
         background_codex: false,
+        codex_providers: false,
+        memory_dream: false,
         machine: machine.clone(),
         by_login: true,
         scan: Some(Scan {
@@ -353,6 +355,8 @@ pub fn fixtures() -> Fixtures {
     };
     let empty = MachineLogins {
         background_codex: false,
+        codex_providers: false,
+        memory_dream: false,
         machine: "laptop".parse().unwrap(),
         scan: Some(Scan {
             started_at: at,

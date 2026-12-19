@@ -208,10 +208,15 @@ async fn apply_inner(
                 node.residents.change_now(&node.world, id, |now| now.last_compacted = true)?;
             }
             if matches!(item.what, fastctx_types::session::What::Compaction)
-                && about.host.agent.as_str() == "codex"
+                && matches!(about.host.agent.as_str(), "codex" | crate::antigravity::HOST)
                 && about.world_managed()
             {
-                crate::context::compacted(node, id, &item.id)?;
+                let marker = if about.host.agent.as_str() == crate::antigravity::HOST {
+                    format!("acp-{}", event.at.as_nanosecond())
+                } else {
+                    item.id.clone()
+                };
+                crate::context::compacted(node, id, &marker)?;
             }
         }
         _ => {}

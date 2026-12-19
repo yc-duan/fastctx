@@ -40,13 +40,13 @@ impl Memories {
         paint::open_section(&mut rows, paint::section(heading, &ctx.look));
         let text = if migrating {
             w.pick(
-                "Codex 会先整理已有笔记，完成后再整理新对话。可以暂停，原件仍可导出。",
-                "Codex processes existing notes before new chats. You can pause and export the originals.",
+                "记忆智能体会先整理已有笔记，完成后再整理新对话。可以暂停，原件仍可导出。",
+                "The agent processes existing notes before new chats. You can pause and export the originals.",
             )
         } else {
             w.pick(
-                "让 Codex 整理对话。智能体可按需查阅个人及项目记忆，你可以核对出处、修订或删除。",
-                "Codex organizes chats. Your agents can look up personal and project memories. You can check sources, edit or delete any topic.",
+                "智能体可查阅个人及项目记忆。你可以随时修订或删除文章。",
+                "Your agents can look up personal and project memories. You can edit or delete any article.",
             )
         };
         paragraph(&mut rows, text, Role::Text);
@@ -54,8 +54,8 @@ impl Memories {
         paragraph(
             &mut rows,
             w.pick(
-                "选择自有电脑上已开启工作台的 Codex 登录。整理会使用该登录的额度。",
-                "Choose a Codex workbench login on your own computer. This uses its allowance.",
+                "选择自有电脑上已开启工作台的 工作台登录。整理会使用该登录的额度。",
+                "Choose a workbench login on your own computer. This uses its allowance.",
             ),
             Role::Muted,
         );

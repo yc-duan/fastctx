@@ -55,9 +55,7 @@
 .mem-account > span,
 .mem-toggle,
 .mem-project,
-.mem-origin,
-.mem-action,
-.mem-sources > blockquote a {
+.mem-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -66,8 +64,7 @@
   min-width: 0;
 }
 .mem-action,
-.mem-project,
-.mem-origin {
+.mem-project {
   border-radius: var(--radius-m);
   transition: background-color var(--hover) var(--ease), color var(--hover) var(--ease);
 }
@@ -79,8 +76,7 @@
   background: none;
 }
 .mem-action:hover,
-.mem-project:hover,
-.mem-origin:hover {
+.mem-project:hover {
   background: var(--fill-strong);
   color: var(--text-strong);
 }
@@ -203,24 +199,6 @@
   white-space: pre-wrap;
   user-select: text;
 }
-.mem-origin {
-  padding: 0 4px;
-  gap: 5px;
-}
-.mem-origin[aria-expanded=true] .glyph:last-child {
-  rotate: 180deg;
-}
-.mem-sources > blockquote {
-  background: var(--fill);
-  border-radius: var(--radius-m);
-  padding: 12px 16px 8px;
-  margin: var(--space-1) 0 0;
-}
-.mem-sources > blockquote > div {
-  color: var(--text-2);
-  margin-bottom: 4px;
-}
-.mem-sources > blockquote a,
 .mem-login-info a {
   color: var(--accent-bright);
 }

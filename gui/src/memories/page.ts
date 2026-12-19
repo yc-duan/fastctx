@@ -19,9 +19,8 @@ import { Desk, structure } from "./desk";
 import { phase } from "./migration";
 import type { Chapter } from "./activity";
 import { setup } from "./setup";
+import { configureDream, configureProject } from "./schedule";
 import { editor } from "./editor";
-import { original, showOriginal, type ReadNote } from "./original";
-import type { Bookmark, MemoryNavigation } from "./visit";
 import { Archive } from "./archive";
 import { filterName, matches, type Filter } from "./collection";
 import { Articles } from "./articles";
@@ -30,13 +29,12 @@ import { menu, nameOf, reason, type Account, type NamedOverview, type Words } fr
 export interface Endpoint {
   ask: Ask;
   watch?: typeof watch;
-  note?: ReadNote;
 }
-const endpoint: Endpoint = { ask, watch, note: original };
+const endpoint: Endpoint = { ask, watch };
 
-export function memoryPage(holder: HTMLElement, store: Store, confirm: Confirm, english: boolean, api = endpoint, visit?: MemoryNavigation): () => void {
+export function memoryPage(holder: HTMLElement, store: Store, confirm: Confirm, english: boolean, api = endpoint): () => void {
   const t: Words = (zh, en) => english ? en : zh;
-  let account = visit?.returning?.account ?? "";
+  let account = "";
   let scope = "";
   let page: Page | null = null;
   holder.classList.add("mem-page");
@@ -60,8 +58,7 @@ export function memoryPage(holder: HTMLElement, store: Store, confirm: Confirm, 
     if (scope !== next) {
       page?.leave();
       scope = next;
-      page = new Page(holder, selected.reader, t, confirm, api, selected.supported, selected.key, visit);
-      if (visit) visit.returning = null;
+      page = new Page(holder, selected.reader, t, confirm, api, selected.supported);
       page.select(users.map((u) => u.reader), (i) => {
         account = users[i]!.key;
         sync();
@@ -95,7 +92,6 @@ class Page implements Account {
   private filter: Filter = "all";
   private related: number | null = null;
   private readonly archive: Archive;
-  private returning: Bookmark | null = null;
   private identity: HTMLElement | null = null;
   private active = true;
   private authority = 0;
@@ -113,14 +109,14 @@ class Page implements Account {
   private readonly find = (selector: string) => this.root.querySelector<HTMLElement>(selector)!;
 
   constructor(holder: HTMLElement, readonly reader: Reader, readonly t: Words, private readonly confirm: Confirm, private readonly api: Endpoint,
-    private readonly supported: boolean, private readonly accountKey: string, visit?: MemoryNavigation) {
+    private readonly supported: boolean) {
     this.root.className = "mem-desk";
     this.root.innerHTML = structure(t);
     this.desk = new Desk(this.root, t, supported);
     this.chat = new OrganizerChat(this.root, reader, api.ask, t, () => this.refresh());
-    if (import.meta.env.DEV && !visit?.returning && !api.watch) {
+    if (import.meta.env.DEV && !api.watch) {
       const chapter = new URLSearchParams(location.search).get("chapter");
-      if (chapter === "activity" || chapter === "agents" || chapter === "config") this.desk.turn(chapter);
+      if (chapter === "activity" || chapter === "dream" || chapter === "agents" || chapter === "config") this.desk.turn(chapter);
     }
     holder.replaceChildren(this.root);
     this.archive = new Archive(this.find(".mem-book"), t, () => this.list());
@@ -135,26 +131,7 @@ class Page implements Account {
       tabs[next]?.click();
       this.root.querySelector<HTMLElement>(".mem-chapters [aria-selected=true]")?.focus();
     };
-    if (visit?.returning?.account === accountKey && supported) {
-      this.returning = visit.returning;
-      this.project = this.returning.project;
-    }
     this.root.addEventListener("click", (event) => {
-      const cite = (event.target as Element).closest<HTMLAnchorElement>("[data-citation]");
-      if (visit && cite && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-        event.preventDefault();
-        const shelf = this.articles;
-        const index = Number(cite.dataset.citation);
-        const proof = shelf?.article?.evidence[index];
-        if (shelf?.article && proof?.address && shelf.proof && this.current()) {
-          visit.open(proof.address, proof.turn, {
-            account: this.accountKey, project: this.project, version: shelf.book.version, topic: shelf.article.id,
-            citation: index, query: this.findInput().value, filter: this.filter, ...this.archive.position(),
-            ...(shelf.search?.stage === "done" ? { matches: Array.from(shelf.search.matches) } : {}),
-          });
-        }
-        return;
-      }
       const button = (event.target as Element).closest<HTMLButtonElement>("[data-mem]");
       if (button && !button.disabled) this.click(button, button.dataset.mem!);
     });
@@ -220,7 +197,6 @@ class Page implements Account {
   private withdraw(message: string): void {
     this.authority++;
     this.blocked = true;
-    this.returning = null;
     this.follow?.stop();
     this.stopRetry?.();
     window.clearTimeout(this.timeout);
@@ -267,8 +243,9 @@ class Page implements Account {
   }
 
   online(names: string[]): void {
-    const machine = this.overview?.settings?.runner.machine;
-    const changed = machine && this.seenOnline.includes(machine) !== names.includes(machine);
+    const settings = this.overview?.settings;
+    const computers = [settings?.runner, this.overview?.dream?.schedule?.runner, ...Object.values(settings?.by_project ?? {})];
+    const changed = computers.some(r => r && this.seenOnline.includes(r.machine) !== names.includes(r.machine));
     this.seenOnline = names;
     if (changed && this.supported) this.draw();
   }
@@ -305,7 +282,7 @@ class Page implements Account {
       if (piece.kind === "reload") this.fresh = true;
       if (piece.kind === "changed") {
         if (piece.key.startsWith("dialogue/")) this.chat.changed(piece.key);
-        else if (piece.key !== "settings" && piece.key !== "status" && piece.key !== this.project) return;
+        else if (!["settings", "status", "dream", this.project].includes(piece.key) && !piece.key.startsWith("worker/")) return;
       }
       this.refresh();
     }, (error) => this.problem(reason(error, this.t)));
@@ -398,7 +375,6 @@ class Page implements Account {
     this.problem("");
     this.overview = this.visibleProjects(view);
     if (this.book !== book) {
-      if (this.sheet?.dialog.classList.contains("mem-original")) this.sheet.dismiss();
       const previous = this.articles;
       this.book = book;
       const current = () => this.current() && this.authority === authority && this.book === book;
@@ -407,18 +383,7 @@ class Page implements Account {
         this.articles.restore(previous);
         previous.dispose();
       }
-      const mark = this.returning;
-      this.returning = null;
-      if (mark?.project === key) {
-        const head = book.entries.find((entry) => entry.id === mark.topic);
-        const unchanged = mark.version === book.version;
-        if (head) {
-          this.filter = unchanged ? mark.filter : "all";
-          this.findInput().value = unchanged ? mark.query : "";
-          this.articles.filter(this.findInput().value, unchanged ? mark.matches : undefined);
-          this.archive.restore(this.articles, head, mark);
-        } else this.desk.message(this.t("这篇记忆已不在档案中。", "This article is no longer in the archive."));
-      } else this.articles.filter(this.findInput().value);
+      this.articles.filter(this.findInput().value);
     }
     this.draw();
     if (this.related !== null) this.openRelated();
@@ -464,8 +429,8 @@ class Page implements Account {
     const view = this.overview;
     const machine = view?.settings?.runner.machine;
     const offline = !!machine && !this.seenOnline.includes(machine);
-    this.desk.paint(view, this.book, offline, this.saving);
-    this.chat.update(view, offline);
+    this.desk.paint(view, this.book, offline, this.saving, this.seenOnline);
+    this.chat.update(view, this.seenOnline);
     this.find(".mem-introductory").hidden = this.blocked;
     const legacy = this.find(".mem-classic");
     if (!this.supported || view?.intake?.used_classic) {
@@ -503,7 +468,6 @@ class Page implements Account {
 
   private choose(key: string, related: number | null = null): void {
     this.desk.turn("archive");
-    this.returning = null;
     this.archive.reset();
     this.related = related;
     this.filter = "all";
@@ -556,6 +520,31 @@ class Page implements Account {
     }
     if (!view) return;
     if (act === "organizer") { this.chat.open(button.dataset.go ?? "personal"); return; }
+    if (act === "dream-setup" && view.dream) { this.sheet = configureDream(this, view.dream); return; }
+    if (act.startsWith("dream-") && view.dream && !this.saving) {
+      const expected = view.dream.version;
+      const on = !view.dream.schedule?.on;
+      const change = act === "dream-auto" ? { action: "enable" as const, on }
+        : { action: (act === "dream-run" ? "request" : "cancel") as "request" | "cancel" };
+      void this.save({ action: "dream", expected, change }).catch(error => this.problem(reason(error,t)));
+      return;
+    }
+    if (act === "project-add") {
+      menu.open(button, t("选择项目", "Choose a project"), view.projects.map(p => ({
+        act: p.id, label: nameOf(view, p.id, t), checked: !!view.settings?.by_project?.[p.id],
+      })), key => {
+        if (this.current() && this.overview?.projects.some(p => p.id === key))
+          this.sheet = configureProject(this, this.overview, key);
+      });
+      return;
+    }
+    if ((act === "project-edit" || act === "project-default") && view.version !== null) {
+      const project = button.dataset.go!;
+      if (act === "project-edit") this.sheet = configureProject(this, view, project);
+      else void this.save({ action: "project_runner", expected: view.version, project, runner: null })
+        .catch(error => this.problem(reason(error,t)));
+      return;
+    }
     if (act === "setup") { this.sheet = setup(this, view); return; }
     if (act === "auto" && view.version !== null) {
       const expected = view.version;
@@ -620,15 +609,6 @@ class Page implements Account {
       menu.open(button, t("查看范围", "Scope"), ["personal", ...view.projects.map((p) => p.id)].map((key) => ({
         act: key, label: nameOf(view, key, t), checked: key === this.project,
       })), (key) => this.choose(key));
-    } else if (act === "original") {
-      const shelf = this.articles;
-      const source = shelf?.article?.evidence[Number(button.dataset.at)];
-      if (source?.origin?.kind !== "history" || shelf?.selected !== id) return;
-      if (!this.api.note) {
-        this.problem(t("原文暂不可用。", "The original is unavailable."));
-        return;
-      }
-      this.sheet = showOriginal(book, source, this.api.note, t, () => this.current() && this.articles === shelf);
     } else if (act === "scan") {
       void this.articles?.scan();
     } else if (act === "add") this.sheet = editor(this, book);
@@ -642,7 +622,7 @@ class Page implements Account {
     const label = entry?.title ?? nameOf(view, book.key, t);
     const items = entry ? [
       { act: "edit", icon: "edit" as const, label: t("修订", "Edit") },
-      { act: "delete", icon: "trash" as const, danger: true, label: t("忘记", "Forget") },
+      { act: "delete", icon: "trash" as const, danger: true, label: t("删除", "Delete") },
     ] : [
       { act: "all", icon: "save" as const, label: t("导出当前记忆", "Export collection") },
       { act: "reload", icon: "regenerate" as const, label: t("刷新", "Refresh") },
@@ -662,8 +642,8 @@ class Page implements Account {
         const what: Edit = entry ? { action: "delete", key: book.key, expected: book.version, id: entry.id }
           : { action: "clear", key: book.key, expected: book.version };
         this.cancelQuestion = this.confirm.question({
-          title: entry ? t(`忘记「${label}」？`, `Forget “${label}”?`) : t(`清空「${label}」？`, `Clear “${label}”?`),
-          what: t("删除的记忆不会再被引用。来源原文会保留。", "These memories will no longer be recalled. Sources are kept."),
+          title: entry ? t(`删除「${label}」？`, `Delete “${label}”?`) : t(`清空「${label}」？`, `Clear “${label}”?`),
+          what: t("只删除所选记忆，原对话保持不变。", "Only the selected memories will be deleted. Conversations are unchanged."),
           go: t("删除", "Delete"), act: () => this.save(what), done: () => {},
         });
       }

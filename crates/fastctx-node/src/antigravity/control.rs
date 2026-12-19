@@ -310,7 +310,8 @@ async fn fork(node: &Arc<Node>, source: &About, through: Option<String>, side: b
         Origin::User,
         source.host.agent.as_str(),
         source.home.as_deref(),
-    );
+    )
+    .private_chat(source.private_chat);
     let options = crate::session_options::load(node, parent).await?;
     crate::session_options::keep(node, &id, &options).await?;
     crate::focus::open(node, &node.world.conversation(&id), &source.acting, &source.focus).await?;
@@ -331,6 +332,7 @@ async fn fork(node: &Arc<Node>, source: &About, through: Option<String>, side: b
     let about = About {
         forked_from: Some(Address { machine: node.machine(), resident: parent.clone() }),
         side,
+        private_chat: source.private_chat,
         mcp_off: source.mcp_off.clone(),
         idle_compaction: Default::default(),
         id: id.clone(),

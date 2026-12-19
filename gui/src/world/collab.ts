@@ -59,14 +59,10 @@ export interface PresetTexts {
   prompt: string;
 }
 
-/** The World's text for callers as it reads for a callee in `agent`'s host,
- *  as the node words it (`collab_presets::in_host`): written of GPT, run by
- *  Codex, it names Claude, run by Claude Code, for a login of Claude Code's,
- *  and Gemini, run by Antigravity, for one of Antigravity's. An account's
- *  own text is never put through this. */
+/** Translate only built-in prompts, including those from older nodes. */
 export const inHost = (text: string, agent: string): string => {
   const named = agent === "claude" ? ["Claude", "Claude Code"] : agent === "antigravity" ? ["Gemini", "Antigravity"] : null;
-  return named ? text.replaceAll("GPT, run by Codex", `${named[0]}, run by ${named[1]}`).replaceAll("unless you are GPT too", `unless you are ${named[0]} too`) : text;
+  return named ? text.replaceAll("an agent run by Codex", `${named[0]}, run by ${named[1]}`).replaceAll("GPT, run by Codex", `${named[0]}, run by ${named[1]}`).replaceAll("unless you are GPT too", `unless you are ${named[0]} too`) : text;
 };
 
 /** The preset `callee` is. */

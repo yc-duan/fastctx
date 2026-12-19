@@ -15,13 +15,15 @@ pub(super) struct Wake {
     pub ticket: Option<Ticket>,
     pub importing: bool,
     pub owner: Option<super::mail::Incoming>,
+    pub suggestions: Vec<fastctx_types::memories::dialogue::Suggestion>,
     pub plan_changed: bool,
 }
 
 impl Wake {
     pub fn activity(&self) -> fastctx_types::memories::WorkSource {
         use fastctx_types::memories::{SourceKind, WorkSource};
-        let kind = if self.importing { SourceKind::Note } else { SourceKind::Conversation };
+        let kind =
+            if self.importing || !self.suggestions.is_empty() { SourceKind::Note } else { SourceKind::Conversation };
         WorkSource { project: self.project.as_ref().map(|p| p.id.clone()), kind, direct: self.owner.is_some() }
     }
 
@@ -32,6 +34,7 @@ impl Wake {
     pub fn valid(&self, node: &Node, library: &Library) -> bool {
         library.current(node)
             && library.runner()
+            && library.assigned(self.key())
             && library.scope(self.project.as_ref().map(|p| &p.name)) == Some(self.project.clone())
             && self.source.as_ref().is_none_or(|s| s.still_owned(node, library))
     }
@@ -89,6 +92,7 @@ pub(super) async fn current(
         ticket: Some(Ticket { name, checkpoint }),
         importing: false,
         owner: None,
+        suggestions: Vec::new(),
         plan_changed,
     }))
 }

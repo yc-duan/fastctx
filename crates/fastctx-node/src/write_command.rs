@@ -54,6 +54,7 @@ pub(crate) async fn write(
     .map_err(|error| Failure::new(format!("writing: {error}")))?
     .map_err(|error| Failure::new(format!("writing: {error}")))?;
     let (outcome, recorded) = result;
+    crate::memories::files::after_write(node, &outcome);
     if let Some(path) = record_path {
         let emitting = node.clone();
         let record = fastctx_platform::task::spawn_blocking(move || {

@@ -22,10 +22,12 @@ fn run(world: WorldDir, grant: String, code: String, handle: tokio::runtime::Han
     context.with(|ctx| {
         let load = Function::new(ctx.clone(), move |name: String, data: String| -> String {
             let read = || -> Result<String, String> {
-                if !matches!(name.as_str(), "browse" | "read" | "revise" | "remove" | "select_archive")
-                    || data.len() > 65536
+                let dream = std::env::var("FASTCTX_ARCHIVE_ROLE").as_deref() == Ok("dream");
+                if matches!(name.as_str(), "run" | "complete_migration" | "reply")
+                    || !fastctx_types::memories::archive_tools(dream).contains(&name.as_str())
+                    || data.len() > fastctx_types::memories::TOOL_BYTES
                 {
-                    return Err("use a supported archive operation of at most 64 KiB".into());
+                    return Err("use a supported archive operation within the request size limit".into());
                 }
                 if began.elapsed() > Duration::from_secs(35) {
                     return Err("save the next cursor and continue the scan".into());

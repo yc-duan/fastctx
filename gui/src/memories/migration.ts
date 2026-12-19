@@ -21,12 +21,12 @@ export function firstUse(view: Overview | null, t: Words, saving: boolean): stri
   const title = migrate ? t("从笔记到记忆", "From notes to memory") : t("让对话接续下去", "Pick up where you left off");
   const detail = migrate
     ? t(
-        "Codex 会先把已有笔记整理成主题，供新对话查阅。",
-        "Codex first organizes your classic notes into topics for future chats.",
+        "智能体会先把已有笔记整理成主题，供新对话查阅。",
+        "The agent first organizes your classic notes into topics for future chats.",
       )
     : t(
-        "Codex 会整理你的偏好、决定和项目经验，新对话可按主题查阅原话。",
-        "Codex organizes your preferences, decisions and project experience so new chats can look up the original words by topic.",
+        "智能体会整理你的偏好、决定和项目经验，新对话可按主题查阅档案。",
+        "Your memory agent organizes your preferences, decisions and project experience so new chats can look up articles by topic.",
       );
   const counts = migrate
     ? `<dl class="mem-tally">
@@ -42,7 +42,7 @@ export function firstUse(view: Overview | null, t: Words, saving: boolean): stri
               "可继续使用经典笔记。开始迁移后无法切回，原件仍可导出。",
               "You can keep using classic notes. Starting migration is permanent. You can still export the originals.",
             )
-          : t("记忆默认关闭，开启后可随时修改或删除。", "Off by default. You can review, correct or forget a memory at any time.")
+          : t("记忆默认关闭，开启后可随时修改或删除。", "Off by default. You can edit or delete an article at any time.")
       }</p>
       <button class="sheet-go mem-begin" type="button" data-mem="setup" ${saving ? "disabled" : ""}>
         ${migrate ? t("迁移到记忆", "Migrate to memory") : t("设置记忆智能体", "Set up memory")}</button>

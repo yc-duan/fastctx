@@ -21,7 +21,8 @@ export interface Waiting {
 
 /** A waiting block, for where a page's or a section's content will be. */
 export function waiting({ label, shape = "lines", rows = 3 }: Waiting): string {
-  return `<div class="wait-block" role="status" aria-live="polite" aria-busy="true"><p class="wait-said">${dots()}<span>${escape(label)}</span></p>${drawn(shape, rows)}</div>`;
+  const hint = shape === "none" ? `<p class="wait-said">${dots()}<span>${escape(label)}</span></p>` : "";
+  return `<div class="wait-block" role="status" aria-label="${escape(label)}" aria-live="polite" aria-busy="true">${hint}${drawn(shape, rows)}</div>`;
 }
 
 /** Waiting said within a line, or in a bar of facts. */

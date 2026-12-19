@@ -17,7 +17,7 @@ import type { Address } from "../world/wire";
 import { CollabPage } from "./collab-page";
 import { glyph } from "../conversation/glyphs";
 import { taskSettings } from "./task-settings";
-import type { Publication } from "../world/background";
+import type { CardDelivery } from "../world/background";
 import { GoalBar } from "./goal-bar";
 import { GoalPage } from "./goal-page";
 import { HistoryBrowser } from "../history/browser";
@@ -42,7 +42,7 @@ export const PART = { home: "part:home", goal: "part:goal", files: "part:files",
 export interface PartsContext {
   host: "claude" | "codex";
   seams: SideSeams;
-  brief?(item: Publication | null): void;
+  brief?(item: CardDelivery | null): void;
   english?: boolean;
   /** Says a line beside the input, as the page does. */
   say(text: string, detail?: string): void;
@@ -143,7 +143,6 @@ export class SideParts implements PartSet {
   private readonly agentsPage: CollabPage;
   private readonly goalPage: GoalPage;
   private readonly goalButton = document.createElement("button");
-  private publication: Publication | null = null;
   private goalAvailable = false;
   private readonly filesPage: SideFiles | null = null;
   private readonly planPage: PlanPage;
@@ -280,8 +279,7 @@ export class SideParts implements PartSet {
     this.goalsEnabled(!seams.noGoal);
     if (seams.tasks && !ONLY) {
       this.stops.push(taskSettings(seams.tasks, !!context.english, this.planPage.element, this.goalPage.element, (item) => {
-        this.publication = item;
-        this.showBrief();
+        this.context.brief?.(item);
       }));
     }
     this.drawTeam();
@@ -436,15 +434,9 @@ export class SideParts implements PartSet {
    *  what it asks. */
   private plan(plan: PlanShown | null): void {
     this.shownPlan = plan;
-    this.showBrief();
     this.tell("plan");
     this.planPage.show(plan ?? { source: null, version: 0, when: "" });
     this.home.plan(plan?.source ?? null, plan?.source ? planShape(plan.source) : null);
-  }
-
-  private showBrief(): void {
-    const item = this.publication;
-    this.context.brief?.(item?.brief && item.version === this.shownPlan?.version ? item : null);
   }
 
   private hasGoalBar(): boolean {

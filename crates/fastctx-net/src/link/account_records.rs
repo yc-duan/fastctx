@@ -70,6 +70,9 @@ impl Link {
         .await
         .map_err(|late| late.to_string())?
         .ok_or_else(|| words::disconnected(self.inner.not_connected()))?;
+        if matches!(request, Request::BriefPage { .. }) && !self.view().plan_card_history {
+            return Err("update the hub to read earlier plan cards".into());
+        }
         if fastctx_types::background::private_kind(request.kind()) && !self.view().background_codex {
             return Err(fastctx_types::background::UPGRADE.into());
         }
@@ -223,12 +226,6 @@ impl RecordWatch {
             loop {
                 tokio::select! {
                     changed = self.changes.recv() => match changed {
-                        // Removing a source also changes which citations
-                        // the hub can return, without editing the directory.
-                        Ok(Some(change)) if self.kind == fastctx_types::memories::KIND
-                            && change.account == self.account
-                            && change.metadata.kind == fastctx_types::owned_records::KIND
-                            && change.metadata.deleted => return Ok(Watched::Reload),
                         Ok(Some(change)) if self.kind == fastctx_types::background::BRIEF
                             && change.account == self.account
                             && ((change.metadata.kind == fastctx_types::background::SETTINGS

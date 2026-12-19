@@ -133,16 +133,12 @@ impl Research {
             let boundary = passage.text.floor_char_boundary(12_000.min(passage.text.len()));
             let part = &passage.text[..boundary];
             let continued = boundary < passage.text.len();
-            let mut row = json!({"at":e.at,"turn":e.turn,"speaker":speaker,"index":scan.position,"text":part,"continued":continued});
+            let row = json!({"at":e.at,"turn":e.turn,"speaker":speaker,"index":scan.position,"text":part,"continued":continued});
             let bytes = row.to_string().len() + 40;
             if !rows.is_empty() && size + bytes > PAGE {
                 break;
             }
             size += bytes;
-            {
-                let proof = Passage { evidence: e.clone(), text: part.to_owned() };
-                row["passage"] = json!(self.remember_in(source.key(), proof, Some(source.clone())));
-            }
             rows.push(row);
             scan.selected = continued;
             if continued {

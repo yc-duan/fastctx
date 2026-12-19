@@ -3,6 +3,7 @@ import { bytesSaid } from "../bytes";
 import type { Context } from "./context";
 import { edit, value } from "./editor";
 import { scale } from "../film/scale";
+import { usesMemories } from "./shared";
 
 export async function clearHistory(ctx: Context, only: CopyHeld[] | null, changed: () => void): Promise<void> {
   const { t, view, options } = ctx;
@@ -17,11 +18,13 @@ export async function clearHistory(ctx: Context, only: CopyHeld[] | null, change
       return;
     }
     const bytes = bytesSaid(count.bytes);
+    const hub = options.store.world.peek()?.accounts.hubs.find((h) => h.hub === ctx.login.hub);
+    const memory = usesMemories(hub, ctx.login.account);
     options.confirm.ask({
       title: t("清理本机历史缓存", "Clear cached history"),
       what: t(
-        `仅清理这台设备上 ${count.scopes} 段对话的缓存，约 ${bytes}。对话、笔记、计划和原件都会保留。再次打开时需要来源电脑在线。`,
-        `Remove about ${bytes} of cached history for ${count.scopes} conversations on this device. Conversations, notes, plans and files are kept. You’ll need the source online to reload these pages.`
+        `仅清理这台设备上 ${count.scopes} 段对话的缓存，约 ${bytes}。对话、${memory ? "记忆" : "笔记"}、计划和原件都会保留。再次打开时需要来源电脑在线。`,
+        `Remove about ${bytes} of cached history for ${count.scopes} conversations on this device. Conversations, ${memory ? "memories" : "notes"}, plans and files are kept. You’ll need the source online to reload these pages.`
       ),
       go: t("清理缓存", "Clear cache"),
       gentle: true,

@@ -89,7 +89,8 @@
   font-family: var(--font-emphasis);
 }
 .brief .h .fl-clay {
-  fill: var(--accent);
+  fill: currentColor;
+  color: inherit;
 }
 .brief .w .fl-graphite {
   fill: var(--text-3);

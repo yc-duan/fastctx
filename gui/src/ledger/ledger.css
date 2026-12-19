@@ -700,7 +700,7 @@
   animation: wait-in var(--settle) var(--ease-out) var(--wait-delay) both;
 }
 .lg-quota .lg-cell {
-  min-block-size: calc(2lh + 2px);
+  block-size: calc(2lh + 2px);
   align-content: start;
 }
 .lg-unknown {
@@ -843,14 +843,11 @@
   display: block;
   margin-top: 2px;
   color: var(--text-3);
-  /* A long machine name wraps under the login rather than running into the
-     next column. */
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.lg-who small > span {
-  display: inline-block;
-}
+
 .lg-row-end {
   justify-self: end;
   visibility: hidden;
@@ -1974,4 +1971,55 @@
 }
 @container ledger (width < 36em) {
   .lg-model-windows { grid-column: 1 / -1; }
+}
+
+/* A reading, a pending field and a failed refresh use the same two
+   baselines. Keep the action at the same edge when it changes to Retry. */
+.lg-quota .lg-row .lg-who {
+  block-size: calc(2lh + 2px);
+}
+.lg-quota .lg-row .lg-who :is(b, small),
+.lg-quota .lg-row .lg-cell > small,
+.lg-quota .lg-model-windows > span > small {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lg-quota .lg-row-end {
+  min-height: 2.25em;
+  display: inline-flex;
+  align-items: center;
+}
+.lg-quota .lg-unknown {
+  min-width: 0;
+  line-height: inherit;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lg-quota .lg-model-windows:not(.lg-api) {
+  display: flex;
+  align-items: flex-start;
+  min-height: calc(3lh + var(--space-1) + 2px);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.lg-quota .lg-model-windows:not(.lg-api) > span {
+  flex: 1 0 min(100%, 10em);
+  display: flex;
+  flex-direction: column;
+}
+.lg-quota .lg-model-windows .lg-cell { width: 100%; }
+.lg-quota .lg-api {
+  color: var(--text-2);
+  white-space: normal;
+  display: block;
+}
+@container ledger (width < 36em) {
+  .lg-quota .lg-row-end {
+    min-height: 40px;
+    align-self: center;
+  }
 }

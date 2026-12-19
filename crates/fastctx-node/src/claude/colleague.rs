@@ -78,6 +78,7 @@ pub(crate) async fn born(
         }
     };
     let options = fastctx_types::agents::SessionOptions {
+        private_chat: false,
         mcp_off: Default::default(),
         reasoning_effort: crate::logins::models::effort_for(&model, started.callee.effort.clone()),
         model: Some(model),
@@ -107,6 +108,7 @@ pub(crate) async fn born(
     let about = About {
         side: false,
         forked_from: None,
+        private_chat: false,
         mcp_off: Default::default(),
         idle_compaction: Default::default(),
         id: id.clone(),

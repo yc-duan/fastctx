@@ -128,6 +128,8 @@ export interface ShownAttachment {
 }
 
 export type Entry = {
+  /** Time of the first event for placement among display-only cards. */
+  startedAt?: number;
   stamp: number;
   /** Where in its fold the event that made it, or last placed it, was. */
   at: number;
@@ -434,7 +436,10 @@ export class Fold {
     entry.stamp = ++this.clock;
     entry.at = this.current;
     const when = start !== undefined && Number.isFinite(start) ? start : this.readingAt;
-    if (Number.isFinite(when)) this.startByKey.set(entry.key, when);
+    if (Number.isFinite(when)) {
+      this.startByKey.set(entry.key, when);
+      entry.startedAt = when;
+    }
     // Told late, ahead of the records this fold was made from: it stands
     // where it happened among them, not after all of them, so what is shown
     // as it happens is in the order its record will be.
@@ -2454,5 +2459,5 @@ function askedText(words: string, questions: Asked[]): string {
 
 /** What was asked without stopping, as words said to the user. */
 function askedSay(entry: Extract<Entry, { kind: "question" }>): Say {
-  return { kind: "say", key: entry.key, item: entry.item, turn: entry.turn, stamp: entry.stamp, at: entry.at, time: null, text: entry.text, status: "info", attachments: [] };
+  return { kind: "say", key: entry.key, item: entry.item, turn: entry.turn, stamp: entry.stamp, at: entry.at, time: entry.startedAt ?? null, text: entry.text, status: "info", attachments: [] };
 }

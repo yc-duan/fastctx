@@ -20,7 +20,6 @@ import { Film } from "../film/film";
 import type { Built, Shape } from "../film/reel";
 import { HistoryFeature, type FeatureFrame } from "./history-feature";
 import { historyFilm } from "../film/history";
-import type { MemoryNavigation } from "../memories/visit";
 import { memoryPage, type Endpoint as MemoryEndpoint } from "../memories/page";
 import { watchFilm } from "../film/theater";
 
@@ -30,7 +29,6 @@ const COLLABORATION_READY = true;
 
 export interface FeaturesOptions {
   memory?: MemoryEndpoint | undefined;
-  visit?: MemoryNavigation;
   store: Store;
   words: FeaturesWords;
   homeWords: HomeWords;
@@ -192,7 +190,7 @@ export class FeaturesPage implements Page {
       this.dropFilms();
       this.body.className = "features-body scroller";
       if (next === "account") {
-        close = memoryPage(this.body, store, confirm, english, this.options.memory, this.options.visit);
+        close = memoryPage(this.body, store, confirm, english, this.options.memory);
         this.replayFilm = () => this.watch((shape) => historyFilm(words.history.film, shape), words.history.name);
       } else {
         const feature = new HistoryFeature(this.frame(), next === "alone" ? null : "none");

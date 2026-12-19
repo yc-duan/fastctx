@@ -151,7 +151,7 @@ button.stg-disk-row:not(:disabled):is(:hover, :focus-visible) .stg-verb {
 }
 .stg-errors {
   color: var(--stg-danger);
-  margin-bottom: var(--space-5);
+  margin-top: var(--space-5);
   overflow-wrap: anywhere;
 }
 .stg-errors summary {

@@ -29,6 +29,8 @@ pub(super) struct Stored {
     #[serde(default)]
     mcp_off: std::collections::BTreeSet<String>,
     #[serde(default)]
+    private_chat: bool,
+    #[serde(default)]
     idle_compaction: crate::logins::idle::IdleChoice,
     #[serde(default)]
     home: Option<std::path::PathBuf>,
@@ -69,6 +71,7 @@ impl TryFrom<Stored> for About {
             acting,
             focus: stored.focus,
             mcp_off: stored.mcp_off,
+            private_chat: stored.private_chat,
             idle_compaction: stored.idle_compaction,
             home: stored.home,
             login: stored.login,

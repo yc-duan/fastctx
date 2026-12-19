@@ -176,7 +176,7 @@ impl TalkPage {
         let mut subs: Vec<Sub> = self.goal_sub(ctx).into_iter().collect();
         subs.extend(self.beside_subs(ctx));
         if top && self.held_by_world && self.gone.is_none() {
-            subs.extend(crate::plan_brief::subscribe(ctx, &self.address));
+            subs.extend(self.summary.following(ctx, &self.address, self.transcript.first_time()));
         }
         if !self.held_by_world || self.shared.off || self.gone.is_some() {
             return subs;

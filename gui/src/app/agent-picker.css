@@ -209,15 +209,23 @@ button.agent-machine:hover,
   grid-area: login;
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   column-gap: var(--space-2);
   min-width: 0;
 }
-.agent-row-who { min-width: 0; }
+.agent-row-who, .agent-row-plan, .agent-row-note, .agent-limit-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-row-who { flex: 1 1 auto; }
+.agent-row-plan { flex: none; max-width: 42%; }
+.agent-row .agent-row-plan.directory { flex: 0 1 auto; }
 .agent-row-plan, .agent-row-note { color: var(--text-3); font-size: var(--size-fine); }
 .agent-row-plan:not(.directory) { margin-left: auto; }
 .agent-row-note { grid-area: note; }
-.agent-row-note.caution { color: var(--caution); }
+.agent-row-note.caution { color: var(--accent-bright); }
 .agent-row-note.credits { color: var(--accent-bright); }
 .agent-row-limits {
   grid-area: limits;
@@ -297,5 +305,23 @@ button.agent-machine:hover,
   .agent-row { column-gap: var(--space-1); }
   .agent-row-limits { gap: var(--space-1) var(--space-2); }
   .agent-limit { gap: 4px; }
-  .agent-machine-note { white-space: normal; overflow-wrap: anywhere; }
+  .agent-machine-note { max-width: 48%; }
+}
+
+/* Keep single-window pairs together. Only model groups stack on purpose. */
+.agent-row-limits:not(.grouped) { flex-wrap: nowrap; }
+.agent-row-limits:not(.grouped) .agent-limit-name { flex: none; }
+.agent-row-note:only-child { max-width: 100%; }
+.agent-row:has(.agent-row-note):not(:has(.agent-row-limits)) {
+  grid-template-areas: "login note tick";
+  grid-template-columns: minmax(0, 1fr) fit-content(48%) 16px;
+}
+@container logins (max-width: 30em) {
+  .agent-row:has(.agent-row-note):not(:has(.agent-row-limits)) {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    grid-template-areas: "login tick" "note note";
+  }
+  .agent-row-limits:not(.grouped) .agent-limit { flex: 1 1 0; }
+  .agent-row-limits:not(.grouped) .agent-limit:only-child { flex: 0 1 12em; }
+  .agent-row-limits.grouped .agent-limit { grid-template-columns: minmax(0, 1.2fr) minmax(1.2em, 1fr) minmax(2.9em, auto); }
 }

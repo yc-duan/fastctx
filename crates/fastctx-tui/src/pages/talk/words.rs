@@ -849,7 +849,7 @@ impl Words {
             GoalFact::QuotaUnknown => {
                 self.pick("宿主尚未确认可以正常使用额度", "The host has not confirmed that ordinary usage is allowed")
             }
-            GoalFact::Advice => self.pick("Codex 复核后给出了建议", "Codex suggested a next step"),
+            GoalFact::Advice => self.pick("复核智能体给出了建议", "The reviewer suggested a next step"),
             GoalFact::Stopped => {
                 return match self.lang {
                     Lang::Zh => format!("上一轮出错停下（{category}），重新开始"),

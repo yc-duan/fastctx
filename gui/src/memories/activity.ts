@@ -3,25 +3,28 @@ import { escape } from "../conversation/prose";
 import type { Activity, Collection, Overview } from "../world/memories";
 import { date, type Words } from "./shared";
 import { sourceOf } from "./migration";
+import { route } from "./runner";
 import { usage } from "./controls";
 import { archiveDrawing } from "./illustrations";
 import { dayBook, marks } from "./activity-art";
 import { ActivityPages, type Day, dayName, changed } from "./activity-pages";
 import "./activity.css";
 
-export type Chapter = "archive" | "agents" | "activity" | "config";
+export type Chapter = "archive" | "agents" | "activity" | "dream" | "config";
 
 export function chapters(t: Words, current: Chapter): string {
+  const symbols = ["journal", "agents", "steps", "clock", "tune"] as const;
   const items = [
     ["archive", t("记忆档案", "Archive")],
     ["agents", t("记忆智能体", "Agents")],
     ["activity", t("整理活动", "Activity")],
+    ["dream", "Dream"],
     ["config", t("设置", "Settings")],
   ];
   return items
     .map(
-      ([id, label]) =>
-        `<button type="button" id="mem-tab-${id}" data-mem="chapter" data-go="${id}" role="tab" aria-controls="mem-${id}" aria-selected="${id === current}" tabindex="${id === current ? 0 : -1}" class="segment${id === current ? " chosen" : ""}"><span>${label}</span><span class="mem-short-name">${id === "archive" ? t("档案","Archive") : id === "agents" ? t("智能体","Agents") : id === "activity" ? t("活动","Activity") : label}</span></button>`,
+      ([id, label], index) =>
+        `<button type="button" id="mem-tab-${id}" data-mem="chapter" data-go="${id}" aria-label="${label}" title="${label}" role="tab" aria-controls="mem-${id}" aria-selected="${id === current}" tabindex="${id === current ? 0 : -1}" class="segment${id === current ? " chosen" : ""}"><span>${label}</span>${glyph(symbols[index], 18)}<span class="mem-short-name">${id === "archive" ? t("档案","Archive") : id === "agents" ? t("智能体","Agents") : id === "activity" ? t("活动","Activity") : label}</span></button>`,
     )
     .join("");
 }
@@ -80,9 +83,9 @@ function events(day: Day, view: Overview, book: Collection | null, t: Words, lin
     while (end < rows.length && !changed(rows[end])) end++;
     const count = end - i;
     const unchanged = count === 1
-      ? `<div class="ma-quiet"><span>${t("已读，未改动", "Read without changes")}</span>${shared ? "" : `<span>${sourceOf(row.source, view, t)}</span>`}</div>`
+      ? `<div class="ma-quiet"><span>${t("未改动", "No changes")}</span>${shared ? "" : `<span>${sourceOf(row.source, view, t)}</span>`}</div>`
       : `<details class="ma-unchanged" data-keep="${escape(row.at)}">
-          <summary>${t(`${count} 条仅阅读`, `${count} reads without changes`)}${glyph("chevron", 14)}</summary>
+          <summary>${t(`${count} 条未改动`, `${count} unchanged`)}${glyph("chevron", 14)}</summary>
           ${rows.slice(i, end).map((one) => `<div>${time(one, t)}<span>${sourceOf(one.source, view, t)}</span></div>`).join("")}
         </details>`;
     html.push(`<li class="ma-read">${time(row, t)}${marks.read}${unchanged}</li>`);
@@ -103,7 +106,7 @@ function journal(days: Day[], rows: Activity[], t: Words, selected: number): str
         <span>${count}</span>${dayBook(count, writes, largest)}<span>${dayName(day, t, true)}</span></button>`;
   });
   const updates = rows.filter(changed).length;
-  const description = t(`${updates} 条有改动，${rows.length - updates} 条仅阅读`,
+  const description = t(`${updates} 条有改动，${rows.length - updates} 条未改动`,
     `${updates} with changes, ${rows.length - updates} read only`);
   return `<div class="ma-summary">
     <h2>${t(`最近 ${rows.length} 条记录`, rows.length === 1 ? "Latest activity" : `Last ${rows.length} events`)}</h2>
@@ -121,13 +124,13 @@ export function activity(view: Overview, book: Collection | null, t: Words, migr
 
   const summary = status?.import_complete && !migrating ? `<p class="mem-delivered">${glyph("check", 17)}${t("已从经典笔记迁移", "Migrated from classic notes")}</p>` : "";
   const meter = status && view.settings && !migrating ? usage(status, t) : "";
-  const working = active ? `<p class="mem-working" role="status">${glyph("codex", 21)}${t("正在整理", "Organizing")} ${sourceOf(active, view, t)}</p>` : "";
+  const working = active ? `<p class="mem-working" role="status">${glyph(route(view, active.project ?? "personal")?.host ?? "codex", 21)}${t("正在整理", "Organizing")} ${sourceOf(active, view, t)}</p>` : "";
   const { header, day, days, pager } = pages.display(rows, migrating, t);
   const results = day?.rows.length ? events(day, view, book, t, !migrating)
     : `<p class="mem-muted">${!rows.length ? t("有改动后会在这里显示。", "Changes will appear here.")
       : t("这天没有符合条件的记录。", "No matching entries on this day.")}</p>`;
   const list = `<div class="ma-chronicle">
-    ${header}${working}
+    ${header}${migrating ? "" : `<div class="ma-current">${working}</div>`}
     <div class="ma-scroll scroller" role="region" tabindex="0" aria-label="${t("整理记录", "Activity log")}" data-position="${pages.position}">${results}</div>
     ${pager}
   </div>`;

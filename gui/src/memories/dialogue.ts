@@ -1,3 +1,4 @@
+import { route, hostName } from "./runner";
 //! A private organizer is an account correspondent. The workspace owns
 //! rendering and input; this adapter supplies only the permitted messages.
 import { pageHead } from "../app/shell";
@@ -21,7 +22,11 @@ function identity(): string {
 
 export class OrganizerChat {
   private view: NamedOverview | null = null;
-  private offline = false;
+  private online: string[] = [];
+  private get offline(): boolean {
+    const runner = this.view && route(this.view, this.key);
+    return !!runner && !this.online.includes(runner.machine);
+  }
   private key = "";
   private generation = 0;
   private drafts = new Map<string, Draft>();
@@ -37,9 +42,9 @@ export class OrganizerChat {
   constructor(private readonly root: HTMLElement, private readonly reader: Reader, private readonly ask: Ask,
     private readonly t: Words, private readonly refresh: () => void) {}
 
-  update(view: NamedOverview | null, offline: boolean): void {
+  update(view: NamedOverview | null, online: string[]): void {
     this.view = view;
-    this.offline = offline;
+    this.online = online;
     if (!view?.settings) { this.clear(); return; }
     for (const key of this.drafts.keys()) if (!allowed(view, key)) this.drafts.delete(key);
     if (!this.key) return;
@@ -69,7 +74,7 @@ export class OrganizerChat {
     const draft: Draft = this.drafts.get(scope) ?? { text: "" };
     this.drafts.set(scope, draft);
     const words = t("zh", "en") === "en" ? en : zh;
-    const runner = view.settings.runner;
+    const runner = route(view, scope)!;
     const agent = view.settings.import ? t("笔记整理器", "Note organizer") : t("记忆智能体", "Memory agent");
     const host = this.root.closest<HTMLElement>(".features-page") ?? this.root.parentElement!;
     const page = this.page = new ConversationPage({
@@ -153,7 +158,7 @@ export class OrganizerChat {
     const draft = this.drafts.get(key);
     const pending = dialogue?.letters.find(l => !l.reply);
     const notice = pending ? pending.received ? t("已送达，等待回复", "Delivered, awaiting reply") : t("等待送达", "Queued") : "";
-    const note = draft?.error || (draft?.sending ? t("正在发送…", "Sending…") : notice || view.settings?.runner.model || "Codex");
+    const note = draft?.error || (draft?.sending ? t("正在发送…", "Sending…") : notice || route(view,key)?.model || hostName(route(view,key)));
     page.notify(note, !!draft?.error);
     const empty = element.querySelector<HTMLElement>(".mc-welcome")!;
     empty.hidden = !dialogue || dialogue.letters.length > 0;

@@ -1,11 +1,10 @@
 //! Every cursor belongs to one authorized directory. Opening an article,
-//! searching its quotes and exporting it all use the same checked pages.
+//! searching its text and exporting it all use the same checked pages.
 import type { Ask, Collection, Entry, Reader } from "../world/memories";
 import { reason, type Words } from "./shared";
 
 function contains(entry: Entry, words: string[]): boolean {
-  const text = [entry.title, entry.description, entry.section, ...entry.terms, entry.text,
-    ...entry.evidence.map((e) => e.quote)].join("\n").toLowerCase();
+  const text = [entry.title, entry.description, entry.text].join("\n").toLowerCase();
   return words.every((word) => text.includes(word));
 }
 
@@ -23,7 +22,6 @@ export class Articles {
   selected: number | null = null;
   article: Entry | null = null;
   error = "";
-  proof = false;
   reading = false;
   search: Search | null = null;
   private next = 0;
@@ -69,7 +67,7 @@ export class Articles {
     for await (const part of this.pages(entries, this.current)) {
       const prefix = count ? ",\n" : "";
       count += part.length;
-      yield prefix + part.map((e) => JSON.stringify(e, null, 2)).join(",\n");
+      yield prefix + part.map((e) => JSON.stringify({ id:e.id, name:e.title, description:e.description ?? "", text:e.text, changed:e.changed, category:e.category, about_owner:e.section === "fastctx:owner-introduction" }, null, 2)).join(",\n");
     }
     if (!this.current() || count !== entries.length) throw new Error("Collection changed");
     yield "\n]}\n";
@@ -77,21 +75,19 @@ export class Articles {
   }
 
   restore(previous: Articles): void {
-    const { selected, article, reading, proof } = previous;
-    if (!selected || (!reading && !proof) || this.book.key !== previous.book.key) return;
+    const { selected, article, reading } = previous;
+    if (!selected || !reading || this.book.key !== previous.book.key) return;
     const head = this.book.entries.find((e) => e.id === selected);
     if (!head) return;
     const digest = previous.book.entries.find((e) => e.id === selected)?.reference?.digest;
     if (article && digest && head.reference?.digest === digest) {
       this.article = article;
       this.selected = selected;
-      this.proof = proof;
       this.reading = reading;
     } else {
       // A second device may have corrected the open article. Keep the
       // reader on that topic, but never show text from the old revision.
       this.selected = selected;
-      this.proof = !head.pinned && proof;
       this.reading = reading || head.pinned;
       void this.open(head, "restore");
     }
@@ -104,35 +100,27 @@ export class Articles {
     this.article = null;
   }
 
-  returnTo(head: Entry): Promise<Entry | undefined> {
-    this.selected = head.id;
-    this.reading = true;
-    this.proof = true;
-    return this.open(head, "restore");
-  }
-
   release(): void {
     this.request++;
     this.selected = null;
     this.article = null;
-    this.reading = this.proof = false;
+    this.reading = false;
     this.error = "";
   }
 
-  async open(head: Entry, action: "read" | "proof" | "edit" | "restore"): Promise<Entry | undefined> {
+  async open(head: Entry, action: "read" | "edit" | "restore"): Promise<Entry | undefined> {
     const request = ++this.request;
     const same = this.selected === head.id;
     if (!same) {
       this.article = null;
       this.selected = head.id;
-      this.reading = this.proof = false;
+      this.reading = false;
     }
     if (!head.reference) this.article = head;
     if (action === "read") this.reading = true;
-    if (action === "proof") this.proof = !this.proof || !!this.error;
     this.error = "";
     this.changed();
-    if (!this.reading && !this.proof && action !== "edit") return;
+    if (!this.reading && action !== "edit") return;
     if (!this.article) {
       try {
         const [entry] = await this.page([head]);

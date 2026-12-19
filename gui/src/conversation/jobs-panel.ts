@@ -48,7 +48,8 @@ export class JobsPanel {
   ) {
     pop.setAttribute("aria-label", options.words.title);
     button.setAttribute("aria-haspopup", "dialog");
-    pop.innerHTML = `<header class="jobs-heading"><span class="jobs-mark" aria-hidden="true">${glyph("terminal", 19)}</span>
+    button.innerHTML = `${glyph("terminal", 18)}<span class="jobs-count"></span>`;
+    pop.innerHTML = `<header class="jobs-heading"><span class="jobs-mark" aria-hidden="true">${glyph("terminal", 18)}</span>
       <h2>${escape(options.words.title)}</h2><span class="jobs-total"></span>
       <button class="icon-button" type="button" data-dismiss aria-label="${t("关闭","Close")}">${glyph("close", 17)}</button>
     </header><ul class="jobs-list scroller"></ul>`;
@@ -105,8 +106,8 @@ export class JobsPanel {
     if (!this.rows.size) this.show(false);
     this.button.title = words.title;
     this.button.setAttribute("aria-label", `${words.title} ${count}`);
-    const html = `${glyph("terminal", 16)}<span class="jobs-count">${count}</span>`;
-    if (this.button.innerHTML !== html) this.button.innerHTML = html;
+    const shown = this.button.querySelector(".jobs-count")!;
+    if (shown.textContent !== String(count)) shown.textContent = String(count);
   }
 
   private draw(job: Job): HTMLElement {
@@ -114,7 +115,7 @@ export class JobsPanel {
     const element = document.createElement("li");
     element.className = "job-item";
     element.dataset.job = job.job;
-    const what = `<code class="job-command">${escape(commandName(job))}</code>
+    const what = `<span class="job-command">${escape(commandName(job))}</span>
       <span class="job-where">${glyph("machine", 15)}<span>${escape(job.machine)}</span><span class="job-number">${escape(job.job)}</span></span>`;
     const stop = escape(`${words.stop} ${job.job}`);
     element.innerHTML = `<div class="job-row">${this.options.open

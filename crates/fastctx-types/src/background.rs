@@ -1,4 +1,4 @@
-//! Independent permissions for private Codex tasks. A setting never
+//! Independent permissions for private background tasks. A setting never
 //! confers access to another task's inputs, tools or saved results.
 
 use crate::{
@@ -24,7 +24,7 @@ pub struct ReviewTarget {
     pub machine: crate::MachineName,
     pub version: u64,
 }
-pub const UPGRADE: &str = "update the hub and the selected workbench computer to use background Codex";
+pub const UPGRADE: &str = "update the hub and the selected workbench computer to use background tasks";
 
 pub fn private_kind(kind: &str) -> bool {
     matches!(kind, SETTINGS | BRIEF | REVIEW)
@@ -94,6 +94,10 @@ pub enum Action {
         expected: u64,
         on: bool,
     },
+    BriefPage {
+        owner: Address,
+        before: u64,
+    },
     Brief {
         owner: Address,
     },
@@ -106,6 +110,7 @@ pub enum Answer {
     Logins { choices: Vec<Choice> },
     Saved,
     Brief { result: Option<brief::Publication> },
+    BriefPage { page: brief::Page },
 }
 
 /// Only the conversation's computer can request a review. The target reads

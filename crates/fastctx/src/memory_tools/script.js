@@ -11,6 +11,42 @@
   const browse = q => load("browse", q);
   const selectArchive = key => load("select_archive", {key});
   const revise = fields => load("revise", fields);
+  const submit = (name, rows) => load(name, {articles: Array.isArray(rows) ? rows : [rows]});
+  const write = rows => submit("write", rows);
+  const edit = rows => submit("edit", rows);
+  const batch = operations => load("batch", {operations});
+  const pending = () => load("pending", {}).messages;
+  function* archives() {
+    let start = 0;
+    do {
+      const result = read({archives: true, start});
+      yield* result.rows;
+      start = result.next_start;
+    } while (start != null);
+  }
+  function* rg(pattern, options = {}) {
+    const query = pattern instanceof RegExp ? {pattern: pattern.source, ignore_case: pattern.ignoreCase} : {pattern};
+    let next = {};
+    do {
+      const result = load("rg", {...query, ...options, ...next});
+      yield* result.matches;
+      next = result.next;
+    } while (next);
+  }
+  function article(topic) {
+    let start = 0, out, version;
+    do {
+      const result = read({topics:[topic], start});
+      for (const row of result.topics) {
+        if (version && version !== row.version) throw Error("Article changed while reading.");
+        version = row.version;
+        out ??= {...row, text:""};
+        out.text += row.text;
+      }
+      start = result.next_start;
+    } while (start != null);
+    return out;
+  }
   const remove = topic => load("remove", {topic});
   function* list(kind, query = {}) {
     let start = query.start ?? 0;
@@ -30,8 +66,7 @@
       const page = browse({ ...query, kind: "messages", chat, cursor });
       for (const row of page.rows) {
         if (previous || row.continued) {
-          previous ??= {...row, chat, parts: [], text:""};
-          previous.parts.push({text:row.text, passage:row.passage});
+          previous ??= {...row, chat, text:""};
           previous.text += row.text;
           if (row.continued) continue;
           yield {...previous, continued:false};
@@ -61,16 +96,14 @@
   }
   function document(kind, chat, name) {
     let start = 0, text = "", version;
-    const parts = [];
     do {
       const page = browse({ kind, chat, note: name, start, version });
       if (page.plan === null) return null;
       version = page.version;
-      if (kind !== "plan") parts.push({ passage: page.passage, text: page.text });
       text += page.text ?? page.plan;
       start = page.next_start;
     } while (start != null);
-    return kind !== "plan" ? {name, version, text, parts} : {version, text};
+    return kind !== "plan" ? {name, version, text} : {version, text};
   }
   const note = (name, chat) => document("note", chat, name);
   const plan = chat => document("plan", chat);

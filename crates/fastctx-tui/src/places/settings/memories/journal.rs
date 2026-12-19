@@ -16,6 +16,7 @@ use ratatui::text::{Line, Span};
 pub(super) enum Chapter {
     Archive,
     Activity,
+    Dream,
     Setup,
 }
 
@@ -25,6 +26,7 @@ pub(super) fn chapters(ctx: &Ctx, active: Chapter, width: usize) -> Row {
     let titles = [
         (Chapter::Archive, if short { w.pick("档案", "Archive") } else { w.pick("记忆档案", "Archive") }),
         (Chapter::Activity, if short { w.pick("活动", "Activity") } else { w.pick("整理活动", "Activity") }),
+        (Chapter::Dream, "Dream"),
         (Chapter::Setup, w.pick("设置", "Settings")),
     ];
     let spans = titles
@@ -63,7 +65,7 @@ struct Event<'a> {
 pub(super) struct Captions {
     scope: String,
     version: u64,
-    names: std::collections::BTreeMap<u64, (String, String, Option<jiff::Timestamp>)>,
+    names: std::collections::BTreeMap<u64, (String, String)>,
 }
 
 impl Captions {
@@ -163,9 +165,6 @@ impl Journal {
                 .and_then(|id| reading.book.entries.iter().find(|e| e.id == id));
             let article = entry.map(|e| (&e.title, &e.description)).or_else(|| {
                 let caption = self.captions.get(&event.scope)?.names.get(&event.topic?)?;
-                if caption.2.is_some_and(|at| at <= ctx.now) {
-                    return None;
-                }
                 Some((&caption.0, &caption.1))
             });
             let title = if let Some((title, _)) = article {
@@ -278,7 +277,7 @@ impl Memories {
                         .entries
                         .into_iter()
                         .filter(|e| topics.contains(&e.id))
-                        .map(|e| (e.id, (e.title, e.description, e.expires)))
+                        .map(|e| (e.id, (e.title, e.description)))
                         .collect();
                     tell.tell(super::Came::Captions(Captions { scope, version, names }));
                 }
@@ -300,7 +299,7 @@ impl Memories {
         let cycle = if migration {
             &[Chapter::Activity, Chapter::Setup][..]
         } else {
-            &[Chapter::Archive, Chapter::Activity, Chapter::Setup][..]
+            &[Chapter::Archive, Chapter::Activity, Chapter::Dream, Chapter::Setup][..]
         };
         let at = cycle.iter().position(|c| *c == self.chapter).unwrap_or(cycle.len() - 1);
         let back = matches!(key.code, KeyCode::Backspace | KeyCode::Esc);
@@ -319,6 +318,12 @@ impl Memories {
         }
         if back || matches!(key.code, KeyCode::Char('q' | 'r' | 'c' | 't' | 'o')) {
             return None;
+        }
+        if !migration && self.chapter == Chapter::Setup && matches!(key.code, KeyCode::Char('p' | 'i')) {
+            return None;
+        }
+        if self.chapter == Chapter::Dream {
+            return Some(Act::Stay);
         }
         if self.chapter == Chapter::Setup || migration && self.chapter == Chapter::Archive {
             return Some(Act::Stay);

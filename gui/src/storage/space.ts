@@ -84,8 +84,8 @@ export class SpacePanel implements Panel {
     if (!space) return;
     render(
       this.element,
-      `${partial(space, t)}
-       <div class="stg-device-columns">${usage(space, t, ctx, this.options.desktop)}</div>`
+      `<div class="stg-device-columns">${usage(space, t, ctx, this.options.desktop)}</div>
+       ${partial(space, t)}`
     );
   }
   private readonly reread = () => {

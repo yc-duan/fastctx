@@ -41,6 +41,11 @@ pub struct Record {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum Request {
+    /// A bounded page of already-published plan cards for the conversation view.
+    BriefPage {
+        owner: crate::Address,
+        before: Option<u64>,
+    },
     /// Plans not yet covered by a card. A single-key read checks a pending
     /// revision immediately before it goes to the selected Codex login.
     SummaryWork {
@@ -104,6 +109,7 @@ impl Request {
         use crate::sync::transfer::Purpose;
         match self {
             Self::SummaryWork { .. }
+            | Self::BriefPage { .. }
             | Self::MemoryIntake { .. }
             | Self::ReadOnce { .. }
             | Self::Read { .. }
@@ -116,7 +122,7 @@ impl Request {
 
     pub fn kind(&self) -> &str {
         match self {
-            Self::SummaryWork { .. } => crate::background::BRIEF,
+            Self::SummaryWork { .. } | Self::BriefPage { .. } => crate::background::BRIEF,
             Self::MemoryIntake { .. } | Self::MemoryPage { .. } => crate::memories::KIND,
             Self::FilePage { .. } | Self::ReleaseFile { .. } => crate::storage::FILE_KIND,
             Self::ReadOnce { kind, .. }
@@ -136,6 +142,12 @@ impl Request {
             return Err("only plan and background reads can opt out of a per-record subscription".into());
         }
         let key = match self {
+            Self::BriefPage { before, .. } => {
+                if before.is_some_and(|n| n == 0 || n > i64::MAX as u64) {
+                    return Err("invalid continuation for plan cards".into());
+                }
+                return Ok(());
+            }
             Self::SummaryWork { after, only, .. } => {
                 if after.as_ref().is_some_and(|s| s.len() > 256 || only.is_some()) {
                     return Err("invalid continuation for plan summaries".into());
@@ -210,6 +222,9 @@ pub fn validate_kind(kind: &str) -> Result<(), String> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Response {
+    BriefPage {
+        page: crate::background::brief::Page,
+    },
     MemoryIntake {
         intake: crate::memories::Intake,
     },

@@ -1,15 +1,5 @@
 //! Apply exclusions before text leaves the source computer.
 
-use fastctx_types::memories::{Evidence, source::Passage};
-
-pub(super) fn cite(passage: &Passage, quote: &str) -> Option<Evidence> {
-    let quote = quote.trim();
-    if quote.is_empty() || quote.len() > 1000 || !passage.text.contains(quote) || private(quote) {
-        return None;
-    }
-    Some(Evidence { quote: quote.to_owned(), ..passage.evidence.clone() })
-}
-
 pub(super) fn private(text: &str) -> bool {
     if crate::credential_shape::in_text(text) {
         return true;

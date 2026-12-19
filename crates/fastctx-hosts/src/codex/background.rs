@@ -6,7 +6,7 @@ pub(super) mod config;
 
 use super::{CodexHost, ServerUse, accounting::Accounting, requests::Requests, server::AppServer};
 use fastctx_types::{
-    memories::{gpt, problems},
+    memories::{model_id, problems},
     usage_calls::CallOutcome,
 };
 use jiff::Timestamp;
@@ -100,7 +100,7 @@ impl Pending {
             && let Some(send) = self.send.take()
         {
             let result = match params["turn"]["status"].as_str() {
-                Some("completed") if gpt(&self.model) => Ok(()),
+                Some("completed") if model_id(&self.model) => Ok(()),
                 Some("completed") => Err(problems::MODEL.into()),
                 Some("interrupted") => Err("Codex stopped the background task".into()),
                 _ => {
@@ -132,6 +132,7 @@ pub struct ArchiveTools<'a> {
     pub binary: &'a Path,
     pub root: &'a Path,
     pub grant: &'a str,
+    pub dream: bool,
 }
 
 pub struct Background {
@@ -150,18 +151,20 @@ impl CodexHost {
         }
         let server = self.server().await?;
         let list = self.models(&server).await?;
+        let provider = self.provider();
         let chosen = list
             .iter()
-            .filter(|m| gpt(&m.id) && assignment.selected.is_none_or(|requested| m.id == requested))
-            .min_by_key(|m| (!m.id.contains("mini") && !m.id.contains("luna"), !m.default))
-            .ok_or("the selected Codex login does not offer the requested GPT model")?;
+            .filter(|m| model_id(&m.id) && assignment.selected.is_none_or(|requested| m.id == requested))
+            .min_by_key(|m| (provider.custom || (!m.id.contains("mini") && !m.id.contains("luna")), !m.default))
+            .ok_or(problems::MODEL)?;
         let effort = match assignment.effort {
             Some(effort) if chosen.efforts.iter().any(|e| e == effort) => Some(effort.to_owned()),
-            Some(_) => return Err("the GPT model does not offer that reasoning effort".into()),
+            Some(_) => return Err(problems::MODEL.into()),
+            None if provider.custom => None,
             None => chosen.efforts.iter().find(|e| *e == "low").cloned(),
         };
         let (mut config, base) = config::restricted(&server, &self.workdir, assignment.tools.as_ref()).await?;
-        let window = super::models::maximum(&self.codex_home, &chosen.id);
+        let window = super::models::maximum(&self.codex_home, &provider, &chosen.id);
         if let Some(tokens) = window {
             config["model_context_window"] = json!(tokens);
             config["model_auto_compact_token_limit"] = json!(tokens.saturating_mul(4) / 5);
@@ -191,7 +194,7 @@ impl CodexHost {
             server: Arc::clone(&server),
         };
         if start.get("model").and_then(Value::as_str).is_some_and(|id| id != chosen.id) {
-            return Err("Codex did not select the requested GPT model".into());
+            return Err(problems::MODEL.into());
         }
         let mut pending = Pending {
             model: chosen.id.clone(),
@@ -203,7 +206,7 @@ impl CodexHost {
         };
         pending.accounting.empty_thread();
         self.lock().background.insert(thread, pending);
-        config::ready(&server, &archive.thread, assignment.tools.is_some()).await?;
+        config::ready(&server, &archive.thread, assignment.tools.as_ref().map(|a| a.dream)).await?;
         Ok(archive)
     }
 }

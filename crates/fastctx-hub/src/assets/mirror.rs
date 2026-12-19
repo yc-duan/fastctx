@@ -9,6 +9,7 @@
 //! earlier release — is written into the library as the scope is described,
 //! and all of them once after the hub starts.
 
+pub(crate) mod cards;
 pub(crate) mod topics;
 
 use super::Assets;
@@ -198,7 +199,9 @@ fn placed(record: &Record) -> Option<(Option<String>, &'static str, String, u16)
             let (resident, name) = key.split_once('/')?;
             (Some(resident.to_string()), ConversationHistory::STREAM, name.into(), ConversationHistory::KIND)
         }
-        "goal" | "goal_past" | fastctx_types::background::REVIEW => (Some(key.to_string()), ConversationGoal::STREAM, kind.into(), ConversationGoal::KIND),
+        "goal" | "goal_past" | fastctx_types::background::REVIEW => {
+            (Some(key.to_string()), ConversationGoal::STREAM, kind.into(), ConversationGoal::KIND)
+        }
         "sentinel" => {
             let resident = record.body["definition"]["owner"]["resident"].as_str()?;
             (Some(resident.to_string()), ConversationSentinel::STREAM, key.into(), ConversationSentinel::KIND)
@@ -296,12 +299,21 @@ pub(crate) fn held_record(
     let library = scopes::library(assets, &place.scope)?;
     let error = |error: fastctx_content::Error| error.to_string();
     let Some(entry) = library.item(place.key(), place.stream, &place.item).map_err(error)? else { return Ok(None) };
-    let in_object = serde_json::from_slice::<serde_json::Value>(&entry.body)
+    decode_record(&library, entry.body, &entry.objects).map(Some)
+}
+
+fn decode_record(
+    library: &fastctx_content::v2::Library,
+    body: Vec<u8>,
+    objects: &[ObjectRef],
+) -> Result<Record, String> {
+    let error = |error: fastctx_content::Error| error.to_string();
+    let in_object = serde_json::from_slice::<serde_json::Value>(&body)
         .ok()
         .and_then(|value| value.get("in_object").and_then(serde_json::Value::as_bool))
         == Some(true);
     let body = if in_object {
-        let [object] = entry.objects.as_slice() else {
+        let [object] = objects else {
             return Err("a record kept as an object names no one object".into());
         };
         let (mut bytes, mut at) = (Vec::new(), 0u64);
@@ -315,9 +327,9 @@ pub(crate) fn held_record(
         }
         bytes
     } else {
-        entry.body
+        body
     };
-    serde_json::from_slice(&body).map(Some).map_err(|error| error.to_string())
+    serde_json::from_slice(&body).map_err(|error| error.to_string())
 }
 
 /// Whether the asset library holds `record` itself: this revision as it was
@@ -441,10 +453,9 @@ pub(super) fn apply(
     stream: &str,
     records: Vec<KindRecord>,
 ) -> Result<(), String> {
-    apply_checked(assets, scope, library, stream, records, false, || Ok(()))
-        .map_err(|error| match error {
-            NotTaken::Refused(why) | NotTaken::Unknown(why) => why,
-        })
+    apply_checked(assets, scope, library, stream, records, false, || Ok(())).map_err(|error| match error {
+        NotTaken::Refused(why) | NotTaken::Unknown(why) => why,
+    })
 }
 
 fn apply_checked<G>(
@@ -474,8 +485,8 @@ fn apply_checked<G>(
     if single && frames.len() != 1 {
         return Err(Refused("too many topics for a single atomic memory edit".into()));
     }
-    let period = library.holding(scope_key).map_err(error)?
-        .ok_or_else(|| Refused("the scope is not held here".into()))?;
+    let period =
+        library.holding(scope_key).map_err(error)?.ok_or_else(|| Refused("the scope is not held here".into()))?;
     let anything = |_: &ObjectRef| true;
     let nothing = |_: &[u8; 32]| false;
     let taking = Taking { period, readable: &anything, proven: &nothing };
@@ -483,8 +494,10 @@ fn apply_checked<G>(
     // the seal precedes the catalog. Nothing has been accepted on refusal.
     let authority = verify().map_err(Refused)?;
     for frame in frames {
-        match library.publish_frame(scope_key, frame, &Keyed, &taking, super::serve::kinds(), assets.signer())
-            .map_err(|error| Unknown(error.to_string()))? {
+        match library
+            .publish_frame(scope_key, frame, &Keyed, &taking, super::serve::kinds(), assets.signer())
+            .map_err(|error| Unknown(error.to_string()))?
+        {
             Received::Applied { .. } => {}
             Received::Rejected { why, .. } => {
                 return Err(Unknown(format!("the hub refused its own frame of {stream} in {scope_key}: {why}")));
@@ -519,7 +532,9 @@ fn under_key_in_use(
     if orderer == current || !assets.keys().holds(&orderer) {
         return Ok(());
     }
-    let (next, head) = library.stream_cursor(scope_key, stream).map_err(error)?
+    let (next, head) = library
+        .stream_cursor(scope_key, stream)
+        .map_err(error)?
         .map_or((0, [0; 32]), |(sequence, head)| (sequence + 1, head));
     let successor =
         fastctx_content::v2::Successor { device: current, key: current, kind: fastctx_content::v2::EpochKind::Source };
@@ -698,7 +713,11 @@ fn placed_account(entry: &crate::account_records::storage::Entry) -> bool {
 fn of_conversation(entry: &crate::account_records::storage::Entry, resident: &str) -> bool {
     let key = entry.metadata.key.as_str();
     match entry.metadata.kind.as_str() {
-        fastctx_types::plan::KIND | "goal" | "goal_past" | fastctx_types::background::BRIEF | fastctx_types::background::REVIEW => key == resident,
+        fastctx_types::plan::KIND
+        | "goal"
+        | "goal_past"
+        | fastctx_types::background::BRIEF
+        | fastctx_types::background::REVIEW => key == resident,
         fastctx_types::history::RECORD_KIND => key.split_once('/').is_some_and(|(of, _)| of == resident),
         "sentinel" => entry.conversation.as_deref() == Some(resident),
         _ => false,

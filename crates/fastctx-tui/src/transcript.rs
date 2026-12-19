@@ -167,6 +167,7 @@ enum Item {
         at: Option<Timestamp>,
     },
     Prose {
+        at: Timestamp,
         item: String,
         turn: String,
         kind: Prose,
@@ -200,6 +201,7 @@ enum Item {
     },
     /// What one of the agent's own sub-agents is doing, as its host says.
     Activity {
+        at: Timestamp,
         item: String,
         turn: String,
         text: String,
@@ -594,6 +596,7 @@ impl Transcript {
                 (Some(_), _) => {}
                 // A message's first words can come before any word of it.
                 (None, Part::Text) => self.push(Item::Prose {
+                    at,
                     item,
                     turn,
                     kind: Prose::Message,
@@ -697,6 +700,7 @@ impl Transcript {
             return;
         }
         let prose = |kind, text: String, took: Option<u64>| Item::Prose {
+            at: started_at,
             item: id.clone(),
             turn: turn.clone(),
             kind,
@@ -709,9 +713,12 @@ impl Transcript {
             What::Message { text } => prose(Prose::Message, text, None),
             What::Thinking { text, duration_ms } => prose(Prose::Thinking, text, duration_ms),
             What::Plan { text } => prose(Prose::Plan, text, None),
-            What::AgentActivity { path, activity, .. } => {
-                Item::Activity { item: id.clone(), turn: turn.clone(), text: format!("{path}: {activity}") }
-            }
+            What::AgentActivity { path, activity, .. } => Item::Activity {
+                at: started_at,
+                item: id.clone(),
+                turn: turn.clone(),
+                text: format!("{path}: {activity}"),
+            },
             What::Tool(tool) => {
                 let ended = match tool.status {
                     ToolStatus::Running => None,
@@ -779,6 +786,7 @@ impl Transcript {
                         *took = given.or(*took);
                         laid.changed();
                     }
+                    (Item::Activity { text, .. }, Item::Activity { text: current, .. }) => *text = current,
                     (shown @ Item::Tool { .. }, Item::Tool { item, turn, tool, ended, .. }) => {
                         *shown = Item::Tool { item, turn, tool, at: began.unwrap_or(at), ended };
                     }

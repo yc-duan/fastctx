@@ -10,6 +10,7 @@
 // when the viewer moves on; one read to be saved goes on through breaks
 // while the page is open, its bar saying how it comes.
 
+import { SentImages } from "./sent-images";
 import { onShade, watchShade } from "../app/shade-press";
 import { layerOpened } from "../app/back";
 import { CanvasCamera } from "../map-canvas";
@@ -114,6 +115,7 @@ const isGone = (error: unknown, message: string): boolean =>
     : /not found|no such file|cannot find|does not exist|is gone|os error 2\b/i.test(message);
 
 export class Pictures {
+  readonly sent = new SentImages();
   private readonly made = new Map<string, Promise<string>>();
   /** Those of them that have come, as they are put in a picture's element:
    *  a picture drawn again is put in at once, with no frame of waiting
@@ -144,8 +146,9 @@ export class Pictures {
     const look = (within: ParentNode) => {
       for (const frame of within.querySelectorAll<HTMLElement>(".bubble-picture.waiting:not([data-since])")) frameCame(frame);
       for (const image of within.querySelectorAll<HTMLImageElement>("img[data-picture]:not([src])")) {
-        const key = this.keyOf(this.pictureOf(image), SMALL);
-        const ready = key ? this.ready.get(key) : undefined;
+        const picture = this.pictureOf(image);
+        const key = this.keyOf(picture, SMALL);
+        const ready = this.sent.get(picture.attachment) ?? (key ? this.ready.get(key) : undefined);
         if (ready) image.src = ready;
         else this.watching.observe(image);
       }
@@ -225,6 +228,8 @@ export class Pictures {
 
   private async draw(image: HTMLImageElement): Promise<void> {
     const picture = this.pictureOf(image);
+    const local = this.sent.get(picture.attachment);
+    if (local) { image.src = local; return; }
     const made = this.sized(picture, SMALL);
     if (!made) return;
     try {
@@ -253,6 +258,7 @@ export class Pictures {
     this.saves.release();
     this.watching.disconnect();
     this.arriving.disconnect();
+    this.sent.close();
     this.made.clear();
     this.ready.clear();
   }

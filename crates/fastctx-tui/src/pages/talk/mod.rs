@@ -130,8 +130,8 @@ pub struct TalkPage {
     /// What stands beside the conversation where the screen has room, and
     /// whether it had room when last drawn.
     beside: beside::Beside,
-    summary: Option<Box<crate::plan_brief::Update>>,
-    last_summary: Option<(usize, usize)>,
+    summary: crate::plan_brief::history::Cards,
+    last_summary: Vec<(usize, usize)>,
     wide: bool,
     /// The words looked for in it.
     find: find::Finding,
@@ -248,8 +248,8 @@ impl TalkPage {
             mention: mention::Mention::default(),
             goal: None,
             beside: beside::Beside::default(),
-            summary: None,
-            last_summary: None,
+            summary: Default::default(),
+            last_summary: Vec::new(),
             wide: false,
             find: find::Finding::default(),
             steps: usage::Steps::default(),
@@ -401,9 +401,9 @@ impl TalkPage {
                     Ok(told) => self.goal_told(*told),
                     Err(got) => {
                         if self.gone.is_none()
-                            && let Ok(update) = got.downcast::<crate::plan_brief::Update>()
+                            && let Ok(update) = got.downcast::<crate::plan_brief::history::Update>()
                         {
-                            self.summary = Some(update);
+                            self.summary.apply(ctx, &self.address, *update);
                         }
                     }
                 }

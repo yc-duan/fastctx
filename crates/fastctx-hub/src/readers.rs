@@ -76,7 +76,9 @@ pub(crate) fn records(request: &fastctx_types::account_records::Request) -> Opti
         | Request::MemoryIntake { .. }
         | Request::List { .. }
         | Request::FilePage { .. } => Some(Kind::Catalog),
-        Request::MemoryPage { .. } | Request::ReadOnce { .. } | Request::Read { .. } => Some(Kind::Document),
+        Request::BriefPage { .. } | Request::MemoryPage { .. } | Request::ReadOnce { .. } | Request::Read { .. } => {
+            Some(Kind::Document)
+        }
         Request::Write { .. } | Request::Delete { .. } | Request::ReleaseFile { .. } => None,
     }
 }

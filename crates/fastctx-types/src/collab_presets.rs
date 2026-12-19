@@ -115,7 +115,7 @@ pub fn texts() -> Vec<Texts> {
 }
 
 /// The World's text for callers as it reads for a callee in `agent`'s host.
-/// The World's texts are written of GPT, run by Codex; a callee in Claude
+/// Built-in texts describe an agent run by Codex; a callee in Claude
 /// Code is Claude, in the same words otherwise. An account's own text is
 /// its own and is never put through this.
 pub fn in_host<'a>(text: &'a str, agent: &str) -> std::borrow::Cow<'a, str> {
@@ -124,10 +124,7 @@ pub fn in_host<'a>(text: &'a str, agent: &str) -> std::borrow::Cow<'a, str> {
         "antigravity" => ("Gemini", "Antigravity"),
         _ => return std::borrow::Cow::Borrowed(text),
     };
-    std::borrow::Cow::Owned(
-        text.replace("GPT, run by Codex", &format!("{model}, run by {host}"))
-            .replace("unless you are GPT too", &format!("unless you are {model} too")),
-    )
+    std::borrow::Cow::Owned(text.replace("an agent run by Codex", &format!("{model}, run by {host}")))
 }
 
 pub const REVIEW_DOES: &str =
@@ -135,7 +132,7 @@ pub const REVIEW_DOES: &str =
 
 pub const SCOUT_DOES: &str = "It searches and checks facts without changing the material.";
 
-pub const SCOUT_PROMPT: &str = r#"A scout is GPT, run by Codex, sent to look up facts across files, logs and machines. Give it a specific question and the scope to check. It returns findings with sources and gaps in coverage. Its task is read-only."#;
+pub const SCOUT_PROMPT: &str = r#"A scout is an agent run by Codex, sent to look up facts across files, logs and machines. Give it a specific question and the scope to check. It returns findings with sources and gaps in coverage. Its task is read-only."#;
 
 const ROUTING: &str = r#"Your final message goes to the requesting conversation. `message_colleague` reaches the original requester during the turn. When the user speaks to you directly, answer them with `message_user` (status `reply`)."#;
 

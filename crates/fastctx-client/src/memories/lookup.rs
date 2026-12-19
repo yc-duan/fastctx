@@ -2,8 +2,7 @@
 //! archive's wording. Explicit browsing also reaches omitted pages. Each scope
 //! gets space on every page, including when both use the same numeric IDs.
 
-use fastctx_types::memories::{Book, Entry, Origin, PAGE_ENTRIES, Ranking, Selection};
-use jiff::Timestamp;
+use fastctx_types::memories::{Book, Entry, PAGE_ENTRIES, Ranking, Selection, directory};
 use std::{fmt::Write, num::NonZeroU32};
 
 struct Page {
@@ -47,30 +46,7 @@ fn brief(text: &str, limit: usize) -> String {
 }
 
 fn entry_text(entry: &Entry) -> String {
-    let mut line = format!("{}\n{}\n", entry.title, entry.text);
-    if entry.pinned {
-        line.push_str("User revision\n");
-    } else if let Some(until) = entry.expires {
-        let _ = writeln!(line, "Expires {until}");
-    }
-    for (at, proof) in entry.evidence.iter().enumerate() {
-        let speaker = if proof.user {
-            "user"
-        } else if proof.origin == Origin::Conversation {
-            "assistant"
-        } else {
-            "source"
-        };
-        let _ = writeln!(
-            line,
-            "  [{}] {} · {} · {speaker} {:?}",
-            at + 1,
-            proof.at.strftime("%Y-%m-%d"),
-            proof.source(),
-            proof.quote
-        );
-    }
-    line
+    format!("{}\n{}\n", directory::heading(entry), entry.text)
 }
 
 /// Collect compact scores one page at a time. Looking up a handle, browsing
@@ -142,10 +118,9 @@ where
     };
     let mut result = String::new();
     let mut more = false;
-    let now = Timestamp::now();
     // The shortest host cuts off a complete tool answer at 10,000 bytes.
     let bytes = if short_output { 8400 } else { 20000 };
-    let has_items = |b: &Book| b.entries.iter().any(|e| e.current(now) && selected.visible(b.project.is_none(), e));
+    let has_items = |b: &Book| b.entries.iter().any(|e| selected.visible(b.project.is_none(), e));
     let both = has_items(first) && second.is_some_and(has_items);
     let limit = if both { bytes / 2 } else { bytes };
     for book in std::iter::once(first).chain(second) {
@@ -159,7 +134,7 @@ where
             entries: book
                 .entries
                 .iter()
-                .filter(|entry| entry.current(now) && selected.visible(book.project.is_none(), entry))
+                .filter(|entry| selected.visible(book.project.is_none(), entry))
                 .cloned()
                 .collect(),
             ..Book::default()
@@ -167,7 +142,7 @@ where
         let sorted = ordered(selected_book, needle, &fill).await?;
         if selected.titles() {
             for entry in &sorted.entries {
-                if !page.take(&format!("\n#{prefix}{} ", entry.id), &brief(&entry.title, 192)) {
+                if !page.take(&format!("\n#{prefix}{} ", entry.id), &directory::heading(entry)) {
                     more = true;
                     break;
                 }
@@ -195,7 +170,7 @@ where
         } else if selected.titles() {
             "No current memories.".into()
         } else {
-            "No matching memories. Omit the search words to browse topic titles.".into()
+            "No matching memories. Omit the search words to browse topic names and descriptions.".into()
         });
     }
     if selected.titles() {

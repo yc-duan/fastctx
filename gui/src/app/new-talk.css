@@ -279,3 +279,30 @@
 .new-talk-page.begun .new-talk-dock::before {
   display: block;
 }
+
+.talk-context > .talk-privacy {
+  flex: none;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+.talk-privacy[aria-pressed=true] {
+  background: var(--accent-wash);
+  color: var(--text-strong);
+}
+.talk-privacy[aria-pressed=true] > .glyph { color: var(--accent-bright); }
+@container talk-context (max-width: 31em) {
+  .talk-privacy > span { display: none; }
+  .talk-context > .talk-privacy { padding-inline: var(--space-2); }
+}
+
+@container talk-context (max-width: 21em) {
+  .talk-context > .talk-chip[data-pop="agent"] { min-width: 0; flex: 1 1 0; }
+  .talk-context > .talk-chip[data-pop="agent"] .talk-chip-name,
+  .talk-context > .talk-chip[data-pop="agent"] .talk-chip-sub { max-width: 100%; }
+  .talk-context > .talk-chip[data-pop="town"], .talk-context > .talk-chip[data-pop="focus"] {
+    flex: none;
+    width: var(--touch-target);
+    padding: 0;
+  }
+  .talk-context > .talk-chip:is([data-pop="town"],[data-pop="focus"]) > span { display: none; }
+}

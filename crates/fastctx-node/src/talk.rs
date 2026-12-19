@@ -1293,7 +1293,17 @@ pub async fn open(
                     node.speaking(&acting, &target, Purpose::Agents).await.map_err(|e| Failure::new(e.to_string()))?;
                 crate::mcp::supports(node, &link, &account, &target.name).await?;
             }
+            if choices.private_chat {
+                let (link, account) =
+                    node.speaking(&acting, &target, Purpose::Agents).await.map_err(|e| Failure::new(e.to_string()))?;
+                let supported = link.view().memory_dream
+                    && matches!(link.call(&target.name,&account,Purpose::Look,RemoteCall::Facts).await,Ok(Ok(RemoteReply::Facts(f))) if f.private_chats);
+                if !supported {
+                    return Err(Failure::not_run(fastctx_types::memories::PRIVATE_UPGRADE));
+                }
+            }
             let call = RemoteCall::Open {
+                private_chat: choices.private_chat,
                 mcp_off: choices.mcp_off.clone(),
                 agent,
                 town,
@@ -1353,6 +1363,7 @@ pub async fn open_here(
     // default one too (`world-agent-logins.md`); the default one is recorded
     // as none, so that it follows the user's environment.
     let mut options = options;
+    options.private_chat = choices.private_chat;
     options.mcp_off = choices.mcp_off;
     let (home, login, born_as) = {
         // The logins on this machine are read from disk, and a Codex one it
@@ -1415,7 +1426,8 @@ pub async fn open_here(
     }
     let origin = Origin::User;
     let _birth =
-        crate::here::born(node, &id, opened.acting.clone(), origin.clone(), agent.as_str(), opened.home.as_deref());
+        crate::here::born(node, &id, opened.acting.clone(), origin.clone(), agent.as_str(), opened.home.as_deref())
+            .private_chat(options.private_chat);
     crate::session_options::keep(node, &id, &options).await?;
     // What it is told of its machines and folders goes into the instructions
     // its thread starts with.
@@ -1439,6 +1451,7 @@ pub async fn open_here(
     let about = About {
         side: false,
         forked_from: None,
+        private_chat: options.private_chat,
         mcp_off: options.mcp_off.clone(),
         idle_compaction: Default::default(),
         id: id.clone(),

@@ -109,6 +109,8 @@ pub enum Call {
     /// Search the calling conversation's personal and project memories.
     Recall {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<crate::memories::Folder>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<std::num::NonZeroU32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<crate::TownName>,

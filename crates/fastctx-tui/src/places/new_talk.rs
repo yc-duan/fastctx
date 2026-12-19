@@ -116,6 +116,7 @@ enum Setting {
     Model,
     Effort,
     Mcp,
+    Privacy,
     Files,
 }
 
@@ -190,6 +191,7 @@ pub struct NewTalkPage {
     /// The profile of the account it works for, once read.
     profile: Option<Box<ProfileView>>,
     servers: Vec<Listed>,
+    private_chat: bool,
     mcp_off: BTreeSet<String>,
     files: Vec<PathBuf>,
     stored: Vec<stored::Original>,
@@ -215,6 +217,7 @@ impl NewTalkPage {
             effort: None,
             profile: None,
             servers: Vec::new(),
+            private_chat: false,
             mcp_off: BTreeSet::new(),
             files: Vec::new(),
             stored: Vec::new(),
@@ -407,6 +410,7 @@ impl NewTalkPage {
         if !self.servers.is_empty() {
             settings.push(Setting::Mcp);
         }
+        settings.push(Setting::Privacy);
         settings.push(Setting::Files);
         settings
     }
@@ -536,6 +540,10 @@ impl NewTalkPage {
                 let fields = vec![Field::ticks("servers", "MCP", options)];
                 Some(Over::Mcp(Form::new(words.new_mcp(), words.kit_confirm(), fields)))
             }
+            Setting::Privacy => {
+                self.private_chat = !self.private_chat;
+                None
+            }
             Setting::Files => {
                 let mut items = vec![
                     Item::new(words.attach_add(), FileChoice::Path),
@@ -646,6 +654,7 @@ impl NewTalkPage {
             focus: self.focus.clone(),
             home: login.home(),
             files_on: None,
+            private_chat: self.private_chat,
             mcp_off: self.mcp_off.clone(),
         };
         let stored = self.stored.clone();
@@ -1219,6 +1228,7 @@ impl NewTalkPage {
             Setting::Places => words.new_places(),
             Setting::Model => words.model_title(),
             Setting::Effort => words.model_effort(),
+            Setting::Privacy => words.pick("隐私会话", "Private chat"),
             Setting::Mcp => "MCP",
             Setting::Files => words.new_files(),
         }
@@ -1288,6 +1298,10 @@ impl NewTalkPage {
                     self.servers.len() - self.servers.iter().filter(|one| self.mcp_off.contains(&one.name)).count();
                 (words.new_mcp_on(on, self.servers.len()), String::new())
             }
+            Setting::Privacy => (
+                (if self.private_chat { words.pick("开启", "On") } else { words.pick("关闭", "Off") }).to_owned(),
+                String::new(),
+            ),
             Setting::Files => match self.files.split_first() {
                 None if !self.stored.is_empty() => {
                     let n = self.stored.len() - 1;

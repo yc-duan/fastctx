@@ -257,13 +257,11 @@
 }
 
 .composer-jobs .glyph {
-  color: var(--text-2);
-  transform: scale(var(--breath-scale));
-  opacity: var(--breath-alpha);
-  animation: ink-breathe var(--breath-slow) var(--ease-in-out) infinite;
+  flex: none;
+  color: currentColor;
 }
+.composer-jobs { gap: 6px; }
 
-:root[data-reduced] .composer-jobs .glyph,
 :root[data-reduced] .jobs-pop {
   animation: none;
 }

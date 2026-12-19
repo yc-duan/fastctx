@@ -70,6 +70,10 @@ pub(crate) fn hub(node: &Node, hub: &HubId) {
     }
 }
 
+pub(crate) fn memory_files(node: &Node, id: &ResidentId) {
+    node.contexts.request(id, Parts::of(&[Part::History]));
+}
+
 pub(crate) fn reconnected(node: &Node, hub: &HubId) {
     for resident in node.residents.everyone().filter(|resident| resident.removed.is_none()) {
         if relevant(node, &resident.about.acting, hub) {

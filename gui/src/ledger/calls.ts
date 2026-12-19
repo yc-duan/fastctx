@@ -28,6 +28,7 @@ const purposeNames: Record<string, string> = {
   agent_summary: "子代理摘要",
   tool_use_summary_generation: "工具结果摘要",
   organize_memories: "整理记忆",
+  dream: "Dream 整理档案",
   review_goal: "复核目标",
   summarize_plan: "概括计划",
   extract_memories: "提取记忆",

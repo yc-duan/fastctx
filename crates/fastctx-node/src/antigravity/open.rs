@@ -38,7 +38,8 @@ pub(crate) async fn open_here(
     }
     let origin = Origin::User;
     let _birth =
-        crate::here::born(node, &id, opened.acting.clone(), origin.clone(), agent.as_str(), opened.home.as_deref());
+        crate::here::born(node, &id, opened.acting.clone(), origin.clone(), agent.as_str(), opened.home.as_deref())
+            .private_chat(options.private_chat);
     crate::session_options::keep(node, &id, &options).await?;
     crate::focus::open(node, &node.world.conversation(&id), &opened.acting, &opened.focus).await?;
     crate::profile::session::ready(node, &opened.acting).await?;
@@ -67,6 +68,7 @@ pub(crate) async fn open_here(
     let about = About {
         side: false,
         forked_from: None,
+        private_chat: options.private_chat,
         mcp_off: options.mcp_off.clone(),
         idle_compaction: Default::default(),
         id: id.clone(),

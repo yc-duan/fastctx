@@ -28,6 +28,9 @@ impl super::CodexHost {
     /// Reads the complete account-validated response, including ordinaryUsageAllowed.
     pub async fn rate_limits_now(self: &std::sync::Arc<Self>) -> Result<Value, String> {
         let server = self.server().await?;
+        if self.provider().external_auth {
+            return Err("this Codex provider does not use ChatGPT subscription limits".into());
+        }
         let answer = server.request("account/rateLimits/read", json!({})).await?;
         self.limits_heard(Timestamp::now(), LimitsHow::Read(answer.clone()));
         Ok(answer)
@@ -108,9 +111,11 @@ pub(super) async fn identity(server: &AppServer) -> Fact<Identity> {
         Err(error) => return Fact::failed(format!("account/read: {error}")),
     };
     let account = &answer["account"];
+    if answer["requiresOpenaiAuth"] == false && account["type"] != "apiKey" {
+        return Fact::known(super::provider::api_identity());
+    }
     if account.is_null() {
-        let needed = answer["requiresOpenaiAuth"].as_bool() != Some(false);
-        return Fact::known(Identity { logged_in: !needed, ..Identity::default() });
+        return Fact::known(Identity::default());
     }
     let Some(kind) = account["type"].as_str() else {
         return Fact::failed(format!("account/read answered an account of no type: {account}"));

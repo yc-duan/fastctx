@@ -7,6 +7,10 @@ impl Archive {
         if let Some(owner) = &wake.owner {
             return json!({"event":"owner","id":owner.id,"text":owner.text});
         }
+        if !wake.suggestions.is_empty() {
+            return json!({"event":"suggestions","scope":wake.key(),"count":wake.suggestions.len(),
+                "read":"read({suggestions:true})"});
+        }
         let Some(source) = wake.source.as_ref() else {
             return json!({"event":"migration"});
         };

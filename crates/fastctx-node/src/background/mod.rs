@@ -1,8 +1,9 @@
-//! Sandboxed single-purpose Codex threads. Background features do not
+//! Isolated workbench assignments. Background features do not
 //! share prompts, thread history, credentials, tool grants, or switches.
 
 mod cards;
 mod continuity;
+pub(crate) mod host;
 mod plans;
 mod revisions;
 mod sketch;
@@ -11,7 +12,6 @@ mod summarize;
 const OBSOLETE: &str = "the plan or assignment has changed";
 
 use crate::{Node, leases::Registry};
-use fastctx_hosts::codex::background::{self, Background};
 use fastctx_net::{
     background::{Assignment, assignment},
     link::Link,
@@ -22,6 +22,7 @@ use fastctx_types::{
     background::Role,
     memories::Runner,
 };
+use host::Background;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
@@ -42,9 +43,15 @@ impl Default for Tasks {
 }
 
 pub(crate) fn available(node: &Node, runner: &Runner) -> bool {
-    crate::logins::workbench::known(node, "codex", &runner.dir) == Some(true)
-        && crate::risk::born_refusal(node, &Acting::Here, &"codex".parse().expect("agent"), Some(&runner.dir), &[])
-            .is_none()
+    crate::logins::workbench::known(node, runner.host.name(), &runner.dir) == Some(true)
+        && crate::risk::born_refusal(
+            node,
+            &Acting::Here,
+            &runner.host.name().parse().expect("agent"),
+            Some(&runner.dir),
+            &[],
+        )
+        .is_none()
 }
 
 pub(crate) async fn current(node: &Node, link: &Arc<Link>, assigned: &Assignment, role: Role) -> bool {
@@ -91,33 +98,11 @@ impl<'a> Session<'a> {
     ) -> Result<Self, String> {
         let slot = node.background.slots.acquire().await.map_err(|_| "the node is stopping")?;
         let runner = &assigned.settings.runner;
-        let (checking, dir) = (node.clone(), runner.dir.clone());
-        fastctx_platform::task::blocking(move || crate::logins::listed(&checking, "codex", Some(&dir)))
-            .await
-            .map_err(|_| "the selected login is not installed")?;
         if !current(node, link, assigned, role).await {
             return Err("the selected workbench login is not available".into());
         }
-        let login = node.codex.home(Some(&runner.dir)).map_err(|_| "Codex is not available")?;
-        let thread = match prior {
-            Some(thread) if thread.belongs_to(&login) => thread,
-            _ => login
-                .open_background(background::Assignment {
-                    selected: runner.model.as_deref(),
-                    effort: runner.effort.as_deref(),
-                    instructions,
-                    usage: crate::usage::live_usage(node, &assigned.account, &runner.dir, role.purpose()),
-                    tools: None,
-                })
-                .await
-                .map_err(|error| {
-                    if error.contains("GPT model") {
-                        "the selected GPT model or effort is unavailable"
-                    } else {
-                        "could not start a restricted Codex thread"
-                    }
-                })?,
-        };
+        let thread =
+            Background::open(node, &assigned.account, runner, role.purpose(), instructions, None, prior).await?;
         Ok(Self { node, link, assigned, role, thread, plan: None, painting: None, _slot: slot })
     }
 
@@ -139,7 +124,8 @@ impl<'a> Session<'a> {
         {
             return Err(OBSOLETE.into());
         }
-        let mut turn = self.thread.start(input, Some(schema)).await.map_err(|_| "Codex could not start this task")?;
+        let mut turn =
+            self.thread.start(input, Some(schema)).await.map_err(|_| "the selected host could not start this task")?;
         let deadline = tokio::time::sleep(Duration::from_secs(180));
         tokio::pin!(deadline);
         let mut check = tokio::time::interval(Duration::from_secs(2));
@@ -187,9 +173,9 @@ impl<'a> Session<'a> {
                 break turn.stop().await?;
             }
         };
-        let (ledger, account, dir) = (node.clone(), assigned.account.clone(), assigned.settings.runner.dir.clone());
+        let (ledger, account, runner) = (node.clone(), assigned.account.clone(), assigned.settings.runner.clone());
         let output = fastctx_platform::task::blocking(move || {
-            crate::usage::background(&ledger, &account, &dir, &answer, role.purpose())
+            crate::usage::background(&ledger, &account, &runner, &answer, role.purpose())
                 .map_err(|_| "could not save background usage".to_string())?;
             if obsolete {
                 return Err(OBSOLETE.to_string());

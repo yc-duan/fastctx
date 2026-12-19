@@ -290,6 +290,10 @@ pub struct ProbeTime {
 /// project and model (`world-gui.md`, 新对话).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choices {
+    /// Exclude the conversation from background memory intake and research.
+    /// Its foreground agent retains normal read access to the archive.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_chat: bool,
     /// The account it works for, where this computer is logged in to more
     /// than one that may open it there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -313,6 +317,10 @@ pub struct Choices {
 /// Omitted fields keep the official program's configured defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionOptions {
+    /// Exclude the conversation from background memory intake and research.
+    /// Its foreground agent retains normal read access to the archive.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private_chat: bool,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub mcp_off: std::collections::BTreeSet<String>,
     pub model: Option<String>,

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// Whether the hub ended this computer's place in its network: what it kept
 /// for that network goes, whatever the last view said.
-fn left(link: &fastctx_net::link::Link) -> bool {
+pub(crate) fn left(link: &fastctx_net::link::Link) -> bool {
     match link.status() {
         fastctx_net::link::Status::Stopped { .. } => true,
         // A hub that takes this computer again has not ended its place.
@@ -300,6 +300,9 @@ pub(crate) fn prune_now(node: &Node) -> Result<(), String> {
     let routes: Vec<_> =
         node.replicas.state.routes.lock().iter().map(|(id, route)| (id.clone(), route.clone())).collect();
     let mut errors = Vec::new();
+    if let Err(error) = crate::memories::files::prune(node) {
+        errors.push(error.to_string());
+    }
     for (id, route) in routes {
         let _publication = node.replicas.state.publication.write();
         let current = node.replicas.state.routes.lock().get(&id).cloned();

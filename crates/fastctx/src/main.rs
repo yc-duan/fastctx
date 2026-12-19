@@ -892,6 +892,11 @@ fn serve(writes_off: bool, enable_shell: bool, files_only: bool) -> anyhow::Resu
     }
     let world = fastctx_types::layout::WorldDir::under(&root);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    if std::env::var_os("FASTCTX_BACKGROUND_ID").is_some() {
+        drop(gate);
+        drop(runtime);
+        return memory_tools::acp(&root);
+    }
     if files_only || (!enable_shell && fastctx_install::legacy::file_session(&root)) {
         drop(gate);
         return runtime.block_on(fastctx_serve::serve_files(world, writes_off));

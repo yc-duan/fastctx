@@ -63,7 +63,9 @@ impl CodexHost {
         // A thread not loaded since its app-server started knows its earlier
         // choices only from where they were kept.
         let kept = if entry.loaded { entry.selection.clone() } else { Selection::read(&choices)? };
-        let selection = Selection {
+        let switched = model.as_ref().is_some_and(|next| kept.model.as_ref().or(entry.model.as_ref()) != Some(next));
+        let explicit_effort = effort.is_some();
+        let mut selection = Selection {
             model: model
                 .or_else(|| kept.model.clone())
                 .or_else(|| entry.model.clone())
@@ -77,6 +79,18 @@ impl CodexHost {
                 .iter()
                 .find(|model| model.id == selected)
                 .ok_or_else(|| format!("Codex does not offer model {selected}"))?;
+            if switched {
+                if !explicit_effort && selection.effort.as_ref().is_some_and(|e| !model.efforts.contains(e)) {
+                    selection.effort = None;
+                }
+                if selection
+                    .service_tier
+                    .as_deref()
+                    .is_some_and(|id| id != "default" && !model.service_tiers.iter().any(|t| t.id == id))
+                {
+                    selection.service_tier = Some("default".into());
+                }
+            }
             if let Some(effort) = &selection.effort
                 && !model.efforts.contains(effort)
             {

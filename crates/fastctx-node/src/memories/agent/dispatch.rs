@@ -14,7 +14,9 @@ impl Runner<'_> {
         broadcast: &mut Instant,
     ) -> Result<Result<String, String>, String> {
         let library = self.library;
-        if !enabled(self.node, library) || !archive.valid(self.node, library) {
+        if !enabled(self.node, library, self.selected.as_deref().unwrap_or_default())
+            || !archive.valid(self.node, library)
+        {
             return Err("the assignment or the source changed".into());
         }
         let migrating = library.settings.import.is_some();
@@ -42,16 +44,16 @@ impl Runner<'_> {
             ("browse", Some("originals")) if migrating => {
                 Ok(self.imports.directory(self.feed, input["start"].as_u64().unwrap_or(0) as usize, 24_000).to_string())
             }
-            ("browse", Some("original")) if migrating => {
-                crate::memories::import::Import::original(self, archive, &input).await
-            }
+            ("browse", Some("original")) if migrating => crate::memories::import::Import::original(self, &input).await,
             ("browse", _) => archive.browse(self.node, library, self.feed, input).await,
             _ => archive.call(self.node, library, name, input).await,
         };
         if archive.publication_error {
             return Err("the memory update could not be confirmed".into());
         }
-        if !enabled(self.node, library) || !archive.valid(self.node, library) {
+        if !enabled(self.node, library, self.selected.as_deref().unwrap_or_default())
+            || !archive.valid(self.node, library)
+        {
             return Err("the assignment or the source changed".into());
         }
         let mut save = false;
@@ -62,7 +64,7 @@ impl Runner<'_> {
         }
         if result.is_ok()
             && let Some(work) = &mut self.report.status.work
-            && matches!(name, "revise" | "remove")
+            && matches!(name, "revise" | "remove" | "write" | "edit" | "batch")
         {
             work.revisions = work.revisions.saturating_add(1);
         }

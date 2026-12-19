@@ -73,7 +73,6 @@ import { LoginPage } from "./app/login";
 import "./app/usage/usage.css";
 import "./app/sync.css";
 import { keepLoginsFor, readerNow } from "./ledger/reader";
-import type { Bookmark } from "./memories/visit";
 import { closeTerminal } from "./terminal/dialog";
 import { runningExample } from "./specimen/running";
 import { showJob, type Job } from "./terminal/job";
@@ -186,7 +185,7 @@ import { historyForProject, historyForTalk } from "./app/history-offered";
 import { ProjectsPage, enProjects, zhProjects } from "./app/projects-page";
 import "./app/projects.css";
 import { sampleStorage } from "./specimen/storage";
-import { sampleCitation, sampleMemory } from "./specimen/memory";
+import { sampleMemory } from "./specimen/memory";
 import { specimenCopies } from "./specimen/copies";
 import { specimenLoginMove } from "./specimen/login-move";
 import { ReaderPage } from "./app/reader";
@@ -840,20 +839,24 @@ const makeNewTalk = (draft: NewDraft) => new NewTalk({
   // Every machine's at once: the picker follows the logins topic.
   agents: (machine) => agentsOn(machine, machine === null),
   folders: (machine, path, cursor) => (live ? foldersOf(machine, path, cursor) : specimenFolders(machine, path)),
-  async begin({ agent, machine, town, text, model, effort, attachments, account, focus, home, mcpOff }, waiting) {
+  async begin({ agent, machine, town, text, model, effort, attachments, account, focus, home, mcpOff, privateChat }, waiting) {
     if (!live) return specimenBegin(params.get("start")).then((to) => ({ to, delivery: null }));
     const { to, landed, delivery } = await openAgent(agent, machine, town, text, model, effort, attachments, {
       ...(account ? { account } : {}),
       ...(focus.machines.length ? { focus } : {}),
       ...(home ? { home } : {}),
       ...(mcpOff.length ? { mcp_off: mcpOff } : {}),
+      ...(privateChat ? { private_chat: true } : {}),
     }, waiting);
     void store.refresh();
     return { to, delivery: delivery ?? (landed.kind === "handed" ? landed.id : null) };
   },
   opened(address, seed, shown) {
     // The user who went elsewhere while it began stays there; it is listed.
-    if (!shown) return;
+    if (!shown) {
+      for (const item of seed?.attached ?? []) if (item.preview?.startsWith("blob:")) URL.revokeObjectURL(item.preview);
+      return;
+    }
     // The first words open with the conversation, as they were shown.
     seeds.set(talkKey(address), seed);
     replacePlace(talkLink(address));
@@ -946,6 +949,7 @@ function forgetShown(login: Login): void {
   forgetProfileText(login);
   profileDefaults.clear();
   serverLists.clear();
+  for (const seed of seeds.values()) for (const item of seed?.attached ?? []) if (item.preview?.startsWith("blob:")) URL.revokeObjectURL(item.preview);
   seeds.clear();
   forgetLogins();
   closeExport();
@@ -1756,7 +1760,7 @@ function specimenTalk(address: Address): DeskTalk {
   const sharedInput = () =>
     (shared ??= specimenComposer(address, () => conversation.turning(), params.has("queued") ? (english ? ["Then run the overflow test on lab", "And write the result into the journal"] : ["然后在 lab 上跑溢出测试", "再把结果写进手记"]) : [], retrying, slow));
   const name = address.resident;
-  const sample: Specimen & { later?: SessionEvent[]; rate?: number; timed?: boolean } = specimenForks.get(talkKey(address)) ?? sampleCitation(name) ?? illustrated?.conversation ?? (name.startsWith("stream")
+  const sample: Specimen & { later?: SessionEvent[]; rate?: number; timed?: boolean } = specimenForks.get(talkKey(address)) ?? illustrated?.conversation ?? (name.startsWith("stream")
     ? streamSpecimen(params)
     : name.endsWith("-ag3nts")
     ? agentsSpecimen(name.startsWith("codex") ? "codex" : "claude")
@@ -1792,6 +1796,7 @@ function specimenTalk(address: Address): DeskTalk {
   }
   const known = residentsOf(specimen!.world).find((r) => r.about.id === address.resident && r.about.machine === address.machine);
   const page: ConversationPage = new ConversationPage({
+    firstImages: seed?.attached,
     words,
     here: sample.here,
     someone: {
@@ -1810,7 +1815,7 @@ function specimenTalk(address: Address): DeskTalk {
     side: withFiles(specimenSide(sideWords, planWords, { ...planSample, facts: (id) => planSample.facts[id] ?? null }, english, {
       self: address,
       solo: !!illustrated,
-      goal: illustrated || name.startsWith("codex-memory-") ? "none" : params.get("goal"),
+      goal: illustrated ? "none" : params.get("goal"),
       tasks: taskSample(address, planSample.version, english, illustrated ? "phone" : params.get("s") === "summary" ? null : params.get("summary")),
       history: sideHistory(address, known ? known.town : sample.town),
       where: () => whereOf(specimen!.world, address, (name) => link({ kind: "machine", name })),
@@ -2153,6 +2158,7 @@ function liveTalk(address: Address): DeskTalk {
   // Names of files for an `@`, on the agent's machine, in its places.
   const search = new FileSearch(address.machine, address.resident);
   const page: ConversationPage = new ConversationPage({
+    firstImages: seed?.attached,
     words,
     here: here ?? "",
     someone,
@@ -2589,12 +2595,6 @@ function openBeside(address: Address): void {
 
 /** A turn to bring into view as its conversation is shown. */
 let turnWanted: { key: string; turn: string } | null = null;
-let citation: { key: string; from: Bookmark } | null = null;
-
-function openCitation(address: Address, turn: string | null, from: Bookmark): void {
-  citation = { key: talkKey(address), from };
-  openTurn(address, turn);
-}
 /** A document of its histories to read in a conversation's side as it is
  *  shown, and one of a project's to read on its page: where the address of
  *  a document leads, which has no page of its own. */
@@ -2917,9 +2917,6 @@ function show(next: Place): void {
       }
     }
   }
-  const atSource = next.kind === "talk" && citation?.key === talkKey(next.address);
-  const returning = next.kind === "feature" && next.feature === "history" ? citation?.from ?? null : null;
-  if (!atSource && !inner(next)) citation = null;
   const to = link(next);
   const replaced = replacedTo === to;
   replacedTo = null;
@@ -2947,7 +2944,7 @@ function show(next: Place): void {
       const address = next.address;
       page = desk();
       desk().show(address);
-      desk().returnTo(atSource ? (english ? "Back to memory" : "返回记忆") : null, shellWords.memory);
+      desk().returnTo(null, shellWords.memory);
       if (turnWanted?.key === talkKey(address)) desk().reach(address, turnWanted.turn);
       turnWanted = null;
       if (noteWanted?.key === talkKey(address)) desk().note(address, noteWanted.chosen);
@@ -3239,7 +3236,6 @@ function show(next: Place): void {
       page = new FeaturesPage({
         store, english, confirm: accountConfirm, homeWords: agentHomeWords, agents: () => agentsOn(null),
         memory: import.meta.env.DEV && !live ? sampleMemory(params, english) : undefined,
-        visit: { returning, open: openCitation },
         words: english ? enFeatures : zhFeatures,
         head: next.feature === "history" ? head : settingsHead(head, english ? enTalkSettings : zhTalkSettings, "collab"),
         feature: next.feature === "conversations" ? "collaboration" : next.feature,
@@ -3507,7 +3503,7 @@ function show(next: Place): void {
     });
   }
   if (previous instanceof NewTalk && previous !== page) newTalks.trim(page);
-  setPageBack(atSource ? () => history.back() : !inner(next) ? null
+  setPageBack(!inner(next) ? null
     : came ? () => history.back() : () => { location.hash = link(parent); });
 }
 
@@ -3845,7 +3841,6 @@ effect(() => {
   const leftAccount = ended.some((login) => login.hub === before?.accounts.hubs[0]?.hub);
   if (changed || leftAccount) {
     closeTerminal();
-    citation = null;
     trail = [];
     turnWanted = null;
     noteWanted = null;

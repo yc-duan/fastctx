@@ -1,4 +1,4 @@
-//! The plan and goal commands each control their own Codex assignment.
+//! The plan and goal commands each control their own background assignment.
 
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
@@ -80,7 +80,7 @@ fn execute(
             println!("{}", serde_json::to_string_pretty(&result)?);
             return Ok(());
         }
-        let Answer::View { view } = ask(Action::View { role }).await? else { bail!("missing Codex assignment") };
+        let Answer::View { view } = ask(Action::View { role }).await? else { bail!("missing background assignment") };
         let action = match command {
             Command::Status => {
                 println!("{}", serde_json::to_string_pretty(&view)?);
@@ -88,7 +88,7 @@ fn execute(
             }
             Command::Logins => Action::Logins,
             Command::Configure { machine, home, model, effort } => {
-                let Answer::Logins { choices } = ask(Action::Logins).await? else { bail!("missing Codex logins") };
+                let Answer::Logins { choices } = ask(Action::Logins).await? else { bail!("missing workbench logins") };
                 let Some(choice) = choices.into_iter().find(|c| c.runner.machine == machine && c.runner.dir == home)
                 else {
                     bail!("choose an online workbench login listed by this command's logins option")

@@ -118,6 +118,13 @@ pub(crate) fn kept_of(node: &Node, dir: &Path) -> std::io::Result<Fact<AgentLimi
 
 /// The kept limits of the Codex login in `dir`.
 pub(super) fn of(node: &Node, kept: &kept::Kept, dir: &Path) -> Fact<AgentLimits> {
+    if kept.codex.logins.iter().any(|login| {
+        crate::homes::same_dir(&login.dir, dir)
+            && matches!(&login.identified.who, Fact::Known { value }
+            if matches!(value.method.as_deref(), Some("apiProvider" | "apiKey")))
+    }) {
+        return Fact::unavailable("API logins do not use ChatGPT subscription limits");
+    }
     let raw = raw_of(kept, dir);
     let Some(mut merged) = crate::usage::last_limits(node, "codex", dir) else { return raw };
     if let Fact::Known { value } = raw {
@@ -175,6 +182,9 @@ pub(crate) async fn read(node: &Arc<Node>, agent: &AgentName, dir: &Path) -> Res
     let asked = super::identify::codex(node, dir, true).await;
     let Some((at, answer)) = asked.limits else {
         return Err(Failure::new(match asked.identified.who {
+            Fact::Known { value } if matches!(value.method.as_deref(), Some("apiProvider" | "apiKey")) => {
+                "API logins do not use ChatGPT subscription limits".to_string()
+            }
             Fact::Known { value } if !value.logged_in => format!("no one is logged in to {}", dir.display()),
             Fact::Known { .. } => format!("Codex read no limits for {}", dir.display()),
             Fact::Unavailable { reason } | Fact::Failed { reason } => reason,

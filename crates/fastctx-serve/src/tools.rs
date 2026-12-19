@@ -502,8 +502,8 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        assert!(said.starts_with("Ask a colleague to take a piece of work: an agent that does it on its own while you carry on, GPT run by Codex or Claude run by Claude Code, as each callee below says."));
-        assert!(said.contains(&format!("gpt: {REVIEW_DOES}\nIt is GPT, run by Codex. It works for account me.")));
+        assert!(said.starts_with("Ask a colleague to take a piece of work: an agent that does it on its own while you carry on, Codex or Claude run by Claude Code, as each callee below says."));
+        assert!(said.contains(&format!("gpt: {REVIEW_DOES}\nIt runs in Codex. It works for account me.")));
         assert!(
             said.contains(&format!(
                 "claude: {REVIEW_DOES}\nIt is Claude, run by Claude Code. It works for account me."
@@ -516,11 +516,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        assert!(
-            said.contains(
-                "while you carry on, GPT run by Codex or Gemini run by Antigravity, as each callee below says."
-            )
-        );
+        assert!(said.contains("while you carry on, Codex or Gemini run by Antigravity, as each callee below says."));
         assert!(
             said.contains(&format!("gem: {REVIEW_DOES}\nIt is Gemini, run by Antigravity. It works for account me."))
         );

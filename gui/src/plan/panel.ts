@@ -141,7 +141,7 @@ export class PlanPage implements SidePage {
       (error: unknown) => {
         if (this.editing !== text) return;
         text.readOnly = false;
-        this.sheet.querySelector(".plan-unsaved")?.remove();
+        this.sheet.querySelector(".plan-unsaved, .plan-conflict")?.remove();
         const note = noteElement("warn", `<p>${escape(this.words.unsaved)}</p>`, "plan-unsaved");
         note.classList.add("plan-unsaved");
         note.title = error instanceof Error ? error.message : String(error);
@@ -169,7 +169,9 @@ export class PlanPage implements SidePage {
     this.edit();
     if (this.editing) this.editing.value = source;
     if (current != null) this.editingVersion = current;
-    this.sheet.prepend(noteElement("warn", `<p>${escape(this.words.conflict)}</p>`, "plan-conflict"));
+    const notice = noteElement("warn", `<p>${escape(this.words.conflict)}</p>`, "plan-conflict");
+    notice.classList.add("plan-conflict");
+    this.sheet.prepend(notice);
   }
 
   /** The text area as tall as its text, so the page, not it, scrolls. */

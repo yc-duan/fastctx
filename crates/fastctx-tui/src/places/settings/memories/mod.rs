@@ -4,6 +4,7 @@ mod article;
 mod draw;
 mod introduction;
 mod journal;
+mod schedule;
 use journal::{Chapter, Journal};
 
 use super::Who;
@@ -51,7 +52,6 @@ enum Edit {
 
 enum Over {
     Projects(Menu<String>),
-    Sources(Menu<fastctx_types::Address>),
     Login(Menu<Choice>),
     Form(Edit, Form),
     Confirm(Action, Confirm),
@@ -303,9 +303,6 @@ impl View for Memories {
             }
             Came::Refresh(fresh) => {
                 self.fresh |= fresh;
-                if fresh && matches!(self.form, Some(Over::Sources(_))) {
-                    self.form = None;
-                }
                 return self.refresh();
             }
             Came::Captions(names) => {
@@ -451,7 +448,6 @@ impl View for Memories {
         match &mut self.form {
             Some(Over::Form(_, form)) => form.paste(&text),
             Some(Over::Projects(menu)) => menu.paste(&text),
-            Some(Over::Sources(menu)) => menu.paste(&text),
             Some(Over::Login(menu)) => menu.paste(&text),
             _ => {}
         }

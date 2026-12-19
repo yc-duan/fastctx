@@ -25,6 +25,7 @@ pub(super) fn note(question: &Question) {
 fn records(family: &'static str, request: &account_records::Request) {
     use account_records::Request;
     let family = match (family, request) {
+        (_, Request::BriefPage { .. }) => "net.asked.account_records.brief_page",
         (_, Request::SummaryWork { .. }) => "net.asked.account_records.summary_work",
         (_, Request::MemoryIntake { .. }) => "net.asked.account_records.memory_intake",
         (_, Request::MemoryPage { .. }) => "net.asked.account_records.memory_page",
@@ -54,6 +55,7 @@ pub fn question_kind(question: &Question) -> &'static str {
             account_records::Request::ReadOnce { .. } | account_records::Request::Read { .. } => "records.read",
             account_records::Request::Write { .. } => "records.write",
             account_records::Request::Delete { .. } => "records.delete",
+            account_records::Request::BriefPage { .. } => "records.brief_page",
             account_records::Request::SummaryWork { .. } => "records.summary_work",
             account_records::Request::MemoryIntake { .. } => "records.memory_intake",
             account_records::Request::MemoryPage { .. } => "records.memory_page",

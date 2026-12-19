@@ -40,7 +40,7 @@ async fn candidate(
     blocked: &BTreeSet<String>,
 ) -> Result<Option<Wake>, String> {
     while let Some(key) = feed.mail.available(blocked) {
-        if let Some(wake) = feed.mail.next(library, Some(&key)).await? {
+        if let Some(wake) = feed.mail.next(library, Some(&key), true).await? {
             return Ok(Some(wake));
         }
     }
@@ -67,8 +67,15 @@ async fn run(
     let key = change.key().to_owned();
     let mut tracker = Tracker::default();
     let mut imports = Import::default();
-    let mut runner =
-        Runner { node, library, feed: &mut feed, tracker: &mut tracker, imports: &mut imports, report: &mut report };
+    let mut runner = Runner {
+        node,
+        library,
+        selected: None,
+        feed: &mut feed,
+        tracker: &mut tracker,
+        imports: &mut imports,
+        report: &mut report,
+    };
     let result = pool.process(&mut runner, change).await;
     (key, pool, report, result)
 }
@@ -79,17 +86,29 @@ pub(super) async fn serve(
     selected: &mut Assignment,
     report: &mut Report,
 ) -> Result<(), String> {
+    let mut clock = super::dream::Clock::open(library).await?;
+    // A previous runner may already have handed the entire account to
+    // Dream. Wait before opening any ordinary source subscriptions.
+    if clock.paused(library, selected).await? {
+        return Ok(());
+    }
     let mut feed = Feed::open(node, library, false).await?;
     let mut pool = Pool::default();
+    let mut format = super::upgrade::Upgrade::default();
     let mut tracker = Tracker::default();
     let mut active = BTreeMap::<String, Active>::new();
     let mut retry = BTreeMap::<String, Retry>::new();
     let (tx, mut rx) = mpsc::channel(32);
     let mut tasks = FuturesUnordered::new();
-    let mut dirty =
-        !report.status.can_message || report.status.settings != library.revision || report.status.stage != Stage::Ready;
+    let mut dirty = !report.status.can_message
+        || !report.status.can_suggest
+        || report.status.settings != library.revision
+        || report.status.stage != Stage::Ready;
     report.status.awaiting_completion = false;
     while library.current(node) && library.runner() {
+        if tasks.is_empty() && clock.paused(library, selected).await? {
+            return Ok(());
+        }
         pool.expire(library);
         let now = Instant::now();
         for (key, item) in &mut retry {
@@ -125,14 +144,15 @@ pub(super) async fn serve(
             let Some(wake) = candidate(node, library, &mut feed, &mut tracker, &blocked).await? else {
                 break;
             };
-            if !enabled(node, library) {
+            if !enabled(node, library, wake.key()) {
                 if !library.current(node) {
                     return Ok(());
                 }
+                let key = wake.key().to_owned();
+                retry.insert(key, Retry { failures: 0, at: Some(Instant::now() + Duration::from_secs(60)) });
                 report.status.problem = Some(problems::WORKBENCH.into());
-                report.status.retry = Some(jiff::Timestamp::now() + jiff::SignedDuration::from_secs(60));
-                report.save(library, Stage::Waiting).await?;
-                return Ok(());
+                dirty = true;
+                continue;
             }
             let key = wake.key().to_owned();
             let (local, mail) = feed.branch(&key);
@@ -157,21 +177,43 @@ pub(super) async fn serve(
                 Stage::Running
             } else if retry.is_empty() {
                 Stage::Ready
+            } else if retry.values().all(|r| r.failures == 0) {
+                Stage::Waiting
             } else {
                 Stage::Failed
             };
             if retry.is_empty() {
                 report.status.problem = None;
             }
-            report.save(library, stage).await?;
+            if let Err(error) = report.save(library, stage).await {
+                if error.contains("paused for Dream") {
+                    return Ok(());
+                }
+                return Err(error);
+            }
             dirty = false;
         }
+        if tasks.is_empty() && format.step(node, library, report).await? {
+            dirty = true;
+            // A queued notice should be considered before another page.
+            if let Some(signal) = futures_util::FutureExt::now_or_never(feed.signal()) {
+                feed.update(node, library, signal?).await;
+            }
+            continue;
+        }
+        // Every currently available conversation and letter was considered
+        // above. Only a genuinely empty dispatcher can surrender admission.
+        if tasks.is_empty() && library.coordinator() && clock.yield_if_due(library).await? {
+            return Ok(());
+        }
         let until = retry.values().filter_map(|r| r.at).min().map(|t| t.saturating_duration_since(Instant::now()));
+        let until = until.into_iter().chain(format.wake().filter(|_| tasks.is_empty())).min();
         let sleep = match (until, pool.timeout()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
         tokio::select! {
+            ()=clock.wait(tasks.is_empty() && library.coordinator())=>{clock.refresh(library).await?;}
             changed=selected.changed()=>{
                 if changed.is_err() || !library.current(node) || !library.runner() {return Ok(());}
             }

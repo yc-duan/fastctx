@@ -52,6 +52,7 @@ export class NodeTray {
     private readonly failed: Failed,
     private readonly changed: () => void = () => {},
     private readonly openText: ((attachment: Attachment) => void) | null = null,
+    private readonly pictures?: import("./sent-images").SentImages,
   ) {
     this.element = window.document.createElement("ul");
     this.element.className = "attach-tray";
@@ -169,6 +170,12 @@ export class NodeTray {
       // both the receipt and the result of attaching it to the draft.
       if ("attachment" in added) {
         upload.attachment = added.attachment.id;
+        if (!this.closed && !upload.removed && upload.image && this.pictures) {
+          // The tray revokes its URL when the draft leaves. Give the page
+          // a separate URL for the same Blob, without rereading its bytes.
+          const local = upload.file ?? (upload.preview?.startsWith("data:") ? upload.preview : null);
+          if (local) this.pictures.remember(added.attachment, local);
+        }
         if ("Err" in added.updated && !upload.removed) {
           upload.error = added.updated.Err;
           this.failed(added.updated.Err, this.words.failed(added.updated.Err));

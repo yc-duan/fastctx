@@ -210,6 +210,8 @@ function planOf(row: PickerRow, words: PickerWords): string | null {
   const facts = row.facts;
   const account = facts ? accountOf(facts) : { email: null, plan: null };
   const token = facts?.login.kind === "known" && facts.login.value.kind === "logged_in" && facts.login.value.method === "oauth_token";
+  if (row.agent === "codex" && facts?.login.kind === "known" && facts.login.value.kind === "logged_in"
+    && ["apiProvider", "apiKey"].includes(facts.login.value.method ?? "")) return "API";
   return account.plan ?? (token ? words.token : null);
 }
 
@@ -254,7 +256,7 @@ function rowHtml(row: PickerRow, depth: number, words: PickerWords, now: number)
   const extended = row.agent === "antigravity" || windows.length > 2 || windows.some((w) => w.label.length > 4);
   return `<button type="button" class="agent-row${row.chosen ? " chosen" : ""}" role="radio" aria-checked="${row.chosen}" aria-label="${escape(said)}" title="${escape(said)}" data-choice="pick" data-value="${escape(row.key)}" style="--depth:${depth}"${row.startable ? "" : " disabled"}>
     <span class="agent-row-lead">
-      <span class="agent-row-who" dir="auto">${escape(main)}</span>
+      <span class="agent-row-who" dir="auto" title="${escape(who)}">${escape(main)}</span>
       ${extra ? `<span class="agent-row-plan${defaultHome ? " directory" : ""}">${escape(extra)}</span>` : ""}
     </span>
     ${known.length || empty ? `<span class="agent-row-limits${extended ? " grouped" : ""}">${known.map((one) => one.content).join("") || empty}</span>` : ""}
