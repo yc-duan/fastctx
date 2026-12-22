@@ -50,6 +50,12 @@ A successful upload can take several minutes to appear in the public registry. W
 
 Configure GitHub Actions as a trusted publisher on that package for `yc-duan/fastctx`, workflow `release.yml`, with direct `npm publish` permission. Repeat the registry check. The tag job skips a matching manual upload, so that upload cannot validate the new publisher. Check the [first-use deadline](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry) and permissions again before the next npm release.
 
+### Recheck a publishing fix
+
+For a change limited to npm registry checks or upload handling, push the corrected descendant to `ci/distribution/RUN_ID`. Replace `RUN_ID` with the ID of the original successful full CI run. This path checks the source, the build inputs and the hashes of both original archives. It runs the corrected registry check and attaches the unchanged release files and npm tarballs to the new run. It requires both artifacts to be available.
+
+Use the new green commit for the tag. Review the file digests against the source run before publishing. Any change to the product, version, package contents, signing or build steps requires a normal `ci/` build. A distribution check cannot be the source of another one.
+
 ## Publish and resume
 
 The `vVERSION` tag reuses the successful `ci/` build of that commit. The GitHub job checks npm names before publishing the GitHub release. It compares existing assets with the selected build, fills missing files in a matching draft and accepts an identical published release. Investigate any mismatch.

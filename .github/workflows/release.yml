@@ -49,8 +49,42 @@ env:
   DRILLS: ${{ github.ref_type == 'branch' }}
 
 jobs:
+  # A distribution-only push verifies and carries forward the exact files
+  # from a successful full build. The tag still requires a green run of its own commit.
+  verify-distribution:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/distribution/')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the source, build inputs and original artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reuse_distribution.py "$RUNNER_TEMP/verified"
+      - name: Check all package contents and the public npm channel
+        run: python3 scripts/npm_release.py "$RUNNER_TEMP/verified/npm-packages" --check-registry
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: ${{ runner.temp }}/verified/release/*
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/verified/npm-packages/*
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
   sync-architecture:
-    if: github.ref_type == 'branch'
+    if: github.ref_type == 'branch' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ci/distribution/'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
