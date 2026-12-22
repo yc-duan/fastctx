@@ -740,8 +740,7 @@
   overflow-anchor: none;
 }
 
-/* Room under the newest while words just sent stand at the top of the view
-   (`page.ts`): the answer takes it up as it comes. */
+/* Marks the laid-out end even while the outgoing bubble is moving. */
 .talk-room {
   height: 0;
   pointer-events: none;

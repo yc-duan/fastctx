@@ -16,7 +16,6 @@ import type { CopiesAnswer, CopiesAsk } from "./data";
 import type { MoveAsk, Moved } from "./login-move";
 import type { ChangePreview, FolderChange, IdleCompaction, LoginChange, MachineLogins, ModelChange, SignIn, SignInStep, WorldLogins } from "./logins";
 import type { Control, Controlled, Offers } from "./control";
-import type { WorldSince } from "./since";
 import type { FileRange } from "./file-read";
 import type { HeldRead } from "./reads";
 import type { Attachment, FilePlace, SentUploadTarget, UploadTarget } from "./attachments";
@@ -363,12 +362,6 @@ export function open(
       active = false;
     }
   });
-}
-
-/** What happened in the World after a moment, as each machine's records
- *  say now. */
-export function recentTurns(at: Date, hub: string | null, machines: string[]): Promise<WorldSince> {
-  return invoke("since", { since: at.toISOString(), town: null, recent: { hub, machines } });
 }
 
 /** The agents each machine can start, as their own programs say; one

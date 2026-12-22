@@ -13,6 +13,7 @@ pub struct Charge {
     pub thread: String,
     pub turn: Option<String>,
     pub model: String,
+    pub service_tier: Option<String>,
     pub effort: Option<String>,
     pub sequence: u64,
     pub timing: CallTiming,

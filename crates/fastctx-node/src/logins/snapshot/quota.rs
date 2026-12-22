@@ -49,6 +49,15 @@ pub(super) async fn refresh(
     let (reading, kept, dir, name) = (node.clone(), record.clone(), login.dir.clone(), agent.to_owned());
     let next = read(node, deadline, "reading the login's usage", move || {
         fastctx_platform::readings::counter("logins.usage.read").add(1);
+        let subscription = if name == "codex"
+            && let Some(account) = account.as_deref()
+        {
+            let current = kept.codex.logins.iter().find(|one| crate::homes::same_dir(&one.dir, &dir));
+            let base = current.and_then(|one| one.subscription());
+            usage::accounts::subscription(&reading, &dir, account, base).map_err(|e| Failure::new(e.to_string()))?
+        } else {
+            false
+        };
         let windows = usage::display_limits(&reading, &name, &dir, account.as_deref())
             .map_err(|error| Failure::new(error.to_string()))?;
         let limits = if name == "codex" {
@@ -64,8 +73,8 @@ pub(super) async fn refresh(
         } else {
             windows.map_or_else(|| Fact::unavailable("no session in this login has read its limits yet"), Fact::known)
         };
-        let tell = name == "claude" && reading.earlier.ledger_in_logins();
-        let week = if tell { usage::ledger_week(&reading, &dir, account.as_deref()) } else { None };
+        let tell = subscription || (name == "claude" && reading.earlier.ledger_in_logins());
+        let week = if tell { usage::ledger_week(&reading, &name, &dir, account.as_deref()) } else { None };
         Ok(Reading { limits, waiting: tell && week.is_none(), week })
     })
     .await;

@@ -53,7 +53,8 @@ export interface AssistOpening {
   limits(entries: AssistSeen[], fiveStop: number | null, turns: number | null): Promise<Assistance[]>;
   /** The assistance opened to be changed at once. */
   editing?: string | null;
-  /** Whether amounts can be set: Claude Code keeps what it costs. */
+  /** Existing subscription grants can be edited without a live inventory. */
+  subscription?: boolean;
   costs: boolean;
   /** The accounts listed as one is typed. */
   names: string[];
@@ -99,7 +100,7 @@ export function assistChange(machine: string, agent: string, home: string | null
     // assistance as it was shown as that was asked.
     ...(terms ? {} : { purge: true }),
     ...(shown.length ? { shown } : {}),
-    ...(terms?.share ? { share: terms.share } : {}),
+    ...(terms?.share != null ? { share: terms.share } : {}),
     ...(terms?.until ? { until: terms.until.toISOString() } : {}),
     ...(terms?.weekly ? { weekly: Math.round(terms.weekly * 1_000_000) } : {}),
     ...(terms?.daily ? { daily: Math.round(terms.daily * 1_000_000) } : {}),
@@ -261,10 +262,11 @@ export class AssistSheet {
       return { daily, weekly, share: null };
     }
     const share = shareTyped(typed("weekly"));
-    if (share === undefined || (share === null && !(source && managesOf(source)))) {
+    if (share === undefined || (share === null && !this.opening.subscription && !(source && managesOf(source)))) {
       this.say(t("每周份额请填 1 到 100 的整数。", "Enter a weekly share from 1 to 100."));
       return null;
     }
+    if (this.opening.subscription) return { daily: null, weekly: null, share: share ?? (source?.share ? 0 : null) };
     // Keep the dollar counterpart for older readers, on the same basis
     // as other grants on this login.
     const reference = this.assistances.map((one) => one.source).find((row) => row.weekly && row.share);
@@ -383,7 +385,11 @@ export class AssistSheet {
     const hint = share ? t("每周额度的百分比", "Percent of the weekly allowance") : words.weeklyHint;
     const dollar = '<span class="assist-unit">$</span>';
     const input = (name: string, value: string, percent: boolean) =>
-      `<span class="assist-amount-input">${percent ? "" : dollar}<input name="${name}" inputmode="${percent ? "numeric" : "decimal"}" autocomplete="off" spellcheck="false" placeholder="${percent && !(source && managesOf(source)) ? "1–100" : escape(words.weeklyNone)}" value="${escape(value)}">${percent ? '<span class="assist-unit">%</span>' : ""}</span>`;
+      `<span class="assist-amount-input">${percent ? "" : dollar}<input name="${name}" inputmode="${percent ? "numeric" : "decimal"}" autocomplete="off" spellcheck="false" placeholder="${percent && !this.opening.subscription && !(source && managesOf(source)) ? "1–100" : escape(words.weeklyNone)}" value="${escape(value)}">${percent ? '<span class="assist-unit">%</span>' : ""}</span>`;
+    if (this.opening.subscription) {
+      return `<div class="assist-amounts"><label class="field assist-amount"><span class="field-label">${escape(label)}</span>${input("weekly", weekly, true)}
+        <span class="field-hint">${t("留空表示不限额。共管身份可在智能体页调整。", "Leave blank for unlimited use. Change managers on the Agents page.")}</span></label></div>`;
+    }
     return `<div class="assist-amounts">
       <label class="field assist-amount" title="${escape(words.dailyHint)}"><span class="field-label">${escape(words.daily)}</span>${input("daily", daily, false)}</label>
       <label class="field assist-amount" title="${escape(hint)}"><span class="field-label">${escape(label)}</span>${input("weekly", weekly, share)}

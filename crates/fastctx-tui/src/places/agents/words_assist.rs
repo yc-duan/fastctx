@@ -79,10 +79,22 @@ impl Words {
     }
 
     pub(crate) fn assist_codex_unlimited(&self) -> &'static str {
+        self.pick("此登录没有可分配的订阅周额度。", "No shareable weekly subscription allowance for this login.")
+    }
+
+    pub(crate) fn assist_codex_share(&self) -> &'static str {
         self.pick(
-            "Codex 不按人计额度；可用通用限制里的 5 小时额度暂停协助。",
-            "Codex counts no usage for each account; the five-hour line below holds its assistances.",
+            "填 1 到 100 的整数，按本周推算分配。新增共管默认不限。",
+            "Enter 1 to 100 percent of the weekly estimate. New managers start without a limit.",
         )
+    }
+
+    pub(crate) fn assist_codex_rates(&self) -> &'static str {
+        self.pick("按标准 API 价折算，6.3 Astra ×1，其他型号 ×3。另计加速倍率，仅用于分配订阅额度。", "Standard API rates ×1 for 6.3 Astra, ×3 for other models. Speed factors apply. For subscription allocation only.")
+    }
+
+    pub(crate) fn assist_codex_mine(&self, share: u8, used: &str, max: &str) -> String {
+        self.pick("我的份额", "My share").to_owned() + &format!("  {share}%   {used} / {max}")
     }
 
     pub(crate) fn assist_until(&self) -> &'static str {

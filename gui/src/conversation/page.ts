@@ -62,6 +62,7 @@ import type { CallSpan } from "./context-steps";
 import { headline } from "./tool";
 import { ConversationView, gone, modelName } from "./view";
 import { glideSent, type Glide } from "./sent-glide";
+import { ReaderScroll, remaining } from "./reader-scroll";
 import { detailOf } from "../app/problem";
 import { standsUnder } from "./landing";
 import { QueueShelf } from "./queue-shelf";
@@ -278,10 +279,6 @@ const OFFERS_TRIES = 5;
  *  host is still being started: a little over two minutes in all. */
 const GATHERING_TRIES = 12;
 
-/** How long after the reader's own wheel, finger, key or scroll bar the
- *  view is theirs: nothing keeps it at the newest meanwhile. */
-const READING_MS = 150;
-
 /** How many times running a gap read that fills none of it is asked again,
  *  and how much further apart each time. */
 const GAP_TRIES = 3;
@@ -296,15 +293,6 @@ const HOLD_AT_MOST_MS = 4000;
 /** How long after a send the words sent are looked for to glide into place:
  *  words that wait in a queue instead are not, coming later. */
 const SENT_WITHIN_MS = 4000;
-
-/** Whether something between `target` and `region` scrolls up by itself
- *  before the region would. */
-function scrollsUpWithin(target: Element | null, region: HTMLElement): boolean {
-  for (let at = target; at && at !== region; at = at.parentElement) {
-    if (at.scrollTop > 0 && at.scrollHeight > at.clientHeight && /(auto|scroll)/.test(getComputedStyle(at).overflowY)) return true;
-  }
-  return false;
-}
 
 export class ConversationPage {
   readonly element: HTMLElement;
@@ -330,14 +318,13 @@ export class ConversationPage {
   private readonly firstPage: HTMLElement;
   private readonly keepLatest: ResizeObserver;
   private name: HTMLElement;
-  /** Whether the view keeps the newest in sight as it comes. Only when the
-   *  conversation opens, until the reader moves the view, and after they
-   *  ask for the newest: nothing else moves what they look at. */
+  private readonly reader: ReaderScroll;
   private following = true;
   /** Where what is shown ends, beneath the newest. */
   private room: HTMLElement;
-  /** Until when words the user just sent glide into place. */
-  private placeUntil = 0;
+  /** Pick up a local send after both the message and the composer are laid out. */
+  private placement: { until: number; top: number; height: number } | null = null;
+  private sentKey: string | null = null;
   /** Words just sent gliding into place: the view keeps to its glide rather
    *  than to the foot until it ends (`sent-glide.ts`). */
   private glide: Glide | null = null;
@@ -454,9 +441,7 @@ export class ConversationPage {
       transcript,
       this.scroller,
       { ...words.find, english: words.english },
-      () => {
-        this.following = false;
-      },
+      () => this.readHistory(),
       {
         get global() { return options.conversation.paged ? owner.timelineFind : undefined; },
         findChanges: () => this.view.findChanges(),
@@ -617,12 +602,10 @@ export class ConversationPage {
       words,
       english: words.english,
       scroller: this.scroller,
-      reading: () => {
-        this.following = false;
-      },
+      reading: () => this.readHistory(),
       following: () => this.following,
       // Words the user just sent glide into place at the foot.
-      sent: (key) => this.sent(key),
+      sent: (key) => { this.sentKey = key; },
       // Turns not held are read as the reader comes near them.
       near: (gap, side, explicit, into) => void this.fillGap(gap, side, explicit, into),
       here: options.here,
@@ -706,7 +689,7 @@ export class ConversationPage {
           if (came === "failed") throw new Error(words.notSent(""));
         },
         jump: (id) => {
-          if (this.view.openAgent(id)) this.following = false;
+          if (this.view.openAgent(id)) this.readHistory();
         },
         // What one of its agents does this moment: its latest step, as the
         // step's row would say it.
@@ -843,203 +826,52 @@ export class ConversationPage {
     // longer draft): the same holds.
     this.keepLatest = new ResizeObserver(() => {
       if (this.suspended || !this.scroller.clientHeight) return;
-      if (this.following && !this.reading() && !this.glide) this.scroller.scrollTop = this.scroller.scrollHeight;
+      this.keepPosition();
+      this.reader.resized();
     });
     this.keepLatest.observe(main);
     this.keepLatest.observe(this.scroller);
-    // A wheel, a finger, a key or the scroll bar moving the view says the
-    // reader scrolls: upward, they stop following at once, and for a moment
-    // after any of them nothing pulls the view back to the foot. While words
-    // stream in, the browser merges the reader's scroll with the one that
-    // kept the newest in view, so the scroll alone cannot tell them apart.
-    const reading = () => {
-      this.readAt = performance.now();
-      // The view is theirs: words gliding into place stop where they are.
-      this.glide?.stop();
-    };
-    const up = () => {
-      // A gesture over the loading surface has no reading position to preserve.
-      if (this.suspended || !this.view.hasRows() || this.scroller.scrollHeight <= this.scroller.clientHeight) return;
-      reading();
-      this.following = false;
-      this.drawLatest();
-    };
-    // Any move of the reader's own makes the view theirs, down as well as
-    // up: what comes after is shown where it lands, not brought to them.
-    const moved = () => {
-      if (this.following) up();
-      else reading();
-    };
-    // A wheel over something in it that scrolls up by itself (a long code
-    // block) moves that, not the view; keys in a field move its caret.
-    this.scroller.addEventListener(
-      "wheel",
-      (event) => {
-        const nested = event.deltaY < 0 && scrollsUpWithin(event.target as Element, this.scroller);
-        if (!nested) {
-          const now = performance.now();
-          if (now - wheelAt > 200) this.view.readerMoved();
-          wheelAt = now;
-        }
-        if (event.deltaY < 0 && !nested) up(); else moved();
+    this.reader = new ReaderScroll(this.scroller, {
+      available: () => !this.suspended && !this.left && (!this.following || this.view.hasRows()),
+      following: () => this.following,
+      release: () => this.letGo(),
+      latest: () => this.toLatest(),
+      moved: () => this.view.readerMoved(),
+      pause: () => this.readHistory(),
+      follow: () => {
+        // The reader already reached the edge. No jump, reread or second
+        // scroll is needed, even if earlier pages are still loading.
+        this.latestRead++;
+        this.wantedTurn = null;
+        this.following = true;
+        this.drawLatest();
       },
-      { passive: true },
-    );
-    let wheelAt = -Infinity;
-    let touch: { x: number; y: number } | null = null;
-    this.scroller.addEventListener("touchstart", (event) => {
-      const point = event.touches[0];
-      touch = event.touches.length === 1 && point && this.view.hasRows() ? { x: point.clientX, y: point.clientY } : null;
-    }, { passive: true });
-    this.scroller.addEventListener("touchmove", (event) => {
-      const point = event.touches[0];
-      if (!touch || !point || event.touches.length !== 1) return;
-      const dy = point.clientY - touch.y;
-      if (Math.abs(dy) < Math.max(4, Math.abs(point.clientX - touch.x))) return;
-      if (dy > 0 && scrollsUpWithin(event.target as Element, this.scroller)) return;
-      moved();
-      this.view.readerMoved();
-    }, { passive: true });
-    // The reader's own wheel, finger, key or pointer lets a view held still
-    // over a reading of their place again go at once: they move on from
-    // what they see.
-    for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"] as const) {
-      this.scroller.addEventListener(kind, () => this.letGo(), { capture: true, passive: true });
-    }
-    // The scroll bar is the region itself, not anything in it, and is held
-    // by a mouse or a pen: a finger put down on the region's bare part moves
-    // the region itself, the browser taking the pointer over as it does
-    // (codex-f9af46d4). Held until let go, or taken over.
-    this.scroller.addEventListener("pointerdown", (event) => {
-      if (event.target === this.scroller && event.pointerType !== "touch") {
-        this.pointerPaging = true;
-        const held = new AbortController();
-        const done = (ended: PointerEvent) => {
-          if (ended.pointerId !== event.pointerId) return;
-          this.pointerPaging = false;
-          held.abort();
-        };
-        window.addEventListener("pointerup", done, { signal: held.signal });
-        window.addEventListener("pointercancel", done, { signal: held.signal });
-        moved();
-      }
-    });
-    // A middle button pressed anywhere in the region starts the browser's
-    // own scroll, where it has one: held and dragged, or let go and steered
-    // until the next press or key. It moves the view at every frame with no
-    // wheel event, over whatever the pointer was on, so nothing above said
-    // the reader moved: the view went on following the foot, drew nothing
-    // where the reader went, and read none of the turns they passed.
-    this.scroller.addEventListener(
-      "pointerdown",
-      (event) => {
-        if (event.pointerType !== "mouse") return;
-        const steering = event.button === 1 && !this.steering;
-        this.steering = steering;
-        this.steered?.abort();
-        this.steered = null;
-        if (!steering) return;
-        // The browser stops steering at a press or a key anywhere, and when
-        // the window loses the pointer: not only over the view.
-        const steered = new AbortController();
-        this.steered = steered;
-        const over = () => {
-          this.steering = false;
-          steered.abort();
-        };
-        window.addEventListener("keydown", over, { capture: true, signal: steered.signal });
-        window.addEventListener("blur", over, { signal: steered.signal });
-        window.addEventListener(
-          "pointerdown",
-          (pressed) => {
-            if (pressed !== event && !this.scroller.contains(pressed.target as Node)) over();
-          },
-          { capture: true, signal: steered.signal },
-        );
-        const from = this.scroller.scrollTop;
-        const held = new AbortController();
-        const done = (ended: PointerEvent) => {
-          if (ended.pointerId !== event.pointerId) return;
-          held.abort();
-          // Let go after dragging it, the scroll is over; let go where it
-          // was pressed, the browser steers on until the next press.
-          if (this.scroller.scrollTop !== from) this.steering = false;
-        };
-        window.addEventListener("pointerup", done, { signal: held.signal });
-        window.addEventListener("pointercancel", done, { signal: held.signal });
+      draw: () => {
+        this.element.classList.toggle("scrolled", this.scroller.scrollTop > 0);
+        this.drawLatest();
       },
-      { capture: true, passive: true },
-    );
-    for (const kind of ["wheel", "touchstart", "keydown"] as const) {
-      this.scroller.addEventListener(kind, () => (this.steering = false), { capture: true, passive: true });
-    }
-    this.scroller.addEventListener("keydown", (event) => {
-      if ((event.target as Element).closest("input, textarea, select, [contenteditable]")) return;
-      if (event.key === "PageUp" || event.key === "ArrowUp" || event.key === "Home") {
-        this.view.readerMoved(); up();
-      } else if (event.key === "PageDown" || event.key === "ArrowDown" || event.key === "End" || event.key === " ") {
-        this.view.readerMoved(); moved();
-      }
-    });
-    // Otherwise only a scroll the reader made says whether they still
-    // follow: one that comes with the region or its content changing size
-    // (the browser keeping the view anchored) does not.
-    let sized = { client: 0, content: 0, top: 0 };
-    let steeredAt = -Infinity;
-    this.scroller.addEventListener("scroll", () => {
-      const { scrollTop, clientHeight, scrollHeight } = this.scroller;
-      if (!clientHeight || this.suspended) return;
-      this.element.classList.toggle("scrolled", scrollTop > 0);
-      const resized = clientHeight !== sized.client || scrollHeight !== sized.content;
-      const went = scrollTop - sized.top;
-      // The reader drags the scroll bar: wherever it stops is read.
-      if (this.pointerPaging && went) {
-        reading();
-        this.view.readerMoved();
-      }
-      // The browser's own scroll steers the view: the reader's, as a wheel.
-      if (this.steering && went) {
-        const now = performance.now();
-        if (now - steeredAt > 200) this.view.readerMoved();
-        steeredAt = now;
-        if (went < 0) up(); else moved();
-      }
-      sized = { client: clientHeight, content: scrollHeight, top: scrollTop };
-      if (resized && !this.reading()) {
-        if (this.following && !this.glide) this.scroller.scrollTop = scrollHeight;
-        return;
-      }
-      // Whatever else moved it — a gesture or a tool of the system's that
-      // sends no wheel — a view that follows the foot never stands half a
-      // screen above it by itself: the reader went up.
-      if (this.following && went < 0 && this.room.offsetTop - scrollTop - clientHeight > clientHeight / 2) {
-        this.view.readerMoved();
-        up();
-      }
-      this.drawLatest();
     });
   }
 
-  /** When the reader last moved the view themselves. */
-  private readAt = -Infinity;
-
-  /** Whether the reader is moving the view now: a moment after their last
-   *  wheel, finger, key or scroll bar. */
-  private reading(): boolean {
-    return performance.now() - this.readAt < READING_MS;
+  private readHistory(): void {
+    this.following = false;
+    this.placement = null;
+    this.glide?.stop();
+    this.drawLatest();
   }
 
-  /** The way back to the newest, shown when the reader is far from it: more
-   *  than a screen above the foot, or with turns not held between. */
+  private keepPosition(): void {
+    if (this.following && !this.glide) this.scroller.scrollTop = this.scroller.scrollHeight;
+    this.drawLatest();
+  }
+
   private latest: HTMLButtonElement;
 
   private drawLatest(): void {
-    const { scrollTop, clientHeight } = this.scroller;
-    // What is below the view, the room aside, is something to go to.
-    const below = this.room.offsetTop - scrollTop - clientHeight;
-    const far = !this.following && (below > 48 || this.options.conversation.gaps().some((gap) => !gap.first));
-    if (this.latest.hidden === !far) return;
-    this.latest.hidden = !far;
+    // Unloaded ranges have space in the transcript. Gaps above the reader
+    // do not imply there is anything below them.
+    const hidden = this.following || remaining(this.scroller) <= 48;
+    if (this.latest.hidden !== hidden) this.latest.hidden = hidden;
   }
 
   /** Back to the newest: at once, however far, and following it from
@@ -1051,9 +883,8 @@ export class ConversationPage {
     this.latestRead++;
     this.wantedTurn = null;
     this.place = null;
-    this.placeUntil = 0;
-    this.readAt = -Infinity;
-    this.steering = this.pointerPaging = false;
+    this.placement = null;
+    this.reader.reset();
     this.glide?.stop();
     this.following = true;
     this.unhold();
@@ -1065,6 +896,8 @@ export class ConversationPage {
   private toLatest(): void {
     this.wantedTurn = null;
     this.latestRead += 1;
+    this.placement = null;
+    this.reader.reset();
     this.following = true;
     // A view held still while the reader's place is read again is let go
     // first, so the newest is drawn in the same frame as it is scrolled to,
@@ -1073,36 +906,30 @@ export class ConversationPage {
     this.shownAgain();
     this.glide?.stop();
     // The latest part is always held: there is nothing to read first.
+    cancelAnimationFrame(this.frame);
     this.render();
     this.scroller.scrollTop = this.scroller.scrollHeight;
     this.drawLatest();
   }
 
-  /** Whether the reader moves the view now: a wheel, a finger, a key, the
-   *  scroll bar, or the browser's own scroll they steer. */
-  private moving(): boolean {
-    return this.reading() || this.steering || this.pointerPaging;
-  }
-
-  /** The next words the user sends glide into place at the foot, where the
-   *  reader stands at the newest. Where they read further up, or move the
-   *  view as they send, their view is theirs: nothing moves it. */
+  /** Removing a queue row or clearing a draft can enlarge the viewport
+   * and clamp scrollTop before the bubble is laid out. Save its origin now. */
   private placeSent(): void {
-    this.placeUntil = this.following && !this.moving() ? performance.now() + SENT_WITHIN_MS : 0;
+    this.placement = this.following && !this.reader.dragging
+      ? { until: performance.now() + SENT_WITHIN_MS, top: this.scroller.scrollTop, height: this.scroller.clientHeight }
+      : null;
   }
 
-  /** Words just sent are laid out: they rise into place from below, what
-   *  was there pushed up before them, and the view goes on at the foot. */
   private sent(key: string): void {
-    if (performance.now() > this.placeUntil) return;
-    this.placeUntil = 0;
-    if (!this.following || this.moving()) return;
+    const placement = this.placement;
+    this.placement = null;
+    if (!placement || performance.now() > placement.until || !this.following || this.reader.dragging) return;
     const words = this.view.elementOf(key);
     if (!words) return;
     this.glide?.stop();
     // Declared first: a glide with nothing to move is done before it returns.
     let glide: Glide | null = null;
-    glide = glideSent(this.scroller, words, () => {
+    glide = glideSent(this.scroller, this.room, words, placement, () => {
       if (this.glide === glide) this.glide = null;
       this.drawLatest();
     });
@@ -1110,11 +937,6 @@ export class ConversationPage {
   }
 
   /** Reads the turns of a gap the reader came near, then draws them. */
-  private pointerPaging = false;
-  /** The browser's own scroll, begun by the middle button, steers the view. */
-  private steering = false;
-  /** What listens for the end of that steering outside the view. */
-  private steered: AbortController | null = null;
   private paging: string | null = null;
   private async fillGap(gap: Gap, side: "end" | "start", explicit = false, into?: import("./conversation").Into): Promise<void> {
     const conversation = this.options.conversation;
@@ -1336,8 +1158,8 @@ export class ConversationPage {
     if (!this.options.conversation.paged) this.finder.setScope(null);
     this.frame = 0;
     if (!this.element.isConnected || this.holdingView) return;
-    const follow = this.following;
     this.view.update(this.read);
+    (this.nodeQueue ?? this.queue).placed();
     this.firstPage.hidden = !this.options.conversation.openingPage || this.view.hasRows() || !!this.gone || !!this.away;
     this.read = false;
     this.drawAgents();
@@ -1348,8 +1170,12 @@ export class ConversationPage {
     this.drawAction();
     const failure = this.options.conversation.takeReadingFailure();
     if (failure) this.say(failure);
-    if (follow && !this.reading() && !this.glide) this.scroller.scrollTop = this.scroller.scrollHeight;
-    this.drawLatest();
+    if (this.sentKey) {
+      this.queueShelf.flush();
+      this.sent(this.sentKey);
+      this.sentKey = null;
+    }
+    this.keepPosition();
     this.bound();
   }
 
@@ -1397,6 +1223,9 @@ export class ConversationPage {
    *  followed. */
   suspend(): void {
     this.queueShelf.close();
+    this.reader.reset();
+    this.placement = null;
+    this.glide?.stop();
     this.letGo();
     this.view.stopOpening();
     this.suspended = true;
@@ -1500,7 +1329,7 @@ export class ConversationPage {
       return;
     }
     this.restoringPosition = true;
-    const asked = { readAt: this.readAt, latest: this.latestRead };
+    const asked = { revision: this.reader.revision, latest: this.latestRead };
     void this.options.conversation.reachPosition(position).then((reached) => {
       // What the reader read, held still meanwhile, gives way to it read
       // again, drawn in the same frame as they are put back there.
@@ -1508,7 +1337,7 @@ export class ConversationPage {
       else this.render();
       // The reader moved the view meanwhile, or went to the newest: they
       // stay where they are.
-      if (this.following || this.pointerPaging || this.readAt !== asked.readAt || this.latestRead !== asked.latest) return;
+      if (this.following || this.reader.dragging || this.reader.revision !== asked.revision || this.latestRead !== asked.latest) return;
       if (!reached || !this.view.restore(place)) failed();
     }).catch((error) => this.say(String(error))).finally(() => {
       this.letGo();
@@ -1561,7 +1390,7 @@ export class ConversationPage {
     const first = () => conversation.blocks().find((block) => this.turnOf(block.key) === turn);
     const bring = (key: string) => {
       this.wantedTurn = null;
-      this.following = false;
+      this.readHistory();
       cancelAnimationFrame(this.frame);
       this.render();
       this.view.bring(key);
@@ -1618,6 +1447,8 @@ export class ConversationPage {
     this.changes?.close();
     cancelAnimationFrame(this.frame);
     this.keepLatest.disconnect();
+    this.reader.reset();
+    this.glide?.stop();
     this.view.destroy();
     this.badge?.dispose();
     // What hears presses anywhere in the window goes with the page: it
@@ -1714,15 +1545,15 @@ export class ConversationPage {
     // words, the node's own on the pointer's rest.
     const say = (why: string, said?: string) => this.say(said ?? this.options.words.notDone(why), why, true);
     this.nodeQueue = new NodeQueue(this.options.words.queue, this.options.attach?.words ?? null, session, say, this.options.attach?.stored??null, (id, text, attachments, sending) => {
-      // Sent now, they are said at once; the node takes them into the turn.
+      this.placeSent();
       this.onItsWay(id, text, attachments);
       this.update();
-      sending.catch(() => {
-        const key = this.onTheirWay.get(id);
-        if (key) this.options.conversation.unsend(key);
-        this.onTheirWay.delete(id);
-        this.update();
-      });
+      // The last local notification can precede the acknowledgement.
+      // Reconcile with the latest snapshot after the local hold ends.
+      const reconcile = (refused?: string) => {
+        if (!this.left) this.showOnTheirWay(session.state.composer, refused);
+      };
+      void sending.then(() => reconcile(), () => reconcile(id));
     }, this.options.words.english, this.textNote, (file) => this.openTextAttachment(file), this.pictures?.sent);
     this.queue.element.replaceWith(this.nodeQueue.element);
     // From now on the commands the node holds stand among the words.
@@ -1772,6 +1603,7 @@ export class ConversationPage {
   /** Shows words of the queue on their way as said, once each. */
   private onItsWay(id: string, text: string, attachments: readonly Attachment[]): void {
     if (this.onTheirWay.has(id) || this.departed.has(id)) return;
+    this.nodeQueue?.transfer();
     // The queue and what the agent heard come by two ways: words the agent
     // heard before the queue said they were going stand already.
     if (this.joinedAt.has(id) && this.options.conversation.heardAlready(text, this.joinedAt.get(id) ?? null)) {
@@ -1785,7 +1617,7 @@ export class ConversationPage {
   /** Words the node sends from the shared queue, whoever asked, are said
    *  in the conversation until the agent hears them; words back in the
    *  queue, or whose arrival nobody can tell, leave it. */
-  private showOnTheirWay(composer: ComposerSnapshot | undefined): void {
+  private showOnTheirWay(composer: ComposerSnapshot | undefined, refused?: string): void {
     if (!composer) return;
     for (const item of composer.queue) {
       if (!this.joinedAt.has(item.id)) this.joinedAt.set(item.id, item.sending ? null : this.options.conversation.heardMark());
@@ -1793,9 +1625,16 @@ export class ConversationPage {
     for (const id of this.joinedAt.keys()) if (!composer.queue.some((item) => item.id === id)) this.joinedAt.delete(id);
     for (const item of composer.queue) if (item.sending) this.onItsWay(item.id, item.draft.text, item.draft.attachments);
     for (const [id, key] of this.onTheirWay) {
-      if (composer.queue.some((item) => item.id === id && item.sending)) continue;
+      // A locally steered row can still be waiting in the previous
+      // snapshot while the session flushes edits and asks the node.
+      if (this.nodeQueue?.steering(id) || composer.queue.some((item) => item.id === id && item.sending)) continue;
       const back = composer.queue.some((item) => item.id === id) || composer.unobserved.some((item) => item.id === id);
-      if (back && key) this.options.conversation.unsend(key);
+      if ((back || refused === id) && key) {
+        // A real receipt can overtake the queue result. Only undo the
+        // placeholder, never the message the host already confirmed.
+        const entry = this.options.conversation.get(key);
+        if (entry?.kind === "heard" && entry.sending) this.options.conversation.unsend(key);
+      }
       this.onTheirWay.delete(id);
       if (!back) {
         this.departed.add(id);
@@ -1977,6 +1816,7 @@ export class ConversationPage {
     // as waiting to send; the node says once they go whether they queue.
     const connected = session.state.connected;
     const queued = connected && this.queues();
+    if (!queued && !recovered) this.placeSent();
     const going = session.state.attachmentsOnTheirWay;
     const shown = (recovered?.attachments ?? (draft?.draft.attachments ?? []).filter((one) => !going.has(one.id))).map(sendingFile);
     let key = queued ? null : conversation.sending(text, here || null, shown);
@@ -2022,6 +1862,7 @@ export class ConversationPage {
     // conversation as soon as the node says so, not once they have gone.
     const straightOn = () => {
       if (key || !waiting) return;
+      this.placeSent();
       waiting.done();
       key = conversation.sending(text, here || null, shown);
       conversation.settles(key, { again: sending.again, remove: withdraw });
@@ -2152,7 +1993,6 @@ export class ConversationPage {
     // What the last command did is behind the conversation now.
     this.say("");
     this.hideSaid();
-    this.placeSent();
     if (picked) this.pick(null);
     if (session) {
       // The shared draft is what is sent: the skill's name goes into it.
@@ -2162,6 +2002,7 @@ export class ConversationPage {
       this.sendShared(session, text);
       return;
     }
+    if (!this.options.conversation.busy() && this.released === null) this.placeSent();
     this.clear();
     // While a turn is under way, or a queued one is on its way, words wait
     // their turn instead of cutting into it.
@@ -2199,8 +2040,7 @@ export class ConversationPage {
     const conversation = this.options.conversation;
     if (!now) this.released = conversation.ended();
     this.failed = null;
-    // Sent by the user's hand, the words come to the top of the view; let
-    // go of the queue by itself, they come in where the reader is not.
+    // Only a manual send starts a glide.
     if (now) this.placeSent();
     const sent = this.options.send(item.text, item.attached);
     void Promise.resolve(sent).then((came) => {
@@ -2709,7 +2549,7 @@ export class ConversationPage {
     this.usagePopover?.hide();
     this.element.querySelector<HTMLElement>(".steps-back")!.hidden = true;
     this.steps ??= new ContextSheet(controls.words.usage, (key) => {
-      if (this.view.openRow(key)) this.following = false;
+      if (this.view.openRow(key)) this.readHistory();
       this.offerStepsBack();
     });
     const { conversation, words } = this.options;

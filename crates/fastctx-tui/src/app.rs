@@ -51,6 +51,7 @@ pub enum Act {
     /// This page gives way to another, as a form does to what it made.
     Replace(Page),
     Back,
+    WhatsNew,
     Quit,
     Do(Job),
     /// This terminal goes to an agent's own program until it exits; the
@@ -269,6 +270,12 @@ impl App {
             presence: crate::presence::Presence::default(),
             told: Vec::new(),
             plain: crate::plain::chosen(),
+        }
+    }
+
+    pub(crate) fn whats_new(&mut self) {
+        if crate::whats_new::available() {
+            self.over = Some(Over::WhatsNew(Default::default()));
         }
     }
 
@@ -527,6 +534,10 @@ impl App {
                     works.extend(page.shown(&ctx).into_iter().map(|ask| (under, Work::Ask(ask))));
                     return works;
                 }
+                Vec::new()
+            }
+            Act::WhatsNew => {
+                self.whats_new();
                 Vec::new()
             }
             Act::Quit => {

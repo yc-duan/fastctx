@@ -38,7 +38,7 @@ pub(super) async fn one(
     let prior = prior.filter(|old| old.identity.as_ref() == known.as_ref().map(|one| &one.identified));
     let mut incomplete = false;
     let (reading, dir, saved) = (node.clone(), dir_owned.clone(), known.clone());
-    let launcher = match read(node, deadline, "finding the login's program", move || {
+    let mut launcher = match read(node, deadline, "finding the login's program", move || {
         Ok(logins::program::now(&reading, agent, &dir, saved.as_ref()))
     })
     .await
@@ -50,32 +50,48 @@ pub(super) async fn one(
             prior.and_then(|login| login.launcher.clone())
         }
     };
-    let (models, model_edits) = if agent == "codex" {
-        (known.as_ref().map(|login| login.models.clone()).unwrap_or_default(), None)
+    let (models, model_edits, model_discovery) = if agent == "codex" {
+        (known.as_ref().map(|login| login.models.clone()).unwrap_or_default(), None, None)
     } else {
         incomplete |= aliases.is_none();
         let fallback = if aliases.is_none() { prior.map(|old| old.models.clone()) } else { None };
-        let (dir, kept) = (dir_owned.clone(), record.clone());
+        let (dir, kept, reading) = (dir_owned.clone(), record.clone(), node.clone());
         match read(node, deadline, "assembling Claude models", move || {
             let edits = logins::models::edits(&kept, &dir);
+            let (catalog, discovery) = if workbench {
+                let (catalog, discovery) = logins::claude_catalog::snapshot(&reading, &dir);
+                (catalog, Some(discovery))
+            } else {
+                (None, None)
+            };
             let models = aliases
                 .map(|aliases| {
                     fastctx_hosts::claude::models::agent_models(
                         logins::models::aliases(&aliases, &homes, &dir).as_deref(),
                         &edits,
+                        catalog.as_deref(),
                     )
                 })
                 .or(fallback)
                 .unwrap_or_default();
-            Ok((models, Some(edits)))
+            Ok((models, Some(edits), catalog, discovery))
         })
         .await
         {
-            Ok(models) => models,
+            Ok((models, edits, catalog, discovery)) => {
+                if let (Some(host), Some(catalog)) = (&mut launcher, catalog) {
+                    host.version = Some(catalog.version.clone());
+                }
+                (models, edits, discovery)
+            }
             Err(error) => {
                 failure(node, "Claude models", &error);
                 incomplete = true;
-                prior.map(|old| (old.models.clone(), old.model_edits.clone())).unwrap_or_default()
+                prior
+                    .map(|old| {
+                        (old.models.clone(), old.model_edits.clone(), old.model_discovery.clone().filter(|_| workbench))
+                    })
+                    .unwrap_or_default()
             }
         }
     };
@@ -133,6 +149,7 @@ pub(super) async fn one(
         launcher,
         models,
         model_edits,
+        model_discovery,
         idle_compaction: None,
         change: None,
         // An earlier registration may also contain edits that need a

@@ -95,6 +95,7 @@ export interface Login {
   /** Claude Code: what those who hold the machine changed in the models it
    *  offers; absent from a node that cannot change them. */
   model_edits?: ModelEdits;
+  model_discovery?: ModelDiscovery;
   /** Codex and Claude Code: compacting a conversation idle a while, as the
    *  reader set it for this login; absent where they never set it, and
    *  from a node that cannot. */
@@ -158,7 +159,12 @@ export const IDLE_DEFAULT: IdleCompaction = { on: false, after_minutes: 50, min_
 export const IDLE_MINUTES = { least: 5, most: 240 };
 export const IDLE_TOKENS_MOST = 2_000_000;
 
-export type ModelChange = { do: "add"; model: string } | { do: "remove"; model: string } | { do: "reset" };
+export interface ModelDiscovery {
+  last_success?: Timestamp;
+  issue?: "missing" | "timeout" | "unsupported" | "invalid" | "denied" | "unavailable";
+}
+
+export type ModelChange = { do: "add"; model: string } | { do: "remove"; model: string } | { do: "reset" } | { do: "refresh" };
 
 export type Found = "default" | "home" | "added" | "elsewhere";
 
@@ -382,11 +388,12 @@ export interface ItemChange {
   withheld?: boolean;
 }
 
-/** A Claude Code login's week as its ledger reckons it, rounded to what the
+/** A metered login’s week as its ledger reckons it, rounded to what the
  *  pages show (`fastctx_types::logins::LedgerWeek`): Fable of a hundred of
  *  the whole login's line; what each account it assists used, each of a
  *  thousand of the week's figure; when the week ends, where a reading told. */
 export interface LedgerWeek {
+  codex_base?: number;
   total?: { figure: number; spent: number };
   fable: number;
   fable_held?: boolean;
@@ -405,6 +412,7 @@ export interface WeekShare {
 /** What the reader used of a login's week, each of a thousand of the week's
  *  figure, and when the week ends. */
 export interface MyWeek {
+  figure?: number;
   week: number;
   fable: number;
   ends?: Timestamp;

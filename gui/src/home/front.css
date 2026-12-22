@@ -1,11 +1,4 @@
-/* The front page (`home/page.ts`): the drawing of the World above, a board
-   under it. On a wide screen the board stands in two columns, what waits
-   and what came back on the left, what is at work on the right, each
-   scrolling on its own under the drawing; narrower, one column that scrolls
-   under it; on a phone the page scrolls whole, the drawing going up with
-   it. Parts are solid where they ask something of the reader and plain rows
-   otherwise; marks are the sidebar's. */
-
+/* One scroll surface keeps the network and the work beneath it together. */
 .front-page {
   --front-width: var(--page-width);
   container-type: inline-size;
@@ -21,8 +14,6 @@
   transition: background-color var(--hover) var(--ease);
 }
 
-/* Scrolled on a phone, the head stands on the paper. */
-
 .front-page.scrolled > .page-head {
   background: var(--bg);
 }
@@ -30,111 +21,51 @@
 .front-body {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-/* Nothing waits: one quiet line under the drawing, centred beneath it. A
-   quiet line's own flex row and padding (`.front-quiet`) give way here. */
-.front-quiet.front-calm {
-  justify-content: center;
-  padding: var(--space-6) 0;
-}
-
-.front-map {
-  flex: none;
-  position: relative;
-  width: var(--front-width);
-  margin: var(--space-2) auto var(--space-3);
-}
-
-/* The board. Its edges fade, so what scrolls slips under the drawing
-   rather than being cut. */
-.front-board {
-  flex: 1;
-  min-height: 0;
-  width: var(--front-width);
-  margin: var(--space-3) auto 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  column-gap: var(--space-10);
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--space-3), black calc(100% - var(--space-6)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, black var(--space-3), black calc(100% - var(--space-6)), transparent);
+  scrollbar-gutter: stable;
+  padding-block: var(--space-3) var(--space-10);
 }
 
-.front-column {
-  min-width: 0;
-  padding: var(--space-3) 0 var(--space-10);
+.front-map,
+.front-board {
+  width: var(--front-width);
+  margin-inline: auto;
 }
 
-@container (min-width: 860px) {
-  .front-board.two {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-    overflow: hidden;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
-
-  .front-board.two > .front-column {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--space-3), black calc(100% - var(--space-6)), transparent);
-    mask-image: linear-gradient(to bottom, transparent, black var(--space-3), black calc(100% - var(--space-6)), transparent);
-  }
-
-  /* Alone, what is at work keeps a reading width. */
-  .front-board:not(.two) > .front-column {
-    width: min(100%, 640px);
-    justify-self: center;
-  }
+.front-board {
+  margin-top: var(--space-6);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6) var(--space-10);
+  align-items: start;
 }
 
-@container (min-width: 641px) {
-  .front-body:has(.front-map:not([hidden])) {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
+.front-column { min-width: 0; }
+.front-status { grid-column: 1 / -1; }
+.front-quiet.front-calm { justify-content: center; padding-block: var(--space-5); }
 
-  .front-body:has(.front-map:not([hidden])) .front-board {
-    flex: none;
-    margin-top: var(--space-4);
-    overflow: visible;
-    mask-image: none;
-  }
+@container (min-width: 800px) {
+  .front-board.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .front-board:not(.two) { max-width: 680px; }
 }
 
-.front-part + .front-part {
-  margin-top: var(--space-8);
+@container (max-width: 640px) {
+  .front-body { scrollbar-gutter: auto; padding-top: var(--space-1); }
+  .front-board { margin-top: var(--space-5); }
 }
 
-/* A part's title: quiet, with how many or how long beside it. */
-.front-title,
-.front-subtitle {
+.front-part + .front-part { margin-top: var(--space-6); }
+
+.front-title {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
-  margin: 0 0 var(--space-3);
-  font-family: var(--font-reading);
-  font-size: var(--size-text);
+  margin: 0 0 var(--space-2);
   font-weight: 400;
-  letter-spacing: 0.04em;
-  color: var(--text-3);
-}
-
-.front-subtitle {
-  margin-top: var(--space-6);
-}
-
-.front-title {
   color: var(--text-strong);
   font-size: var(--size-h2);
   font-family: var(--font-emphasis);
-  letter-spacing: normal;
 }
 
 .front-count {
@@ -162,8 +93,7 @@
   color: var(--text-strong);
 }
 
-.front-for,
-.front-at {
+.front-for {
   flex: none;
   font-size: var(--size-text);
   color: var(--text-3);
@@ -260,167 +190,84 @@
   color: var(--text-2);
 }
 
-/* What came back: the time away as a ruled line with a blot for each
-   conversation, then a line each by what it last said. */
-.front-timeline {
-  position: relative;
-  height: 34px;
-  margin: 0 7px var(--space-2);
-}
-
-.front-rule {
-  position: absolute;
-  top: 8px;
-  left: 0;
-  width: 100%;
-  height: 12px;
-  color: var(--text-3);
-  opacity: 0.55;
-}
-
-.front-mark {
-  position: absolute;
-  top: 14px;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  margin: -11px 0 0 -11px;
-  border-radius: var(--radius-full);
-  color: var(--text-2);
-  scale: var(--grow);
-  transition: color var(--hover) var(--ease), --grow var(--hover) var(--ease);
-}
-
-.front-mark.failed {
-  color: var(--wrong);
-}
-
-.front-mark.lit,
-.front-mark:focus-visible {
-  outline: 0;
-  color: var(--accent);
-  --grow: 1.35;
-}
-
-.front-mark.failed.lit {
-  color: var(--wrong);
-}
-
-.front-from,
-.front-to {
-  position: absolute;
-  bottom: 0;
-  font-size: var(--size-text);
-  line-height: 1;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.front-from {
-  left: -7px;
-}
-
-.front-to {
-  right: -7px;
-}
-
-.front-results {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.front-result > a {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  column-gap: 9px;
-  row-gap: 2px;
-  align-items: center;
-  padding: 8px var(--space-3) 9px;
-  border-radius: var(--radius-m);
-  color: inherit;
-  text-decoration: none;
-  font-size: var(--size-text);
-  line-height: var(--leading-ui);
-  transition: background-color var(--hover) var(--ease);
-}
-
-.front-result > a:hover,
-.front-result.lit > a,
-.front-result > a:focus-visible {
-  outline: 0;
-  background: var(--hairline);
-}
-
-.front-said {
-  grid-column: 2 / 4;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-size: var(--size-text);
-  line-height: var(--leading-ui);
-  color: var(--text-2);
-}
-
-.front-result.failed .front-said {
-  color: var(--wrong);
-}
-
-.front-missing {
-  margin: var(--space-3) var(--space-3) 0;
-  font-size: var(--size-text);
-  color: var(--text-3);
-}
-
-.front-missing.wrong {
-  color: var(--wrong);
-}
-
-/* What is at work: a row each, marked as the sidebar marks it; one asked
-   to help hangs under the one that asked. */
-.front-rows {
+/* Both lists show a title, where it runs and how long it has run. */
+.front-rows,
+.front-jobs {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .front-called {
-  margin-left: 21px;
+  margin-left: var(--space-5);
+  position: relative;
 }
 
-.front-row {
-  display: flex;
+.front-called::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -6px;
+  height: 21px;
+  width: 10px;
+  border: solid var(--hairline);
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 7px;
+  pointer-events: none;
+}
+
+.front-row,
+.front-job {
+  display: grid;
   align-items: center;
-  gap: 9px;
-  min-height: 44px;
-  padding: 4px var(--space-3);
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-m);
   color: inherit;
   text-decoration: none;
+  text-align: left;
   font-size: var(--size-text);
   line-height: var(--leading-ui);
   transition: background-color var(--hover) var(--ease);
 }
 
 .front-row:hover,
-.front-row:focus-visible {
-  outline: 0;
-  background: var(--hairline);
+.front-job:hover { background: var(--fill); }
+
+.front-row:focus-visible,
+.front-job:focus-visible { outline: 2px solid var(--focus); }
+
+.front-row .front-for,
+.front-job .front-for {
+  grid-column: 3;
+  grid-row: 2;
+  font-size: var(--size-under);
 }
 
-.front-row .front-name {
-  flex: 0 1 auto;
+.front-row .front-for { grid-row: 1 / 3; }
+
+.front-detail,
+.front-job-meta,
+.front-command {
+  grid-column: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: var(--size-under);
 }
 
-.front-row .front-device {
-  margin-left: auto;
+.front-command {
+  grid-column-end: -1;
+  font-size: var(--size-text);
+  color: var(--text);
 }
 
 .front-pulse {
+  justify-self: center;
   flex: none;
   width: 8px;
   height: 8px;
@@ -433,12 +280,6 @@
 
 .front-pulse.troubled {
   box-shadow: inset 0 0 0 1.8px var(--caution);
-}
-
-.front-jobs {
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 /* A command and, at its end, the button that stops it. */
@@ -462,26 +303,6 @@
   padding-left: var(--space-3);
 }
 
-.front-job {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  align-items: center;
-  column-gap: var(--space-2);
-  row-gap: var(--space-1);
-  min-height: 48px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-m);
-  color: inherit;
-  text-decoration: none;
-  transition: background-color var(--hover) var(--ease);
-}
-
-.front-job:hover,
-.front-job:focus-visible {
-  outline: 0;
-  background: var(--hairline);
-}
-
 .front-job-glyph {
   flex: none;
   display: grid;
@@ -489,28 +310,8 @@
   color: var(--text-3);
 }
 
-.front-command {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--size-text);
-  color: var(--text);
-}
+.front-job-stop.icon-button { width: 44px; height: 44px; }
 
-.front-job-meta {
-  grid-column: 2;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px var(--space-2);
-  font-size: var(--size-fine);
-  color: var(--text-3);
-}
-
-.front-job-meta span { overflow-wrap: anywhere; }
-.front-job-meta span:last-child { margin-left: auto; }
-.front-job-stop.icon-button { width: 40px; height: 40px; }
 .front-jobs .jobs-confirm {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
@@ -527,7 +328,7 @@
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-3) auto;
-  min-height: 42px;
+  min-height: 44px;
   padding-inline: var(--space-4);
   border-radius: var(--radius-m);
   color: var(--text-2);
@@ -551,7 +352,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
+  min-height: 44px;
   padding: 0 var(--space-3) 0 10px;
   border: 0;
   border-radius: var(--radius-m);
@@ -602,8 +403,6 @@ button.front-begin-link:hover {
 /* The board rises into place once, as the page opens. */
 .front-board.arriving .front-title,
 .front-board.arriving .front-card,
-.front-board.arriving .front-timeline,
-.front-board.arriving .front-result,
 .front-board.arriving .front-rows > li,
 .front-board.arriving .front-jobs > li {
   opacity: var(--shown);
@@ -636,26 +435,4 @@ button.front-begin-link:hover {
 
 :root[data-reduced] .front-pulse {
   animation: none;
-}
-
-/* On a phone the page scrolls whole: the drawing goes up with what is
-   under it, so it keeps the room to be read. */
-@container (max-width: 640px) {
-  .front-body {
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: none;
-  }
-
-  .front-map {
-    margin: var(--space-2) auto;
-  }
-
-  .front-board {
-    flex: none;
-    margin-top: var(--space-2);
-    overflow: visible;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
 }

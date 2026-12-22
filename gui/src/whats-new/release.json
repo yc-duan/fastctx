@@ -1,0 +1,16 @@
+{
+  "version": "1.0.1-beta.36",
+  "pages": [
+    {
+      "art": "reading",
+      "zh": {
+        "title": "体验改进与问题修复",
+        "body": "优化了模型选择和协助额度管理。修复了发送消息时页面跳动、滚动到底部后对话未自动跟随新回复等问题。"
+      },
+      "en": {
+        "title": "Improvements and bug fixes",
+        "body": "Improved model selection and shared allowance management. Fixed issues that caused the conversation to jump when sending a message or stop following new replies after scrolling to the bottom."
+      }
+    }
+  ]
+}

@@ -108,6 +108,7 @@ export type LaunchCheck = { kind: "codex_app_server"; program: string; pid: numb
 export type LoginStatus = { kind: "logged_in"; method: string | null } | { kind: "logged_out" };
 
 export interface AgentModel {
+  discovered?: boolean;
   id: string;
   /** The value the World takes when opening a conversation with it. */
   model: string;

@@ -1,4 +1,4 @@
-//! What a Claude Code login's week is reckoned to hold, which shares and its
+//! What a metered login's week is reckoned to hold, which shares and its
 //! Fable line are parts of (`usage-weekly-reset-detection`, 2026-11-19). Its
 //! owner says what a week is expected to hold and how far a week's figure may
 //! stand from that; each week's figure is what the week before came to, the
@@ -157,6 +157,7 @@ fn tenths(part: Usd, whole: Usd) -> u32 {
 /// A week of a login as it is reckoned now.
 pub(super) struct Reckoned {
     pub week: Week,
+    pub subscription: bool,
     /// What its owner expects a week to hold.
     pub base: Usd,
     pub swing: u8,
@@ -196,7 +197,7 @@ impl Reckoned {
     /// changed account.
     pub fn edges(&self) -> Vec<Timestamp> {
         let mut edges = self.cuts();
-        if self.week.window {
+        if self.week.window || self.subscription {
             edges.extend(self.accounts.iter().map(|(at, _)| *at).filter(|at| *at > self.week.start));
         }
         edges
@@ -206,7 +207,7 @@ impl Reckoned {
     /// the login was in another of the vendor's accounts, whose week it is
     /// not.
     pub fn counted(&self, at: Timestamp, usd: Usd) -> Usd {
-        if self.week.window
+        if (self.week.window || self.subscription)
             && at >= self.week.start
             && super::ledger::account_at(&self.accounts, at) != self.account.as_deref()
         {
@@ -268,24 +269,29 @@ fn weighed(base: Usd, swing: u8, before: Option<Usd>, own: Option<(Usd, u32)>) -
 /// its ledger; nothing is measured or written (`measure_due`).
 pub(super) fn of(path: &Path, book: &Book, agent: &str, now: Timestamp) -> Reckoned {
     let week = super::readings::week(book.reading.as_ref(), now);
-    let base = super::week_at(path).unwrap_or(super::allowance::DEFAULT_WEEK).min(MOST);
-    let (kept, trouble) = match read(path) {
+    let base = super::week_at(path)
+        .or_else(|| book.subscription.map(|s| s.base))
+        .unwrap_or(super::allowance::DEFAULT_WEEK)
+        .min(MOST);
+    let (mut kept, trouble) = match read(path) {
         Ok(kept) => (kept, None),
         Err(error) => (Kept::default(), Some(error.to_string())),
     };
     let swing = kept.swing.unwrap_or(SWING).min(WIDEST);
     let account = current(book);
-    // Only Claude Code keeps dollars: another agent's week is what its
-    // owner expects.
+    let metered = agent == "claude" || book.subscription.is_some();
+    if let Some(plan) = book.subscription {
+        kept.weeks.retain(|one| one.week.end > plan.since);
+    }
     let came_to = kept
         .weeks
         .iter()
         .rev()
-        .filter(|one| agent == "claude" && one.account == account)
+        .filter(|one| metered && one.account == account)
         .filter(|one| one.week.end <= week.start + SignedDuration::from_secs(120))
         .find_map(|one| one.week.came_to);
     // What this week's own readings say, as far as they rose by now.
-    let own = (agent == "claude" && week.window).then(|| super::week_read::this_week(book, &account, week)).flatten();
+    let own = (metered && week.window).then(|| super::week_read::this_week(book, &account, week)).flatten();
     let cuts = kept
         .resets
         .iter()
@@ -295,7 +301,18 @@ pub(super) fn of(path: &Path, book: &Book, agent: &str, now: Timestamp) -> Recko
         .collect();
     let accounts = book.accounts.clone();
     let figure = weighed(base, swing, came_to, own);
-    Reckoned { week, base, swing, figure, trouble, account, accounts, cuts, kept }
+    Reckoned {
+        week,
+        base,
+        swing,
+        figure,
+        trouble,
+        account,
+        accounts,
+        cuts,
+        kept,
+        subscription: book.subscription.is_some(),
+    }
 }
 
 /// Measures the weeks before this one where this week has not been measured
@@ -309,7 +326,7 @@ pub(super) fn measure_due(
     now: Timestamp,
 ) -> io::Result<(Option<Timestamp>, bool)> {
     let week = super::readings::week(book.reading.as_ref(), now);
-    if agent != "claude" || !week.window {
+    if (agent != "claude" && book.subscription.is_none()) || !week.window {
         return Ok((None, false));
     }
     let account = current(book);
@@ -381,7 +398,7 @@ fn measure(
     let mut owners: Vec<(Timestamp, String)> = entries
         .iter()
         .filter_map(|row| match row {
-            Entry::Account { at, account } => Some((*at, account.clone())),
+            Entry::Account { at, account, .. } => Some((*at, account.clone())),
             _ => None,
         })
         .collect();
@@ -400,7 +417,11 @@ fn measure(
                 let window = super::readings::window(windows, WEEK_MINUTES, *at)?;
                 let end = window.resets_at?;
                 let read_as = read_as.clone().or_else(|| owner_at(*at));
-                let over = end <= week.start + SignedDuration::from_secs(120);
+                let over = if let Some(plan) = book.subscription {
+                    *at >= plan.since && !same(end, week.end) && *at < week.start
+                } else {
+                    end <= week.start + SignedDuration::from_secs(120)
+                };
                 (read_as == *account && over && *at < end && end - span >= since).then_some((
                     end,
                     *at,
@@ -449,13 +470,22 @@ fn measure(
             .fold(Usd::ZERO, Usd::saturating_add)
     };
     let mut measured = Vec::new();
-    for (end, points) in &weeks {
-        let end = *end;
+    for (index, (reset, points)) in weeks.iter().enumerate() {
+        let start = *reset - span;
+        let end = if book.subscription.is_some() {
+            // An early reset ends the previous period at the opening of
+            // the following one, even with several short periods in a week.
+            let next = weeks.get(index + 1).map_or(week.start, |(end, _)| *end - span);
+            if next > start { (*reset).min(next) } else { *reset }
+        } else {
+            *reset
+        };
         let (spent, rise_tenths) = super::week_read::rose(points, spent_between);
-        let came_to = (rise_tenths >= ROSE)
-            .then(|| Usd((u128::from(spent.0) * 1000 / u128::from(rise_tenths)).min(u128::from(u64::MAX)) as u64));
+        let came_to = (rise_tenths >= ROSE
+            && book.subscription.is_none_or(|_| points.iter().all(|(_, u)| *u < 1000) && spent.0 > 0))
+        .then(|| Usd((u128::from(spent.0) * 1000 / u128::from(rise_tenths)).min(u128::from(u64::MAX)) as u64));
         measured.push(Measured {
-            week: UsageMeasured { start: end - span, end, spent, rise_tenths, came_to },
+            week: UsageMeasured { start, end, spent, rise_tenths, came_to },
             account: account.clone(),
         });
     }
@@ -546,8 +576,8 @@ pub(crate) struct Asked<'a> {
 /// takes such a reset back: the newest, of this week. A reset made already
 /// is not made again. What it refuses is an `InvalidInput` error.
 pub(super) fn reset(path: &Path, book: &Book, agent: &str, now: Timestamp, asked: Asked<'_>) -> io::Result<()> {
-    if agent != "claude" {
-        return Err(refused("only a Claude Code login's week is reckoned in dollars"));
+    if agent != "claude" && book.subscription.is_none() {
+        return Err(refused("this login has no weekly quota estimate"));
     }
     if asked.id.is_empty() || asked.id.len() > 80 {
         return Err(refused("a reset is named by up to 80 characters"));
@@ -826,13 +856,13 @@ mod tests {
         let start = end - DAY * 7;
         // The week before: account a rose fifty points over $1,500, and the
         // login was in account b for a day meanwhile, which spent $500.
-        row(path, &Entry::Account { at: start - DAY * 8, account: "a".into() });
+        row(path, &Entry::Account { at: start - DAY * 8, account: "a".into(), subscription: None });
         read_as(path, start - DAY * 7 + HOUR, start, 0, Some("a"));
         cost(path, start - DAY * 6, "ann", "claude-opus-5-5", 1500);
-        row(path, &Entry::Account { at: start - DAY * 4, account: "b".into() });
+        row(path, &Entry::Account { at: start - DAY * 4, account: "b".into(), subscription: None });
         read_as(path, start - DAY * 4 + HOUR, start + HOUR * 5, 10, Some("b"));
         cost(path, start - DAY * 4 + HOUR * 2, "ann", "claude-opus-5-5", 500);
-        row(path, &Entry::Account { at: start - DAY * 3, account: "a".into() });
+        row(path, &Entry::Account { at: start - DAY * 3, account: "a".into(), subscription: None });
         read_as(path, start - HOUR, start, 500, Some("a"));
         read_as(path, start + HOUR, end, 3, Some("a"));
         let book = book(path, now);
@@ -847,7 +877,7 @@ mod tests {
         let book = self::book(path, now);
         reset(path, &book, "claude", now, asked("a-reset", Some(0))).unwrap();
         assert_eq!(of(path, &book, "claude", now).cuts(), vec![now]);
-        row(path, &Entry::Account { at: now + HOUR, account: "b".into() });
+        row(path, &Entry::Account { at: now + HOUR, account: "b".into(), subscription: None });
         let book = self::book(path, now + HOUR * 2);
         let other = of(path, &book, "claude", now + HOUR * 2);
         assert!(other.cuts().is_empty() && other.told(true, true).resets == Some(Vec::new()));
@@ -1023,7 +1053,7 @@ mod tests {
                 ));
             }
             for (at, account) in series.accounts {
-                rows.push((at, 1, Entry::Account { at: moment(at), account }));
+                rows.push((at, 1, Entry::Account { at: moment(at), account, subscription: None }));
             }
             for (at, usd) in series.uses {
                 rows.push((

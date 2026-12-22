@@ -590,7 +590,14 @@ export class ConversationView {
     if (says && end && end.key === blocks[blocks.length - 1]?.key) {
       this.line.say(says);
       this.line.place(this.root, this.below, this.live && !read, flying ? time(getComputedStyle(this.root), "--send") * 0.6 : 0);
-    } else this.line.remove();
+    } else {
+      // The idle snapshot or a receipt without a turn can arrive just
+      // before turn_started. Keep the existing line's space in that gap.
+      const last = end?.block;
+      const awaiting = last?.kind === "heard" && !last.turn && !last.notice
+        && (!last.from || last.from.kind === "user") && (!last.sending || last.sending.state === "settled");
+      this.line.remove(awaiting && end.key === blocks.at(-1)?.key && this.followed && !this.unheard && !this.conversation.halting());
+    }
     this.live = true;
     this.agentsMoved();
     this.tick();

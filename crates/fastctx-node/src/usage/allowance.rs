@@ -34,6 +34,8 @@ pub(crate) enum UsedUp {
         until: Option<Timestamp>,
     },
     Unavailable,
+    Subscription,
+    Unpriced,
     Fable {
         allowance: Usd,
         until: Timestamp,
@@ -64,7 +66,12 @@ impl UsedUp {
             | Self::Fable { until, .. }
             | Self::FableLine { until, .. } => *until,
             Self::FiveHour { until, .. } => until.unwrap_or(Timestamp::MAX),
-            Self::Unavailable | Self::Paused { .. } | Self::Sealed | Self::Stopped => Timestamp::MAX,
+            Self::Unavailable
+            | Self::Subscription
+            | Self::Unpriced
+            | Self::Paused { .. }
+            | Self::Sealed
+            | Self::Stopped => Timestamp::MAX,
         }
     }
     pub(crate) fn expires(&self) -> Option<Timestamp> {
@@ -99,6 +106,12 @@ impl UsedUp {
         let Some(account) = account else {
             return "this login's usage holds this conversation; what is for it waits".into();
         };
+        if matches!(self, Self::Subscription) {
+            return "Codex assistance is waiting for a supported ChatGPT subscription on this login".into();
+        }
+        if matches!(self, Self::Unpriced) {
+            return "Codex has no quota rate for this model; choose a priced model for this assistance".into();
+        }
         if matches!(self, Self::Unavailable) {
             return "this login's usage ledger cannot be checked; assistance is paused until accounting recovers"
                 .into();
@@ -133,6 +146,8 @@ impl UsedUp {
             Self::Fable { .. }
             | Self::FableLine { .. }
             | Self::Unavailable
+            | Self::Subscription
+            | Self::Unpriced
             | Self::Paused { .. }
             | Self::Sealed
             | Self::Stopped => unreachable!(),

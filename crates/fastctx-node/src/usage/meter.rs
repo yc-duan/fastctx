@@ -133,6 +133,7 @@ pub(super) fn record(
             outcome: CallOutcome::Unknown,
             phase: CallPhase::Unknown,
             observed: false,
+            codex_rate: None,
             purpose: None,
         },
     });
@@ -191,6 +192,7 @@ pub(super) fn record(
                 outcome: CallOutcome::Completed,
                 phase: CallPhase::Finished,
                 observed: true,
+                codex_rate: None,
                 purpose: priced.purpose,
             }),
         });

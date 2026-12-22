@@ -132,7 +132,7 @@ export interface ShareSeen {
 
 /** A legacy Claude grant with no personal limits had manager rights. */
 export function managesOf(assist: AssistSeen): boolean {
-  return assist.agent === "claude" && (assist.manages ?? (!assist.share && !assist.weekly && !assist.daily));
+  return assist.agent === "codex" ? assist.manages === true : assist.agent === "claude" && (assist.manages ?? (!assist.share && !assist.weekly && !assist.daily));
 }
 
 /** One login of an agent on a machine, assisting an account. */
@@ -328,6 +328,7 @@ export interface TokenPeek {
 export type Unfit = { why: "network" } | { why: "conversations" } | { why: "integrated" } | { why: "unknown"; detail: string };
 
 export interface HubAccounts {
+  codex_budgets?: boolean;
   assist_edits?: boolean;
   automatic_memory?: boolean;
   memory_files?: boolean;

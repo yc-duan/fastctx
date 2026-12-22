@@ -307,17 +307,40 @@ fn apply(host: Host, table: &mut Map<String, Value>, edit: &Edit, models: &[Agen
 /// once.
 pub(super) async fn models_of(world: &fastctx_client::World, agent: &str) -> Vec<AgentModel> {
     let mut models: Vec<AgentModel> = Vec::new();
+    let mut order = std::collections::HashMap::new();
     let machines = world.agents(None).await.map(|agents| agents.machines).unwrap_or_default();
     for machine in machines {
         let MachineAgents::Answered { reply, .. } = machine else { continue };
         for facts in reply.agents.into_iter().filter(|facts| facts.agent.as_str() == agent) {
             let Fact::Known { value } = facts.models else { continue };
             for model in value {
-                if !models.iter().any(|known| known.model == model.model) {
+                if agent == "claude" && model.discovered {
+                    let rank = order.len();
+                    order.entry(model.model.clone()).or_insert(rank);
+                }
+                let Some(known) = models.iter_mut().find(|known| known.model == model.model) else {
                     models.push(model);
+                    continue;
+                };
+                // An older node may know only a manually entered ID.
+                if agent == "claude"
+                    && known.context_window.is_none()
+                    && known.reasoning_efforts.is_empty()
+                    && (model.context_window.is_some() || !model.reasoning_efforts.is_empty())
+                {
+                    *known = AgentModel { is_default: known.is_default, ..model };
                 }
             }
         }
+    }
+    if !order.is_empty() {
+        let mut already = false;
+        for model in &mut models {
+            model.discovered = order.contains_key(&model.model);
+            model.is_default &= !already;
+            already |= model.is_default;
+        }
+        models.sort_by_key(|model| order.get(&model.model).copied().unwrap_or(usize::MAX));
     }
     models
 }

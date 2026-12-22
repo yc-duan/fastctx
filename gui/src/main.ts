@@ -396,6 +396,8 @@ import { specimenUpdateView } from "./specimen/update-view";
 import { networkUpdates } from "./world/update-view";
 import { enUpdateView, zhUpdateView } from "./app/update-view-words";
 import { getVersion } from "@tauri-apps/api/app";
+import { previousAppVersion } from "./startup/gate";
+import { afterUpgrade, showHighlights } from "./whats-new";
 import { desktopAvailable } from "./world/desktop";
 import { notifying, startPresence } from "./app/presence";
 import { installAccess } from "./app/access";
@@ -445,8 +447,7 @@ if (specimen) {
   // `?dissolved`: a network this computer was on, dissolved by its
   // administrator while it was away, said once.
   if (params.has("dissolved")) specimen.world.accounts.dissolved = [{ hub: "lab", at: new Date().toISOString() }];
-  // `?quiet`: a quiet morning, nothing waiting, nothing come back, nobody at
-  // work.
+  // `?quiet`: no outstanding requests, active conversations or jobs.
   if (params.has("quiet")) {
     for (const machine of specimen.world.who.machines) {
       if (machine.kind !== "answered") continue;
@@ -457,7 +458,6 @@ if (specimen) {
       machine.reply.jobs = [];
       delete machine.reply.busy;
     }
-    if (specimen.away) specimen.away.happenings = [];
   }
 }
 const store = createStore(import.meta.env.DEV ? () => ({ world: specimen!.world, now: specimen!.now }) : undefined);
@@ -525,23 +525,32 @@ const SKILL_READ_MOST = 1024 * 1024;
 const subagentCalls = live ? profileSubagents : specimenSubagents(params.get("subagents") === "older");
 
 /** The models an agent's logins offer across the machines this computer
- *  reaches, each once, in the order the first machine to list it gave. */
+ *  reaches, each once. Claude Code's own choices precede historical rows. */
 async function agentModels(agent: "claude" | "codex" | "antigravity"): Promise<AgentModel[]> {
   const world = await agentsOn(null);
   const seen = new Map<string, AgentModel>();
+  const discovered = new Set<string>();
   for (const machine of world.machines) {
     if (machine.kind !== "answered") continue;
     for (const facts of machine.reply.agents) {
       if (agentKind(facts.agent) !== agent || facts.models.kind !== "known") continue;
       for (const model of facts.models.value) {
+        if (agent === "claude" && model.discovered) discovered.add(model.model);
         const known = seen.get(model.model);
         if (!known || (agent === "antigravity" && !known.reasoning_efforts.length && model.reasoning_efforts.length)) {
           seen.set(model.model, model);
+        } else if (agent === "claude" && known.context_window == null && !known.reasoning_efforts.length && (model.context_window != null || model.reasoning_efforts.length)) {
+          // An older node may know only a manually entered ID.
+          seen.set(model.model, { ...model, is_default: known.is_default });
         }
       }
     }
   }
-  return [...seen.values()];
+  if (!discovered.size) return [...seen.values()];
+  const firstDefault = [...seen.values()].find((model) => model.is_default)?.model;
+  return [...new Set([...discovered, ...seen.keys()])].map((id) => ({
+    ...seen.get(id)!, discovered: discovered.has(id), is_default: id === firstDefault,
+  }));
 }
 
 let place: Place = { kind: "home" };
@@ -1467,7 +1476,11 @@ const appUpdates = (() => {
   if (specimenUpdate) updates.know(specimenUpdate.version);
   else
     void getVersion().then(
-      (version) => updates.know(version),
+      (version) => {
+        updates.know(version);
+        afterUpgrade(version, previousAppVersion, () =>
+          shell.element.matches(".alone, .drawer-open") || place.kind === "talk" || place.kind === "new" || place.kind === "login");
+      },
       (error: unknown) => console.error("reading this application's version", error),
     );
   return updates;
@@ -1665,7 +1678,6 @@ function home(): Page {
     store,
     machines: english ? enMachines : zhMachines,
     mismatch: () => oldWorld.get(),
-    ...(!live ? { specimen: { lastVisit: specimen!.lastVisit, away: specimen!.away } } : {}),
     words: homeWords,
     link: talkLink,
     head: head(""),
@@ -3822,6 +3834,7 @@ applyTheme(() => {
   void redrawDiagrams(shell.element);
 });
 show(specimenPlace() ?? placeOf(location.hash));
+if (import.meta.env.DEV && !live && params.has("whats-new")) showHighlights(appUpdates.version, true);
 // Compare all logins for sign-out. Selecting another network changes only
 // the visible view, so it cannot wipe that network's pending messages.
 let previousWorld = store.whole.peek();

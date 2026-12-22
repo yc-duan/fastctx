@@ -25,9 +25,8 @@ export const converses = (family: Family) => family === "claude" || family === "
 /** The agents whose logins the workbench opens in: those, and Antigravity,
  *  driven over ACP. */
 export const benched = (family: Family) => converses(family) || family === "antigravity";
-/** The agents whose usage the ledger keeps in tokens as each counts them,
- *  priced at nothing: Codex, and Antigravity, which reports no price. */
-export const byTokens = (family: Family) => family === "codex" || family === "antigravity";
+/** Only a subscription confirmed by the serving node has a Codex budget. */
+export const byTokens = (login: Login | undefined) => !login || (login.family === "codex" && !login.codexBudget) || login.family === "antigravity";
 
 export interface Machine {
   id: string;
@@ -130,6 +129,7 @@ export interface Login {
   loggedOut?: boolean;
   /** API providers report usage independently of ChatGPT subscriptions. */
   codexApi?: boolean;
+  codexBudget?: boolean;
   tooOld?: string;
   drift?: string;
   busy?: string;
@@ -237,6 +237,8 @@ export interface Call {
   purpose: string | null;
   /** The model's multiplier this request was reckoned by. */
   times: number;
+  speedFactor?: number;
+  unlisted?: boolean;
   fresh: number;
   cacheRead: number;
   cacheWrite: number;

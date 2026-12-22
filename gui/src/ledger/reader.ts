@@ -19,7 +19,7 @@ export function keepLoginsFor(accounts: () => AccountsReply | null | undefined):
       // Expanding or narrowing the reader's access invalidates the previous
       // projection. A change to someone else's limits does not.
       const lent = hub.assists.filter((a) => mine.has(a.account)).map((a) =>
-        [a.machine, a.agent, a.home, a.account, a.grants, managesOf(a), a.until]);
+        [a.machine, a.agent, a.home, a.account, a.grants, managesOf(a), a.share, a.until]);
       const related = new Set([
         ...hub.shares.filter((s) => mine.has(s.account)).map((s) => s.machine),
         ...hub.assists.filter((a) => mine.has(a.account)).map((a) => a.machine),

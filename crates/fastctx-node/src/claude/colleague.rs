@@ -49,6 +49,7 @@ pub(crate) async fn born(
     crate::logins::workbench::may_start(node, &acting, "claude", home.as_deref())?;
     let launching = super::command(node, home.as_deref())?;
     super::oldest::check(node, &launching).await?;
+    crate::logins::claude_catalog::prepare(node, home.as_deref()).await;
     let offering = crate::logins::models::Offering::of(node, home.as_deref())?;
     let agent = AgentName::try_from("claude").expect("a valid agent name");
     let born_as = {
@@ -80,7 +81,7 @@ pub(crate) async fn born(
     let options = fastctx_types::agents::SessionOptions {
         private_chat: false,
         mcp_off: Default::default(),
-        reasoning_effort: crate::logins::models::effort_for(&model, started.callee.effort.clone()),
+        reasoning_effort: offering.effort_for(&model, started.callee.effort.clone()),
         model: Some(model),
     };
     // Held until its record is written (`purges::permit`).

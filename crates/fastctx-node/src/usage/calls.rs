@@ -40,6 +40,8 @@ pub(super) struct Detail {
     pub outcome: CallOutcome,
     pub phase: CallPhase,
     pub observed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_rate: Option<fastctx_types::usage_calls::CodexRate>,
     /// What the host made the request for, as it names it (Claude Code's
     /// `query_source`: `compact`, `generate_session_title`, `agent:…`);
     /// older rows and hosts that name none have none, and leaving it out
@@ -255,6 +257,7 @@ fn row(cursor: CallCursor, who: Option<HubAccount>, usage: ledger::Use, detail: 
     UsageCall {
         cursor,
         fast: usage.fast,
+        codex_rate: detail.codex_rate,
         who,
         model: named.then_some(usage.model),
         effort: detail.effort.filter(|_| named),
@@ -485,6 +488,7 @@ mod tests {
                 outcome: CallOutcome::Completed,
                 phase: CallPhase::Finished,
                 observed: true,
+                codex_rate: None,
                 purpose: None,
             }),
         }

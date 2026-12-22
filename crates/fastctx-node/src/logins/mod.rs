@@ -7,6 +7,7 @@
 //! Integration actions still check their current apply records.
 
 pub(crate) mod change;
+pub(crate) mod claude_catalog;
 pub(crate) mod claude_plugins;
 pub(crate) mod folders;
 pub(crate) mod heard;
@@ -79,6 +80,7 @@ pub(crate) struct Logins {
     /// Rebuilds the sign-in watch after the persisted login list changes.
     sign_in_watch: Arc<tokio::sync::Notify>,
     listing: snapshot::Listing,
+    claude_catalog: claude_catalog::State,
 }
 
 /// The agents that keep logins.

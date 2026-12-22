@@ -10,6 +10,8 @@ import type { AgentModel } from "../world/agents";
 import type { Login, MachineLogins, ModelChange } from "../world/logins";
 import type { AgentLoginsWords } from "./agent-logins-words";
 import { Sheet } from "./confirm";
+import { discoveryLine } from "./model-discovery";
+import { t } from "../labels";
 import { redrawKeepingFocus } from "./focus";
 
 /** What the sheet opens on: the login, and how its models are changed,
@@ -17,6 +19,7 @@ import { redrawKeepingFocus } from "./focus";
 export interface ModelsOpening {
   title: string;
   login: Login;
+  current(): Login | null;
   change(change: ModelChange): Promise<MachineLogins>;
 }
 
@@ -29,7 +32,8 @@ export class LoginModelsSheet {
     this.sheet.body.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button");
       if (!button || button.disabled) return;
-      if (button.dataset.remove) void this.change({ do: "remove", model: button.dataset.remove });
+      if (button.hasAttribute("data-refresh")) void this.change({ do: "refresh" });
+      else if (button.dataset.remove) void this.change({ do: "remove", model: button.dataset.remove });
       else if (button.dataset.back) void this.change({ do: "add", model: button.dataset.back });
       else if (button.hasAttribute("data-reset")) void this.change({ do: "reset" });
       else if (button.hasAttribute("data-done")) this.sheet.close();
@@ -48,7 +52,35 @@ export class LoginModelsSheet {
     this.sheet.body.innerHTML = "";
     this.draw();
     this.sheet.show();
-    this.sheet.body.querySelector<HTMLInputElement>("[name=model]")?.focus();
+    this.sheet.body.scrollTop = 0;
+  }
+
+  dismiss(): void {
+    this.opening = this.login = null;
+    this.sheet.body.removeAttribute("aria-busy");
+    this.sheet.dismiss();
+  }
+
+  /** A background check can finish while the sheet is open. Keep the
+   *  pending text and scroll position when the model projection changes. */
+  observe(): void {
+    if (!this.sheet.dialog.open || !this.opening || this.sheet.busy) return;
+    const login = this.opening.current();
+    if (!login) return;
+    const projection = (row: Login | null) => JSON.stringify([row?.model_discovery, row?.models, row?.model_edits, row?.launcher?.version, row?.workbench]);
+    if (projection(login) === projection(this.login)) return;
+    this.login = login;
+    this.repaint();
+  }
+
+  private repaint(): void {
+    const { body } = this.sheet;
+    const top = body.scrollTop;
+    const input = body.querySelector<HTMLInputElement>("[name=model]");
+    const selection = document.activeElement === input && input ? [input.selectionStart, input.selectionEnd] as const : null;
+    redrawKeepingFocus(body, () => this.draw());
+    body.scrollTop = top;
+    if (selection) body.querySelector<HTMLInputElement>("[name=model]")?.setSelectionRange(...selection);
   }
 
   private draw(): void {
@@ -63,9 +95,13 @@ export class LoginModelsSheet {
     const row = (model: AgentModel) => {
       const own = added.has(model.model);
       const named = model.display_name && model.display_name !== model.model;
+      const origin = own
+        ? model.discovered ? t("手动添加，已识别", "Added, detected") : words.modelsOwn
+        : model.discovered ? t("自动探测", "Detected") : "";
       return `<li class="lm-row">
-        <span class="lm-name">${escape(named ? model.display_name : model.model)}</span>
-        ${named ? `<code class="lm-id">${escape(model.model)}</code>` : own ? `<span class="lm-own">${escape(words.modelsOwn)}</span>` : ""}
+        <span class="lm-name" title="${escape(model.model)}">${escape(named ? model.display_name : model.model)}</span>
+        ${named ? `<code class="lm-id" title="${escape(model.model)}">${escape(model.model)}</code>` : ""}
+        <span class="lm-source">${escape(origin)}</span>
         <button class="icon-button lm-take" type="button" data-remove="${escape(model.model)}" ${last ? "disabled" : ""} title="${escape(last ? words.modelsLast : words.modelsRemove)}" aria-label="${escape(`${words.modelsRemove} ${model.model}`)}">${glyph("close", 16)}</button>
       </li>`;
     };
@@ -76,6 +112,7 @@ export class LoginModelsSheet {
     const changed = removed.length > 0 || added.size > 0;
     sheet.body.innerHTML = `
       ${sheet.head(opening.title, words.modelsClose)}
+      ${discoveryLine(login)}
       <p class="confirm-what">${escape(words.modelsWhat)}</p>
       <ul class="lm-rows" aria-label="${escape(words.modelsTitle)}">${models.map(row).join("")}</ul>
       <label class="field lm-add"><span class="field-label">${escape(words.modelsAdd)}</span>
@@ -101,23 +138,41 @@ export class LoginModelsSheet {
     const controls = [...sheet.body.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button:not(.sheet-close)")];
     sheet.busy = true;
     for (const control of controls) control.disabled = true;
+    if (change.do === "refresh") {
+      sheet.body.setAttribute("aria-busy", "true");
+      const status = sheet.body.querySelector<HTMLElement>(".lm-status")!;
+      status.classList.remove("lm-warning");
+      status.textContent = t("正在探测此登录的可用模型…", "Checking models for this login…");
+    }
     sheet.body.querySelector<HTMLElement>(".sheet-note")!.hidden = true;
     try {
       const record = await opening.change(change);
+      if (opening !== this.opening) return;
       const dir = opening.login.dir;
-      const login = [...record.claude.listed, ...record.claude.candidates].find((one) => one.dir === dir) ?? null;
-      sheet.busy = false;
-      if (login) this.login = login;
+      const login = record.claude.listed.find((one) => one.dir === dir);
+      if (!login) throw new Error(t("该登录已不可用", "This login is no longer available"));
+      this.login = login;
       if (typed) {
         const field = sheet.body.querySelector<HTMLInputElement>("[name=model]");
         if (field) field.value = "";
       }
-      redrawKeepingFocus(sheet.body, () => this.draw());
+      this.repaint();
       if (typed) sheet.body.querySelector<HTMLInputElement>("[name=model]")?.focus();
+      if (change.do === "refresh") sheet.body.querySelector<HTMLButtonElement>("[data-refresh]")?.focus({ preventScroll: true });
     } catch (error) {
-      sheet.busy = false;
-      redrawKeepingFocus(sheet.body, () => this.draw());
-      this.say(error);
+      if (opening !== this.opening) return;
+      this.repaint();
+      const status = change.do === "refresh" ? sheet.body.querySelector<HTMLElement>(".lm-status") : null;
+      if (status) {
+        status.classList.add("lm-warning");
+        status.textContent = t("探测未完成，请检查该机器的连接和工作台状态。", "Check the computer's connection and workbench, then retry.");
+        status.title = error instanceof Error ? error.message : String(error);
+      } else this.say(error);
+    } finally {
+      if (opening === this.opening) {
+        sheet.busy = false;
+        sheet.body.removeAttribute("aria-busy");
+      }
     }
   }
 

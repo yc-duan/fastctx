@@ -33,7 +33,7 @@ export function editAssistance(
         throw new AccountNotice(t("协助记录已变，请重新打开。", "The grants changed. Reopen this list."));
       }
       const edit = assistChange(machine, agent, home, to, terms, source?.grants);
-      if (terms && agent === "claude" && edit.change === "assist" && hub.assist_edits) {
+      if (terms && (agent === "claude" || agent === "codex") && edit.change === "assist" && hub.assist_edits) {
         edit.manages = !!source && managesOf(source);
       }
       await writes.save(edit);
@@ -45,7 +45,8 @@ export function editAssistance(
       return read();
     },
     editing,
-    costs: agent === "claude",
+    costs: agent === "claude" || (agent === "codex" && read().some((grant) => grant.source.share || managesOf(grant.source))),
+    subscription: agent === "codex",
     names: writes.current().accounts.map((account) => account.name).filter((name) => name !== login.account),
   });
 }

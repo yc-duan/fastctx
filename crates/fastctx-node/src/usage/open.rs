@@ -18,6 +18,7 @@ pub(super) struct Ledger {
 #[derive(Default)]
 struct Latest {
     first: Option<String>,
+    plan: Option<fastctx_types::usage::Usd>,
     selected: Option<(Timestamp, String)>,
     reading: Option<Reading>,
 }
@@ -43,6 +44,12 @@ impl Ledger {
             .is_some_and(|(since, old)| *since > at || old == account)
     }
 
+    pub(super) fn matches_plan(&self, account: Option<&str>, base: Option<fastctx_types::usage::Usd>) -> bool {
+        self.latest.lock().as_ref().is_some_and(|v| {
+            account.is_none_or(|account| v.selected.as_ref().is_some_and(|(_, id)| id == account)) && v.plan == base
+        })
+    }
+
     fn publish(&self, book: &Book) {
         let mut latest = self.latest.lock();
         if !book.valid {
@@ -50,6 +57,7 @@ impl Ledger {
             return;
         }
         let current = latest.get_or_insert_default();
+        current.plan = book.subscription.map(|s| s.base);
         if current.selected.as_ref() != book.accounts.last() {
             current.first = book.accounts.first().map(|(_, key)| key.clone());
             current.selected = book.accounts.last().cloned();

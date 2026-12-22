@@ -189,6 +189,18 @@ impl Link {
         if all_assists {
             return self.common_limits(account, &assist, assisting, purge, shown).await;
         }
+        if assisting && assist.agent.as_str() == "codex" && (assist.share.is_some() || assist.manages == Some(true)) {
+            if !view.codex_budgets {
+                return Err("update the hub before setting a Codex weekly share".into());
+            }
+            if (assist.share.is_some_and(|s| s > 0) || assist.manages == Some(true))
+                && !self.has_codex_budget(&assist.machine, account, assist.home.as_deref()).await?
+            {
+                return Err(
+                    "a Codex weekly share needs an updated workbench with a supported ChatGPT subscription".into()
+                );
+            }
+        }
         let edit =
             (assisting && view.assist_edits && !shown.is_empty()).then(|| crate::wire::AssistEdit::One(shown.clone()));
         if assisting && assist.manages == Some(true) && !view.managing {
@@ -453,6 +465,7 @@ impl Link {
         let me = view.me();
         HubAccounts {
             assist_edits: view.assist_edits,
+            codex_budgets: view.codex_budgets,
             automatic_memory: view.automatic_memory,
             memory_files: view.memory_files,
             background_codex: view.background_codex,

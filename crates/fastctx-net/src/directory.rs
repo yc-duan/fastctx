@@ -285,13 +285,13 @@ impl Assist {
         self.grant.iter().chain(&self.also)
     }
 
-    /// Whether the account manages the login with its owner: only a Claude
-    /// Code login's, the one whose week is reckoned in shares. An assistance
-    /// that says neither is one of before the word was kept: it managed
-    /// where it had no limit, as such an account saw the login whole then.
+    /// Only legacy Claude grants infer management from an absent limit.
     pub fn manages(&self) -> bool {
-        self.agent.as_str() == "claude"
-            && self.manages.unwrap_or(self.share.is_none() && self.weekly.is_none() && self.daily.is_none())
+        match self.agent.as_str() {
+            "claude" => self.manages.unwrap_or(self.share.is_none() && self.weekly.is_none() && self.daily.is_none()),
+            "codex" => self.manages == Some(true),
+            _ => false,
+        }
     }
 
     /// Whether this is `agent`'s login `home` there.
@@ -873,6 +873,9 @@ pub struct View {
     /// Assistance edits can be bound to the grants the editor saw.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub assist_edits: bool,
+    /// Codex weekly shares are enforced by the login's machine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_budgets: bool,
     /// The hub enforces account-private automatic memory and fences its writer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic_memory: bool,
@@ -1149,6 +1152,7 @@ impl View {
             direct_links: false,
             assist_direct: false,
             assist_edits: false,
+            codex_budgets: false,
             automatic_memory: false,
             memory_files: false,
             background_codex: false,

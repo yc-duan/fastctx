@@ -47,6 +47,7 @@ pub(crate) async fn scan(node: &Arc<Node>, stop: bool) -> Result<MachineLogins, 
         let scanned = scan_once(&node).await;
         // What the scan finds is listed as this fastctx writes it.
         super::refresh::all(&node).await;
+        super::claude_catalog::refresh(&node, true).await;
         super::snapshot::refresh(&node).await;
         under_way.take_off();
         scanned

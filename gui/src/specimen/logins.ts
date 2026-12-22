@@ -80,6 +80,13 @@ const untitled = new Set<string>();
 /** The World's table of Claude models (`fastctx-hosts`, claude/models.rs)
  *  as the specimen's node offers it, and what its holders changed in each
  *  Claude Code login's models; `?modelsEdited` opens on a changed list. */
+const detected: [string, string, string][] = [
+  ["claude-opus-5-6", "Opus 5.6", "medium"],
+  ["claude-fable-5-2", "Fable 5.2", "medium"],
+  ["claude-sonnet-5-6", "Sonnet 5.6", "medium"],
+  ["claude-haiku-5-5", "Haiku 5.5", "medium"],
+];
+const checked = new Map<string, string>();
 const CLAUDE_TABLE: [string, string, string][] = [
   ["claude-opus-5-5", "Opus 5.5", "medium"],
   ["claude-fable-5-1", "Fable 5.1", "high"],
@@ -160,7 +167,11 @@ function desktop(now: number): MachineLogins {
     }
   }
   record.claude.listed = record.claude.listed.map((login) => ({
-    ...login, ...claudeModels(login.dir), ...(login.workbench ? { ledger: { fable: 31, ends: later(2 * 1440 + 420) } } : {}),
+    ...login, ...claudeModels(login.dir), ...(login.workbench ? {
+      ledger: { fable: 31, ends: later(2 * 1440 + 420) },
+      launcher: { path: "C:\\Users\\me\\.local\\bin\\claude.exe", version: "2.1.354", desktop_app: false },
+      model_discovery: { last_success: checked.get(login.dir) ?? ago(3) },
+    } : {}),
   }));
   return { ...record, by_login: true, others: fresh ? {} : otherAgents() };
 }
@@ -181,8 +192,17 @@ function claudeModels(dir: string): Pick<Login, "models" | "model_edits"> {
     context_window: 1_000_000,
     max_context_window: 1_000_000,
   }));
-  const added: AgentModel[] = (edits.added ?? []).map((id) => ({ id, model: id, display_name: id, description: "", is_default: false, default_reasoning_effort: "", reasoning_efforts: [] }));
-  return { models: [...rows, ...added].map((model, at) => ({ ...model, is_default: at === 0 })), model_edits: edits };
+  const active = benches.has(dir) ? detected.filter(([id]) => !edits.removed?.includes(id)) : [];
+  const current = active.map(([id, name, effort]): AgentModel => ({
+    id, model: id, display_name: name, description: "", is_default: false, discovered: true,
+    default_reasoning_effort: effort, reasoning_efforts: efforts, context_window: 1_000_000, max_context_window: 1_000_000,
+  }));
+  const defaults = [...current, ...rows.filter((row) => !current.some((model) => model.id === row.id))];
+  const added: AgentModel[] = (edits.added ?? []).filter((id) => !defaults.some((model) => model.id === id))
+    .map((id) => ({ id, model: id, display_name: id, description: "", is_default: false, default_reasoning_effort: "", reasoning_efforts: [] }));
+  const models = [...defaults, ...added];
+  const initial = rows[0]?.id ?? models[0]?.id;
+  return { models: models.map((model) => ({ ...model, is_default: model.id === initial })), model_edits: edits };
 }
 
 /** The other agents a node with their adapters finds on the desktop, as it
@@ -422,20 +442,26 @@ export function specimenChangeModels(machine: string, agent: string, dir: string
   void agent;
   base = at.getTime();
   return saveSetting(() => {
+    if (change.do === "refresh") {
+      checked.set(dir, new Date().toISOString());
+      return;
+    }
     const before = modelEdits.get(dir) ?? {};
     const edits = { removed: [...(before.removed ?? [])], added: [...(before.added ?? [])] };
     if (change.do === "reset") {
       modelEdits.delete(dir);
       return;
     }
-    const inTable = CLAUDE_TABLE.some(([id]) => id === change.model);
+    const table = new Set([...CLAUDE_TABLE, ...(benches.has(dir) ? detected : [])].map(([id]) => id));
+    const inTable = table.has(change.model);
     if (change.do === "add") {
       if (inTable) edits.removed = edits.removed.filter((id) => id !== change.model);
       else if (!edits.added.includes(change.model)) edits.added.push(change.model);
-    } else if (inTable) {
-      if (!edits.removed.includes(change.model)) edits.removed.push(change.model);
-    } else edits.added = edits.added.filter((id) => id !== change.model);
-    if (CLAUDE_TABLE.length - edits.removed.length + edits.added.length < 1) throw new Error("a login offers at least one model; add another before taking this one out");
+    } else {
+      edits.added = edits.added.filter((id) => id !== change.model);
+      if (inTable && !edits.removed.includes(change.model)) edits.removed.push(change.model);
+    }
+    if (![...table].some((id) => !edits.removed.includes(id)) && !edits.added.length) throw new Error("a login offers at least one model; add another before taking this one out");
     modelEdits.set(dir, edits);
   });
 }

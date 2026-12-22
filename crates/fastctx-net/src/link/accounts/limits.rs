@@ -82,7 +82,7 @@ impl Expected {
         })?;
         let manager = !view.holds(actor, machine);
         let mut row = Assist::clone(old);
-        row.share = *share;
+        row.share = if agent.as_str() == "codex" { share.or(row.share).filter(|s| *s != 0) } else { *share };
         if !manager {
             if row.until != *until || manages.is_some_and(|value| value != row.manages()) {
                 return None;

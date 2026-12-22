@@ -104,9 +104,8 @@ pub struct UsageReport {
     /// owner. Absence means this reader is not its owner or the node is older.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets: Option<Vec<UsageReset>>,
-    /// What a Claude Code login's week is reckoned to hold, which shares
-    /// and its Fable line are parts of. Absent for Codex, for a ledger put
-    /// together from copies, and from an older node.
+    /// Weekly estimate for Claude Code or a supported Codex subscription.
+    /// Absent for copied ledgers and for older or token-only readers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reckoning: Option<UsageReckoning>,
 }
@@ -323,8 +322,8 @@ pub struct UsageShare {
     pub sum: UsageSum,
     /// Their part of what the account used of the week's window, in tenths
     /// of a percent: the window's use shared out by what each person used
-    /// as Fastctx counted it, Claude Code's dollars or Codex's tokens at
-    /// list-price weights. None where the week has no reading.
+    /// using subscription quota equivalents where available and token
+    /// weights on legacy ledgers. None where the week has no reading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota_tenths: Option<u32>,
 }

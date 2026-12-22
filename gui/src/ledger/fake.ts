@@ -39,7 +39,7 @@ const logins: Login[] = [
     ],
   },
   { id: "review", family: "claude", machine: "desktop", dir: "C:\\Users\\me\\.claude-review", who: ".claude-review", plan: null, standing: "found", workbench: false },
-  { id: "cx", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\.codex", who: "me@example.com", plan: "Pro", standing: "in", workbench: true, isDefault: true, five: { used: 27, resets: "3 小时 40 分后" }, week: { used: 55, resets: "4 天 23 小时后" }, autoTitle: true, program: "codex 0.98.0　官方安装　在 PATH 中", readAt: "1 分钟前" },
+  { id: "cx", family: "codex", codexBudget: true, weekEstimate: 52, machine: "desktop", dir: "C:\\Users\\me\\.codex", who: "me@example.com", plan: "Pro", standing: "in", workbench: true, isDefault: true, five: { used: 27, resets: "3 小时 40 分后" }, week: { used: 55, resets: "4 天 23 小时后" }, autoTitle: true, program: "codex 0.98.0　官方安装　在 PATH 中", readAt: "1 分钟前" },
   { id: "cx-work", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\.codex-work", who: "work@example.com", plan: "Plus", standing: "in", workbench: false },
   { id: "cx-team", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\CodexHomes\\team", who: "team", plan: null, standing: "found", workbench: false, under: "C:\\Users\\me\\CodexHomes" },
   { id: "cx-trial", family: "codex", machine: "desktop", dir: "C:\\Users\\me\\CodexHomes\\trial", who: "trial", plan: null, standing: "found", workbench: false, under: "C:\\Users\\me\\CodexHomes" },
@@ -59,6 +59,8 @@ const logins: Login[] = [
 ];
 
 const grants: Grant[] = [
+  { login: "cx", person: "ada", limit: 25, used: 10, fable: 0, until: null },
+  { login: "cx", person: "bo", limit: 35, used: 22, fable: 0, until: null, manages: true },
   { login: "max", person: "ada", limit: 25, used: 22, fable: 12, until: "11 月 30 日" },
   { login: "max", person: "bo", limit: null, used: 11, fable: 6, until: null, manages: true },
   { login: "max", person: "cy", limit: 10, used: 6, fable: 4, until: "11 月 21 日" },
@@ -78,12 +80,12 @@ const lines: Record<string, Line> = {
 /** What each specimen login's owner expects of its week, what its last whole
  *  weeks came to by the readings, the newest last, and from them the figure
  *  this week is reckoned by: the last week's, held within the reach. */
-const expects: Record<string, Expect> = { max: { base: 3000, swing: 5 }, verges: { base: 3050, swing: 5 }, dy: { base: 3100, swing: 5 }, cx: { base: 1200, swing: 5 }, "cx-lab": { base: 1200, swing: 5 }, "ada-work": { base: 1500, swing: 5 }, "bo-team": { base: 3200, swing: 5 } };
+const expects: Record<string, Expect> = { max: { base: 3000, swing: 5 }, verges: { base: 3050, swing: 5 }, dy: { base: 3100, swing: 5 }, cx: { base: 2200, swing: 10 }, "cx-lab": { base: 1200, swing: 5 }, "ada-work": { base: 1500, swing: 5 }, "bo-team": { base: 3200, swing: 5 } };
 const weeksRead: Record<string, number[]> = {
   max: [3080, 2990, 3120, 3040, 2410, 3070, 3010, 3120],
   verges: [2960, 3050, 2980, 3020, 3090, 2940, 3010, 2960],
   dy: [3150, 3080, 3190, 2260, 3110, 2890, 2760, 2740],
-  cx: [1180, 1230, 1150, 1210, 1190, 1240, 1170, 1200],
+  cx: [2140, 2250, 2150, 2210, 2190, 2240, 2170, 2200],
   "cx-lab": [1160, 1190, 1220, 1180, 1140, 1210, 1170, 1180],
   "bo-team": [3260, 3180, 3310, 3240, 3290, 3150, 3220, 3270],
 };
@@ -146,8 +148,8 @@ interface Model {
 const modelsOf = (family: string): Model[] =>
   family === "codex"
     ? [
-        { name: "GPT-6.1 Sol", effort: "高", share: 62, price: 1.6 },
-        { name: "GPT-6.1", effort: "中", share: 28, price: 1 },
+        { name: "GPT-6.3 Astra", effort: "高", share: 62, price: 2 },
+        { name: "GPT-6.2 Astra", effort: "中", share: 28, price: 2 },
         { name: "GPT-6.1 mini", effort: "", share: 10, price: 0.2 },
       ]
     : [
@@ -183,7 +185,7 @@ function made(login: Login, page: number, size: number): Call[] {
     // Opus 5.5's prices a million tokens: 4 in, 5 written to the cache, 20
     // out, 0.2 read from it; a dearer model's reading costs no more.
     const api = (model.price * (fresh * 4 + cacheWrite * 5 + output * 20) + Math.min(model.price, 1) * 0.2 * cacheRead) / 1e6;
-    const times = timesOf(model.name);
+    const times = login.codexBudget && model.name !== "GPT-6.3 Astra" ? 3 : timesOf(model.name);
     const fate = random();
     const outcome: Outcome = fate < 0.03 ? "failed" : fate < 0.05 ? "stopped" : fate < 0.06 ? "held" : "done";
     const none = outcome === "held";
@@ -197,12 +199,13 @@ function made(login: Login, page: number, size: number): Call[] {
       agent: source === "agent" ? pick(agents) : null,
       purpose: source === "background" ? pick(["compact", "generate_session_title", "prompt_suggestion", "side_question"]) : source === "agent" ? "agent:custom" : null,
       times,
+      ...(login.codexBudget ? { speedFactor: 1 } : {}),
       fresh: none ? 0 : fresh,
       cacheRead: none ? 0 : cacheRead,
       cacheWrite: none ? 0 : cacheWrite,
       output: none ? 0 : output,
       quota: none ? 0 : api * times,
-      api: none ? 0 : api,
+      api: none ? 0 : login.codexBudget ? api * times : api,
       first,
       took: none ? 0 : first + output / (38 + random() * 60),
       outcome,

@@ -38,6 +38,7 @@ pub async fn fork(
     let selection = super::control::selection(node, resident, running).await?;
     // It goes on with the source's model while its login offers it, else
     // with the one the login starts on (`world-gui.md`, 对话).
+    crate::logins::claude_catalog::prepare(node, source.home.as_deref()).await;
     let offering = crate::logins::models::Offering::of(node, source.home.as_deref())?;
     let profile = crate::profile::session::get(node, &source.acting);
     let (model, effort) = offering.kept_or_starting(

@@ -33,6 +33,7 @@ pub(super) struct Pending {
     accounting: Accounting,
     requests: Requests,
     model: String,
+    service_tier: Option<String>,
     usage: Option<Usage>,
     thread: String,
     turn: Option<String>,
@@ -63,6 +64,10 @@ impl Pending {
         if method == "turn/started" {
             self.turn = params.pointer("/turn/id").and_then(Value::as_str).map(str::to_owned);
         }
+        if method == "thread/settings/updated" {
+            self.service_tier =
+                params.pointer("/threadSettings/serviceTier").and_then(Value::as_str).map(str::to_owned);
+        }
         let failure = self.requests.observe(method, params, at);
         let tokens = (method == "thread/tokenUsage/updated")
             .then(|| self.accounting.usage(None, &params["tokenUsage"]))
@@ -72,6 +77,7 @@ impl Pending {
         {
             let turn = params.get("turnId").or_else(|| params.pointer("/turn/id")).and_then(Value::as_str);
             let charge = Arc::new(Charge {
+                service_tier: self.service_tier.clone(),
                 thread: self.thread.clone(),
                 turn: turn.map(str::to_owned).or_else(|| self.turn.clone()),
                 model: self.model.clone(),
@@ -197,6 +203,7 @@ impl CodexHost {
             return Err(problems::MODEL.into());
         }
         let mut pending = Pending {
+            service_tier: start.get("serviceTier").and_then(Value::as_str).map(str::to_owned),
             model: chosen.id.clone(),
             effort: archive.effort.clone(),
             thread: thread.clone(),

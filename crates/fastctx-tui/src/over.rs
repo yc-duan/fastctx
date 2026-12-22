@@ -18,6 +18,7 @@ use crate::view::Offer;
 pub enum Over {
     Palette(Menu<Go>),
     Leaving(Confirm),
+    WhatsNew(crate::whats_new::Highlights),
 }
 
 /// Where a line of the palette leads.
@@ -104,6 +105,7 @@ impl Over {
         match self {
             Over::Palette(menu) => menu.paste(text),
             Over::Leaving(confirm) => confirm.paste(text),
+            Over::WhatsNew(_) => {}
         }
     }
 
@@ -122,6 +124,13 @@ impl Over {
                     Went::Open(Box::new(Page::Project(Box::new(project::ProjectPage::new(town)))))
                 }
             },
+            Over::WhatsNew(panel) => {
+                if panel.key(key) {
+                    Went::Close
+                } else {
+                    Went::Stay
+                }
+            }
             Over::Leaving(confirm) => match confirm.key(key) {
                 Answer::Nothing => Went::Stay,
                 Answer::Left => Went::Close,
@@ -134,6 +143,7 @@ impl Over {
         match self {
             Over::Palette(menu) => menu.draw(ctx, frame, area),
             Over::Leaving(confirm) => confirm.draw(ctx, frame, area),
+            Over::WhatsNew(panel) => panel.draw(ctx, frame, area),
         }
     }
 }

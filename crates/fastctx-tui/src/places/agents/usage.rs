@@ -37,6 +37,7 @@ enum Came {
 pub struct UsagePage {
     crumbs: Vec<String>,
     key: Key,
+    home: Option<std::path::PathBuf>,
     report: Option<Box<UsageReport>>,
     failed: Option<String>,
     over: Option<Form>,
@@ -50,9 +51,13 @@ fn dollars(usd: Usd) -> String {
 }
 
 impl UsagePage {
-    pub fn new(mut crumbs: Vec<String>, key: Key, name: &str) -> Self {
+    pub fn new(mut crumbs: Vec<String>, key: Key, name: &str, home: Option<std::path::PathBuf>) -> Self {
         crumbs.push(name.to_string());
-        Self { crumbs, key, report: None, failed: None, over: None, said: None, scroll: Scroll::default() }
+        Self { crumbs, key, home, report: None, failed: None, over: None, said: None, scroll: Scroll::default() }
+    }
+
+    fn may_reset(&self) -> bool {
+        self.report.as_ref().and_then(|r| r.reckoning.as_ref()).is_some_and(|r| r.resets.is_some())
     }
 
     fn read(&self) -> Ask {
@@ -133,10 +138,33 @@ impl UsagePage {
         let total: u64 = week.went.models.iter().filter_map(|model| model.sum.usd).map(|usd| usd.0).sum();
         let tokens = week.went.tokens.total();
         rows.push(Row::new(Line::from(vec![
-            Span::styled(dollars(Usd(total)), look.text(Role::Text)),
+            Span::styled(
+                if week.went.models.iter().any(|m| m.sum.usd.is_some()) { dollars(Usd(total)) } else { String::new() },
+                look.text(Role::Text),
+            ),
             Span::styled(format!("   {} token", words.tokens(tokens)), muted),
         ])));
         if let Some(reckoning) = &report.reckoning {
+            if self.key.agent.as_str() == "codex" {
+                if let Some(world) = ctx.world.as_ref()
+                    && let Some((account, grant)) =
+                        crate::reach::lent(world, &self.key.machine, &self.key.agent, self.home.as_deref())
+                    && let Some(share) = grant.share
+                {
+                    let spent = report
+                        .people
+                        .iter()
+                        .find(|p| p.account.as_ref() == Some(&account))
+                        .and_then(|p| p.counted.as_ref().map(|v| v.week).or(p.week.usd))
+                        .unwrap_or_default();
+                    let max = Usd(reckoning.week.0 * u64::from(share) / 100);
+                    rows.push(Row::new(Span::styled(
+                        words.assist_codex_mine(share, &dollars(spent), &dollars(max)),
+                        muted,
+                    )));
+                }
+                rows.extend(text::wrap_plain(words.assist_codex_rates(), faint, width).into_iter().map(Row::new));
+            }
             rows.push(Row::new(Span::styled(
                 words.usage_reckoned(&dollars(reckoning.week), &dollars(reckoning.base), reckoning.swing),
                 faint,
@@ -145,13 +173,24 @@ impl UsagePage {
         // Who used it.
         if !report.people.is_empty() {
             paint::open_section(&mut rows, paint::section(words.usage_people(), look));
-            let most = report.people.iter().map(|person| person.week.usd.map_or(person.week.tokens, |usd| usd.0)).max();
+            let most = report
+                .people
+                .iter()
+                .map(|person| {
+                    person.counted.as_ref().map(|c| c.week).or(person.week.usd).map_or(person.week.tokens, |usd| usd.0)
+                })
+                .max();
             for person in &report.people {
                 let name = match &person.account {
                     Some(account) => account.account.to_string(),
                     None => words.usage_machine_itself().to_string(),
                 };
-                rows.push(figure(name, person.week.usd, person.week.tokens, most.unwrap_or(0)));
+                rows.push(figure(
+                    name,
+                    person.counted.as_ref().map(|c| c.week).or(person.week.usd),
+                    person.week.tokens,
+                    most.unwrap_or(0),
+                ));
             }
         }
         // Which models.
@@ -300,7 +339,7 @@ impl View for UsagePage {
                 let page = CallsPage::new(self.crumbs.clone(), self.key.clone(), None);
                 Act::Push(Page::View(Box::new(page)))
             }
-            KeyCode::Char('r') if self.report.is_some() => {
+            KeyCode::Char('r') if self.may_reset() => {
                 let fields =
                     vec![Field::text("to", words.usage_reset_to(), "0").hint(words.usage_reset_hint()).needed()];
                 self.over = Some(Form::new(words.usage_reset(), words.usage_reset(), fields));
@@ -323,7 +362,7 @@ impl View for UsagePage {
         paint::header(buffer, parts.header, look, &self.crumbs, &Line::default());
         self.scroll.draw(ctx, buffer, parts.body, &rows);
         let mut keys: Vec<(&str, &str)> = vec![("c", words.usage_key_calls())];
-        if self.report.is_some() {
+        if self.may_reset() {
             keys.push(("r", words.usage_reset()));
         }
         if self.standing_reset().is_some() {

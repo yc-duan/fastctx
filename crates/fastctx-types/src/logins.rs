@@ -246,6 +246,9 @@ pub struct Login {
     /// them, and for other agents, whose models are their own to list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_edits: Option<models::ModelEdits>,
+    /// Only present on workbenches that support a targeted model refresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_discovery: Option<models::ModelDiscovery>,
     /// For Codex and Claude Code: compacting a conversation idle a while,
     /// as the account asking set it for this login; none where it never set
     /// it, and from a node that cannot.
@@ -266,12 +269,12 @@ pub struct Login {
     /// Antigravity login.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workbench: bool,
-    /// For Claude Code: the login's week as its ledger reckons it, for those
+    /// The login's week as its ledger reckons it, for those
     /// who see the login whole; none from a node that does not tell it, and
     /// where its ledger could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger: Option<LedgerWeek>,
-    /// For Claude Code: what the asking account used of the login's week,
+    /// What the asking account used of the login's week,
     /// told to one the login assists with a part of it, who sees no more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mine: Option<MyWeek>,
@@ -289,10 +292,13 @@ pub struct Login {
     pub refresh_pending: Option<RefreshPending>,
 }
 
-/// A Claude Code login's week as its ledger reckons it, rounded to what the
+/// A metered login's week as its ledger reckons it, rounded to what the
 /// pages show of it: the login's record changes only where they would.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LedgerWeek {
+    /// Weekly baseline for a metered Codex subscription, before calibration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_base: Option<crate::usage::Usd>,
     /// A current reading for the login's whole-week gauge, available
     /// independently of the annual chart. Older nodes omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,6 +341,9 @@ pub struct WeekShare {
 /// `LedgerWeek` tells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MyWeek {
+    /// The denominator of the share, without other accounts' usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub figure: Option<crate::usage::Usd>,
     pub week: u16,
     pub fable: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -394,6 +403,23 @@ pub struct Identity {
     /// The plan, as the agent names it: `plus`, `pro`, `max`, ….
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
+}
+
+impl Identity {
+    /// Weekly quota equivalents for the personal subscriptions Codex identifies.
+    pub fn codex_week(&self) -> Option<crate::usage::Usd> {
+        if !self.logged_in || !matches!(self.method.as_deref(), Some("chatgpt" | "chatgptAuthTokens")) {
+            return None;
+        }
+        let amount = match self.plan.as_deref()?.to_ascii_lowercase().as_str() {
+            "plus" => 110,
+            "prolite" | "pro_100" | "pro100" => 1100,
+            "pro" | "pro_200" | "pro200" => 2200,
+            "promax" | "pro_500" | "pro500" => 5500,
+            _ => return None,
+        };
+        Some(crate::usage::Usd(amount * 1_000_000))
+    }
 }
 
 /// The program the World starts for a login.
@@ -754,4 +780,17 @@ pub struct ChangeCard {
     pub files: Vec<FileDiff>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<String>,
+}
+
+impl Login {
+    /// A stale ledger left during a refresh cannot authorize a new share.
+    pub fn codex_budget(&self) -> bool {
+        self.workbench
+            && self.refresh_pending.is_none()
+            && self.ledger.as_ref().is_some_and(|l| l.codex_base.is_some())
+            && self
+                .identity
+                .as_ref()
+                .is_some_and(|id| matches!(&id.who, Fact::Known{value} if value.codex_week().is_some()))
+    }
 }

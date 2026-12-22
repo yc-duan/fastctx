@@ -18,13 +18,22 @@ pub struct Status {
     pub mode: Option<crate::connection::Mode>,
     pub failure: Option<Failure>,
     pub warnings: Vec<Failure>,
+    #[cfg(desktop)]
+    pub previous_version: Option<String>,
 }
 
 pub struct Startup(Mutex<Status>);
 
 impl Default for Startup {
     fn default() -> Self {
-        Self(Mutex::new(Status { phase: "starting", mode: None, failure: None, warnings: Vec::new() }))
+        Self(Mutex::new(Status {
+            phase: "starting",
+            mode: None,
+            failure: None,
+            warnings: Vec::new(),
+            #[cfg(desktop)]
+            previous_version: crate::updates::previous_version(),
+        }))
     }
 }
 

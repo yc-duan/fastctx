@@ -80,7 +80,7 @@ pub(super) fn report_of(agent: &str, ledger: &Path, only: Option<&HubAccount>, o
 }
 
 /// The report of the ledger at `ledger`, loaded as `book`; with what the
-/// login's week is reckoned to hold where `reckon` and it is Claude Code's.
+/// login's week is reckoned to hold where `reckon` and it is metered.
 fn made(
     agent: &str,
     ledger: &Path,
@@ -94,7 +94,8 @@ fn made(
     let oldest = now - SignedDuration::from_hours(24 * super::KEPT_DAYS);
     let since = Timestamp::from_second(oldest.as_second().div_euclid(86400) * 86400).expect("retained day");
     let history = book.reset_history();
-    let reckoned = (reckon && agent == "claude").then(|| super::reckoning::of(ledger, book, agent, now));
+    let reckoned = (reckon && (agent == "claude" || book.subscription.is_some()))
+        .then(|| super::reckoning::of(ledger, book, agent, now));
     let cut = reckoned.as_ref().map(Reckoned::edges).unwrap_or_default();
     // The chart gets its week sums from the reckoning. Do not construct
     // another year's per-person shares or clone the readings just to clear them.
@@ -163,7 +164,7 @@ pub(super) fn summarize(
     let owners: Vec<_> = entries
         .iter()
         .filter_map(|row| match row {
-            Entry::Account { at, account } => Some((*at, account.clone())),
+            Entry::Account { at, account, .. } => Some((*at, account.clone())),
             _ => None,
         })
         .collect();
@@ -265,7 +266,10 @@ pub(super) fn summarize(
             if let Some(span) = span_of(at) {
                 let amount = if usage.credits() { Some(Usd::ZERO) } else { usage.usd };
                 used.entry((span, index)).or_default().add(count, amount);
-                *weights.entry((span, index)).or_default() += weight(agent, Some(&usage.tokens), amount);
+                // Do not sum legacy token weights and quota dollars in one period.
+                if agent != "codex" || reckoned.is_none() || amount.is_some() {
+                    *weights.entry((span, index)).or_default() += weight(agent, Some(&usage.tokens), amount);
+                }
             }
             if at >= day {
                 daily.entry(index).or_default().add(count, usage.usd);
@@ -370,7 +374,7 @@ fn same(a: Timestamp, b: Timestamp) -> bool {
 /// What one ledger entry weighs in sharing out a week's window: Claude
 /// Code's dollars; Codex's tokens at list-price weights.
 fn weight(agent: &str, tokens: Option<&Tokens>, usd: Option<Usd>) -> f64 {
-    if agent == "claude" {
+    if agent == "claude" || usd.is_some() {
         return usd.map_or(0.0, |usd| usd.0 as f64);
     }
     tokens.map_or(0.0, |tokens| {
@@ -395,7 +399,7 @@ pub(super) fn spans<'a>(
     let mut owners: Vec<_> = entries
         .clone()
         .filter_map(|row| match row {
-            Entry::Account { at, account } => Some((*at, account.clone())),
+            Entry::Account { at, account, .. } => Some((*at, account.clone())),
             _ => None,
         })
         .collect();

@@ -44,6 +44,7 @@ import type { TalkActs } from "./talk-acts";
 import type { TalkMenu } from "./talk-menu";
 import type { TalkMenuWords } from "./talk-menu-words";
 import { assistedBy, isUnreached } from "./store";
+import { requestsOf } from "../home/model";
 import { TalkList } from "./talk-list";
 import { factsByMachine, keepWriting, talkRow, talksOf } from "./talk-row";
 import type { ShellWords } from "./words";
@@ -354,9 +355,8 @@ export class Sidebar {
       this.talkList.drawing(rows);
       this.collection = { world, revision, rows, sections: sections(world, rows) };
     }
-    const talks = this.collection?.rows ?? [];
     const facts = talking ? factsByMachine(world) : new Map<string, MachineFacts>();
-    const waiting = talks.filter((r) => r.now?.waiting_for_user).length;
+    const waiting = talking ? requestsOf(world).length : 0;
 
     const machines = !!world && machinesOf(world).length > 0;
     // Agents of others assisting the user show on the agents page too.

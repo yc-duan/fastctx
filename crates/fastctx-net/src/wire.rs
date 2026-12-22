@@ -222,6 +222,8 @@ pub enum Intent {
         /// Reads a version snapshot in bounded parts, published only when complete.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         version_parts: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        codex_budgets: bool,
         /// The member reads the records of updates kept for machines away
         /// and of updates made as another asked. Earlier releases do not say
         /// so, and could read nothing of a machine log page with one.
@@ -438,6 +440,8 @@ pub enum Down {
         /// This hub separately acknowledges completion of its initial status snapshot.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         afoot_pending: Option<bool>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        codex_budgets: bool,
     },
     /// The hub's half of a password login.
     LoginResponse {

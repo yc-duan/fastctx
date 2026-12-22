@@ -121,6 +121,12 @@ pub(crate) fn known(node: &Node, agent: &str, dir: &Path) -> Option<bool> {
         .then(|| state.dirs.iter().any(|(name, open)| name == agent && crate::homes::same_dir(open, dir)))
 }
 
+/// Only workbench logins participate in background model discovery.
+pub(super) fn claude_dirs(node: &Node) -> Vec<PathBuf> {
+    let state = state(node);
+    state.dirs.iter().filter(|(agent, _)| agent == "claude").map(|(_, dir)| dir.clone()).collect()
+}
+
 /// Whether one of this machine's logins has the workbench open, once the
 /// logins it was open in by account were worked out. The hubs are told it
 /// with each heartbeat, so it reads only what was published (`Told`).
@@ -205,6 +211,9 @@ pub(crate) fn set(node: &Node, agent: &str, dir: &Path, open: bool) -> std::io::
     }
     publish(node, &state);
     drop(state);
+    if agent == "claude" && !open {
+        super::claude_catalog::forget(node, dir);
+    }
     node.tools_changed(None);
     crate::logins::changed(node);
     Ok(())

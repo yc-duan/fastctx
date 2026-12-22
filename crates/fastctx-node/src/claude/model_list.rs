@@ -26,11 +26,11 @@ static FOLLOWING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::syn
 
 /// Moves the conversations of the Claude Code login `dir` here off the
 /// models it no longer offers, in the background.
-pub(crate) fn follow(node: &Arc<Node>, dir: PathBuf) {
+pub(crate) fn follow(node: &Arc<Node>, dir: PathBuf, removed: Vec<String>) {
     let node = node.clone();
     fastctx_platform::task::spawn(async move {
         let _following = FOLLOWING.lock().await;
-        if let Err(error) = settle(&node, &dir).await {
+        if let Err(error) = settle(&node, &dir, &removed).await {
             node.log.line(format_args!(
                 "moving the conversations of {} off models it no longer offers: {}",
                 dir.display(),
@@ -58,7 +58,7 @@ pub(crate) async fn current(node: &Arc<Node>, resident: &ResidentId, about: &Abo
         .or_else(|| about.model.clone()))
 }
 
-async fn settle(node: &Arc<Node>, dir: &Path) -> Result<(), Failure> {
+async fn settle(node: &Arc<Node>, dir: &Path, removed: &[String]) -> Result<(), Failure> {
     let offering = Offering::of(node, Some(dir))?;
     let default = crate::logins::Context::of(node)?.claude_default;
     let conversations: Vec<(ResidentId, About)> = node
@@ -69,16 +69,22 @@ async fn settle(node: &Arc<Node>, dir: &Path) -> Result<(), Failure> {
         .map(|one| (one.id, one.about))
         .collect();
     for (id, about) in conversations {
-        if let Err(error) = settle_one(node, &offering, &id, &about).await {
+        if let Err(error) = settle_one(node, &offering, &id, &about, removed).await {
             node.log.line(format_args!("moving {id} off a model its login no longer offers: {}", error.message));
         }
     }
     Ok(())
 }
 
-async fn settle_one(node: &Arc<Node>, offering: &Offering, id: &ResidentId, about: &About) -> Result<(), Failure> {
+async fn settle_one(
+    node: &Arc<Node>,
+    offering: &Offering,
+    id: &ResidentId,
+    about: &About,
+    removed: &[String],
+) -> Result<(), Failure> {
     let Some(current) = current(node, id, about).await? else { return Ok(()) };
-    if offering.offers(&current) {
+    if !removed.contains(&current) || offering.offers(&current) {
         return Ok(());
     }
     let profile = crate::profile::session::get(node, &about.acting);

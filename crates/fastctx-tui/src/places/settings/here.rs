@@ -34,6 +34,7 @@ pub enum HereLine {
     Retained,
     Sync,
     Update,
+    WhatsNew,
     Diagnostics,
     Uninstall,
 }
@@ -94,7 +95,11 @@ impl Here {
         if in_network {
             lines.push(HereLine::Sync);
         }
-        lines.extend([HereLine::Update, HereLine::Diagnostics, HereLine::Uninstall]);
+        lines.push(HereLine::Update);
+        if crate::whats_new::available() {
+            lines.push(HereLine::WhatsNew);
+        }
+        lines.extend([HereLine::Diagnostics, HereLine::Uninstall]);
         if self.retained {
             lines.push(HereLine::Retained);
         }
@@ -139,6 +144,7 @@ impl Here {
             HereLine::Retained => words.pick("旧版作业", "0.x jobs"),
             HereLine::Sync => words.here_sync(),
             HereLine::Update => words.here_update(),
+            HereLine::WhatsNew => crate::whats_new::title(words),
             HereLine::Diagnostics => words.pick("诊断报告", "Diagnostic report"),
             HereLine::Uninstall => words.here_uninstall(),
         }
@@ -159,6 +165,7 @@ impl Here {
             }
             HereLine::Sync => words.here_sync_about(),
             HereLine::Update => words.here_update_about(),
+            HereLine::WhatsNew => words.pick("查看本次更新的介绍。", "Read the highlights for this release."),
             HereLine::Diagnostics => crate::places::archive::report_hint(words),
             HereLine::Uninstall => words.here_uninstall_about(),
         }
@@ -194,6 +201,7 @@ impl Here {
                 Some(Err(why)) => (crate::text::first_line(why), Role::Wrong),
                 None => reading(),
             },
+            HereLine::WhatsNew => (crate::whats_new::VERSION.to_string(), Role::Muted),
             HereLine::Update => match &self.update {
                 Some(Ok(state)) => {
                     let running = state.running.clone().unwrap_or_default();
@@ -258,6 +266,7 @@ impl Here {
             }
             HereLine::Data => return super::storage::open(ctx, crumbs),
             HereLine::Retained => return super::retained::open(ctx, crumbs),
+            HereLine::WhatsNew => return Act::WhatsNew,
             HereLine::Diagnostics => return crate::places::archive::report(ctx, crumbs),
             HereLine::Sync => return Act::Push(Page::View(Box::new(super::sync::SyncPage::new(crumbs)))),
             HereLine::Update => return Act::Push(Page::View(Box::new(super::update::UpdatePage::new(crumbs)))),

@@ -3,8 +3,7 @@
 //! the World's design language and read through `fastctx_client`, the one
 //! layer every interface reads the World through.
 
-// This crate does not depend on fastctx-platform: its locks are the standard
-// library's.
+// The terminal's in-process locks use the standard library.
 #![allow(clippy::disallowed_types)]
 
 pub mod app;
@@ -39,6 +38,7 @@ pub mod text;
 pub mod then;
 pub mod transcript;
 pub mod view;
+mod whats_new;
 pub mod who;
 pub mod words;
 mod words_presence;
@@ -104,7 +104,11 @@ async fn live(world: World) -> anyhow::Result<Option<then::Then>> {
     {
         return Ok(None);
     }
-    let app = App::new(look, words);
+    let mut app = App::new(look, words);
+    // Only an interactive terminal claims an introduction, after setup.
+    if chosen::upgraded().unwrap_or(false) {
+        app.whats_new();
+    }
     let ended = attend(world, app, &mut screen, input_sender, inputs).await?;
     drop(screen);
     match ended.failed {

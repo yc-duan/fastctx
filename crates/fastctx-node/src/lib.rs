@@ -1003,6 +1003,7 @@ pub async fn run_prepared(
             fastctx_platform::waits::as_before(earlier.waits_earlier());
             let words_remembered = !earlier.words_came_earlier();
             record_payloads::stage_in_parts(earlier.payloads_in_parts());
+            let usage = usage::Usage::open(world.path());
             let node = Arc::new_cyclic(|weak: &std::sync::Weak<Node>| Node {
                 root: fastctx_root.to_path_buf(),
                 world,
@@ -1092,7 +1093,7 @@ pub async fn run_prepared(
                 elsewhere: elsewhere::Answers::new(weak.clone()),
                 forget_asks: forget::Asks::default(),
                 stuck: Default::default(),
-                usage: usage::Usage::default(),
+                usage,
                 risk,
                 incarnations: Default::default(),
                 syncing: Default::default(),

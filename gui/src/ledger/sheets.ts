@@ -224,9 +224,7 @@ on("add-grant", () => {
   const taken = new Set(grantsOf(login).map((grant) => grant.person));
   const plate = plateOf(login);
   const fable = login.family === "claude";
-  // Only Claude Code's spending is counted per person; a Codex login's
-  // assistance is held to its five-hour line alone.
-  const limitable = login.family === "claude";
+  const limitable = fable || !!login.codexBudget;
   let limited = limitable;
   let percent = 25;
   let custom = "";
@@ -242,11 +240,11 @@ on("add-grant", () => {
       <div>
         <div class="as-modes">
           ${limitable ? `<button type="button" class="as-mode chosen" data-mode="limit"><b>${t("份额","Set a share")}</b><small>${t("对方仅可见本人额度","See only their share")}</small></button>` : ""}
-          <button type="button" class="as-mode${limitable ? "" : " chosen"}" data-mode="none"><b>${limitable ? t("共管", "Manager") : t("不设上限", "No limit")}</b><small>${limitable ? t("查看总额度，调整所有人的份额", "See all usage and edit shares") : t("Codex 共享额度，可按 5 小时额度暂停协助", "Codex shares the allowance. Use the five-hour limit to pause access.")}</small></button>
+          <button type="button" class="as-mode${limitable ? "" : " chosen"}" data-mode="none"><b>${limitable ? t("共管", "Manager") : t("不设上限", "No limit")}</b><small>${limitable ? t("查看总额度和每人本周合计，调整份额", "See limits and weekly totals per person, and edit shares") : t("仅显示本人的使用记录", "Only their own usage is visible")}</small></button>
         </div>
         <div class="as-swap">
           <div class="as-percent${limitable ? "" : " off"}"></div>
-          <p class="as-shared${limitable ? " off" : ""}">${t("共用全部额度　本周","Shared allowance this week")} ${whole(plate)}${fable ? `　${t("Fable 至多","Fable up to")} ${whole(plate / 2)}` : ""}</p>
+          <p class="as-shared${limitable ? " off" : ""}">${limitable ? t(`共用全部额度　本周 ${whole(plate)}`, `Shared allowance this week ${whole(plate)}`) : ""}${fable ? `　${t("Fable 至多","Fable up to")} ${whole(plate / 2)}` : ""}</p>
         </div>
       </div>
       <span class="as-label">${t("期限","Expiry")}</span>
@@ -475,7 +473,7 @@ on("expect", () => {
   const set = { ...expectOf(login) };
   const middle = weeksMiddle(read.map((week) => week.value));
   sheet.body.innerHTML = `${sheet.head(t(`${login.who} 的周额度`, `Weekly allowance for ${login.who}`), t("关闭", "Close"))}
-    <p class="cs-lead">${t("每周参考上周的读数与账本调整额度，调整范围由你设定。","Adjust the weekly allowance using last week’s readings and usage, within your chosen range.")}</p>
+    <p class="cs-lead">${login.codexBudget ? t("按官方周读数和账本在设定范围内校准。这里的美元值只用于分配额度。","Calibrated from weekly readings and recorded usage. Dollar values are for sharing the allowance only.") : t("每周参考上周的读数与账本调整额度，调整范围由你设定。","Adjust the weekly allowance using last week’s readings and usage, within your chosen range.")}</p>
     <div class="choice-row"><span class="choice-name">${t("预期","Expected")}</span><div><label class="as-custom as-dollars chosen"><span>$</span><input name="base" type="text" inputmode="numeric" value="${Math.round(set.base)}" autocomplete="off"></label></div></div>
     <div class="choice-row"><span class="choice-name">${t("波动幅度","Range")}</span><div class="ps-swing"><label class="as-custom chosen"><span>±</span><input name="swing" type="text" inputmode="numeric" value="${set.swing}" autocomplete="off" aria-label="${t("波动幅度","Adjustment range")}"><span>%</span></label><span class="lg-soft">0 – ${WIDEST}%</span></div></div>
     <div class="ps-strip" title="${t("每个点是一周的实测额度。拖动竖线可调整预期值。","Each point is a weekly measurement. Drag the line to adjust your estimate.")}"></div>

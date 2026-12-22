@@ -165,7 +165,7 @@ fn one_who_manages_sets_a_share_and_nothing_else() {
     all.accounts[cat] = Arc::new(Account { level: Level::Visitor, ..Account::clone(&all.accounts[cat]) });
     assert!(matches!(set(&mut all, "cat", "bob", Some(50)), Some(Err(_))));
 
-    // Codex keeps no shares: none of its assistances manages.
+    // Old unlimited Codex grants never imply management.
     assert!(!Assist { agent: "codex".parse().expect("an agent"), ..assist("eve", None) }.manages());
 }
 

@@ -60,6 +60,9 @@
     align-items: baseline;
     gap: var(--space-2);
   }
+  .lg-group .lg-now[data-count="2"] .lg-big:has(.lg-figure) {
+    display: block;
+  }
   .lg-group .lg-now .lg-big:has(.lg-figure) > .lg-cell {
     display:flex;
     flex-wrap:wrap;

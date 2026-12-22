@@ -84,6 +84,11 @@ fn record(
                         outcome: charge.outcome,
                         phase: charge.phase,
                         observed: charge.tokens.is_some(),
+                        codex_rate: book
+                            .subscription
+                            .as_ref()
+                            .filter(|_| host == "codex" && charge.tokens.is_some())
+                            .map(|_| node.usage.prices.quote(&charge.model, charge.service_tier.as_deref())),
                         purpose: Some(purpose.to_string()),
                     }),
                 },

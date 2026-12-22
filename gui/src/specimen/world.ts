@@ -1,12 +1,10 @@
 // A world to look at the front page with: what `fastctx w`, `nodes` and
-// `accounts` would answer on a desktop one morning, and what happened
-// overnight. `?accounts=2` logs it in to a second hub as well, to see the
+// `accounts` would answer on a desktop. `?accounts=2` adds a second hub to see the
 // interface grouped by account.
 
 import type { Address } from "../world/events";
 import { LASTING, type AccountChange, type HubAccounts, type MemberSeen, type Paths, type Reach, type Trouble } from "../world/accounts";
 import type { About, Action, HubNodes, LinkState, MachineFacts, MachineWho, Node, ResidentNow } from "../world/world";
-import type { Away, WorldState } from "../home/model";
 import type { AgentFacts, WorldAgents } from "../world/agents";
 import type { WorldNow } from "../world/bridge";
 import { specimenRemoved } from "./machine-log";
@@ -383,7 +381,7 @@ function troubles(): Trouble[] {
   ];
 }
 
-function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
+function hubs(two: boolean, english: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
   // With ?hub=down, the line to home is down and reconnecting: its view
   // still has the machines, and the node leaves unsaid who is online now.
   const down = new URLSearchParams(location.search).get("hub") === "down";
@@ -474,8 +472,8 @@ function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
         { ...member("studio", "computer", ["me"], "me", "00:40:00", false, "9e8d7c6b"), group: "工作室" },
         member("pixel", "phone", ["me"], null, "13:20:00", true, "4f2a91aa"),
         { ...member("gpu", "computer", ["bo"], "bo", "03:30:00", true, "be3f0a77"), group: "训练" },
-        { ...member("lab-a-01", "computer", [], "me", "11:02:00", true, "31d0c8e5"), managed: true, code: LAB_CODE, group: "机房 A" },
-        { ...member("lab-a-02", "computer", [], "me", "12:31:00", false, "8a4b2f60"), managed: true, code: LAB_CODE, group: "机房 A" },
+        { ...member("lab-a-01", "computer", [], "me", "11:02:00", true, "31d0c8e5"), managed: true, code: LAB_CODE, group: english ? "Lab A" : "机房 A" },
+        { ...member("lab-a-02", "computer", [], "me", "12:31:00", false, "8a4b2f60"), managed: true, code: LAB_CODE, group: english ? "Lab A" : "机房 A" },
         member("cy-mac", "computer", ["cy"], "cy", "09:20:00", true, "e7c13d52"),
         member("bo-phone", "phone", ["bo"], null, "14:02:00", true, "6c1d9b03"),
         member("cy-phone", "phone", ["cy"], null, "09:25:00", true, "d4e8a217"),
@@ -485,7 +483,7 @@ function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
         }),
       ],
       tokens: [
-        { key: LAB_CODE, account: "me", label: "机房 A", kind: "computer", managed: true, uses: 40, used: 2, expires: daysAhead(6), way: "paste", made_by: "desktop", made_at: at("10:40:00") },
+        { key: LAB_CODE, account: "me", label: english ? "Lab A" : "机房 A", kind: "computer", managed: true, uses: 40, used: 2, expires: daysAhead(6), way: "paste", made_by: "desktop", made_at: at("10:40:00") },
         { key: "specimen-gpu-line", account: "me", label: "GPU 集群", kind: "computer", uses: 0, used: 0, expires: LASTING, way: "line", made_by: "laptop", made_at: at("09:12:00") },
         { key: "specimen-phone-qr", account: "me", kind: "phone", uses: 1, used: 0, expires: daysAhead(1), way: "scan", made_by: "desktop", made_at: at("13:05:00") },
         { key: "specimen-bo-code", account: "bo", label: "实验室", kind: "computer", managed: true, uses: 10, used: 3, expires: daysAhead(20), way: "paste", made_by: "gpu", made_at: at("08:00:00") },
@@ -583,13 +581,9 @@ function hubs(two: boolean): { nodes: HubNodes[]; accounts: HubAccounts[] } {
   return { nodes, accounts };
 }
 
-export function specimenWorld(english = false): { world: WorldState; now: Date; lastVisit: Date } {
-  const world: WorldState = {
+function specimenWorld(english: boolean) {
+  const world: Pick<WorldNow["who"], "machines" | "others"> & Pick<WorldNow, "towns" | "here"> = {
     here: "desktop",
-    // Filled from what `nodes` answers, as the shell's World is.
-    nodes: [],
-    assisting: new Map(),
-    known: [],
     machines: [
       {
         kind: "answered",
@@ -683,7 +677,7 @@ export function specimenWorld(english = false): { world: WorldState; now: Date; 
           machine: "lab",
           residents: [
             resident("codex-0d1e", "lab", codex(), "mark50", "gpt-6.1-sol", "06:10:00", {
-              origin: { kind: "colleague", asked_by: address("laptop", "claude-2b1c"), label: "训练关节模型 400 轮" },
+              origin: { kind: "colleague", asked_by: address("laptop", "claude-2b1c"), label: english ? "Train the joint model for 400 epochs" : "训练关节模型 400 轮" },
               now: { owed: {}, answering: [], activity: "busy", since: at("13:12:00"), turn: "t5", trouble: { at: at("13:30:00"), text: "Reconnecting... 2/5" }, desk: false, waiting_for_user: false, title: null },
               last_action: action("13:31:00", "lab", "run", "tail -n 40 /data/mark50-sim/train.log", "exit 0"),
             }),
@@ -753,23 +747,8 @@ export function specimenWorld(english = false): { world: WorldState; now: Date; 
       { town: "mark50", record: sampleRecord("mark50", english), journals: 3 },
       { town: "ingest", record: sampleRecord("ingest", english), journals: 0 },
     ],
-    away: {
-      unasked: [{ machine: "studio", offline: true, why: null }],
-      trouble: null,
-      happenings: [
-      { kind: "machine", at: at("12:52:00"), machine: "studio", online: false },
-      { kind: "turn_ended", at: at("13:34:00"), who: address("laptop", "codex-91c0"), town: "mark50", how: "completed", reason: null, said: "Found one. With ki = 0x7FFF_0000 and a constant error of 32767 at dt = 1, narrow() wraps instead of saturating." },
-      { kind: "job_ended", at: at("13:09:12"), job: "j-k3x9a2", machine: "lab", owner: address("laptop", "claude-2b1c"), town: "mark50", how: "exited 0" },
-      { kind: "asked", at: at("13:09:40"), who: address("laptop", "claude-2b1c"), colleague: address("laptop", "codex-91c0"), town: "mark50", label: "造出让 Q32 积分溢出的输入" },
-      { kind: "turn_ended", at: at("09:31:00"), who: address("laptop", "codex-7f3a"), town: "ingest", how: "completed", reason: null, said: "Done. The writer now commits every 5 000 rows and at end of file, and a retry replays only the rows since the last commit." },
-      { kind: "turn_ended", at: at("08:52:00"), who: address("laptop", "codex-7f3a"), town: "ingest", how: "failed", reason: "stream disconnected before completion", said: null },
-      { kind: "turn_ended", at: at("11:20:00"), who: address("desktop", "codex-6b19"), town: null, how: "failed", reason: "usage limit reached; resets at 15:00", said: null },
-      { kind: "turn_ended", at: at("05:50:00"), who: address("server", "claude-41aa"), town: null, how: "completed", reason: null, said: "Rotation now keeps 14 days of logs and compresses anything older than a day; the cron entry is in /etc/cron.d/app-logs." },
-      { kind: "job_ended", at: at("06:05:00"), job: "j-m8v2t0", machine: "lab", owner: address("lab", "codex-0d1e"), town: "mark50", how: "exited 1" },
-      ],
-    },
   };
-  return { world, now: new Date(at("13:40:00")), lastVisit: new Date(at("04:30:00")) };
+  return { world, now: new Date(at("13:40:00")) };
 }
 
 /** This desktop as a managed machine of me on home (`world-network.md`,
@@ -831,9 +810,9 @@ export function specimenAsVisitor(world: WorldNow): WorldNow {
 }
 
 /** The same morning as the shell answers it: what `world_now` returns. */
-export function specimenNow(two = false, english = false): { world: WorldNow; now: Date; lastVisit: Date; away: Away | null } {
-  const { world, now, lastVisit } = specimenWorld(english);
-  const { nodes, accounts } = hubs(two);
+export function specimenNow(two = false, english = false): { world: WorldNow; now: Date } {
+  const { world, now } = specimenWorld(english);
+  const { nodes, accounts } = hubs(two, english);
   // At work, the ingest service is the work account's, and so are those in it.
   if (two) {
     for (const machine of world.machines) {
@@ -852,8 +831,6 @@ export function specimenNow(two = false, english = false): { world: WorldNow; no
       accounts: { machine: world.here, hubs: accounts },
     },
     now,
-    lastVisit,
-    away: world.away,
   };
 }
 

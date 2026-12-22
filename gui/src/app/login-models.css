@@ -8,7 +8,7 @@
 }
 
 .login-models-sheet .sheet-body {
-  width: min(560px, 100vw - 32px);
+  width: min(640px, 100vw - 32px);
   max-height: calc(100dvh - 48px);
   overflow-y: auto;
 }
@@ -24,7 +24,7 @@
 
 .lm-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 8em minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: var(--space-3);
   min-height: 40px;
@@ -33,32 +33,65 @@
 }
 
 .lm-row:hover {
-  background: var(--hover);
+  background: var(--fill);
 }
 
-.lm-name {
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.lm-id {
+.lm-name,
+.lm-id,
+.lm-source {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--size-text);
-  color: var(--text-3);
 }
 
-/* A model id added here has no other name: the id is the name, and a quiet
-   word says whose it is. */
-.lm-own {
-  justify-self: start;
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  background: var(--accent-wash);
-  font-size: var(--size-text);
+.lm-name { color: var(--text); }
+.lm-id { font-size: var(--size-text); color: var(--text-3); }
+.lm-source {
+  grid-column: 3;
   color: var(--text-2);
+  font-size: var(--size-fine);
+}
+
+.lm-name:not(:has(+ .lm-id)) { grid-column: span 2; }
+
+.lm-discovery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-4);
+  background: var(--fill);
+  border-radius: var(--radius-m);
+}
+.lm-program {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.lm-program strong {
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+.lm-program small,
+.lm-status {
+  color: var(--text-2);
+  line-height: var(--leading-ui);
+  font-size: var(--size-fine);
+  overflow-wrap: anywhere;
+}
+.lm-status {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.lm-status.lm-warning { color: var(--caution); }
+.lm-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: var(--space-2);
 }
 
 .lm-take {
@@ -110,31 +143,41 @@
     max-height: 92dvh;
   }
 
+  .lm-discovery { padding: var(--space-1) var(--space-3) var(--space-3); }
+  .lm-program { display: contents; }
+  .lm-program small { grid-row: 2; grid-column: 1 / -1; }
+  .lm-refresh { grid-column: 2; grid-row: 1; padding-inline: var(--space-1); }
+  .lm-row .lm-source { max-width: 36vw; }
   .lm-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     row-gap: 2px;
-    padding-top: var(--space-1);
-    padding-bottom: var(--space-1);
+    column-gap: var(--space-2);
+    padding: var(--space-1) 0 var(--space-1) var(--space-1);
   }
-
-  .lm-row > .lm-id,
-  .lm-row > .lm-own {
-    grid-row: 2;
-    grid-column: 1;
-  }
-
-  .lm-row > .lm-take {
+  .lm-row .lm-name { grid-row: 1; grid-column: 1; }
+  .lm-row .lm-id { grid-row: 2; grid-column: 1 / span 2; }
+  .lm-row .lm-source { grid-row: 1; grid-column: 2; }
+  .lm-row:not(:has(.lm-id)) .lm-name { grid-row: 1 / span 2; grid-column: 1; }
+  .lm-row:not(:has(.lm-id)) .lm-source { grid-row: 1 / span 2; }
+  .lm-row .lm-take {
     grid-row: 1 / span 2;
-    grid-column: 2;
+    grid-column: 3;
+    min-width: 44px;
+    min-height: 44px;
   }
-
   .lm-out {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .lm-out > .lm-id {
+    grid-column: 1;
     grid-row: 1;
   }
+}
+
+@media (max-width: 380px) {
+  .lm-refresh .glyph { display: none; }
+  .lm-discovery { padding-inline: var(--space-2); }
 }
 
 /* Compacting conversations idle a while in one login (`login-idle-sheet.ts`):

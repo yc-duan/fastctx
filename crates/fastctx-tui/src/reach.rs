@@ -113,7 +113,12 @@ pub fn assists<'a>(
 /// Whether one assisted manages the login with its owner: as the hub says,
 /// and, where it keeps no such word yet, one given no limit.
 pub fn manages(assist: &AssistSeen) -> bool {
-    assist.manages.unwrap_or(assist.share.is_none() && assist.weekly.is_none() && assist.daily.is_none())
+    assist.manages.unwrap_or(
+        assist.agent.as_str() == "claude"
+            && assist.share.is_none()
+            && assist.weekly.is_none()
+            && assist.daily.is_none(),
+    )
 }
 
 /// The account of this computer the login assists, and how.

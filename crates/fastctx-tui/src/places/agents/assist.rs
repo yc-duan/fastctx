@@ -144,15 +144,17 @@ impl AssistPage {
         find(self.logins.as_deref()?, &self.key).map(|(login, _)| login)
     }
 
-    /// Only Claude Code's spending is counted for each account: a share is
-    /// set of its logins alone.
     fn shares(&self) -> bool {
         self.key.agent.as_str() == "claude"
+            || (self.key.agent.as_str() == "codex"
+                && self.login().is_some_and(|l| l.ledger.as_ref().is_some_and(|l| l.codex_base.is_some())))
     }
 
     /// The login's week, in millionths of a dollar.
     fn week(&self) -> u64 {
-        self.login().and_then(|login| login.week).map_or(WEEK, |week| week.0.max(1))
+        self.login()
+            .and_then(|login| login.ledger.as_ref().and_then(|l| l.total).map(|t| t.figure).or(login.week))
+            .map_or(WEEK, |week| week.0.max(1))
     }
 
     /// The login's assistances on the network the page acts in.
@@ -199,6 +201,9 @@ impl AssistPage {
         let same = kept.is_some_and(|kept| limit_of(kept, week) == terms.limit);
         let (weekly, share, daily) = match (kept, terms.limit) {
             (Some(kept), _) if same => (kept.weekly, kept.share, kept.daily),
+            (_, limit) if self.key.agent.as_str() == "codex" => {
+                (None, limit.or_else(|| kept.and_then(|a| a.share.map(|_| 0))), None)
+            }
             // Dollars for a node that knows no shares; a share for one that
             // does.
             (kept, Some(limit)) => {
@@ -254,7 +259,11 @@ impl AssistPage {
                 (words.assist_role_manage().to_string(), "manage".to_string()),
             ];
             fields.push(Field::choice("role", words.assist_role(), roles, "share").hint(words.assist_role_hint()));
-            fields.push(Field::text("share", words.assist_share(), "25").hint(words.assist_share_hint()));
+            fields.push(Field::text("share", words.assist_share(), "25").hint(if self.key.agent.as_str() == "codex" {
+                words.assist_codex_share()
+            } else {
+                words.assist_share_hint()
+            }));
         } else {
             fields.push(Field::said("limit", words.assist_share(), words.assist_codex_unlimited()));
         }
@@ -280,7 +289,9 @@ impl AssistPage {
         }
         if self.shares() {
             let share = limit_of(kept, self.week()).map(|share| share.to_string()).unwrap_or_default();
-            fields.push(Field::text("share", words.assist_share(), &share).hint(words.assist_share_hint()));
+            fields.push(Field::text("share", words.assist_share(), &share).hint(
+                if self.key.agent.as_str() == "codex" { words.assist_codex_share() } else { words.assist_share_hint() },
+            ));
         }
         if self.owner {
             let until = until_typed(kept.until);
@@ -376,7 +387,13 @@ impl AssistPage {
         let limit = if shares {
             // No limit is its owner's to give to one who manages, and theirs
             // to take back.
-            let Some(limit) = Self::share_typed(ctx, form, managing && (owner || mine)) else { return Act::Stay };
+            let Some(limit) = Self::share_typed(
+                ctx,
+                form,
+                (managing && (owner || mine)) || (owner && self.key.agent.as_str() == "codex"),
+            ) else {
+                return Act::Stay;
+            };
             limit
         } else {
             limit_of(kept, week)
@@ -624,8 +641,7 @@ impl View for AssistPage {
             }
             KeyCode::Enter => {
                 if let Some(kept) = under {
-                    // One who only manages sets shares, which only Claude's
-                    // logins have.
+                    // A co-manager may edit only existing weekly shares.
                     if !self.owner && !self.shares() {
                         self.said = Some((words.assist_codex_unlimited().to_string(), false));
                         return Act::Stay;
@@ -731,7 +747,9 @@ impl View for AssistPage {
             ])));
         }
         if self.shares() {
-            rows.extend(text::wrap_plain(words.assist_fable_line(), faint, width).into_iter().map(Row::new));
+            let note =
+                if self.key.agent.as_str() == "codex" { words.assist_codex_rates() } else { words.assist_fable_line() };
+            rows.extend(text::wrap_plain(note, faint, width).into_iter().map(Row::new));
         }
         self.list.clamp(assisted.len());
         let mut keys = Vec::new();

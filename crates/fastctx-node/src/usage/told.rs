@@ -1,4 +1,4 @@
-//! What a Claude Code login's ledger comes to this week, as the login's
+//! What a metered login's ledger comes to this week, as the login's
 //! record tells it (`fastctx_types::logins::LedgerWeek`): how far Fable came
 //! toward the whole login's line, what each account the login assists used,
 //! and when the week ends. The pages show these at once rather than fetch
@@ -31,17 +31,24 @@ pub(crate) struct Told {
     last: Mutex<HashMap<PathBuf, (Instant, LedgerWeek)>>,
 }
 
-/// The week of the Claude Code login `dir` to tell in its record; none
+impl Told {
+    pub(super) fn forget(&self, path: &Path) {
+        self.last.lock().remove(path);
+    }
+}
+
+/// The week of the metered login `dir` to tell in its record; none
 /// where its ledger cannot be read now.
-pub(crate) fn week(node: &Node, dir: &Path, account: Option<&str>) -> Option<LedgerWeek> {
-    let path = super::ledger(node, "claude", dir);
+pub(crate) fn week(node: &Node, agent: &str, dir: &Path, account: Option<&str>) -> Option<LedgerWeek> {
+    let path = super::ledger(node, agent, dir);
     let now = Timestamp::now();
     let fresh = super::open::ledger(node, &path).available(account, |book| {
-        let reckoned = super::reckoning::of(&path, book, "claude", now);
+        let reckoned = super::reckoning::of(&path, book, agent, now);
         reckon(book, &reckoned, now)
     })?;
     let mut last = node.usage.told.last.lock();
     if let Some((at, told)) = last.get(&path)
+        && told.codex_base == fresh.codex_base
         && told.fable == fresh.fable
         && told.fable_held == fresh.fable_held
         && told.ends == fresh.ends
@@ -59,7 +66,7 @@ pub(crate) fn week(node: &Node, dir: &Path, account: Option<&str>) -> Option<Led
 /// assistance counts it (`assessment`), of this week where a
 /// reading of the vendor's told it, else of the last seven days.
 pub(super) fn reckon(book: &Book, reckoned: &Reckoned, now: Timestamp) -> LedgerWeek {
-    let line = whole_fable(book, reckoned, now);
+    let line = book.subscription.is_none().then(|| whole_fable(book, reckoned, now));
     let week = reckoned.week;
     let mut used: BTreeMap<HubAccount, (Usd, Usd)> = BTreeMap::new();
     let mut total = Usd::ZERO;
@@ -69,7 +76,7 @@ pub(super) fn reckon(book: &Book, reckoned: &Reckoned, now: Timestamp) -> Ledger
             continue;
         }
         let spent = quota(charge);
-        let spent = if week.window { reckoned.counted(charge.at, spent) } else { spent };
+        let spent = if week.window || reckoned.subscription { reckoned.counted(charge.at, spent) } else { spent };
         // Local sessions without an account also count against the whole login.
         total = total.saturating_add(spent);
         let Some(who) = charge.who.clone() else { continue };
@@ -80,12 +87,13 @@ pub(super) fn reckon(book: &Book, reckoned: &Reckoned, now: Timestamp) -> Ledger
         }
     }
     LedgerWeek {
+        codex_base: reckoned.subscription.then_some(reckoned.base),
         total: Some(WeekEstimate {
             figure: reckoned.figure,
             spent: Usd(total.0.saturating_add(500_000) / 1_000_000 * 1_000_000),
         }),
-        fable: part_of(line.spent, line.allowance, 100),
-        fable_held: line.until.is_some(),
+        fable: line.as_ref().map_or(0, |line| part_of(line.spent, line.allowance, 100)),
+        fable_held: line.is_some_and(|line| line.until.is_some()),
         shares: used
             .into_iter()
             .map(|(account, (all, fable))| WeekShare {

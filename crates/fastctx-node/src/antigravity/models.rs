@@ -66,6 +66,7 @@ pub(crate) fn of(node: &Node, dir: &Path) -> Vec<AgentModel> {
     choices(option("model"))
         .into_iter()
         .map(|(value, name)| AgentModel {
+            discovered: false,
             id: value.clone(),
             is_default: value == current,
             model: value.clone(),

@@ -550,6 +550,15 @@ fn apply(
         } => {
             let directory = &mut store.book.directory;
             let common_limits = matches!(edit, Some(fastctx_net::wire::AssistEdit::Limits(_)));
+            let codex = agent.as_str() == "codex";
+            if assisting
+                && codex
+                && !common_limits
+                && (share.is_some_and(|p| p > 0) || manages == Some(true))
+                && !hub.sessions().get(directory.canonical(&machine)).is_some_and(|session| session.codex_budgets)
+            {
+                return Err("update and connect the Codex login's machine before setting a weekly share".into());
+            }
             let owner = match held_machine(directory, account, &machine) {
                 Ok(owner) => owner,
                 // Not its machine: one who manages the login with its owner
@@ -602,7 +611,10 @@ fn apply(
             if assisting && turns == Some(0) {
                 return Err("the most turns at once is a number above zero".to_string());
             }
-            if assisting && share.is_some_and(|share| share == 0 || share > 100) {
+            // Zero explicitly clears a Codex share. An old editor that
+            // omits it must not turn an existing grant into unlimited use.
+            let clear = codex && share == Some(0);
+            if assisting && !clear && share.is_some_and(|share| share == 0 || share > 100) {
                 return Err("the share of the login's week is a percent from 1 to 100".to_string());
             }
             // A Claude Code login assists an account up to a share of its
@@ -617,8 +629,8 @@ fn apply(
             {
                 return Err("give the account a share of the login's week, or have it manage the login".to_string());
             }
-            if assisting && manages == Some(true) && agent.as_str() != "claude" {
-                return Err("only a Claude Code login is managed with its owner".to_string());
+            if assisting && manages == Some(true) && !codex && agent.as_str() != "claude" {
+                return Err("only Claude Code and Codex subscriptions support co-management".to_string());
             }
             if assisting && !purge.is_empty() {
                 return Err("an assistance is ended for good, not given so".to_string());
@@ -664,9 +676,17 @@ fn apply(
                     && existing.agent == agent
                     && existing.home == home
             });
-            let share = share.or_else(|| {
-                kept.filter(|kept| kept.weekly.is_some() && kept.weekly == weekly).and_then(|kept| kept.share)
-            });
+            let share = if codex {
+                if clear {
+                    None
+                } else {
+                    share.or_else(|| kept.into_iter().chain(replaced.iter()).filter_map(|row| row.share).min())
+                }
+            } else {
+                share.or_else(|| {
+                    kept.filter(|kept| kept.weekly.is_some() && kept.weekly == weekly).and_then(|kept| kept.share)
+                })
+            };
             // Nor does such a sender know who manages the login with its
             // owner: that stays as kept, an assistance it makes anew being
             // one of before the word (`Assist::manages`).
@@ -1484,6 +1504,10 @@ pub(crate) fn set_share(
                 "the login does not assist {to}, and only the holder of {machine} has it assist another"
             ));
         };
+        let codex = agent.as_str() == "codex";
+        // Codex owners send zero to explicitly remove a limit. As on Claude,
+        // a co-manager may remove only their own.
+        let share = if codex && share == Some(0) { None } else { share };
         match share {
             Some(share) if share == 0 || share > 100 => {
                 return Err("the share of the login's week is a percent from 1 to 100".to_string());
@@ -1499,7 +1523,9 @@ pub(crate) fn set_share(
         // What the account was taken for stays, whatever limit it has now.
         let assist = Assist {
             share,
-            weekly: share.map(|share| fastctx_types::usage::Usd(per_percent.saturating_mul(u64::from(share)))),
+            weekly: share
+                .filter(|_| !codex)
+                .map(|share| fastctx_types::usage::Usd(per_percent.saturating_mul(u64::from(share)))),
             manages: Some(kept.manages()),
             ..Assist::clone(kept)
         };

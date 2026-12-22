@@ -23,8 +23,10 @@ crossterm = "0.29"
 fastctx-client = { path = "../fastctx-client" }
 fastctx-draft = { path = "../fastctx-draft" }
 fastctx-install = { path = "../fastctx-install" }
+fastctx-platform = { path = "../fastctx-platform" }
 fastctx-types = { path = "../fastctx-types" }
 jiff.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 # The sign-in code a phone scans, drawn in the terminal.

@@ -6,6 +6,8 @@
 // repair there.
 
 import { glyph } from "../conversation/glyphs";
+import { available, showHighlights } from "../whats-new";
+import { t } from "../labels";
 import { escape } from "../conversation/prose";
 import { buildOrder, sameBuild } from "../world/renewal";
 import type { Renewing } from "./renewal";
@@ -38,6 +40,7 @@ export class UpdateLine {
   ) {
     element.hidden = false;
     element.addEventListener("click", (event) => {
+      if ((event.target as HTMLElement).closest("[data-highlights]")) showHighlights(updates.version, import.meta.env.DEV);
       if ((event.target as HTMLElement).closest("[data-updates-open]")) open();
       if ((event.target as HTMLElement).closest("[data-updates-repair]")) {
         updates.repair();
@@ -107,7 +110,9 @@ export class UpdateLine {
         ? `<span class="settings-said settings-warn">${escape(this.service)}</span>`
         : "";
     const repair = state?.repair_supported && troubled(state, offered) ? `<button class="text-button quiet-button" type="button" data-updates-repair>${escape(words.repair.repair)}</button>` : "";
-    const html = `<dt>${escape(this.settings.version)}</dt><dd><span class="sd-version">${escape(this.updates.version)}</span>${beside}</dd><dd class="sd-act">${repair}<button class="text-button quiet-button" type="button" data-updates-open>${escape(words.open)}</button></dd>`;
+    const news = available(this.updates.version)
+      ? `<button type="button" class="text-button" data-highlights aria-haspopup="dialog">${t("本版本新功能", "What’s new")}</button>` : "";
+    const html = `<dt>${escape(this.settings.version)}</dt><dd><span class="sd-version">${escape(this.updates.version)}</span>${beside}${news}</dd><dd class="sd-act">${repair}<button class="text-button quiet-button" type="button" data-updates-open>${escape(words.open)}</button></dd>`;
     if (this.element.innerHTML !== html) this.element.innerHTML = html;
   }
 }

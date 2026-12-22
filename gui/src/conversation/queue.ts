@@ -117,12 +117,23 @@ export class SendQueue {
     this.draw();
   }
 
-  /** Takes one out to be sent. */
+  /** Take it out of the local queue immediately, but let the page lay
+   * out its bubble before returning the row's space to the viewport. */
+  private transferring = false;
+
   take(key: string): Queued | null {
     const item = this.items.find((candidate) => candidate.key === key) ?? null;
-    if (item) this.items = this.items.filter((candidate) => candidate !== item);
-    this.draw();
+    if (item) {
+      this.items = this.items.filter((candidate) => candidate !== item);
+      this.transferring = true;
+    }
     return item;
+  }
+
+  placed(): void {
+    if (!this.transferring) return;
+    this.transferring = false;
+    this.draw();
   }
 
   /** Whether the queue waits on the user, and why. */
@@ -255,6 +266,7 @@ export class SendQueue {
   }
 
   draw(): void {
+    if (this.transferring) return;
     const { words } = this;
     const items = this.items;
     this.element.hidden = items.length === 0;

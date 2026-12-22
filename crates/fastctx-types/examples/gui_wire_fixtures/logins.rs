@@ -58,6 +58,7 @@ pub fn fixtures() -> Fixtures {
             desktop_app: true,
         }),
         models: vec![AgentModel {
+            discovered: false,
             id: "gpt-6-luna".into(),
             model: "gpt-6-luna".into(),
             display_name: "GPT-6 Luna".into(),
@@ -68,6 +69,7 @@ pub fn fixtures() -> Fixtures {
             context_window: None,
             max_context_window: None,
         }],
+        model_discovery: None,
         model_edits: None,
         idle_compaction: Some(fastctx_types::logins::idle::IdleCompaction {
             on: true,
@@ -100,7 +102,17 @@ pub fn fixtures() -> Fixtures {
             reason: "the fastctx block differs from the recorded bytes".into(),
         }),
         workbench: true,
-        ledger: None,
+        ledger: Some(LedgerWeek {
+            codex_base: Some(fastctx_types::usage::Usd(2_200_000_000)),
+            total: Some(fastctx_types::logins::WeekEstimate {
+                figure: fastctx_types::usage::Usd(2_170_000_000),
+                spent: fastctx_types::usage::Usd(1_080_000_000),
+            }),
+            fable: 0,
+            fable_held: false,
+            shares: Vec::new(),
+            ends: Some(at),
+        }),
         mine: None,
         pauses: vec![fastctx_types::risk::PauseState {
             subject: fastctx_types::risk::Subject::Account {
@@ -135,7 +147,22 @@ pub fn fixtures() -> Fixtures {
         week: Some(fastctx_types::usage::Usd(3_000_000_000)),
         swing: Some(10),
         launcher: Some(Launcher { path: "/home/me/.local/bin/claude".into(), version: None, desktop_app: false }),
-        models: vec![],
+        models: vec![AgentModel {
+            id: "claude-opus-5-6".into(),
+            model: "claude-opus-5-6".into(),
+            display_name: "Opus 5.6".into(),
+            description: String::new(),
+            discovered: true,
+            is_default: true,
+            default_reasoning_effort: "medium".into(),
+            reasoning_efforts: Vec::new(),
+            context_window: Some(1_000_000),
+            max_context_window: Some(1_000_000),
+        }],
+        model_discovery: Some(fastctx_types::logins::models::ModelDiscovery {
+            last_success: Some(at),
+            issue: Some(fastctx_types::logins::models::DiscoveryIssue::Timeout),
+        }),
         model_edits: Some(fastctx_types::logins::models::ModelEdits {
             removed: vec!["claude-haiku-4-5-20251001".into()],
             added: vec!["deepseek-flash".into()],
@@ -154,6 +181,7 @@ pub fn fixtures() -> Fixtures {
         workbench: false,
         // Past the whole login's line: held there.
         ledger: Some(LedgerWeek {
+            codex_base: None,
             total: Some(fastctx_types::logins::WeekEstimate {
                 figure: fastctx_types::usage::Usd(3_000_000_000),
                 spent: fastctx_types::usage::Usd(1_960_000_000),
@@ -179,7 +207,7 @@ pub fn fixtures() -> Fixtures {
     let assisted = Login {
         dir: "/home/owner/.claude".into(),
         ledger: None,
-        mine: Some(MyWeek { week: 120, fable: 40, ends: Some(at) }),
+        mine: Some(MyWeek { figure: None, week: 120, fable: 40, ends: Some(at) }),
         pauses: Vec::new(),
         auto_off: false,
         ..candidate.clone()
@@ -199,6 +227,7 @@ pub fn fixtures() -> Fixtures {
         swing: None,
         launcher: None,
         models: vec![],
+        model_discovery: None,
         model_edits: None,
         idle_compaction: None,
         change: Some(LoginChange {
@@ -255,7 +284,22 @@ pub fn fixtures() -> Fixtures {
                     on_path: true,
                 },
             ],
-            listed: vec![listed],
+            listed: vec![
+                Login {
+                    dir: "C:/Users/me/.codex-shared".into(),
+                    default: false,
+                    ledger: None,
+                    mine: Some(MyWeek {
+                        figure: Some(fastctx_types::usage::Usd(2_200_000_000)),
+                        week: 120,
+                        fable: 0,
+                        ends: Some(at),
+                    }),
+                    limits: Fact::unavailable("the login's own windows"),
+                    ..listed.clone()
+                },
+                listed,
+            ],
             candidates: vec![never],
             elsewhere: vec![],
         },
@@ -304,6 +348,7 @@ pub fn fixtures() -> Fixtures {
                     swing: None,
                     launcher: None,
                     models: vec![],
+                    model_discovery: None,
                     model_edits: None,
                     idle_compaction: None,
                     change: None,
@@ -539,6 +584,12 @@ pub fn fixtures() -> Fixtures {
                 agent: antigravity.clone(),
                 dir: "C:/Users/me/.gemini".into(),
                 step: SignInStep::Cancel { attempt: Some("3-5f0c2a9e41d7b3c8".into()) },
+            },
+            Call::ChangeAgentModels {
+                machine: machine.clone().into(),
+                agent: claude.clone(),
+                dir: "/home/me/.claude-work".into(),
+                change: fastctx_types::logins::models::ModelChange::Refresh,
             },
             Call::ChangeAgentModels {
                 machine: machine.clone().into(),

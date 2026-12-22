@@ -35,6 +35,7 @@ export interface UsageCallsQuery {
   size?: number;
 }
 export interface UsageCall {
+  codex_rate?: { rates: [number, number, number] | null; multiplier: number; speed_tenths: number };
   fast?: "credits" | "api" | "unknown";
   cursor: CallCursor;
   who: HubAccount | null;

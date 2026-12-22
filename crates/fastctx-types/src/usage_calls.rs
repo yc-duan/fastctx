@@ -131,6 +131,10 @@ pub enum FastBilling {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageCall {
+    /// Present only for a metered Codex subscription. A missing price is
+    /// distinguished from an actual zero-cost response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_rate: Option<CodexRate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fast: Option<FastBilling>,
     pub cursor: CallCursor,
@@ -172,4 +176,13 @@ pub struct UsageCallsPage {
     /// page by number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sum: Option<UsageCallsSum>,
+}
+
+/// A frozen subscription estimate, in nanodollars per token before the
+/// model and speed factors. The three rates are input, cached input, output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodexRate {
+    pub rates: Option<[u32; 3]>,
+    pub multiplier: u8,
+    pub speed_tenths: u8,
 }

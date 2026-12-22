@@ -118,6 +118,9 @@ enum AgentCommand {
         remove: Option<String>,
         #[arg(long)]
         reset: bool,
+        /// Ask the installed Claude Code to refresh models for this workbench login.
+        #[arg(long, conflicts_with_all = ["add", "remove", "reset"])]
+        refresh: bool,
     },
     /// A login's compaction of idle conversations, for the account asking:
     /// on or off, after how many minutes, from how many tokens of context;
@@ -301,7 +304,37 @@ pub fn run(args: AgentArgs) -> anyhow::Result<()> {
             dir: login.home,
             on: state == "on",
         }),
-        A::Models { login, add, remove, reset } => {
+        A::Models { login, refresh: true, .. } => {
+            let listed = login_now(&login)?;
+            anyhow::ensure!(
+                login.agent.as_str() == "claude" && listed.workbench && listed.model_discovery.is_some(),
+                "model discovery needs an active Claude Code workbench on an updated node"
+            );
+            let home = comparable(&login.home);
+            let call = Call::ChangeAgentModels {
+                machine: login.machine,
+                agent: login.agent,
+                dir: login.home,
+                change: ModelChange::Refresh,
+            };
+            let Reply::MachineAgentLogins(record) = crate::ask::call(call)?.0 else {
+                anyhow::bail!("expected the machine's logins")
+            };
+            let result = record
+                .claude
+                .listed
+                .iter()
+                .find(|l| comparable(&l.dir) == home)
+                .and_then(|l| l.model_discovery.as_ref())
+                .ok_or_else(|| anyhow::anyhow!("the login changed during discovery"))?;
+            println!("{}", serde_json::to_string(result)?);
+            anyhow::ensure!(
+                result.issue.is_none() && result.last_success.is_some(),
+                "Claude model discovery did not complete"
+            );
+            Ok(())
+        }
+        A::Models { login, add, remove, reset, .. } => {
             let change = match (add, remove) {
                 (Some(model), _) => ModelChange::Add { model },
                 (None, Some(model)) => ModelChange::Remove { model },
@@ -476,6 +509,10 @@ pub fn run(args: AgentArgs) -> anyhow::Result<()> {
 /// How the account asking compacts the idle conversations of `login` now:
 /// as the machine lists the login, its defaults where it never set it.
 fn idle_now(login: &Login) -> anyhow::Result<IdleCompaction> {
+    Ok(login_now(login)?.idle_compaction.unwrap_or_default())
+}
+
+fn login_now(login: &Login) -> anyhow::Result<fastctx_types::logins::Login> {
     use fastctx_types::logins::{MachineLogins, MachineLoginsHeard};
     let call = Call::AgentLogins { machine: Some(login.machine.clone()), at_once: false };
     let machines: Vec<MachineLogins> = match crate::ask::call(call)?.0 {
@@ -499,7 +536,7 @@ fn idle_now(login: &Login) -> anyhow::Result<IdleCompaction> {
         .ok_or_else(|| {
             anyhow::anyhow!("{} lists no {} login at {}", login.machine, login.agent, login.home.display())
         })?;
-    Ok(listed.idle_compaction.unwrap_or_default())
+    Ok(listed.clone())
 }
 
 /// A login's directory as two writings of it compare: separators one way,

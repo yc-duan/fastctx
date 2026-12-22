@@ -13,6 +13,7 @@ use std::path::Path;
 struct Counted {
     thread: String,
     model: Option<String>,
+    service_tier: Option<String>,
     #[serde(default)]
     effort: Option<String>,
     tokens: Option<TurnTokens>,
@@ -40,6 +41,13 @@ pub(super) fn measured(
     about: &About,
     event: &SessionEvent,
 ) -> io::Result<bool> {
+    if let Happened::TurnEnded { turn, .. } = &event.happened {
+        let mut pending = node.usage.unpriced.lock();
+        if pending.get(id) == Some(turn) {
+            pending.remove(id);
+        }
+        return Ok(false);
+    }
     let mut happened = &event.happened;
     let mut agent = None;
     while let Happened::Changed { change: SessionChange::AgentEvent { agent_id: child, happened: inner, .. }, .. } =
@@ -63,17 +71,26 @@ pub(super) fn measured(
         Some(sequence) => format!("{}:{}:{sequence}", counted.thread, event.at),
         None => format!("{}:{}", counted.thread, event.at),
     };
-    super::with_book(node, path, |book| {
+    let mut unpriced = false;
+    let changed = super::with_book(node, path, |book| {
         if book.keys.contains_key(&key) {
             return Ok(false);
         }
+        let model = counted.model.or_else(|| about.model.clone()).unwrap_or_default();
+        let codex_rate = book
+            .subscription
+            .as_ref()
+            .filter(|_| counted.tokens.is_some())
+            .map(|_| node.usage.prices.quote(&model, counted.service_tier.as_deref()));
+        unpriced =
+            !counted.background && tokens.total() > 0 && codex_rate.as_ref().is_some_and(|rate| rate.rates.is_none());
         book.commit(
             path,
             Entry::Tokens {
                 at: event.at,
                 who: super::who(about),
                 with: super::with(about),
-                model: counted.model.or_else(|| about.model.clone()).unwrap_or_default(),
+                model,
                 tokens,
                 key: Some(key),
                 call: Some(super::calls::Detail {
@@ -98,10 +115,15 @@ pub(super) fn measured(
                     outcome: counted.request.as_ref().map_or(CallOutcome::Completed, |r| r.outcome),
                     phase: counted.request.as_ref().map_or(CallPhase::Finished, |r| r.phase),
                     observed: counted.tokens.is_some(),
+                    codex_rate,
                     purpose: None,
                 }),
             },
         )?;
         Ok(true)
-    })
+    })?;
+    if unpriced && let Some(active) = node.residents.now(id).and_then(|now| now.turn) {
+        node.usage.unpriced.lock().insert(id.clone(), active);
+    }
+    Ok(changed)
 }

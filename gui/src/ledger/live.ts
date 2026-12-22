@@ -150,9 +150,10 @@ export function netOf(world: WorldNow | null, seen: Seen, now: Date): Net {
         present.add(idOf(machine.written, agent, one.dir));
         // This week's figure where the login's usage was read; until then
         // what its owner expects, which the figure stands close to.
-        const base = one.week ? one.week / 1_000_000 : undefined;
+        const expected = one.ledger?.codex_base ?? one.week;
+        const base = expected ? expected / 1_000_000 : undefined;
         const plate = seen.plates.get(idOf(machine.written, agent, one.dir)) ??
-          (one.ledger?.total?.figure ? one.ledger.total.figure / 1_000_000 : base);
+          (one.ledger?.total?.figure ? one.ledger.total.figure / 1_000_000 : one.mine?.figure ? one.mine.figure / 1_000_000 : base);
         const login = loginOf(world, machine, agent, side, one, listed, now, plate ?? PLATE);
         if (plate) plates[login.id] = plate;
         const expect = seen.expects.get(login.id) ?? (base || one.swing ? { base: base ?? PLATE, swing: one.swing ?? SWING } : undefined);
@@ -260,6 +261,7 @@ function loginOf(world: WorldNow | null, machine: Pickable, agent: string, side:
     dir: one.dir,
     who: identity?.email ?? loginName(agent, one),
     ...(api ? { codexApi: true } : {}),
+    ...(agent === "codex" && !api && (one.ledger?.codex_base || one.mine?.figure) ? { codexBudget: true } : {}),
     plan: api ? "API" : token ? (plan ? planNames[plan] : null) : identity?.plan ? planShown(identity.plan) : null,
     standing: one.integration === "old" || one.drift ? "renew" : listed ? "in" : "found",
     workbench: listed && !!one.workbench,
@@ -273,9 +275,10 @@ function loginOf(world: WorldNow | null, machine: Pickable, agent: string, side:
     ...(lent ? { lent } : {}),
     // The week its machine told with it: Fable of a hundred of the line,
     // which is half the week.
-    ...(agent === "claude" && one.ledger
+    ...((agent === "claude" || one.ledger?.codex_base) && one.ledger
       ? { ...(one.ledger.total && one.ledger.total.figure > 0 ? { weekEstimate: 100 * one.ledger.total.spent / one.ledger.total.figure } : {}),
-          fable: (one.ledger.fable * FABLE_LINE) / 100, ...(one.ledger.fable_held ? { fableHeld: true } : {}), ledgerTold: true, ...(one.ledger.ends ? { weekEnds: new Date(one.ledger.ends) } : {}) }
+          ...(agent === "claude" ? { fable: (one.ledger.fable * FABLE_LINE) / 100, ...(one.ledger.fable_held ? { fableHeld: true } : {}) } : {}),
+          ledgerTold: true, ...(one.ledger.ends ? { weekEnds: new Date(one.ledger.ends) } : {}) }
       : {}),
     ...(identity && !identity.logged_in ? { loggedOut: true } : {}),
     ...(old ? { tooOld: old } : {}),
@@ -389,7 +392,7 @@ export function daysFrom(report: UsageReport, login: Login, plate: number, world
       byPerson.quota[who]![index]! += dollars;
       byPerson.tokens[who]![index]! += hour.tokens;
     }
-    if (at.getTime() >= since) hours[(at.getDay() + 6) % 7]![at.getHours()]! += byTokens(login.family) ? hour.tokens : dollars;
+    if (at.getTime() >= since) hours[(at.getDay() + 6) % 7]![at.getHours()]! += byTokens(login) ? hour.tokens : dollars;
   }
   // Days from older nodes carry API dollars alone; the week's Fable is
   // known apart, so the week's figures carry its multiplier either way.
@@ -421,7 +424,7 @@ export function daysFrom(report: UsageReport, login: Login, plate: number, world
   const weeks = (
     report.reckoning
       ? (report.reckoning.weeks ?? []).filter((one) => one.came_to !== undefined).map((one) => ({ start: new Date(one.start), value: one.came_to! / 1_000_000 }))
-      : (byTokens(login.family) ? [] : (report.weeks ?? [])).filter((span) => (span.used_tenths ?? 0) >= 50).map((span) => ({ start: new Date(span.start), value: span.used.reduce((sum, one) => sum + (one.usd ?? 0), 0) / 1_000_000 / ((span.used_tenths ?? 0) / 1000) }))
+      : (byTokens(login) ? [] : (report.weeks ?? [])).filter((span) => (span.used_tenths ?? 0) >= 50).map((span) => ({ start: new Date(span.start), value: span.used.reduce((sum, one) => sum + (one.usd ?? 0), 0) / 1_000_000 / ((span.used_tenths ?? 0) / 1000) }))
   ).slice(-8);
   const how: Record<string, string> = { automatic: t("自动检测", "Detected"), scheduled: t("周期重置", "Scheduled reset"), recorded: t("已记录", "Recorded") };
   // The resets on record: those the vendor's week made as it turned, and
@@ -445,7 +448,7 @@ export function daysFrom(report: UsageReport, login: Login, plate: number, world
     total,
     parts,
     hours,
-    hoursAre: byTokens(login.family) ? "tokens" : "quota",
+    hoursAre: byTokens(login) ? "tokens" : "quota",
     people: [...merged.values()],
     weekCredits: report.people.reduce((total, person) => total + (person.week.credits ?? 0), 0) / 1_000_000,
     weeks,
@@ -466,7 +469,7 @@ const outcomes: Record<CallOutcome, Outcome> = { completed: "done", failed: "fai
 function callOf(row: UsageCall, world: WorldNow | null, nameOf: (conversation: string) => string | null): Call {
   const model = row.model ?? t("未知型号", "Unknown model");
   const api = (row.usd ?? 0) / 1_000_000;
-  const times = timesOf(model);
+  const times = row.codex_rate?.multiplier ?? timesOf(model);
   const started = row.timing.started_at ? new Date(row.timing.started_at).getTime() : null;
   const ended = new Date(row.timing.ended_at).getTime();
   const firstAt = row.timing.first_at ? new Date(row.timing.first_at).getTime() : null;
@@ -484,6 +487,7 @@ function callOf(row: UsageCall, world: WorldNow | null, nameOf: (conversation: s
     agent: row.agent,
     purpose: row.purpose ?? null,
     times,
+    ...(row.codex_rate ? { speedFactor: row.codex_rate.speed_tenths / 10, unlisted: !row.codex_rate.rates } : {}),
     fresh: tokens.input ?? 0,
     cacheRead: tokens.cache_read ?? 0,
     reasoning: tokens.reasoning ?? 0,
@@ -491,7 +495,7 @@ function callOf(row: UsageCall, world: WorldNow | null, nameOf: (conversation: s
     output: tokens.output ?? 0,
     api,
     ...(row.fast ? { fast: row.fast } : {}),
-    quota: row.fast === "credits" ? 0 : api * times,
+    quota: row.codex_rate ? api : row.fast === "credits" ? 0 : api * times,
     first: started !== null && firstAt !== null ? (firstAt - started) / 1000 : 0,
     took: started !== null ? (ended - started) / 1000 : 0,
     outcome: outcomes[row.outcome] ?? "unknown",

@@ -107,6 +107,7 @@ pub(super) async fn models(server: &AppServer, home: &Path, provider: &Provider)
         .map(|model| {
             let (context_window, max_context_window) = windows(catalog.as_ref(), provider, &model.model);
             AgentModel {
+                discovered: false,
                 id: if model.id.is_empty() { model.model.clone() } else { model.id },
                 display_name: model.display_name.unwrap_or_else(|| model.model.clone()),
                 model: model.model,

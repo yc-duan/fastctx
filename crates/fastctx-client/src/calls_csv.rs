@@ -19,7 +19,7 @@ pub struct Part {
     pub total: Option<u64>,
 }
 
-const HEADER: &str = "\u{feff}ended_at,started_at,first_at,approximate,hub,account,model,effort,fast_billing,source,purpose,agent,conversation,turn,input,cache_read,cache_write,output,reasoning,usd_micros,outcome,phase,cursor_at,cursor_key\r\n";
+const HEADER: &str = "\u{feff}ended_at,started_at,first_at,approximate,hub,account,model,effort,fast_billing,source,purpose,agent,conversation,turn,input,cache_read,cache_write,output,reasoning,usd_micros,outcome,phase,cursor_at,cursor_key,codex_quota_micros,codex_model_factor,codex_speed_factor\r\n";
 
 fn field(out: &mut String, text: &str) {
     // Spreadsheet applications can evaluate a formula even in quotes.
@@ -64,11 +64,14 @@ fn row(out: &mut String, call: &UsageCall) {
         number(tokens.map(|t| t.cache_write)),
         number(tokens.map(|t| t.output)),
         number(tokens.map(|t| t.reasoning)),
-        number(call.usd.map(|usd| usd.0)),
+        number(call.usd.filter(|_| call.codex_rate.is_none()).map(|usd| usd.0)),
         name(&call.outcome),
         name(&call.phase),
         call.cursor.at.to_string(),
         call.cursor.key.clone(),
+        number(call.usd.filter(|_| call.codex_rate.is_some()).map(|usd| usd.0)),
+        number(call.codex_rate.as_ref().map(|rate| u64::from(rate.multiplier))),
+        call.codex_rate.as_ref().map(|rate| (f32::from(rate.speed_tenths) / 10.0).to_string()).unwrap_or_default(),
     ];
     for (index, value) in values.iter().enumerate() {
         if index > 0 {

@@ -1632,7 +1632,7 @@ impl CodexHost {
                     entry
                         .accounting
                         .usage(params.get("turnId").and_then(Value::as_str), &params["tokenUsage"])
-                        .map(|tokens| json!({ "thread": thread, "turn": turn, "model": entry.model, "effort": entry.effort, "tokens": tokens,
+                        .map(|tokens| json!({ "thread": thread, "turn": turn, "model": entry.model, "effort": entry.effort, "service_tier": entry.service_tier, "tokens": tokens,
                             "request": entry.request_timing.finish(at, fastctx_types::usage_calls::CallOutcome::Completed) }))
                 };
                 let mut usage = params["tokenUsage"].clone();

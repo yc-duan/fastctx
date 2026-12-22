@@ -92,9 +92,8 @@ enum Over {
     Tools(Menu<Intent>),
     Consent(Confirm, bool),
     Idle(Form),
-    /// The models it offers: one to take out, one to add, or as the World's
-    /// own table has them.
-    Models(Menu<Option<String>>),
+    /// None opens the field for adding an ID.
+    Models(Menu<Option<ModelChange>>),
     ModelAdd(Form),
     Week(Form),
 }
@@ -247,6 +246,8 @@ impl LoginPage {
             }
             if agent == "claude" {
                 settings.extend([Setting::Models, Setting::Week]);
+            } else if agent == "codex" && login.ledger.as_ref().is_some_and(|l| l.codex_base.is_some()) {
+                settings.push(Setting::Week);
             }
             settings.extend([Setting::Usage, Setting::Calls]);
             if holder.is_some() && lends {
@@ -351,17 +352,11 @@ impl LoginPage {
                 self.over = Some(Over::Idle(Form::new(words.login_idle(), words.kit_save(), fields)));
             }
             Setting::Models => {
-                let mut items = vec![Item::new(words.login_model_add(), Some(String::new()))];
-                for model in &login.models {
-                    items.push(Item::new(words.new_place_remove(&model.display_name), Some(model.model.clone())));
-                }
-                if login.model_edits.as_ref().is_some_and(|edits| !edits.is_empty()) {
-                    items.push(Item::new(words.login_model_reset(), None));
-                }
-                self.over = Some(Over::Models(Menu::new(words.login_models(), items)));
+                self.over = Some(Over::Models(super::model_menu::menu(ctx, &login)));
             }
             Setting::Usage => {
-                let page = super::usage::UsagePage::new(self.crumbs(ctx), self.key.clone(), words.usage_title());
+                let page =
+                    super::usage::UsagePage::new(self.crumbs(ctx), self.key.clone(), words.usage_title(), self.home());
                 return Act::Push(Page::View(Box::new(page)));
             }
             Setting::Calls => {
@@ -521,18 +516,14 @@ impl LoginPage {
             Over::Models(menu) => match menu.key(key) {
                 Chose::Nothing => {}
                 Chose::Left => self.over = None,
-                Chose::Took(Some(model)) if model.is_empty() => {
+                Chose::Took(None) => {
                     let fields =
                         vec![Field::text("model", words.login_model_id(), "").hint(words.login_model_hint()).needed()];
                     self.over =
                         Some(Over::ModelAdd(Form::new(words.login_model_add(), words.login_model_add(), fields)));
                 }
-                Chose::Took(change) => {
+                Chose::Took(Some(change)) => {
                     self.over = None;
-                    let change = match change {
-                        Some(model) => ModelChange::Remove { model },
-                        None => ModelChange::Reset,
-                    };
                     return self.ask(ctx, move |world, key| async move {
                         world.change_agent_models(key.written(), key.agent, key.dir, change).await
                     });
@@ -645,7 +636,9 @@ impl LoginPage {
                 let edited = login.model_edits.as_ref().is_some_and(|edits| !edits.is_empty());
                 (
                     words.login_models_count(login.models.len()),
-                    faint(if edited { words.login_models_edited().to_string() } else { String::new() }),
+                    faint(super::model_menu::status(ctx, login).unwrap_or_else(|| {
+                        if edited { words.login_models_edited().to_string() } else { String::new() }
+                    })),
                 )
             }
             Setting::Usage => (words.login_usage_what().to_string(), Vec::new()),
@@ -681,7 +674,7 @@ impl LoginPage {
                 (words.login_risk_count(paused), faint(auto.to_string()))
             }
             Setting::Week => {
-                let week = match login.week {
+                let week = match login.week.or_else(|| login.ledger.as_ref().and_then(|l| l.codex_base)) {
                     Some(week) => format!("${:.2}", week.0 as f64 / 1_000_000.0),
                     None => words.new_usual().to_string(),
                 };

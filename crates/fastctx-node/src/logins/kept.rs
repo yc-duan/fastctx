@@ -139,6 +139,11 @@ pub(super) struct KeptLogin {
 }
 
 impl KeptLogin {
+    pub(super) fn subscription(&self) -> Option<fastctx_types::usage::Usd> {
+        let fastctx_types::agents::Fact::Known { value } = &self.identified.who else { return None };
+        value.codex_week().filter(|_| fastctx_hosts::codex::login_files::subscription_provider(&self.dir))
+    }
+
     /// What an unnamed account of this login is known by; in a record kept
     /// before sign-ins were told apart, how its files stood when last asked.
     pub fn account_generation(&self) -> &Option<Vec<Option<FileStamp>>> {
@@ -311,6 +316,18 @@ pub(super) fn write(node: &Node, kept: &Kept) -> io::Result<()> {
                 )?;
             }
         }
+    }
+    // A change of account or provider must reach the meter before the
+    // refreshed identity can be used to start another conversation.
+    for login in &kept.codex.logins {
+        let old = prior.codex.logins.iter().find(|l| l.dir == login.dir);
+        if old.is_some_and(|l| l.identified == login.identified && l.signed == login.signed)
+            && prior.codex.workbench.contains(&login.dir) == kept.codex.workbench.contains(&login.dir)
+        {
+            continue;
+        }
+        let base = kept.codex.workbench.contains(&login.dir).then(|| login.subscription()).flatten();
+        crate::usage::accounts::update_plan(node, &login.dir, None, base)?;
     }
     kept.version = VERSION;
     let mut bytes = serde_json::to_vec_pretty(&kept).map_err(io::Error::other)?;

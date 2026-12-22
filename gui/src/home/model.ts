@@ -1,53 +1,72 @@
-import type { Address, MachineName, Timestamp, TownName } from "../world/wire";
-import type { Machine } from "../app/reach";
-import type { JobOwner, MachineWho, ResidentNow, TownSummary, WhoFor, Writer } from "../world/world";
+import { addressOf, jobsOf, residentsOf } from "../app/store";
+import { pair } from "../app/world-index";
+import type { WorldNow } from "../world/bridge";
+import type { Address } from "../world/events";
+import type { ResidentNow } from "../world/world";
 
-/** One line of what happened while the reader was away, read from what
- *  the World answered (`home/since.ts`). */
-export type Happening =
-  | { kind: "file_action"; at: Timestamp; who: Address; town: TownName | null; hand: string; paths: string; result: string }
-  | { kind: "turn_ended"; at: Timestamp; who: Address; town: TownName | null; how: string; reason: string | null; said: string | null; compacted?: boolean }
-  | { kind: "job_ended"; at: Timestamp; job: string; account?: import("../world/accounts").HubAccount; machine: MachineName; owner: JobOwner; town: TownName | null; how: string }
-  | { kind: "asked"; at: Timestamp; who: Address; colleague: Address; town: TownName | null; label: string }
-  | { kind: "arrived"; at: Timestamp; who: Address; town: TownName | null; agent: string }
-  | { kind: "moved"; at: Timestamp; who: Address; town: TownName | null; from: TownName | null; to: TownName | null }
-  | { kind: "project"; at: Timestamp; town: TownName; version: number; name: string; by: Writer }
-  | { kind: "uncertain"; at: Timestamp; who: Address; town: TownName | null; why: string }
-  | { kind: "undelivered"; at: Timestamp; who: Address; to: Address; town: TownName | null; why: string }
-  | { kind: "machine"; at: Timestamp; machine: MachineName; online: boolean };
+export const keyOf = ({ machine, resident }: Address) => pair(machine, resident);
+export const waited = (r: ResidentNow) => r.now?.waiting_since ?? r.now?.asked?.at ?? r.now?.since ?? r.about.born_at;
 
-/** A machine whose part of the answer is missing or partial, and why. */
-export interface Unasked {
-  machine: MachineName;
-  offline: boolean;
-  why: string | null;
+const requests = new WeakMap<WorldNow, ResidentNow[]>();
+
+/** The sidebar and the page count the same outstanding requests. A machine's
+ *  last known conversations can still be opened but cannot report live work. */
+export function requestsOf(world: WorldNow | null): readonly ResidentNow[] {
+  if (!world) return [];
+  const known = requests.get(world);
+  if (known) return known;
+  const waiting = residentsOf(world).filter((r) => !r.sealed && !r.benched && !r.stopped && (r.now?.waiting_for_user || r.now?.asked));
+  waiting.sort((a, b) => Date.parse(waited(a)) - Date.parse(waited(b)));
+  requests.set(world, waiting);
+  return waiting;
 }
 
-/** What happened while the reader was away, as far as the World said. */
-export interface Away {
-  happenings: Happening[];
-  unasked: Unasked[];
-  /** The World could not be asked at all. */
-  trouble: string | null;
-  pending?: boolean;
+export interface Worker {
+  resident: ResidentNow;
+  called: boolean;
 }
 
-/** The homepage's assembled view, not a serialized WorldWho or NodesReply. */
-export interface WorldState {
-  here: MachineName;
-  machines: MachineWho[];
-  /** Every conversation known, archived ones too, and on a machine away as
-   *  it last answered: one told of is named by what it is called. */
-  known: ResidentNow[];
-  /** What runs there for other accounts than the reader's, and for whom. */
-  others?: WhoFor[];
-  /** The machines this computer or device reaches, itself first. */
-  nodes: Machine[];
-  /** Machines of others whose agents assist the user, by whose they are:
-   *  never shown as machines (`world-network.md`, 共享机器与智能体协助). */
-  assisting: Map<string, string>;
-  towns: TownSummary[];
-  /** What happened while the reader was away; `null` before the World
-   *  has been asked, or where there is no earlier visit to ask from. */
-  away: Away | null;
+/** Keep colleagues next to their caller, even for nested calls. Each active
+ *  conversation has a single row, including during a partial refresh. */
+function group(busy: ResidentNow[]): Worker[] {
+  const active = new Set(busy.map((r) => keyOf(addressOf(r))));
+  const children = new Map<string, ResidentNow[]>();
+  const roots: ResidentNow[] = [];
+  for (const r of busy) {
+    const origin = r.about.origin;
+    const parent = origin.kind === "colleague" && keyOf(origin.asked_by);
+    if (parent && active.has(parent)) {
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent)!.push(r);
+    } else roots.push(r);
+  }
+  const rows: Worker[] = [];
+  const visit = (root: ResidentNow) => {
+    const todo = [root];
+    while (todo.length) {
+      const resident = todo.pop()!;
+      const key = keyOf(addressOf(resident));
+      if (!active.delete(key)) continue;
+      rows.push({ resident, called: resident !== root });
+      const group = children.get(key);
+      if (group) for (let i = group.length - 1; i >= 0; i--) todo.push(group[i]!);
+    }
+  };
+  for (const root of roots) visit(root);
+  if (active.size) for (const r of busy) if (active.has(keyOf(addressOf(r)))) visit(r);
+  return rows;
+}
+
+export function workOf(world: WorldNow) {
+  const waiting = requestsOf(world);
+  const asked = new Set(waiting);
+  const busy = residentsOf(world)
+    .filter((r) => !asked.has(r) && !r.benched && !r.sealed && !r.stopped && r.now?.activity === "busy")
+    .sort((a, b) => Date.parse(a.now!.since) - Date.parse(b.now!.since));
+  return {
+    waiting,
+    workers: group(busy),
+    jobs: jobsOf(world).sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at)),
+    missing: world.who.machines.filter((one) => one.kind === "no_answer").length,
+  };
 }

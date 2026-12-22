@@ -123,8 +123,7 @@ export function callsView(login: Login): string {
     knownLogin = login.id;
     lastCalls = null;
   }
-  // Codex and Antigravity tell no prices: their requests are counted in tokens.
-  const priced = !byTokens(login.family);
+  const priced = !byTokens(login);
   const fetched = callsOf(login, queryOf());
   const of = JSON.stringify({ login: login.id, ...queryOf(), from: null, until: null, time: state.time, range: state.range });
   const read: CallsPage | null = usable(fetched);
@@ -209,7 +208,7 @@ export function callsView(login: Login): string {
 function detail(login: Login, row: Call, index: number): string {
   const fact = (name: string, value: string) => `<dt>${name}</dt><dd>${value}</dd>`;
   const part = (row.quota / plateOf(login)) * 100;
-  const unpriced = byTokens(login.family);
+  const unpriced = byTokens(login);
   const speed = row.first > 0 && row.took > row.first && row.output ? `${Math.round(row.output / Math.max(row.took - row.first, 0.1))} token/s` : "";
   const reason = row.source === "agent" ? row.agent : purposeOf(row);
   const fast = row.fast ? text("快速模式，", "Fast mode, ") +
@@ -232,9 +231,10 @@ function detail(login: Login, row: Call, index: number): string {
       ${unpriced || row.reasoning ? fact(text("推理", "Reasoning"), total(row.reasoning ?? 0)) : ""}
     </dl>
     ${unpriced ? "" : `<dl>
-      ${fact(text("API 价", "API value"), price)}
+      ${fact(login.codexBudget ? text("折算额度", "Estimated usage") : text("API 价", "API value"), row.unlisted ? text("暂无报价", "Unpriced") : price)}
+      ${row.speedFactor === undefined ? "" : fact(text("型号倍率", "Model factor"), `× ${row.times}`) + fact(text("速度倍率", "Speed factor"), `× ${row.speedFactor}`)}
       ${fast ? fact(text("计费", "Billing"), fast) : ""}
-      ${row.times === 1 || row.fast === "credits" ? "" : fact(text("Fable 倍率", "Fable factor"), `× ${row.times}`)}
+      ${login.codexBudget || row.times === 1 || row.fast === "credits" ? "" : fact(text("Fable 倍率", "Fable factor"), `× ${row.times}`)}
       ${fact(text("占周额度", "Weekly share"), row.missingPrice ? "—" : spent)}
     </dl>`}
     <dl>

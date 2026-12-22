@@ -417,6 +417,9 @@ pub struct HubAccounts {
     /// The hub supports grant-bound edits and atomic common limits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub assist_edits: bool,
+    /// Codex weekly shares are enforced by the login's machine.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub codex_budgets: bool,
     /// The hub enforces account-private automatic memory and fences its writer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub automatic_memory: bool,

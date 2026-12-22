@@ -248,6 +248,9 @@ pub enum LoginStatus {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentModel {
+    /// A concrete choice returned by Claude Code, with the order it supplied.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub discovered: bool,
     pub id: String,
     /// The exact value accepted by Open's model field.
     pub model: String,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import package
 import ripgrep
-from npm_release import packages, stable
+from npm_release import packages, publication_tag
 
 
 def platform(assets, target, system, windows_arm):
@@ -22,7 +22,7 @@ def platform(assets, target, system, windows_arm):
 
 
 def bundle(args):
-    stable(package.VERSION)
+    stable = publication_tag() == 'latest'
     package.roots(args)
     legal = package.legal_files(args.notices)
     for target, (system, cpu) in package.TARGETS.items():
@@ -34,13 +34,13 @@ def bundle(args):
             trusted = base64.b64decode(signature).decode('utf-8').splitlines()[2]
             if f'version:{package.VERSION}' not in trusted.split('\t'):
                 raise ValueError(f'{target} has a service signature for another release')
-            # 0.2.4–0.2.6 accept exactly four flat entries. Preserve the
-            # signed service archive verbatim for the current updater.
-            legacy = args.assets / f'fastctx-{target}.zip'
-            if cpu == 'x64':
-                legacy.rename(legacy.with_suffix('.signed.zip'))
-                legacy.with_suffix('.zip.sig').rename(legacy.with_suffix('.signed.zip.sig'))
-            package.archive(legacy, {**legal, 'fastctx.exe': (binary, 0o755)})
+            if stable:
+                # Only stable releases need the old four-file Windows archives.
+                legacy = args.assets / f'fastctx-{target}.zip'
+                if cpu == 'x64':
+                    legacy.rename(legacy.with_suffix('.signed.zip'))
+                    legacy.with_suffix('.zip.sig').rename(legacy.with_suffix('.signed.zip.sig'))
+                package.archive(legacy, {**legal, 'fastctx.exe': (binary, 0o755)})
         package.native(args.output, system, cpu, legal, binary, signature)
     packages(args.output / 'npm')
 

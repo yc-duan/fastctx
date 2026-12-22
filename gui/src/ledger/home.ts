@@ -114,7 +114,7 @@ export function reckoned(login: Login, tall?: number): [string, string] {
   const idle = !machineOf(login).online;
   const plate = plateOf(login);
   const more = tall ? { tall } : {};
-  const week = weekPart(login);
+  const week = tall ? weekPart(login) : login.weekEnds && login.weekEnds <= NOW ? undefined : login.weekEstimate;
   return [
     week === undefined ? missing(t("尚无本期推算", "No estimate for this period")) : gauge(`${login.id}-spent-${tall ?? 0}`, Math.round(week), { ...more, idle, under: money(week, plate), said: t("按本周用量与周额度之比推算","Estimated from this week’s spend and allowance") }),
     reckonedFable(login, tall),
@@ -141,7 +141,7 @@ const stepsBack = (login: Login) => stale(machineOf(login), login) || !!login.pe
  *  vendor reads them, then Fable as the ledger reckons it. */
 export function windows(login: Login): string[] {
   const [five, week] = official(login);
-  return [five, week, reckonedFable(login)];
+  return [five, week, login.codexBudget ? reckoned(login)[0] : reckonedFable(login)];
 }
 
 /** What I used this week of a login that assists me, in quota dollars: as
@@ -186,7 +186,7 @@ function quotaBody(): string {
   const row = (login: Login, heads: [string, string, string]) => {
     const lent = login.lent;
     const grouped = login.family === "antigravity";
-    const cells = grouped ? [] : login.family === "claude" && lent && !lent.manages ? ["", ...allotted(login)] : windows(login);
+    const cells = grouped ? [] : login.codexBudget && lent && !lent.manages ? ["", allotted(login)[0]!, ""] : login.family === "claude" && lent && !lent.manages ? ["", ...allotted(login)] : windows(login);
     const gauges = login.codexApi
       ? `<span class="lg-model-windows lg-api">${t("用量由服务商计量", "Usage metered by provider")}</span>`
       : grouped
@@ -234,7 +234,7 @@ function quotaBody(): string {
   }
   return `<div class="lg-body lg-sheet"><div class="lg-quota" aria-busy="${pending}">
     ${group(familyName("claude"), agentGlyph("claude", 20), working.filter((login) => login.family === "claude"), limited, 1)}
-    ${group(familyName("codex"), agentGlyph("codex", 20), working.filter((login) => login.family === "codex"), [five, week, ""], 2)}
+    ${group(familyName("codex"), agentGlyph("codex", 20), working.filter((login) => login.family === "codex"), [five, week, working.some((login) => login.codexBudget) ? t("本周推算", "Week estimate") : ""], 2)}
     ${group(familyName("antigravity"), agentGlyph("antigravity", 20), working.filter((login) => login.family === "antigravity"), [t("按模型组", "By model group"), "", ""], 1)}
     ${group(t("协助我的","Shared logins"), glyph("colleague", 20), lent, limited, 3)}
     ${notices}

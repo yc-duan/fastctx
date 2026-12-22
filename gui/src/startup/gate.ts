@@ -12,7 +12,10 @@ import type { RepairReport, RepairStep } from "../world/repair";
 import { StartupPage, type Failure } from "./page";
 import { enStartup, zhStartup } from "./words";
 
+export let previousAppVersion: string | null = null;
+
 interface Status {
+  previous_version?: string | null;
   phase: "starting" | "ready" | "failed";
   mode?: import("../world/device").ConnectionMode | null;
   failure: Failure | null;
@@ -112,6 +115,7 @@ class Gate {
 
   private status(status: Status): void {
     if (status.phase === "ready") {
+      previousAppVersion = status.previous_version ?? null;
       if (status.mode) setConnectionMode(status.mode);
       return this.finish();
     }

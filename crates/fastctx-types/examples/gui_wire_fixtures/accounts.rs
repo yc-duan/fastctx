@@ -33,6 +33,7 @@ fn online() -> LinkState {
 fn hub() -> HubAccounts {
     HubAccounts {
         assist_edits: true,
+        codex_budgets: true,
         automatic_memory: true,
         memory_files: true,
         background_codex: true,

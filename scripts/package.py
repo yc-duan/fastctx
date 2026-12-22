@@ -24,7 +24,9 @@ TARGETS = {
     'x86_64-apple-darwin': ('darwin', 'x64'),
     'aarch64-apple-darwin': ('darwin', 'arm64'),
 }
-VERSION = tomllib.loads((ROOT/'Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version']
+WORKSPACE = tomllib.loads((ROOT/'Cargo.toml').read_text(encoding='utf-8'))['workspace']
+VERSION = WORKSPACE['package']['version']
+NPM_BETA = WORKSPACE.get('metadata', {}).get('distribution', {}).get('npm-beta')
 LEGAL = ['LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_LICENSES.md']
 
 
@@ -89,7 +91,7 @@ def archive(path, files):
 def manifest(name):
     return dict(name=name, version=VERSION, description='One world, many machines.',
                 license='Apache-2.0', repository=dict(type='git', url='git+https://github.com/yc-duan/fastctx.git'),
-                publishConfig=dict(access='public'))
+                publishConfig=dict(access='public', tag='beta' if '-' in VERSION else 'latest'))
 
 
 def legal_files(notices):

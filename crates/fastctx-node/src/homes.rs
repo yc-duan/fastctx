@@ -155,10 +155,20 @@ pub(crate) fn assistance(
     let default = context.default_of(agent.as_str());
     let canonical = |home: Option<&Path>| home.filter(|home| !same_dir(home, default)).map(Path::to_path_buf);
     let home = canonical(home);
-    Ok(view
+    let mut grants = view
         .assisting(account, machine)
-        .find(|assist| assist.agent == *agent && canonical(assist.home.as_deref()) == home)
-        .cloned())
+        .filter(|assist| assist.agent == *agent && canonical(assist.home.as_deref()) == home);
+    let Some(first) = grants.next() else { return Ok(None) };
+    let mut rule = first.clone();
+    if agent.as_str() == "codex" {
+        // A legacy alias cannot relax the rules on the canonical grant.
+        for other in grants {
+            rule.manages = Some(rule.manages() && other.manages());
+            rule.share = rule.share.into_iter().chain(other.share).min();
+            rule.five_hour = rule.five_hour.into_iter().chain(other.five_hour).min();
+        }
+    }
+    Ok(Some(rule))
 }
 
 pub(crate) fn may_use_login(

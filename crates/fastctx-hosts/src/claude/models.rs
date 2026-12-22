@@ -1,31 +1,15 @@
-//! The Claude models the World offers, named by their full model ids.
-//!
-//! Claude Code's own picker shows a list that Anthropic's service sends per
-//! account, and a plugin cannot read it; its aliases (`opus` and the like)
-//! are resolved when a session starts but not when a request's model is
-//! replaced, where an alias is refused and quietly falls back to an older
-//! model (`world-gui.md`, 对话). So the World carries this table, updated with
-//! each World release, and only ever passes a full id: `--model` when a
-//! conversation starts, and the request's model when the user switches.
-//!
-//! The rows, their order and their efforts were read from Claude Code 2.1.296;
-//! the order is that of its own picker. Fable 5.2 comes from 2.1.321's model
-//! registry, where it is the Fable family's newest. A login may lack a family (Fable on some plans): the mod
-//! reports which aliases the login offers, and a family it does not offer is
-//! left out. Where the host instead advertises a concrete id, it is
-//! offered verbatim, without guessing limits or effort levels for a model
-//! newer than this table.
-//!
-//! Those who hold a login's machine may change what it offers
-//! (`fastctx_types::logins::models`): rows they took out are left out, and
-//! the model ids they added follow the rows, with no efforts named, since
-//! the World knows nothing of them.
+//! Claude Code resolves an alias when starting a session, but the mod
+//! needs a full ID when overriding an individual request. The installed
+//! program supplies current IDs and capabilities. A session's own model
+//! options narrow that set, and explicit login edits take precedence.
 
+mod order;
+
+use super::discovery::{Catalog, EFFORTS as FIVE, Model};
 use fastctx_types::agents::{AgentModel, ReasoningEffort};
 use fastctx_types::logins::models::ModelEdits;
 use fastctx_types::session::control::ModelOffer;
 
-const FIVE: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const NO_XHIGH: &[&str] = &["low", "medium", "high", "max"];
 const NONE: &[&str] = &[];
 
@@ -76,148 +60,141 @@ const fn row(
     ClaudeModel { id, name, family, efforts, default_effort, context_window }
 }
 
-/// One model a login offers: a row of the table, or a model id added for it.
-pub enum Offered<'a> {
-    Row(&'static ClaudeModel),
-    Added(&'a str),
-}
-
-impl Offered<'_> {
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Row(model) => model.id,
-            Self::Added(id) => id,
+/// Select the established default before arranging the visible rows.
+/// A new discovery is not a request to switch the login's default.
+pub fn offers(aliases: Option<&[String]>, edits: &ModelEdits, catalog: Option<&Catalog>) -> Vec<ModelOffer> {
+    let mut result: Vec<ModelOffer> = Vec::new();
+    let allows = |id: &str, family: &str| {
+        aliases.is_none_or(|rows| rows.iter().any(|alias| alias == id || family_of(alias).eq_ignore_ascii_case(family)))
+    };
+    let listed_only = catalog.is_some_and(|c| c.listed_only);
+    let allowed_efforts = catalog.map_or(FIVE, |c| c.allowed_efforts);
+    let mut insert = |id: &str| {
+        if edits.removed.iter().any(|removed| removed == id) || result.iter().any(|row| row.id == id) {
+            return;
+        }
+        let detected = catalog.and_then(|c| c.models.iter().find(|row| row.id == id));
+        result.push(offer(id, detected, result.is_empty(), allowed_efforts));
+    };
+    for row in MODELS {
+        if allows(row.id, row.family)
+            && catalog.is_none_or(|c| {
+                c.models
+                    .iter()
+                    .any(|m| m.id == row.id || (!listed_only && family_of(&m.alias).eq_ignore_ascii_case(row.family)))
+            })
+        {
+            insert(row.id);
         }
     }
-}
-
-/// The models a login offers. `aliases` are the model aliases its Claude
-/// Code listed in a session (`None` before any session has run there, when
-/// every family is offered); `edits` what those who hold it changed. An id
-/// added that the table holds is offered as its row, once.
-pub fn offered<'a>(aliases: Option<&'a [String]>, edits: &'a ModelEdits) -> Vec<Offered<'a>> {
-    let families: Option<Vec<String>> = aliases.map(|aliases| aliases.iter().map(|alias| family_of(alias)).collect());
-    let mut offered: Vec<Offered<'a>> = MODELS
-        .iter()
-        .filter(|model| match &families {
-            Some(families) => families.iter().any(|family| family == model.family || family == model.id),
-            None => true,
-        })
-        .filter(|model| !edits.removed.iter().any(|id| id == model.id))
-        .map(Offered::Row)
-        .collect();
-    let advertised = aliases.unwrap_or_default().iter().filter(|id| {
-        id.starts_with("claude-")
+    if let Some(catalog) = catalog {
+        for row in &catalog.models {
+            let family = row
+                .alias
+                .strip_prefix("claude-")
+                .and_then(|id| id.split_once('-'))
+                .map_or_else(|| family_of(&row.alias), |(family, _)| family);
+            if allows(&row.id, family) {
+                insert(&row.id);
+            }
+        }
+    }
+    for id in aliases.unwrap_or_default() {
+        if !listed_only
+            && id.starts_with("claude-")
             && id.bytes().any(|b| b.is_ascii_digit())
             && fastctx_types::logins::models::check(id).is_ok()
-            && !edits.removed.contains(id)
-    });
-    for id in advertised.chain(&edits.added) {
-        if !offered.iter().any(|model| model.id() == id) {
-            offered.push(find(id).map_or(Offered::Added(id), Offered::Row));
+        {
+            insert(id);
         }
     }
-    offered
+    for id in &edits.added {
+        insert(id);
+    }
+    order::arrange(&mut result, catalog);
+    result
 }
 
-/// Whether the table offers `id` to a login by itself, its family being
-/// one the login offers.
-pub fn by_family(aliases: Option<&[String]>, id: &str) -> bool {
-    offers(aliases, &ModelEdits::default(), id)
-}
-
-/// The efforts `id` takes among a login's models: none for an id added.
-pub fn efforts_of(id: &str) -> &'static [&'static str] {
-    find(id).map_or(NONE, |model| model.efforts)
-}
-
-/// Whether a login offers the full model id `id`.
-pub fn offers(aliases: Option<&[String]>, edits: &ModelEdits, id: &str) -> bool {
-    offered(aliases, edits).iter().any(|model| model.id() == id)
-}
-
-/// The family an alias Claude Code lists belongs to: `sonnet[1m]` and
-/// `opusplan` name the families they start with.
-fn family_of(alias: &str) -> String {
-    let alias = alias.to_ascii_lowercase();
+/// The login may name an alias like opusplan or sonnet[1m]. A full ID
+/// in its list grants just that choice, never the entire family.
+fn family_of(alias: &str) -> &str {
     ["opus", "fable", "sonnet", "haiku"]
         .into_iter()
-        .find(|family| alias.starts_with(family))
-        .map_or(alias.clone(), str::to_owned)
+        .find(|family| alias.get(..family.len()).is_some_and(|start| start.eq_ignore_ascii_case(family)))
+        .unwrap_or_else(|| alias.strip_suffix("[1m]").unwrap_or(alias))
 }
 
-/// The row of a full model id.
 pub fn find(id: &str) -> Option<&'static ClaudeModel> {
     MODELS.iter().find(|model| model.id == id)
 }
 
-/// A login's models as the agent picker lists them; the first is the
-/// default when the user has chosen none.
-pub fn agent_models(aliases: Option<&[String]>, edits: &ModelEdits) -> Vec<AgentModel> {
-    offered(aliases, edits)
-        .iter()
-        .enumerate()
-        .map(|(at, offered)| match offered {
-            Offered::Row(model) => AgentModel {
-                id: model.id.to_string(),
-                model: model.id.to_string(),
-                display_name: model.name.to_string(),
-                description: String::new(),
-                is_default: at == 0,
-                default_reasoning_effort: model.default_effort.unwrap_or_default().to_string(),
-                reasoning_efforts: model
-                    .efforts
-                    .iter()
-                    .map(|effort| ReasoningEffort { effort: (*effort).to_string(), description: String::new() })
-                    .collect(),
-                context_window: Some(model.context_window),
-                max_context_window: Some(model.context_window),
-            },
-            Offered::Added(id) => AgentModel {
-                id: (*id).to_string(),
-                model: (*id).to_string(),
-                display_name: (*id).to_string(),
-                description: String::new(),
-                is_default: at == 0,
-                default_reasoning_effort: String::new(),
-                reasoning_efforts: Vec::new(),
-                context_window: None,
-                max_context_window: None,
-            },
-        })
-        .collect()
+/// Only shorten a conventional, versioned name. Provider-specific IDs
+/// remain distinguishable even when the picker just calls them "Opus".
+fn display(id: &str) -> Option<String> {
+    let mut pieces = id.strip_prefix("claude-")?.split('-');
+    let family = match pieces.next()? {
+        "opus" => "Opus",
+        "sonnet" => "Sonnet",
+        "haiku" => "Haiku",
+        "fable" => "Fable",
+        _ => return None,
+    };
+    let version = pieces.collect::<Vec<_>>();
+    if !(1..=2).contains(&version.len())
+        || version.iter().any(|v| v.is_empty() || v.len() == 8 || !v.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    Some(format!("{family} {}", version.join(".")))
 }
 
-/// A login's models as a conversation's model panel lists them.
-pub fn model_offers(aliases: Option<&[String]>, edits: &ModelEdits) -> Vec<ModelOffer> {
-    offered(aliases, edits)
-        .iter()
-        .enumerate()
-        .map(|(at, offered)| match offered {
-            Offered::Row(model) => ModelOffer {
-                id: model.id.to_string(),
-                name: Some(model.name.to_string()),
-                description: None,
-                efforts: model.efforts.iter().map(|effort| (*effort).to_string()).collect(),
-                default_effort: model.default_effort.map(str::to_owned),
-                default: at == 0,
-                service_tiers: Vec::new(),
-                input_modalities: Vec::new(),
-                default_service_tier: None,
-                context_window: Some(model.context_window),
-            },
-            Offered::Added(id) => ModelOffer {
-                id: (*id).to_string(),
-                name: None,
-                description: None,
-                efforts: Vec::new(),
-                default_effort: None,
-                default: at == 0,
-                service_tiers: Vec::new(),
-                input_modalities: Vec::new(),
-                default_service_tier: None,
-                context_window: None,
-            },
+fn offer(id: &str, detected: Option<&Model>, default: bool, allowed: &[&str]) -> ModelOffer {
+    let old = find(id);
+    let mut efforts = detected
+        .and_then(|m| m.efforts.clone())
+        .unwrap_or_else(|| old.map_or(NONE, |row| row.efforts).iter().map(|s| (*s).to_owned()).collect());
+    efforts.retain(|level| allowed.contains(&level.as_str()));
+    let default_effort = detected
+        .and_then(|m| m.default_effort.as_deref())
+        .or_else(|| old.and_then(|row| row.default_effort))
+        .filter(|level| efforts.iter().any(|e| e == level))
+        .map(str::to_owned);
+    ModelOffer {
+        id: id.to_owned(),
+        name: old.map(|row| row.name.to_owned()).or_else(|| display(id)),
+        description: None,
+        efforts,
+        default_effort,
+        default,
+        service_tiers: Vec::new(),
+        input_modalities: Vec::new(),
+        default_service_tier: None,
+        context_window: detected.and_then(|m| m.window).or_else(|| old.map(|m| m.context_window)),
+    }
+}
+
+pub fn agent_models(aliases: Option<&[String]>, edits: &ModelEdits, catalog: Option<&Catalog>) -> Vec<AgentModel> {
+    offers(aliases, edits, catalog)
+        .into_iter()
+        .map(|row| {
+            let detected = catalog.and_then(|c| c.models.iter().find(|m| m.id == row.id));
+            let max_context_window = detected.and_then(|m| m.maximum).or(row.context_window);
+            AgentModel {
+                discovered: detected.is_some(),
+                id: row.id.clone(),
+                display_name: row.name.unwrap_or_else(|| row.id.clone()),
+                model: row.id,
+                description: String::new(),
+                is_default: row.default,
+                default_reasoning_effort: row.default_effort.unwrap_or_default(),
+                reasoning_efforts: row
+                    .efforts
+                    .into_iter()
+                    .map(|effort| ReasoningEffort { effort, description: String::new() })
+                    .collect(),
+                context_window: row.context_window,
+                max_context_window,
+            }
         })
         .collect()
 }

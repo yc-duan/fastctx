@@ -47,6 +47,9 @@ export interface ProblemWords {
   /** The machine has no Claude Code, or no Codex, to start. */
   agentLogin: string;
   claudeMissing: string;
+  codexRate: string;
+  codexSubscription: string;
+  codexBudgetHub: string;
   codexMissing: string;
   /** A fork that did not finish; it is made again from its source. */
   forkIncomplete: string;
@@ -106,6 +109,9 @@ export const zhProblems: ProblemWords = {
   claudeVersionUnknown: "无法识别该机器的 Claude Code 版本",
   agentLogin: "请在「智能体」里重新登录，再发送这条消息。",
   claudeMissing: "该机器未安装 Claude Code",
+  codexRate: "这个型号暂无报价，请为有份额限制的协助选择其他型号。",
+  codexSubscription: "需要在已更新的执行机上开启支持周额度的 ChatGPT 订阅工作台。",
+  codexBudgetHub: "请更新中枢和执行机，确认已连接后再设置 Codex 份额或共管。",
   codexMissing: "该机器未安装 Codex",
   forkIncomplete: "分叉未完成，请从原对话重新分叉",
   assistedOld: "此协助对话创建于隔离之前，请新建对话",
@@ -154,6 +160,9 @@ export const enProblems: ProblemWords = {
   claudeVersionUnknown: "Can't tell which Claude Code this machine has",
   agentLogin: "Sign in again under Agents, then resend this message.",
   claudeMissing: "This machine doesn't have Claude Code installed",
+  codexRate: "This model has no price. Choose a priced model for this limited grant.",
+  codexSubscription: "Update the serving computer and open the workbench for a supported ChatGPT subscription.",
+  codexBudgetHub: "Update and connect the hub and serving computer to set Codex shares or managers.",
   codexMissing: "This machine doesn't have Codex installed",
   forkIncomplete: "This fork didn't finish. Fork the original conversation again",
   assistedOld: "This assisted conversation began before isolation. Start a new one",
@@ -181,6 +190,9 @@ const KNOWN: [RegExp, keyof ProblemWords][] = [
   [/Not logged in .{0,16}Please run \/login|Claude Code .{0,64}not logged in|Codex .{0,64}not logged in/i, "agentLogin"],
   [/Claude Code is not installed on/, "claudeMissing"],
   [/the workbench is not open in this login/, "workbenchClosed"],
+  [/Codex has no quota rate for this model/i, "codexRate"],
+  [/supported ChatGPT subscription/i, "codexSubscription"],
+  [/before setting a Codex weekly share/i, "codexBudgetHub"],
   [/Codex is not installed on this machine/, "codexMissing"],
   [/fork is incomplete|Claude fork incomplete|stopped before finishing this fork/, "forkIncomplete"],
   [/waiting for Claude to finish copying the fork/, "forkPreparing"],

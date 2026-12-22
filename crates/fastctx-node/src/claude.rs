@@ -2315,6 +2315,7 @@ pub async fn open_here(
     // run it, nor on a model its login does not offer.
     let launching = command(node, opened.home.as_deref())?;
     oldest::check(node, &launching).await?;
+    crate::logins::claude_catalog::prepare(node, opened.home.as_deref()).await;
     let offering = crate::logins::models::Offering::of(node, opened.home.as_deref())?;
     // It starts on a model named in full (`world-gui.md`, 对话): the one
     // asked for, which the login must offer, else the account's own choice
@@ -2330,7 +2331,7 @@ pub async fn open_here(
             offering.starting(profile.claude.get("model").and_then(serde_json::Value::as_str))?
         }
     };
-    options.reasoning_effort = crate::logins::models::effort_for(&model, options.reasoning_effort.take());
+    options.reasoning_effort = offering.effort_for(&model, options.reasoning_effort.take());
     options.model = Some(model);
     let agent = AgentName::try_from("claude").expect("a valid agent name");
     let (id, _opening) = crate::attachments::opening(node, &agent, &opened.acting, town.as_ref(), &attachments).await?;

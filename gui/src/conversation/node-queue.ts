@@ -130,6 +130,11 @@ export class NodeQueue {
     return this.state?.composer.queue.length ?? 0;
   }
 
+  /** A local Steer owns the row until the node answers. */
+  steering(id: string): boolean {
+    return !!this.sentNow && this.sending.has(id);
+  }
+
   private act(done: Promise<unknown>): void {
     done.catch((error: unknown) => this.failed(String(error instanceof Error ? error.message : error)));
   }
@@ -170,12 +175,12 @@ export class NodeQueue {
         const item = this.state?.composer.queue.find((one) => one.id === id);
         if (!item || item.sending || this.sending.has(id)) return;
         this.sending.add(id);
-        const sending = this.session.sendQueued(id);
-        this.sentNow?.(id, item.draft.text, item.draft.attachments, sending);
-        this.act(sending.finally(() => {
+        const sending = this.session.sendQueued(id).finally(() => {
           this.sending.delete(id);
           this.draw();
-        }));
+        });
+        this.sentNow?.(id, item.draft.text, item.draft.attachments, sending);
+        this.act(sending);
         this.draw();
         return;
       }
@@ -317,13 +322,28 @@ export class NodeQueue {
     return [...this.element.querySelectorAll<HTMLElement>(".queue-row[data-key]:not(.unsure)")];
   }
 
+  // Shrinking the shelf before the transcript grows would clamp scrollTop
+  // while the two still have different versions of the same message.
+  private transferring = false;
+
+  transfer(): void {
+    this.transferring = true;
+  }
+
+  placed(): void {
+    if (!this.transferring) return;
+    this.transferring = false;
+    this.draw();
+  }
+
   draw(state: ComposerSessionState | null = this.state): void {
     this.state = state;
+    if (this.transferring) return;
     const { words } = this;
     const composer = state?.composer;
     // Words on their way are said in the conversation, not kept here. Any
     // other can be sent at once meanwhile: it goes right after them.
-    const queue = (composer?.queue ?? []).filter((item) => !item.sending);
+    const queue = (composer?.queue ?? []).filter((item) => !item.sending && !this.steering(item.id));
     const unobserved = composer?.unobserved ?? [];
     const said = (text: string) => text.replace(/\s+/g, " ").trim();
     // Words sent from here that the node's queue now holds are its own row,

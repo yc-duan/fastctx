@@ -87,6 +87,7 @@ pub(crate) struct Said {
     /// Whether it reads the network's versions.
     pub versions: bool,
     pub version_parts: bool,
+    pub codex_budgets: bool,
     /// Whether it reads the records of updates due and made as asked.
     pub due: bool,
     /// Whether it reads the records of projects deleted.
@@ -687,6 +688,7 @@ async fn open(
             taken: counted_through(entry),
             letters: entry.out_epoch,
             afoot_pending: Some(said.afoot),
+            codex_budgets: true,
         });
         let session = Session {
             replicated_records: said.replicated_records,
@@ -714,6 +716,7 @@ async fn open(
             purges: said.purges,
             versions: said.versions,
             version_parts: said.version_parts,
+            codex_budgets: said.codex_budgets,
             cancels: said.cancels,
             presence: said.presence,
             number_updates: said.number_updates,
@@ -1867,7 +1870,15 @@ fn ask(
                 &account,
                 &fastctx_types::account_records::Request::List { kind: record_kind.clone() },
             )?;
-            crate::record_subscriptions::watch(hub, name, &public, &account, &record_kind, (&watch, owner.as_ref()), following)?;
+            crate::record_subscriptions::watch(
+                hub,
+                name,
+                &public,
+                &account,
+                &record_kind,
+                (&watch, owner.as_ref()),
+                following,
+            )?;
             Ok(Told::Done)
         }
         Question::RecordFollowing { account, record_kind, key, following } => {

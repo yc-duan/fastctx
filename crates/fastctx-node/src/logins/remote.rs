@@ -123,13 +123,9 @@ pub(crate) fn seen(view: &fastctx_net::directory::View, asker: &Asker, mut login
         side.listed.retain(|login| !assists(login).is_empty());
         for login in &mut side.listed {
             login.programs.clear();
+            login.model_discovery = None;
             login.change = None;
-            // Codex keeps no shares: a Codex login that assists with no limit
-            // shows its windows as it did before there were shares.
-            let sees = |assist: &fastctx_net::directory::Assist| {
-                assist.manages() || (assist.agent.as_str() != "claude" && !limited(assist))
-            };
-            if assists(login).iter().any(|assist| !sees(assist)) {
+            if assists(login).iter().any(|assist| !assist.manages()) {
                 login.limits = fastctx_types::agents::Fact::unavailable(OWNERS_WINDOWS);
                 // Of the login's week, one held to a part of it sees its own
                 // use alone.
@@ -139,6 +135,7 @@ pub(crate) fn seen(view: &fastctx_net::directory::View, asker: &Asker, mut login
                         .iter()
                         .find(|share| share.account.hub == asker.hub && share.account.account == asker.account);
                     fastctx_types::logins::MyWeek {
+                        figure: ledger.codex_base.and(ledger.total).map(|total| total.figure),
                         week: own.map_or(0, |share| share.week),
                         fable: own.map_or(0, |share| share.fable),
                         ends: ledger.ends,
@@ -150,12 +147,6 @@ pub(crate) fn seen(view: &fastctx_net::directory::View, asker: &Asker, mut login
     logins
 }
 
-/// Whether an assistance holds the account to a part of the login: a share
-/// of its week, or dollars a week or a day.
-fn limited(assist: &fastctx_net::directory::Assist) -> bool {
-    assist.share.is_some() || assist.weekly.is_some() || assist.daily.is_some()
-}
-
 /// Whether `asker` manages `agent`'s login `dir` here with its owner: it sees
 /// everyone's use of it and the account's windows, as its owner does.
 fn manages(
@@ -165,14 +156,17 @@ fn manages(
     dir: &std::path::Path,
     default: bool,
 ) -> bool {
-    view.assisting(&asker.account, &view.me).any(|assist| {
-        assist.agent == *agent
-            && assist.manages()
-            && match &assist.home {
-                None => default,
-                Some(home) => crate::homes::same_dir(home, dir),
-            }
-    })
+    let mut grants = view
+        .assisting(&asker.account, &view.me)
+        .filter(|assist| {
+            assist.agent == *agent
+                && match &assist.home {
+                    None => default,
+                    Some(home) => crate::homes::same_dir(home, dir),
+                }
+        })
+        .peekable();
+    grants.peek().is_some() && grants.all(|a| a.manages())
 }
 
 /// What this machine's record shows a caller that works for no account of
@@ -466,7 +460,7 @@ pub(crate) async fn change_models(
     change: ModelChange,
 ) -> Result<MachineLogins, Failure> {
     if node.is_here(&machine) {
-        super::models::change(node, &agent, &dir, &change)?;
+        super::models::change(node, &agent, &dir, &change).await?;
         return super::changed_here(node).await;
     }
     match ask(node, acting, &machine, Purpose::Hands, RemoteCall::ChangeAgentModels { agent, dir, change }).await? {
@@ -693,7 +687,7 @@ pub(crate) async fn answer(
             super::changed_here(node).await.map(logins)
         }
         RemoteCall::ChangeAgentModels { agent, dir, change } => {
-            super::models::change(node, &agent, &dir, &change)?;
+            super::models::change(node, &agent, &dir, &change).await?;
             super::changed_here(node).await.map(logins)
         }
         // Anyone who may use the login sets their own.

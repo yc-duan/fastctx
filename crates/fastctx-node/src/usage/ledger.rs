@@ -113,6 +113,8 @@ pub(super) enum Entry {
     Account {
         at: Timestamp,
         account: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subscription: Option<super::codex_price::Subscription>,
     },
     Summary {
         at: Timestamp,
@@ -184,14 +186,18 @@ impl Entry {
                 },
             )],
             Self::Tokens { who, model, tokens, call, .. } => {
+                let price = call
+                    .as_ref()
+                    .and_then(|c| c.codex_rate.as_ref())
+                    .and_then(|rate| super::codex_price::amount(rate, tokens));
                 vec![(
                     who.clone(),
                     Use {
                         model: model.clone(),
                         fast: None,
-                        usd: None,
+                        usd: price.map(|p| p.0),
                         tokens: *tokens,
-                        kinds: None,
+                        kinds: price.map(|p| p.1),
                         call: call.clone(),
                     },
                 )]
@@ -256,6 +262,7 @@ pub(super) struct Book {
     /// Each account's 7-day readings of the latest week read (`week_read`).
     pub week_read: HashMap<Option<String>, super::week_read::WeekRead>,
     pub accounts: Vec<(Timestamp, String)>,
+    pub subscription: Option<super::codex_price::Subscription>,
     pub recent: std::collections::VecDeque<Charge>,
     pub history: super::history::History,
     /// The last day file the ledger's checkpoint holds (`super::checkpoint`).
@@ -369,7 +376,7 @@ impl Book {
                     self.booked(key, (!key.starts_with("terminal:")).then_some(*at));
                 }
             }
-            Entry::Account { at, account } => {
+            Entry::Account { at, account, subscription } => {
                 if self.accounts.is_empty() {
                     // The first known owner claims legacy readings once, durably.
                     if let Some(legacy) = self.readings.remove(&None) {
@@ -384,6 +391,9 @@ impl Book {
                     if let Some(legacy) = self.week_read.remove(&None) {
                         self.week_read.insert(Some(account.clone()), legacy);
                     }
+                }
+                if self.accounts.last().is_none_or(|(t, _)| t <= at) {
+                    self.subscription = *subscription;
                 }
                 self.accounts.push((*at, account.clone()));
                 self.accounts.sort_by_key(|(at, _)| *at);

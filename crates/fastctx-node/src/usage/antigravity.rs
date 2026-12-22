@@ -64,6 +64,7 @@ pub(super) fn measured(
                     },
                     phase: CallPhase::Finished,
                     observed: true,
+                    codex_rate: None,
                     purpose: None,
                 }),
             },

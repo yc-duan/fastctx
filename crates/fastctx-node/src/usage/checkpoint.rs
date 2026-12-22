@@ -44,6 +44,8 @@ pub(super) struct State {
     #[serde(default)]
     week_read: Vec<(Option<String>, super::week_read::WeekRead)>,
     accounts: Vec<(Timestamp, String)>,
+    #[serde(default)]
+    subscription: Option<super::codex_price::Subscription>,
     recent: Vec<Charge>,
 }
 
@@ -113,6 +115,7 @@ fn state(book: &Book) -> State {
         resets: book.resets.iter().map(|(account, resets)| (account.clone(), resets.clone())).collect(),
         week_read: book.week_read.iter().map(|(account, read)| (account.clone(), read.clone())).collect(),
         accounts: book.accounts.clone(),
+        subscription: book.subscription,
         recent: book.recent.iter().cloned().collect(),
     }
 }
@@ -140,6 +143,7 @@ pub(super) fn adopt(book: &mut Book, state: State, now: Timestamp) {
     book.resets = state.resets.into_iter().collect();
     book.week_read = state.week_read.into_iter().collect();
     book.accounts = state.accounts;
+    book.subscription = state.subscription;
     book.recent = state.recent.into_iter().filter(|charge| charge.at >= recent).collect();
     book.recent.make_contiguous().sort_by_key(|charge| charge.at);
     // As the rows make them: a session metered, or with a process whose
@@ -222,7 +226,7 @@ mod tests {
             );
             row(path, &Entry::Receipts { at, keys: vec![format!("receipt-{day}"), format!("terminal:r{day}")] });
             if day == 50 || day == 10 {
-                row(path, &Entry::Account { at, account: format!("account-{day}") });
+                row(path, &Entry::Account { at, account: format!("account-{day}"), subscription: None });
             }
             if day % 20 == 0 {
                 row(path, &Entry::Reading { at, windows: Vec::new(), account: None, resets: Vec::new() });

@@ -167,8 +167,7 @@ pub(crate) async fn usage_now(node: &Arc<Node>, resident: &ResidentId) -> Result
 /// The model and effort a model control hands the session's mod, always
 /// naming the model, so that what the mod holds in memory cannot bring
 /// back one its login no longer offers (`super::model_list`): the one asked
-/// for, which the login must offer; with only an effort asked for, the one
-/// it goes on with while offered, else the one the login starts on. A model
+/// for, or the current selection when changing effort alone. A model
 /// whose efforts the World does not know goes on with none named, said to a
 /// mod that takes that as an empty effort.
 async fn chosen(
@@ -186,29 +185,27 @@ async fn chosen(
         .map_err(failure)?,
         None => None,
     };
-    let edits = crate::logins::models::edits_of(node, about.home.as_deref())?;
-    let offering = crate::logins::models::Offering { aliases, edits };
-    let model = match model {
+    let wanted = match model {
+        Some(id) => Some(id),
+        None => super::model_list::current(node, resident, about).await?,
+    };
+    crate::logins::claude_catalog::prepare(node, about.home.as_deref()).await;
+    let offering = crate::logins::models::Offering::session(node, about.home.as_deref(), aliases.as_deref())?;
+    let model = match wanted {
         Some(model) => {
             offering.require(&model)?;
             model
         }
         None => {
-            let current = super::model_list::current(node, resident, about).await?;
-            match current.filter(|current| offering.offers(current)) {
-                Some(current) => current,
-                None => {
-                    let profile = crate::profile::session::get(node, &about.acting);
-                    offering.starting(profile.claude.get("model").and_then(Value::as_str))?
-                }
-            }
+            let profile = crate::profile::session::get(node, &about.acting);
+            offering.starting(profile.claude.get("model").and_then(Value::as_str))?
         }
     };
-    let supported = fastctx_hosts::claude::models::efforts_of(&model);
+    let supported = offering.efforts(&model);
     if !supported.is_empty() {
         if let Some(level) = effort.as_deref()
             && !level.is_empty()
-            && !supported.contains(&level)
+            && !supported.iter().any(|e| e == level)
         {
             return Err(Failure::not_run(format!("{model} does not offer reasoning effort {level}")));
         }
@@ -256,8 +253,8 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
                 && host.command_contract == Some(files::COMMAND_CONTRACT);
         }
     }
-    // The models are the World's own table (`fastctx_hosts::claude::models`):
-    // the picker is there whatever the session's mod answers. A running
+    // The login's model catalog is available even while the session
+    // cannot answer. A running
     // mod adds its commands and checkpoints, and names the aliases its
     // login offers; when it does not answer, or not soon, as in the middle
     // of a turn, the conversation is offered as a sleeping one is. A reply
@@ -284,12 +281,8 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
     };
     let mut offers = if let Ok(mut offers) = asked {
         super::catalog::keep(node, resident, &offers)?;
-        // The mod lists the aliases this login's Claude Code offers; the
-        // World offers its own table's rows of those families, as those who
-        // hold the login changed them.
         let aliases: Vec<String> = offers.models.drain(..).map(|model| model.id).collect();
-        let edits = crate::logins::models::edits_of(node, about.home.as_deref())?;
-        offers.models = fastctx_hosts::claude::models::model_offers(Some(&aliases), &edits);
+        offers.models = crate::logins::models::Offering::session(node, about.home.as_deref(), Some(&aliases))?.rows;
         if !offers.controls.contains(&ControlKind::Model) {
             offers.controls.push(ControlKind::Model);
         }
@@ -358,10 +351,7 @@ pub async fn offers(node: &Arc<Node>, resident: &ResidentId) -> Result<Offers, F
                 .or(initial.model)
                 .or(about.model),
             effort: chosen_effort(selected.as_ref(), initial.reasoning_effort),
-            models: fastctx_hosts::claude::models::model_offers(
-                aliases.as_deref(),
-                &crate::logins::models::edits_of(node, about.home.as_deref())?,
-            ),
+            models: crate::logins::models::Offering::session(node, about.home.as_deref(), aliases.as_deref())?.rows,
             ..Default::default()
         }
     };

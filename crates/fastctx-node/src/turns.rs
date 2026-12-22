@@ -119,7 +119,7 @@ async fn apply_inner(
     }
     if let Err(error) = measured {
         node.log.line(format_args!("recording {id}'s usage: {error}"));
-        if about.host.agent.as_str() == "claude" {
+        if matches!(about.host.agent.as_str(), "claude" | "codex") {
             return Err(error);
         }
     }

@@ -2,7 +2,7 @@
 //! the World, as the graphical interface keeps its theme in its own storage:
 //! the theme chosen, whether only plain letters are drawn, the model and
 //! effort last chosen for each agent, and the conversations last read with
-//! only what was said, in `tui.json` in fastctx's folder.
+//! only what was said, alongside the highest opened TUI version in `tui.json`.
 //! None chosen, the theme follows the system and the drawing characters are
 //! used.
 
@@ -25,21 +25,50 @@ fn kept() -> serde_json::Map<String, serde_json::Value> {
     }
 }
 
-/// Keeps `value` under `key`, none taking it away; nothing kept, no file.
-fn keep(key: &str, value: Option<serde_json::Value>) -> std::io::Result<()> {
+type Choices = serde_json::Map<String, serde_json::Value>;
+
+/// Serialize updates across terminal windows. Never replace unreadable preferences.
+fn change(edit: impl FnOnce(&mut Choices) -> bool) -> std::io::Result<bool> {
     let path = path().ok_or_else(|| std::io::Error::other("fastctx's folder is not known here"))?;
-    let mut kept = kept();
-    match value {
-        Some(value) => kept.insert(key.to_string(), value),
-        None => kept.remove(key),
-    };
-    if kept.is_empty() {
-        return match std::fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
+    let _lock = fastctx_platform::FileLock::try_acquire(&path.with_extension("lock"))?
+        .ok_or_else(|| std::io::Error::other("another terminal is updating its preferences"))?;
+    let mut choices: Choices = fastctx_install::renewal::read_json(&path)?.unwrap_or_default();
+    if !edit(&mut choices) {
+        return Ok(false);
     }
-    std::fs::write(path, format!("{}\n", serde_json::Value::Object(kept)))
+    fastctx_install::renewal::write_json(&path, &choices)?;
+    Ok(true)
+}
+
+fn keep(key: &str, value: Option<serde_json::Value>) -> std::io::Result<()> {
+    change(|choices| {
+        if choices.get(key) == value.as_ref() {
+            return false;
+        }
+        match value {
+            Some(value) => choices.insert(key.to_string(), value),
+            None => choices.remove(key),
+        };
+        true
+    })?;
+    Ok(())
+}
+
+/// A new terminal starts at its own version. Older binaries never lower the mark.
+pub(crate) fn upgraded() -> std::io::Result<bool> {
+    use fastctx_types::update::release;
+    let Some(current) = release(crate::whats_new::VERSION) else { return Ok(false) };
+    let mut upgrade = false;
+    change(|choices| {
+        let before = choices.get("version").and_then(|v| v.as_str()).and_then(release);
+        if before.as_ref().is_some_and(|version| version >= &current) {
+            return false;
+        }
+        upgrade = before.is_some();
+        choices.insert("version".into(), serde_json::json!(crate::whats_new::VERSION));
+        true
+    })?;
+    Ok(upgrade)
 }
 
 /// The theme chosen on this computer; none where it follows the system.

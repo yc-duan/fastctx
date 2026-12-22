@@ -381,6 +381,7 @@ pub(crate) struct Session {
     /// Whether it reads the network's versions.
     versions: bool,
     version_parts: bool,
+    codex_budgets: bool,
     /// Whether it reads that a call it answers is over for its caller.
     cancels: bool,
     /// Whether it reads who is online as it changes (`Down::Presence`).
@@ -1279,6 +1280,7 @@ async fn intended(
                 roles,
                 versions,
                 version_parts,
+                codex_budgets,
                 due,
                 project_deletes,
                 project_entry,
@@ -1319,6 +1321,7 @@ async fn intended(
                 roles,
                 versions,
                 version_parts,
+                codex_budgets,
                 due,
                 project_deletes,
                 project_entry,

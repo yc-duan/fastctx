@@ -103,9 +103,8 @@ export function loginPage(): string {
 
 // ---- 用量
 
-/** The unit drawn: as the page is set, but tokens for Codex and
- *  Antigravity, which tell no prices. */
-const unitNow = (): "quota" | "tokens" => (byTokens(current()?.family ?? "") ? "tokens" : state.unit);
+/** Preserve token-only views for unmetered logins. */
+const unitNow = (): "quota" | "tokens" => (byTokens(current()) ? "tokens" : state.unit);
 /** An amount in the unit drawn. */
 const amount = (value: number) => (unitNow() === "tokens" ? tokens(value) : dollars(value));
 
@@ -138,12 +137,12 @@ function nowOf(login: Login): string {
   if (login.codexApi) return group("API", t("按 Codex 报告的 token 数记录，费用请查服务商账单。","Token counts from Codex. See the provider’s bill for charges."), []);
   const lent = login.lent;
   const days = usable(daysOf(login));
-  if (login.family === "claude" && lent && !lent.manages) {
+  if ((login.family === "claude" || login.codexBudget) && lent && !lent.manages) {
     const [week, fable] = allotted(login, 20);
     return group(t("我的额度", "My allowance"), `${t("来自","From")} ${escape(lent.by)}　${lent.until ? `${t("至","Until")} ${escape(lent.until)}` : t("不限期", "No expiry")}`, [
       big(t("份额", "Share"), figure(`${lent.limit ?? 100}%`, expectSaid(login)), t("每周开始时按上周读数与账本定出本周周额度，只在预期值的波动幅度内变动；本人额度为其份额", "Your share of the weekly allowance, estimated from last week’s readings and usage within the configured range.")),
       big(t("本周", "This week"), week!),
-      big(`<span title="${fableSaid()}">Fable</span>`, fable ?? ""),
+      login.codexBudget ? "" : big(`<span title="${fableSaid()}">Fable</span>`, fable ?? ""),
     ]);
   }
   if (login.family === "antigravity") {
@@ -153,8 +152,7 @@ function nowOf(login: Login): string {
   const [five, week] = official(login, 20);
   const read = login.readAt ? escape(login.readAt) : "";
   const real = group(t("官方额度", "Reported limits"), read, [big(t("5 小时", "5 hours"), five), big(t("7 天", "7 days"), week), login.credits ? big(t("余额", "Balance"), figure(escape(login.credits), "")) : ""]);
-  // Codex tells no prices: nothing of its week is reckoned in dollars.
-  if (login.family !== "claude") return real;
+  if (byTokens(login)) return real;
   const [spent, fable] = reckoned(login, 20);
   const gap = days && login.week && !login.week.reset && gapTold(days.gap, login.week.used) ? days.gap : 0;
   const told = gap
@@ -165,7 +163,7 @@ function nowOf(login: Login): string {
   const mine = lent && spentByMe ? `　${t("本人已用","Your usage")} ${whole(spentByMe.week)}${lent.limit === null ? "" : ` / ${whole((plateOf(login) * lent.limit) / 100)}`}` : "";
   return (
     real +
-    group(t("推算", "Estimates"), `${mine}${extra}${told}`, [big(t("本周周额度", "Weekly allowance"), figure(whole(plateOf(login)), expectSaid(login)), t("每周开始时按上周读数与账本定出，只在预期值的波动幅度内变动", "Estimated from last week’s readings and usage within the configured range.")), big(t("本周已用", "Used this week"), spent), big(`<span title="${fableSaid()}">Fable</span>`, fable)], " lg-reckoned")
+    group(t("推算", "Estimates"), `${login.codexBudget ? t("订阅额度折算，非实际费用", "Subscription estimate, not a charge") : ""}${mine}${extra}${told}`, [big(t("周额度", "Weekly allowance"), figure(whole(plateOf(login)), expectSaid(login)), t("每周开始时按上周读数与账本定出，只在预期值的波动幅度内变动", "Estimated from last week’s readings and usage within the configured range.")), big(t("本周已用", "Used this week"), spent), login.codexBudget ? "" : big(`<span title="${fableSaid()}">Fable</span>`, fable)], " lg-reckoned")
   );
 }
 
@@ -196,7 +194,7 @@ function usage(login: Login): string {
         <div class="ledger-switch">${kinds.map(([id, name]) => `<button type="button" class="${id === state.chart ? "current" : ""}" data-act="chart" data-value="${id}">${name}</button>`).join("")}</div>
         <span class="lg-head-end">
           ${splits.length ? `<button type="button" class="lg-field"${split ? " data-set" : ""} data-act="split">${split ? `${t("按","By ")}${splitNames[state.split as Split]}` : t("分组", "Group by")}${chevron()}</button>` : ""}
-          ${state.chart === "hours" || byTokens(login.family) ? "" : `<div class="ledger-switch small"><button type="button" class="${state.unit === "quota" ? "current" : ""}" data-act="unit" data-value="quota" title="${t("按 API 价和 Fable 倍率折算", "Based on API price and Fable multiplier")}">${t("额度","Cost")}</button><button type="button" class="${state.unit === "tokens" ? "current" : ""}" data-act="unit" data-value="tokens">token</button></div>`}
+          ${state.chart === "hours" || byTokens(login) ? "" : `<div class="ledger-switch small"><button type="button" class="${state.unit === "quota" ? "current" : ""}" data-act="unit" data-value="quota" title="${login.codexBudget ? t("按型号、缓存和速度折算", "Estimated by model, cache and speed") : t("按 API 价和 Fable 倍率折算", "Based on API price and Fable multiplier")}">${t("额度","Quota")}</button><button type="button" class="${state.unit === "tokens" ? "current" : ""}" data-act="unit" data-value="tokens">token</button></div>`}
         </span>
       </header>
       ${aged}
@@ -398,9 +396,9 @@ function settings(login: Login): string {
     ${idle}
     ${paused ? set(t("暂停", "Pause"), pausedSaid(paused), "") : ""}
     ${autoRow(login, set)}
-    ${claude ? set(t("周额度", "Weekly allowance"), expectLine(login, (days?.weeks ?? []).map((week) => week.value)), word("expect", t("编辑","Edit"))) : ""}
-    ${claude ? set(t("Fable 倍率", "Fable multiplier"), `× ${FABLE_TIMES}　${t("其他型号按 API 价计","Other models use API prices")}`, "") : login.family === "antigravity" ? set(t("计量", "Billing"), t("只记 Antigravity 自己报的用量，不估价", "Reported usage only. Antigravity does not provide prices."), "") : set(t("计量", "Billing"), t("按 Codex 报告的 token 数计量", "Token counts reported by Codex."), "")}
-    ${claude ? set(t("重置用量", "Reset usage"), t("按厂商实际重置的比例调整本周用量", "Adjust this week’s usage after a full or partial provider reset."), word("reset-usage", t("重置","Reset"))) : ""}
+    ${claude || login.codexBudget ? set(t("周额度", "Weekly allowance"), expectLine(login, (days?.weeks ?? []).map((week) => week.value)), word("expect", t("编辑","Edit"))) : ""}
+    ${login.codexBudget ? set(t("额度折算", "Usage estimate"), t("按 LiteLLM 收录的标准 API 价折算，6.3 Astra ×1，其他型号 ×3。另计加速倍率，仅用于分配订阅额度。", "LiteLLM standard API rates ×1 for 6.3 Astra, ×3 for other models. Speed factors apply. Used only to allocate subscription usage."), "") : claude ? set(t("Fable 倍率", "Fable multiplier"), `× ${FABLE_TIMES}　${t("其他型号按 API 价计","Other models use API prices")}`, "") : login.family === "antigravity" ? set(t("计量", "Billing"), t("只记 Antigravity 自己报的用量，不估价", "Reported usage only. Antigravity does not provide prices."), "") : set(t("计量", "Billing"), t("按 Codex 报告的 token 数计量", "Token counts reported by Codex."), "")}
+    ${claude || login.codexBudget ? set(t("重置用量", "Reset usage"), t("按厂商实际重置的比例调整本周用量", "Adjust this week’s usage after a full or partial provider reset."), word("reset-usage", t("重置","Reset"))) : ""}
     ${resets ? `<div class="lg-set lg-set-fold"><div class="lg-set-what"><b>${t("重置记录","Resets")}</b><small>${resets[0] ? `${t("最近","Latest")} ${escape(resets[0].at)}　${escape(resets[0].how)}` : t("暂无记录", "No records")}</small></div><span class="lg-set-end">${resets.length ? `<button type="button" class="lg-word" data-act="show-resets">${state.editing === "resets" ? t("收起", "Hide") : t("查看", "View")}</button>` : ""}</span>${history}</div>` : ""}
     ${login.codexApi ? "" : set(t("额度读数", "Reported limits"), login.readAt ? `${t("最近读取","Last read")} ${escape(login.readAt)}` : t("尚未读取", "Not read yet"), word("reread", t("重新读取","Refresh")))}
     ${login.family === "antigravity" ? set(t("Google 账号", "Google account"), t("更换账号会影响本机同一用户的所有 Antigravity 登录。凭据由系统保存。", "Switching accounts affects every Antigravity login for this user on this computer. The system stores the credentials."), word("sign-in", t("登录…","Sign in…"))) : ""}

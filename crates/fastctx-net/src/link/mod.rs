@@ -138,6 +138,9 @@ pub trait Node: Send + Sync + 'static {
             })
         })
     }
+    fn codex_budget(&self, _home: Option<std::path::PathBuf>) -> BoxFuture<Result<bool, String>> {
+        Box::pin(async { Ok(false) })
+    }
     /// Known local login directories, without scanning or asking a host.
     fn login_homes(&self, agent: &fastctx_types::AgentName) -> Result<Vec<(std::path::PathBuf, bool)>, String> {
         Err(format!("this device has no local {agent} logins"))
@@ -510,6 +513,7 @@ pub(crate) struct Refreshed {
 /// to the hub it is on, which data connections take first.
 #[derive(Clone)]
 pub(crate) struct Connection {
+    codex_budgets: bool,
     generation: u64,
     closed: watch::Receiver<Option<String>>,
     up: outgoing::Outgoing,
@@ -1483,6 +1487,13 @@ impl Inner {
     /// only says it accepted the work, for an hour at most. None means that
     /// the connection ended, distinct from a hub refusal.
     async fn ask_on(&self, connection: Connection, question: Question) -> Result<Option<Told>, String> {
+        if !connection.codex_budgets
+            && matches!(&question, Question::Manage{
+            change:Change::Assist{agent,assisting:true,share:Some(_),..},..
+        } if agent.as_str()=="codex")
+        {
+            return Err("update the hub before setting a Codex weekly share".into());
+        }
         if !self.names(&question) {
             return self.asked_on(connection, question, None).await;
         }

@@ -36,6 +36,7 @@ pub(super) fn open(dir: &Path) -> anyhow::Result<Arc<Hub>> {
                 purges: false,
                 versions: true,
                 version_parts: false,
+                codex_budgets: false,
                 cancels: true,
                 presence: true,
                 separate_notes: true,

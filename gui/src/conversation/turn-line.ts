@@ -287,6 +287,7 @@ export class TurnLine {
    *  conversation opened while its model works. */
   place(parent: HTMLElement, before: Element | null, drawn: boolean, after = 0): void {
     const fresh = !this.element.isConnected;
+    if (this.element.style.visibility) this.element.style.visibility = "";
     if (this.element.parentElement !== parent || this.element.nextElementSibling !== before) parent.insertBefore(this.element, before);
     // In the page again, as its page is shown again too: the pen writes on,
     // or is written whole where the turn waits.
@@ -299,11 +300,11 @@ export class TurnLine {
     if (duration > 0) this.element.animate([{ "--rise": 0 }, { "--rise": 1 }], { duration, delay: after, easing: curve("--ease-out"), fill: "backwards" });
   }
 
-  /** Takes the line away at once. */
-  remove(): void {
-    // A cached page can finish while detached. Clear its state there too.
+  /** Stop the indicator without announcing work while a receipt settles. */
+  remove(keepSpace = false): void {
     for (const animation of this.element.getAnimations()) animation.cancel();
-    this.element.remove();
+    if (keepSpace && this.element.isConnected) this.element.style.visibility = "hidden";
+    else this.element.remove();
     clearTimeout(this.ticking);
     this.dismiss();
   }

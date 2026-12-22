@@ -178,12 +178,14 @@ pub struct AssistArgs {
     /// not given.
     #[arg(long, conflicts_with = "off", value_parser = clap::value_parser!(u16).range(1..))]
     turns: Option<u16>,
-    /// What the account may spend of a Claude Code login in a week, as a
-    /// share of the login's week (`fastctx week`), in percent from 1 to 100.
-    /// Given with `--weekly`, the same share in dollars, which a node or hub
-    /// of an earlier release holds to instead.
-    #[arg(long, conflicts_with = "off", requires = "weekly", value_parser = clap::value_parser!(u8).range(1..=100))]
+    /// A percent of this login's weekly allowance (1 to 100). For Claude
+    /// Code, also give --weekly for compatibility with earlier releases.
+    #[arg(long, conflicts_with = "off", value_parser = clap::value_parser!(u8).range(1..=100))]
     share: Option<u8>,
+    /// Remove a Codex subscription's weekly share limit. Omitting both
+    /// options leaves a previously set Codex share in effect.
+    #[arg(long,conflicts_with_all=["off","share"])]
+    unlimited: bool,
     /// Have the account manage the login with you: it sees the account's
     /// own quota and what the ledger reckons of the week, and sets the share
     /// of each account the login assists, its own among them, and nothing
@@ -692,12 +694,22 @@ pub fn share(args: ShareArgs) -> anyhow::Result<()> {
 }
 
 pub fn assist(args: AssistArgs) -> anyhow::Result<()> {
-    // Only a Claude Code login is held to a share of its week, and only it
-    // is managed with its owner; it assists an account up to a share, or
-    // with them managing it (用户 2026-11-19: 其余的人一律有份额).
-    let claude = args.agent.to_string() == "claude";
-    if !claude && (args.share.is_some() || args.manages) {
-        anyhow::bail!("a share of the week, and managing with its owner, are a Claude Code login's only");
+    let claude = args.agent.as_str() == "claude";
+    let codex = args.agent.as_str() == "codex";
+    if (!codex && args.unlimited) || (!codex && !claude && (args.manages || args.share.is_some())) {
+        anyhow::bail!("this login does not support the requested assistance options");
+    }
+    if claude && args.share.is_some() && args.weekly.is_none() {
+        anyhow::bail!("give --weekly with a Claude Code share");
+    }
+    if codex && (args.daily.is_some() || args.weekly.is_some()) {
+        anyhow::bail!("use --share for a Codex subscription instead of dollar limits");
+    }
+    if codex && (args.share.is_some() || args.unlimited || args.manages) {
+        let Reply::Accounts(reply) = call(Call::Accounts)? else { anyhow::bail!("expected the account directory") };
+        if !reply.hubs.iter().filter(|h| args.hub.as_ref().is_none_or(|a| a == &h.name)).all(|h| h.codex_budgets) {
+            anyhow::bail!("update the local node and hub before setting a Codex weekly share");
+        }
     }
     if claude && !args.off && !args.manages && args.share.is_none() && args.weekly.is_none() && args.daily.is_none() {
         anyhow::bail!("give the account --share, a percent of the login's week, or --manages");
@@ -715,7 +727,7 @@ pub fn assist(args: AssistArgs) -> anyhow::Result<()> {
         daily: args.daily,
         five_hour: args.five_hour,
         turns: args.turns,
-        share: args.share,
+        share: args.share.or(args.unlimited.then_some(0)),
         manages: Some(args.manages).filter(|_| !args.off),
         direct: None,
         purge: args.purge,

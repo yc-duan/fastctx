@@ -22,7 +22,6 @@ export interface HomeWords {
   /** What a conversation that waits on the reader does, as a project's page
    *  says it. */
   waitingFor: string;
-  /** An answer given here, before its conversation takes it. */
   /** Conversations at work, and the commands running. */
   now: string;
   jobs: string;
@@ -34,21 +33,6 @@ export interface HomeWords {
   nobodyWorking: string;
   /** Begins a conversation, where nobody is at work. */
   begin: string;
-  /** What came back while the reader was away. */
-  away: string;
-  nothingAway: string;
-  /** The page's two views, and what now says when nothing needs the user. */
-  nowView: string;
-  latelyView: string;
-  nothingNeeds: string;
-  /** The end of the line of the time away. */
-  present: string;
-  /** A turn that ended in an error, and why. */
-  failed(reason: string): string;
-  /** A turn that compacted the conversation and said nothing else. */
-  compacted: string;
-  /** Between the names in a short list. */
-  listSeparator: string;
   /** The World could not be asked, and why. */
   unreachable(why: string): string;
   /** The World here is older than the interface and refuses it. */
@@ -68,8 +52,6 @@ export interface HomeWords {
   /** A moment the day before, or earlier, said short: 昨天 22:50, 10月1日 22:50. */
   earlier(at: Date, yesterday: boolean): string;
   you: string;
-  unasked(list: string): string;
-  awayTrouble(why: string): string;
   startedBy(who: string): string;
   /** Said of a job or agent that works for other accounts than the reader's. */
   forAccounts(accounts: string): string;
@@ -122,15 +104,6 @@ export const zhHome: HomeWords = {
   jobNotStopped: "停止失败",
   nobodyWorking: "暂无工作中的智能体",
   begin: "新对话",
-  away: "离开期间",
-  nothingAway: "没有新动态",
-  nowView: "此刻",
-  latelyView: "近况",
-  nothingNeeds: "暂无待处理事项",
-  present: "现在",
-  failed: (reason) => `出错：${reason}`,
-  compacted: "对话已压缩",
-  listSeparator: "、",
   unreachable: () => "无法连接本机服务",
   oldWorld: (node, client) => `本机服务版本 ${node} 与界面 ${client} 不兼容`,
   renewThere: "更新本机服务",
@@ -146,8 +119,6 @@ export const zhHome: HomeWords = {
   day: (at) => `${zhNumber(at.getMonth() + 1)}月${zhNumber(at.getDate())}日　${zhWeek[at.getDay()]}`,
   earlier: (at, yesterday) => `${yesterday ? "昨天" : `${at.getMonth() + 1}月${at.getDate()}日`} ${pad(at.getHours())}:${pad(at.getMinutes())}`,
   you: "你",
-  unasked: (list) => `未获取：${list}`,
-  awayTrouble: () => "无法获取离开期间的动态",
   startedBy: (who) => `由 ${who} 启动`,
   forAccounts: (accounts) => `属于 ${accounts}`,
 };
@@ -178,15 +149,6 @@ export const enHome: HomeWords = {
   jobNotStopped: "Could not stop",
   nobodyWorking: "No agents working",
   begin: "New conversation",
-  away: "While you were away",
-  nowView: "Now",
-  latelyView: "Lately",
-  nothingNeeds: "Nothing needs you",
-  nothingAway: "Nothing new",
-  present: "now",
-  failed: (reason) => `Error: ${reason}`,
-  compacted: "Conversation compacted",
-  listSeparator: ", ",
   unreachable: () => "Cannot connect to the local service",
   oldWorld: (node, client) => `Local service ${node} is not compatible with this app (${client})`,
   renewThere: "Update this computer's service",
@@ -202,8 +164,6 @@ export const enHome: HomeWords = {
   day: (at) => `${enWeek[at.getDay()]}, ${enMonths[at.getMonth()]} ${at.getDate()}`,
   earlier: (at, yesterday) => `${yesterday ? "yesterday" : `${enMonths[at.getMonth()].slice(0, 3)} ${at.getDate()}`} ${pad(at.getHours())}:${pad(at.getMinutes())}`,
   you: "You",
-  unasked: (list) => `Not asked: ${list}`,
-  awayTrouble: () => "Could not load activity while you were away",
   startedBy: (who) => `started by ${who}`,
   forAccounts: (accounts) => `belongs to ${accounts}`,
 };

@@ -257,6 +257,7 @@ impl CodexHost {
                 if entry.model.is_none() {
                     entry.model = text("model");
                     entry.effort = text("reasoningEffort");
+                    entry.service_tier = text("serviceTier");
                 }
             }
             "thread/tokenUsage/updated" => entry.usage = Some(params["tokenUsage"].clone()),

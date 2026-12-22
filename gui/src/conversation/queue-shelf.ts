@@ -46,6 +46,11 @@ export class QueueShelf {
     this.watch.observe(this.content, { childList: true, subtree: true });
   }
 
+  /** Settle queued DOM changes before measuring a sent bubble. */
+  flush(): void {
+    if (this.watch.takeRecords().length) this.summarize();
+  }
+
   private summarize(): void {
     const rows = this.content.querySelectorAll(".send-queue:not([hidden]) .queue-row");
     this.shelf.hidden = !rows.length;

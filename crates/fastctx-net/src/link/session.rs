@@ -216,6 +216,7 @@ struct Opened {
     taken: u64,
     hub_letters: u64,
     afoot_pending: bool,
+    codex_budgets: bool,
 }
 
 /// How long each way after the first waits before it is dialed too, in its
@@ -353,6 +354,7 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
             roles: true,
             versions: true,
             version_parts: true,
+            codex_budgets: computer,
             due: true,
             project_deletes: true,
             project_entry: true,
@@ -393,7 +395,7 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
         }
     };
     match welcome {
-        Down::Welcome { hub, hub_name, name, taken, letters, afoot_pending, .. } => {
+        Down::Welcome { hub, hub_name, name, taken, letters, afoot_pending, codex_budgets, .. } => {
             if hub != membership.id {
                 return Err(Ended::Retry(format!("the hub is {hub}, not {}", membership.id)));
             }
@@ -424,6 +426,7 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
                 taken,
                 hub_letters: letters,
                 afoot_pending: afoot_pending.unwrap_or(false),
+                codex_budgets,
             })
         }
         Down::Refused { reason } => Err(refused(inner, reason)),
@@ -438,7 +441,7 @@ async fn connected(
     tried: &[Upstream],
     opened: Opened,
 ) -> Ended {
-    let Opened { socket, address, route, taken, hub_letters, afoot_pending } = opened;
+    let Opened { socket, address, route, taken, hub_letters, afoot_pending, codex_budgets } = opened;
     let upstream = tried.last().expect("a session is opened by a way").clone();
 
     // The hub holds this machine's letters through `taken`; and it numbers
@@ -487,6 +490,7 @@ async fn connected(
     let (up, mut outgoing): (Outgoing, Writing) = Outgoing::channel();
     let (closed, closing) = tokio::sync::watch::channel(None);
     *inner.connection.lock() = Some(Connection {
+        codex_budgets,
         generation,
         closed: closing,
         up: up.clone(),

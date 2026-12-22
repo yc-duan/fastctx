@@ -46,6 +46,14 @@ function movingWay(from: HTMLElement | null, delta: number): HTMLElement | null 
 /** Where each gliding box is headed and its frame. */
 const glides = new WeakMap<HTMLElement, { target: number; frame: number }>();
 
+/** A fresh gesture or a jump to the newest supersedes an earlier handoff. */
+export function cancelHandoff(element: HTMLElement): void {
+  const pending = glides.get(element);
+  if (!pending) return;
+  cancelAnimationFrame(pending.frame);
+  glides.delete(element);
+}
+
 /** Moves `element` by `delta` the way a wheel moves it: eased over a few
  *  frames, a turn that comes while it moves adding to where it is headed;
  *  at once where motion is off. */

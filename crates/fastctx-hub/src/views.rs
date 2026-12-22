@@ -97,6 +97,19 @@ pub(crate) fn view_for_in(
     let whole = mine.iter().any(|account| x.logged_in(me, account) && x.is_super(account));
     let mut directory = if whole { all.clone() } else { cut_in(x, me, &mine, &users) };
     directory.projects = projects_in(x, &mine, &users);
+    // A downgraded executor cannot enforce Codex budgets. Also withhold
+    // aliases of protected logins for the same account on that machine.
+    if !hub.sessions().get(me).is_some_and(|s| s.codex_budgets) {
+        let protected = directory
+            .assists
+            .iter()
+            .filter(|a| a.machine == *me && a.agent.as_str() == "codex" && (a.share.is_some() || a.manages()))
+            .map(|a| a.account.clone())
+            .collect::<std::collections::BTreeSet<_>>();
+        directory
+            .assists
+            .retain(|a| a.machine != *me || a.agent.as_str() != "codex" || !protected.contains(&a.account));
+    }
     // Legacy hosts checked whether *any* local login allowed notes,
     // then read them for the conversation owner. On a mixed computer
     // suppress this projection only for that session. Other computers
@@ -253,6 +266,7 @@ pub(crate) fn view_for_in(
         direct_links: true,
         assist_direct: true,
         assist_edits: true,
+        codex_budgets: true,
         automatic_memory: true,
         memory_files: true,
         background_codex: true,

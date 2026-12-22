@@ -1,30 +1,61 @@
-# Distribution packages
+# Fastctx distribution
 
-Both `fastctx` and `codex-fastctx` install the same `fastctx` command. Install one root package. Its `launcher.js` resolves the platform package from that installation, checks the version, and starts the executable next to the resolved manifest. Standard streams, signals, exit status and the old updater’s handoff pass through the launcher. Node.js 18 or newer is required to run it. Keep optional dependencies enabled. There is no postinstall script.
+`fastctx` and the compatibility name `codex-fastctx` provide the same command. Install one. Node.js 18 or newer runs `launcher.js`, which locates the matching native package, checks its exact version and starts its binary with the terminal and standard streams attached. The launcher preserves exit status, signals and the earlier updater’s handoff. There is no install script.
 
-The six native packages are `@fastctx/win32-x64`, `@fastctx/win32-arm64`, `@fastctx/darwin-x64`, `@fastctx/darwin-arm64`, `@fastctx/linux-x64` and `@fastctx/linux-arm64`. The roots pin all six to the exact workspace version. npm installs the one matching the operating system and CPU of Node.js.
+Each root pins all six optional dependencies. npm picks the one matching the OS and CPU of Node.js. Keep optional dependencies enabled.
 
-## Building and verifying
+| Platform | x64 | ARM64 |
+| --- | --- | --- |
+| Linux | `@fastctx/linux-x64` | `@fastctx/linux-arm64` |
+| macOS | `@fastctx/darwin-x64` | `@fastctx/darwin-arm64` |
+| Windows | `@fastctx/win32-x64` | `@fastctx/win32-arm64` |
 
-A push to a `ci/` branch builds the platform binaries once and tests those binaries. The workflow assembles GitHub assets and the updater manifest on both channels. **Only a stable version** produces the `npm-packages` artifact. A version tag uses the artifacts from a successful run for the same commit. Publishing a beta never writes to npm.
+## Choose a channel before building
 
-- `python scripts/package.py --help` covers individual platform archives, root tarballs and the local four-file archive check. `scripts/notices.py` generates the shared license text. The executable must embed the same notices and pinned ripgrep image.
-- The stable manifest job runs `scripts/npm_bundle.py` on the signed kernel archives and the Windows ARM64 executable and signature from the installer build. It uses the same executable bytes, includes both Windows service signatures and checks the eight npm tarballs.
-- `python scripts/npm_release.py <directory>` checks the assembled tarballs offline. `--check-registry` additionally checks public metadata for all eight names without writing. It rejects a conflicting checksum, a newer latest version or a package that cannot be found.
-- `node scripts/check-launcher.cjs <scratch-directory>` exercises the launcher with a local child process.
+The workspace version determines the channel. `python scripts/npm_release.py --channel` prints the decision used by both build and release jobs.
 
-### Windows archives
+| Workspace version | npm tag | GitHub |
+| --- | --- | --- |
+| `X.Y.Z` | `latest` | Release |
+| `X.Y.Z-beta.N` equal to `workspace.metadata.distribution.npm-beta` in `Cargo.toml` | `beta` | Pre-release |
+| Any other numbered beta | No npm upload | Pre-release |
 
-The 0.2.4–0.2.6 GitHub updaters accept exactly four flat files. Each stable Windows `.zip` under the original architecture name contains `fastctx.exe`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_LICENSES.md`. Earlier releases require a manual install because they expect `LICENSE-MIT`. The modern updater reads `latest.json`. For Windows it selects the x64 zip that also contains `fastctx.exe.sig`. Its stable filename ends in `.signed.zip`. Beta releases retain the single signed x64 `.zip`. Keep `SHA256SUMS` beside hand-placed archives on a hub.
+Opt in a specific beta by setting its full version. Bumping the package version again leaves later betas out of npm until selected. The tag is also embedded in each package’s `publishConfig`. Check `npm view fastctx dist-tags` and `npm view codex-fastctx dist-tags` before and after a beta. The previous `latest` must stay put. A newly introduced platform may have just a `beta` tag.
 
-## First stable release
+## What users see after updating
 
-Set up [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) on **each** package for the `yc-duan/fastctx` repository and `release.yml`, with direct publish permission. The registry requires an [existing package](https://docs.npmjs.com/cli/v11/commands/npm-trust/) for that configuration. Check the first-publish deadline in npm’s settings when creating the relationship.
+Edit `gui/src/whats-new/release.json` alongside the version bump. Set `version` to the exact app and workspace version. Set `pages` to `[]` for a quiet release, add a single page for one change or list several in reading order. Each page has an `art` name and both `zh` and `en` copies with `title` and `body`. Backticks mark short commands. Draw the corresponding still with the Film primitives in `gui/src/whats-new/pictures.ts`. Preview it in the browser specimen with `?show=1&conversations&s=home&whats-new`.
 
-For a name that has never been published, the owner must authorize its first public release separately. Use the exact platform tarball from the successful stable build. Preserve its integrity and version so the subsequent job can recognize it. Do not publish a beta or a placeholder to reserve a version. The stable tag job checks all names before publishing the GitHub release. This check can read public versions and digests, but cannot establish that a private publishing permission is configured.
+Both the GUI and `fastctx ui` bundle the same text at build time. A mismatched edition is ignored. The settings link and automatic presentation both disappear when the list is empty. There is no network fetch. The first launch with no verified previous version establishes a baseline.
 
-## Resuming an interrupted release
+## Verify the build
 
-The GitHub step compares every existing asset against the selected run’s SHA-256 digests. It fills missing assets in a matching draft. A published release with the same assets needs no changes. A mismatch stops the job. Investigate the release and the source run before retrying.
+1. A `ci/` branch builds and tests native binaries. The manifest job uses `scripts/npm_bundle.py` to extract the signed release kernels and Windows ARM64 command from the installer build. It checks architectures, embedded notices and ripgrep, Windows signatures, both launchers and their dependencies. It uploads the eight tarballs as `npm-packages` for the selected channel.
+2. Download that artifact to an empty directory. Run `python scripts/npm_release.py packages-built` on the same source revision for offline checks. To exercise argument, terminal and exit handling, run `node scripts/check-launcher.cjs SCRATCH_DIR`.
+3. Run `python scripts/npm_release.py packages-built --check-registry` to check public versions, tags and SHA-512 integrity before releasing. This read cannot establish private publishing permissions. Confirm the proposed version and channel, and verify that every name exists before creating the Git tag.
 
-Once GitHub publication succeeds, the npm job verifies the same build’s tarballs and public metadata again. It publishes native packages first, waits for each matching SHA-512 integrity value to appear, then publishes the roots. Registry operations on separate package names are sequential. If a job stops partway through, rerun it with the original artifact. Matching versions already at `latest` are skipped. Replacing a published version or moving a tag backwards is never part of recovery.
+### First publication of a platform
+
+[Trusted publishing](https://docs.npmjs.com/trusted-publishers/) needs an [existing package](https://docs.npmjs.com/cli/v11/commands/npm-trust/). For a new name, such as `@fastctx/linux-arm64`, a maintainer with publish rights must separately authorize the first public upload. Use the matching platform tarball from the verified build. Do not rebuild, upload a placeholder or move `latest` for a beta.
+
+For an approved beta, replace `VERSION` with the full version printed by the build. Verify the tarball’s SHA-512 against the selected artifact before publishing.
+
+```sh
+npm publish ./packages-built/fastctx-linux-arm64-VERSION.tgz --registry https://registry.npmjs.org --access public --tag beta --ignore-scripts
+npm view @fastctx/linux-arm64@VERSION dist.integrity
+npm view @fastctx/linux-arm64 dist-tags
+```
+
+Configure GitHub Actions as a trusted publisher on that package for `yc-duan/fastctx`, workflow `release.yml`, with direct `npm publish` permission. Check the first-use deadline and permissions on all eight packages. Repeat the registry check. A matching manual upload is skipped by the tag job.
+
+## Publish and resume
+
+The `vVERSION` tag reuses the successful `ci/` build of that commit. The GitHub job checks npm names before publishing the GitHub release. It compares existing assets with the selected build, fills missing files in a matching draft and accepts an identical published release. Investigate any mismatch.
+
+The npm job runs only after the GitHub release succeeds. It rechecks the full set, publishes each native package, waits for the expected tag and integrity, then publishes the two roots. If interrupted, rerun the failed job against the original artifact. A different digest, a tag pointing elsewhere for an already published version or a newer release on the target channel stops the operation.
+
+After publication, use a clean npm prefix to install `fastctx@beta` or `fastctx@latest` as appropriate. Verify `fastctx --version` and start `fastctx ui` in a terminal. Repeat separately for the compatibility name. Check the default install still resolves the stable tag after a beta.
+
+## Windows archives
+
+Stable builds include four-file archives for the 0.2.4–0.2.6 GitHub updaters. Each contains `fastctx.exe`, `LICENSE-APACHE`, `NOTICE` and `THIRD_PARTY_LICENSES.md`. Earlier releases expect `LICENSE-MIT` and need a manual upgrade. The modern manifest selects the Windows x64 archive with `fastctx.exe.sig`, named `.signed.zip` on stable releases and `.zip` on beta releases. The ARM64 Windows installer and npm package carry the native ARM64 executable. Keep `SHA256SUMS` with any command archives placed on a hub.

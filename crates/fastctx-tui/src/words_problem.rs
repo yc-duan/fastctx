@@ -32,6 +32,18 @@ impl Words {
                 self.pick("该机器未安装 Claude Code", "This machine doesn't have Claude Code installed")
             }
             Problem::WorkbenchClosed => self.pick("此登录未打开工作台", "The workbench isn't open in this login"),
+            Problem::CodexRate => self.pick(
+                "这个型号暂无报价，请为有份额限制的协助选择其他型号。",
+                "This model has no price. Choose a priced model for this limited grant.",
+            ),
+            Problem::CodexSubscription => self.pick(
+                "需要在已更新的执行机上开启支持周额度的 ChatGPT 订阅工作台。",
+                "Update the serving computer and open the workbench for a supported ChatGPT subscription.",
+            ),
+            Problem::CodexBudgetHub => self.pick(
+                "请更新中枢和执行机，确认已连接后再设置 Codex 份额或共管。",
+                "Update and connect the hub and serving computer to set Codex shares or managers.",
+            ),
             Problem::CodexMissing => self.pick("该机器未安装 Codex", "This machine doesn't have Codex installed"),
             Problem::ForkIncomplete => self.pick(
                 "分叉未完成，请从原对话重新分叉",

@@ -53,6 +53,7 @@ pub fn fixtures() -> Fixtures {
         launch: Fact::known(LaunchCheck::CodexAppServer { program: "C:/app/codex.exe".into(), pid: 123 }),
         login: Fact::known(LoginStatus::LoggedIn { method: Some("chatgpt".into()) }),
         models: Fact::known(vec![AgentModel {
+            discovered: false,
             id: "model-a".into(),
             model: "model-a".into(),
             display_name: "Example model".into(),

@@ -4914,6 +4914,7 @@
         "hubs": [
           {
             "assist_edits": true,
+            "codex_budgets": true,
             "automatic_memory": true,
             "memory_files": true,
             "background_codex": true,
@@ -21109,6 +21110,15 @@
         "agent": "claude",
         "dir": "/home/me/.claude-work",
         "change": {
+          "do": "refresh"
+        }
+      },
+      {
+        "call": "change_agent_models",
+        "machine": "desktop",
+        "agent": "claude",
+        "dir": "/home/me/.claude-work",
+        "change": {
           "do": "add",
           "model": "deepseek-flash"
         }
@@ -21174,6 +21184,138 @@
                   }
                 ],
                 "listed": [
+                  {
+                    "dir": "C:/Users/me/.codex-shared",
+                    "default": false,
+                    "found": "default",
+                    "identity": {
+                      "at": "2026-10-11T12:00:00Z",
+                      "who": {
+                        "kind": "known",
+                        "value": {
+                          "logged_in": true,
+                          "method": "chatgpt",
+                          "email": "me@example.com",
+                          "plan": "pro"
+                        }
+                      }
+                    },
+                    "limits": {
+                      "kind": "unavailable",
+                      "reason": "the login's own windows"
+                    },
+                    "programs": [
+                      0,
+                      1
+                    ],
+                    "integration": "in",
+                    "auto_title": true,
+                    "launcher": {
+                      "path": "C:/app/codex.exe",
+                      "version": "0.162.0",
+                      "desktop_app": true
+                    },
+                    "models": [
+                      {
+                        "id": "gpt-6-luna",
+                        "model": "gpt-6-luna",
+                        "display_name": "GPT-6 Luna",
+                        "description": "",
+                        "is_default": true,
+                        "default_reasoning_effort": "low",
+                        "reasoning_efforts": [
+                          {
+                            "effort": "low",
+                            "description": ""
+                          }
+                        ]
+                      }
+                    ],
+                    "idle_compaction": {
+                      "on": true,
+                      "after_minutes": 50,
+                      "min_tokens": 100000
+                    },
+                    "change": {
+                      "into": true,
+                      "started_at": "2026-10-11T12:00:00Z",
+                      "steps": [
+                        {
+                          "step": {
+                            "step": "program"
+                          },
+                          "state": {
+                            "state": "done"
+                          }
+                        },
+                        {
+                          "step": {
+                            "step": "files",
+                            "changed": [
+                              "C:/Users/me/.codex/config.toml"
+                            ]
+                          },
+                          "state": {
+                            "state": "done"
+                          }
+                        },
+                        {
+                          "step": {
+                            "step": "check",
+                            "scope": "effective Codex features"
+                          },
+                          "state": {
+                            "state": "failed",
+                            "reason": "still enabled: shell_tool"
+                          }
+                        }
+                      ],
+                      "end": {
+                        "end": "done",
+                        "at": "2026-10-11T12:00:00Z",
+                        "workbench": true,
+                        "leftovers": [
+                          "AGENTS.md.old is still in use"
+                        ],
+                        "kept": [
+                          {
+                            "location": "AGENTS.md",
+                            "reason": "changed since apply; left untouched"
+                          }
+                        ]
+                      }
+                    },
+                    "drift": {
+                      "kind": "changed",
+                      "location": "C:/Users/me/.codex/AGENTS.md",
+                      "reason": "the fastctx block differs from the recorded bytes"
+                    },
+                    "workbench": true,
+                    "mine": {
+                      "figure": 2200000000,
+                      "week": 120,
+                      "fable": 0,
+                      "ends": "2026-10-11T12:00:00Z"
+                    },
+                    "pauses": [
+                      {
+                        "subject": {
+                          "kind": "account",
+                          "hub": "w-0123456789abcdef",
+                          "account": "alice",
+                          "opened": "2026-10-11T12:00:00Z"
+                        },
+                        "version": 2,
+                        "paused": true,
+                        "since": "2026-10-11T12:00:00Z",
+                        "cause": {
+                          "kind": "event",
+                          "event": "ev-0123456789abcdef0123"
+                        }
+                      }
+                    ],
+                    "auto_off": true
+                  },
                   {
                     "dir": "C:/Users/me/.codex",
                     "default": true,
@@ -21295,6 +21437,15 @@
                       "reason": "the fastctx block differs from the recorded bytes"
                     },
                     "workbench": true,
+                    "ledger": {
+                      "codex_base": 2200000000,
+                      "total": {
+                        "figure": 2170000000,
+                        "spent": 1080000000
+                      },
+                      "fable": 0,
+                      "ends": "2026-10-11T12:00:00Z"
+                    },
                     "pauses": [
                       {
                         "subject": {
@@ -21393,6 +21544,20 @@
                       "path": "/home/me/.local/bin/claude",
                       "desktop_app": false
                     },
+                    "models": [
+                      {
+                        "discovered": true,
+                        "id": "claude-opus-5-6",
+                        "model": "claude-opus-5-6",
+                        "display_name": "Opus 5.6",
+                        "description": "",
+                        "is_default": true,
+                        "default_reasoning_effort": "medium",
+                        "reasoning_efforts": [],
+                        "context_window": 1000000,
+                        "max_context_window": 1000000
+                      }
+                    ],
                     "model_edits": {
                       "removed": [
                         "claude-haiku-4-5-20251001"
@@ -21400,6 +21565,10 @@
                       "added": [
                         "deepseek-flash"
                       ]
+                    },
+                    "model_discovery": {
+                      "last_success": "2026-10-11T12:00:00Z",
+                      "issue": "timeout"
                     },
                     "change": {
                       "into": true,
@@ -21451,6 +21620,20 @@
                       "path": "/home/me/.local/bin/claude",
                       "desktop_app": false
                     },
+                    "models": [
+                      {
+                        "discovered": true,
+                        "id": "claude-opus-5-6",
+                        "model": "claude-opus-5-6",
+                        "display_name": "Opus 5.6",
+                        "description": "",
+                        "is_default": true,
+                        "default_reasoning_effort": "medium",
+                        "reasoning_efforts": [],
+                        "context_window": 1000000,
+                        "max_context_window": 1000000
+                      }
+                    ],
                     "model_edits": {
                       "removed": [
                         "claude-haiku-4-5-20251001"
@@ -21458,6 +21641,10 @@
                       "added": [
                         "deepseek-flash"
                       ]
+                    },
+                    "model_discovery": {
+                      "last_success": "2026-10-11T12:00:00Z",
+                      "issue": "timeout"
                     },
                     "change": {
                       "into": true,
@@ -21662,6 +21849,138 @@
           ],
           "listed": [
             {
+              "dir": "C:/Users/me/.codex-shared",
+              "default": false,
+              "found": "default",
+              "identity": {
+                "at": "2026-10-11T12:00:00Z",
+                "who": {
+                  "kind": "known",
+                  "value": {
+                    "logged_in": true,
+                    "method": "chatgpt",
+                    "email": "me@example.com",
+                    "plan": "pro"
+                  }
+                }
+              },
+              "limits": {
+                "kind": "unavailable",
+                "reason": "the login's own windows"
+              },
+              "programs": [
+                0,
+                1
+              ],
+              "integration": "in",
+              "auto_title": true,
+              "launcher": {
+                "path": "C:/app/codex.exe",
+                "version": "0.162.0",
+                "desktop_app": true
+              },
+              "models": [
+                {
+                  "id": "gpt-6-luna",
+                  "model": "gpt-6-luna",
+                  "display_name": "GPT-6 Luna",
+                  "description": "",
+                  "is_default": true,
+                  "default_reasoning_effort": "low",
+                  "reasoning_efforts": [
+                    {
+                      "effort": "low",
+                      "description": ""
+                    }
+                  ]
+                }
+              ],
+              "idle_compaction": {
+                "on": true,
+                "after_minutes": 50,
+                "min_tokens": 100000
+              },
+              "change": {
+                "into": true,
+                "started_at": "2026-10-11T12:00:00Z",
+                "steps": [
+                  {
+                    "step": {
+                      "step": "program"
+                    },
+                    "state": {
+                      "state": "done"
+                    }
+                  },
+                  {
+                    "step": {
+                      "step": "files",
+                      "changed": [
+                        "C:/Users/me/.codex/config.toml"
+                      ]
+                    },
+                    "state": {
+                      "state": "done"
+                    }
+                  },
+                  {
+                    "step": {
+                      "step": "check",
+                      "scope": "effective Codex features"
+                    },
+                    "state": {
+                      "state": "failed",
+                      "reason": "still enabled: shell_tool"
+                    }
+                  }
+                ],
+                "end": {
+                  "end": "done",
+                  "at": "2026-10-11T12:00:00Z",
+                  "workbench": true,
+                  "leftovers": [
+                    "AGENTS.md.old is still in use"
+                  ],
+                  "kept": [
+                    {
+                      "location": "AGENTS.md",
+                      "reason": "changed since apply; left untouched"
+                    }
+                  ]
+                }
+              },
+              "drift": {
+                "kind": "changed",
+                "location": "C:/Users/me/.codex/AGENTS.md",
+                "reason": "the fastctx block differs from the recorded bytes"
+              },
+              "workbench": true,
+              "mine": {
+                "figure": 2200000000,
+                "week": 120,
+                "fable": 0,
+                "ends": "2026-10-11T12:00:00Z"
+              },
+              "pauses": [
+                {
+                  "subject": {
+                    "kind": "account",
+                    "hub": "w-0123456789abcdef",
+                    "account": "alice",
+                    "opened": "2026-10-11T12:00:00Z"
+                  },
+                  "version": 2,
+                  "paused": true,
+                  "since": "2026-10-11T12:00:00Z",
+                  "cause": {
+                    "kind": "event",
+                    "event": "ev-0123456789abcdef0123"
+                  }
+                }
+              ],
+              "auto_off": true
+            },
+            {
               "dir": "C:/Users/me/.codex",
               "default": true,
               "found": "default",
@@ -21782,6 +22101,15 @@
                 "reason": "the fastctx block differs from the recorded bytes"
               },
               "workbench": true,
+              "ledger": {
+                "codex_base": 2200000000,
+                "total": {
+                  "figure": 2170000000,
+                  "spent": 1080000000
+                },
+                "fable": 0,
+                "ends": "2026-10-11T12:00:00Z"
+              },
               "pauses": [
                 {
                   "subject": {
@@ -21880,6 +22208,20 @@
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
               },
+              "models": [
+                {
+                  "discovered": true,
+                  "id": "claude-opus-5-6",
+                  "model": "claude-opus-5-6",
+                  "display_name": "Opus 5.6",
+                  "description": "",
+                  "is_default": true,
+                  "default_reasoning_effort": "medium",
+                  "reasoning_efforts": [],
+                  "context_window": 1000000,
+                  "max_context_window": 1000000
+                }
+              ],
               "model_edits": {
                 "removed": [
                   "claude-haiku-4-5-20251001"
@@ -21887,6 +22229,10 @@
                 "added": [
                   "deepseek-flash"
                 ]
+              },
+              "model_discovery": {
+                "last_success": "2026-10-11T12:00:00Z",
+                "issue": "timeout"
               },
               "change": {
                 "into": true,
@@ -21938,6 +22284,20 @@
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
               },
+              "models": [
+                {
+                  "discovered": true,
+                  "id": "claude-opus-5-6",
+                  "model": "claude-opus-5-6",
+                  "display_name": "Opus 5.6",
+                  "description": "",
+                  "is_default": true,
+                  "default_reasoning_effort": "medium",
+                  "reasoning_efforts": [],
+                  "context_window": 1000000,
+                  "max_context_window": 1000000
+                }
+              ],
               "model_edits": {
                 "removed": [
                   "claude-haiku-4-5-20251001"
@@ -21945,6 +22305,10 @@
                 "added": [
                   "deepseek-flash"
                 ]
+              },
+              "model_discovery": {
+                "last_success": "2026-10-11T12:00:00Z",
+                "issue": "timeout"
               },
               "change": {
                 "into": true,
@@ -22318,6 +22682,138 @@
           ],
           "listed": [
             {
+              "dir": "C:/Users/me/.codex-shared",
+              "default": false,
+              "found": "default",
+              "identity": {
+                "at": "2026-10-11T12:00:00Z",
+                "who": {
+                  "kind": "known",
+                  "value": {
+                    "logged_in": true,
+                    "method": "chatgpt",
+                    "email": "me@example.com",
+                    "plan": "pro"
+                  }
+                }
+              },
+              "limits": {
+                "kind": "unavailable",
+                "reason": "the login's own windows"
+              },
+              "programs": [
+                0,
+                1
+              ],
+              "integration": "in",
+              "auto_title": true,
+              "launcher": {
+                "path": "C:/app/codex.exe",
+                "version": "0.162.0",
+                "desktop_app": true
+              },
+              "models": [
+                {
+                  "id": "gpt-6-luna",
+                  "model": "gpt-6-luna",
+                  "display_name": "GPT-6 Luna",
+                  "description": "",
+                  "is_default": true,
+                  "default_reasoning_effort": "low",
+                  "reasoning_efforts": [
+                    {
+                      "effort": "low",
+                      "description": ""
+                    }
+                  ]
+                }
+              ],
+              "idle_compaction": {
+                "on": true,
+                "after_minutes": 50,
+                "min_tokens": 100000
+              },
+              "change": {
+                "into": true,
+                "started_at": "2026-10-11T12:00:00Z",
+                "steps": [
+                  {
+                    "step": {
+                      "step": "program"
+                    },
+                    "state": {
+                      "state": "done"
+                    }
+                  },
+                  {
+                    "step": {
+                      "step": "files",
+                      "changed": [
+                        "C:/Users/me/.codex/config.toml"
+                      ]
+                    },
+                    "state": {
+                      "state": "done"
+                    }
+                  },
+                  {
+                    "step": {
+                      "step": "check",
+                      "scope": "effective Codex features"
+                    },
+                    "state": {
+                      "state": "failed",
+                      "reason": "still enabled: shell_tool"
+                    }
+                  }
+                ],
+                "end": {
+                  "end": "done",
+                  "at": "2026-10-11T12:00:00Z",
+                  "workbench": true,
+                  "leftovers": [
+                    "AGENTS.md.old is still in use"
+                  ],
+                  "kept": [
+                    {
+                      "location": "AGENTS.md",
+                      "reason": "changed since apply; left untouched"
+                    }
+                  ]
+                }
+              },
+              "drift": {
+                "kind": "changed",
+                "location": "C:/Users/me/.codex/AGENTS.md",
+                "reason": "the fastctx block differs from the recorded bytes"
+              },
+              "workbench": true,
+              "mine": {
+                "figure": 2200000000,
+                "week": 120,
+                "fable": 0,
+                "ends": "2026-10-11T12:00:00Z"
+              },
+              "pauses": [
+                {
+                  "subject": {
+                    "kind": "account",
+                    "hub": "w-0123456789abcdef",
+                    "account": "alice",
+                    "opened": "2026-10-11T12:00:00Z"
+                  },
+                  "version": 2,
+                  "paused": true,
+                  "since": "2026-10-11T12:00:00Z",
+                  "cause": {
+                    "kind": "event",
+                    "event": "ev-0123456789abcdef0123"
+                  }
+                }
+              ],
+              "auto_off": true
+            },
+            {
               "dir": "C:/Users/me/.codex",
               "default": true,
               "found": "default",
@@ -22438,6 +22934,15 @@
                 "reason": "the fastctx block differs from the recorded bytes"
               },
               "workbench": true,
+              "ledger": {
+                "codex_base": 2200000000,
+                "total": {
+                  "figure": 2170000000,
+                  "spent": 1080000000
+                },
+                "fable": 0,
+                "ends": "2026-10-11T12:00:00Z"
+              },
               "pauses": [
                 {
                   "subject": {
@@ -22536,6 +23041,20 @@
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
               },
+              "models": [
+                {
+                  "discovered": true,
+                  "id": "claude-opus-5-6",
+                  "model": "claude-opus-5-6",
+                  "display_name": "Opus 5.6",
+                  "description": "",
+                  "is_default": true,
+                  "default_reasoning_effort": "medium",
+                  "reasoning_efforts": [],
+                  "context_window": 1000000,
+                  "max_context_window": 1000000
+                }
+              ],
               "model_edits": {
                 "removed": [
                   "claude-haiku-4-5-20251001"
@@ -22543,6 +23062,10 @@
                 "added": [
                   "deepseek-flash"
                 ]
+              },
+              "model_discovery": {
+                "last_success": "2026-10-11T12:00:00Z",
+                "issue": "timeout"
               },
               "change": {
                 "into": true,
@@ -22594,6 +23117,20 @@
                 "path": "/home/me/.local/bin/claude",
                 "desktop_app": false
               },
+              "models": [
+                {
+                  "discovered": true,
+                  "id": "claude-opus-5-6",
+                  "model": "claude-opus-5-6",
+                  "display_name": "Opus 5.6",
+                  "description": "",
+                  "is_default": true,
+                  "default_reasoning_effort": "medium",
+                  "reasoning_efforts": [],
+                  "context_window": 1000000,
+                  "max_context_window": 1000000
+                }
+              ],
               "model_edits": {
                 "removed": [
                   "claude-haiku-4-5-20251001"
@@ -22601,6 +23138,10 @@
                 "added": [
                   "deepseek-flash"
                 ]
+              },
+              "model_discovery": {
+                "last_success": "2026-10-11T12:00:00Z",
+                "issue": "timeout"
               },
               "change": {
                 "into": true,
@@ -27022,6 +27563,49 @@
           "input": 300,
           "output": 150
         }
+      },
+      {
+        "reply": "agent_calls",
+        "rows": [
+          {
+            "codex_rate": {
+              "rates": [
+                8000,
+                400,
+                40000
+              ],
+              "multiplier": 1,
+              "speed_tenths": 20
+            },
+            "cursor": {
+              "at": "2026-10-20T12:00:00Z",
+              "key": "subscription-call"
+            },
+            "who": null,
+            "model": "gpt-6.3-astra",
+            "effort": "medium",
+            "tokens": {
+              "input": 100,
+              "output": 50
+            },
+            "usd": 5600,
+            "source": "main",
+            "agent": null,
+            "timing": {
+              "started_at": "2026-10-20T12:00:00Z",
+              "first_at": "2026-10-20T12:00:00Z",
+              "ended_at": "2026-10-20T12:00:00Z",
+              "approximate": false
+            },
+            "outcome": "completed",
+            "phase": "finished",
+            "conversation": "codex-abcd",
+            "turn": "turn-one"
+          }
+        ],
+        "next": null,
+        "total": 1,
+        "size": 50
       }
     ],
     "remote_calls": [

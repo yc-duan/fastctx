@@ -22,6 +22,7 @@ pub mod compacted;
 mod content;
 mod context;
 pub mod control;
+pub mod discovery;
 pub mod ending;
 pub mod exchange;
 pub mod lifecycle;

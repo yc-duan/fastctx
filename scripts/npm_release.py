@@ -1,4 +1,4 @@
-"""Publish the verified npm artifact from a stable release's successful build."""
+"""Publish the verified npm artifact from the matching successful build."""
 
 import argparse
 import base64
@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from package import LEGAL, ROOT, TARGETS, VERSION
+from package import LEGAL, NPM_BETA, ROOT, TARGETS, VERSION, npm_readme
 
 REGISTRY = 'https://registry.npmjs.org'
 ROOTS = ('codex-fastctx', 'fastctx')
@@ -36,7 +36,12 @@ def packages(directory):
             metadata = json.load(archive.extractfile('package/package.json'))
             if metadata.get('name') != name or metadata.get('version') != VERSION:
                 raise ValueError(f'{path} belongs to another package or version')
+            expected_tag = 'beta' if '-' in VERSION else 'latest'
+            if metadata.get('publishConfig') != {'access': 'public', 'tag': expected_tag} or 'scripts' in metadata:
+                raise ValueError(f'{path} has unexpected publication settings')
             if name in ROOTS:
+                if archive.extractfile('package/README.md').read() != npm_readme():
+                    raise ValueError(f'{name} contains a different README')
                 if metadata.get('optionalDependencies') != expected or metadata.get('bin') != {'fastctx': 'launcher.js'}:
                     raise ValueError(f'Unexpected launcher configuration for {name}')
                 executable = 'package/launcher.js'
@@ -67,69 +72,124 @@ def packages(directory):
     return ready
 
 
-def stable(version):
-    if not re.fullmatch(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', version):
-        raise ValueError(f'Expected a stable release version, got {version}')
-    return tuple(map(int, version.split('.')))
+def release_key(version):
+    """Order exactly the release forms we ship, including beta.9 before beta.10."""
+    number = r'(0|[1-9][0-9]*)'
+    match = re.fullmatch(r'\.'.join([number] * 3) + r'(?:-beta\.' + number + r')?', version)
+    if not match:
+        raise ValueError(f'Invalid release version: {version}')
+    major, minor, patch, beta = match.groups()
+    return int(major), int(minor), int(patch), beta is None, int(beta or 0)
 
 
-def already_published(name, integrity):
+def channel():
+    release_key(VERSION)
+    if '-' not in VERSION:
+        return 'latest'
+    return 'beta' if VERSION == NPM_BETA else ''
+
+
+def publication_tag():
+    tag = channel()
+    if not tag:
+        raise ValueError(f'{VERSION} is not selected for npm publication')
+    return tag
+
+
+def public_metadata(name):
     route = quote(name, safe='@')
     try:
         with urlopen(f'{REGISTRY}/{route}', timeout=30) as response:
-            metadata = json.load(response)
+            return json.load(response)
     except HTTPError as error:
         if error.code == 404:
             raise ValueError(
-                f'{name} has no public registry metadata. Its first version must be published '
-                'by its owner before configuring trusted publishing. See packages/README.md.'
+                f'{name} has no public registry metadata. Its owner must first publish the verified '
+                f'{VERSION} tarball with --tag {publication_tag()} and configure trusted publishing. '
+                'See packages/README.md.'
             ) from error
         raise
-    latest = metadata.get('dist-tags', {}).get('latest')
-    if latest and stable(latest) > stable(VERSION):
-        raise ValueError(f'{name}@{latest} is already newer than {VERSION}')
+
+
+def check(name, integrity, tag):
+    """Return whether this artifact is live and the stable tag observed with it."""
+    metadata = public_metadata(name)
+    tags = metadata['dist-tags']
+    latest = tags.get('latest')
+    if latest and '-' in latest:
+        raise ValueError(f'{name} has a prerelease at latest: {latest}')
+    if latest and latest not in metadata['versions']:
+        raise ValueError(f'{name} points to a missing stable version: {latest}')
+    if tag == 'beta' and not latest:
+        # A new native target may debut on beta. Established stable installs
+        # must still have a default, including when resuming a partial upload.
+        if name in ROOTS or any('-' not in version for version in metadata['versions']):
+            raise ValueError(f'{name} has no latest tag for stable installs')
+    for current_tag in {'latest', tag}:
+        value = tags.get(current_tag)
+        if value and release_key(value) > release_key(VERSION):
+            raise ValueError(f'{name} has a newer {current_tag} version: {value}')
     current = metadata['versions'].get(VERSION)
     if current is None:
-        return False
+        if tags.get(tag) == VERSION:
+            raise ValueError(f'{name} points to a missing {VERSION}')
+        return False, latest
     if current['dist']['integrity'] != integrity:
         raise ValueError(f'{name}@{VERSION} is occupied by different bytes')
-    if latest != VERSION:
-        raise ValueError(f'{name}@{VERSION} is published but latest is {latest}')
-    return True
+    if tags.get(tag) != VERSION:
+        raise ValueError(f'{name}@{VERSION} is published but {tag} is {tags.get(tag)}')
+    return True, latest
 
 
 def pending(ready):
     """Check every name before uploading anything, including on a rerun."""
-    stable(VERSION)
-    return [name for name, (_, digest) in ready.items() if not already_published(name, digest)]
+    tag = publication_tag()
+    todo = {}
+    for name, (_, digest) in ready.items():
+        present, latest = check(name, digest, tag)
+        if not present:
+            todo[name] = latest
+    return todo
 
 
 def publish(ready):
     if os.environ.get('GITHUB_REF') != f'refs/tags/v{VERSION}':
-        raise ValueError('npm publication requires the matching stable version tag')
-    for name in pending(ready):
+        raise ValueError('npm publication requires the matching version tag')
+    tag = publication_tag()
+    for name, latest in pending(ready).items():
         path, digest = ready[name]
         subprocess.run(['npm', 'publish', str(path.resolve()), '--registry', REGISTRY,
-                        '--access', 'public', '--tag', 'latest', '--ignore-scripts'], check=True)
+                        '--access', 'public', '--tag', tag, '--ignore-scripts'], check=True)
         # Both root names depend on every native package at this exact version.
         for attempt in range(8):
-            if already_published(name, digest):
+            visible, after = check(name, digest, tag)
+            if tag == 'beta' and latest != after:
+                raise RuntimeError(f'{name}: latest changed from {latest} to {after} during beta publication')
+            if visible:
                 break
             time.sleep(2 + attempt)
         else:
             raise RuntimeError(f'{name}@{VERSION} has not become readable. Retry this job.')
+    if pending(ready):
+        raise RuntimeError('The published npm set is incomplete. Check the registry before retrying.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('directory', type=Path)
+    parser.add_argument('directory', type=Path, nargs='?')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--channel', action='store_true', help='Print the selected npm tag, or an empty line to skip npm')
     mode.add_argument('--publish', action='store_true')
-    mode.add_argument('--check-registry', action='store_true', help='Check the stable release against public metadata')
+    mode.add_argument('--check-registry', action='store_true', help='Check the release against public metadata')
     args = parser.parse_args()
+    if args.channel:
+        print(channel())
+        return
+    if not args.directory:
+        parser.error('a directory of tarballs is required')
     ready = packages(args.directory)
     if args.check_registry:
-        print(f'{len(pending(ready))} packages still need this version')
+        print(f'{len(pending(ready))} packages still need this version at {publication_tag()}')
     if args.publish:
         publish(ready)
     print(f'{"Published" if args.publish else "Verified"} {len(ready)} npm packages for {VERSION}')

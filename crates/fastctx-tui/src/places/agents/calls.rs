@@ -327,6 +327,13 @@ impl View for CallsPage {
             if !who.is_empty() {
                 said.push(who);
             }
+            if let Some(rate) = &call.codex_rate {
+                said.push(if rate.rates.is_some() {
+                    format!("×{} ×{}", rate.multiplier, f32::from(rate.speed_tenths) / 10.0)
+                } else {
+                    "—".to_string()
+                });
+            }
             let cost = call.usd.map(|usd| format!("   ${:.4}", usd.0 as f64 / 1_000_000.0)).unwrap_or_default();
             let role = if matches!(call.outcome, CallOutcome::Failed) { Role::Wrong } else { Role::Faint };
             let right = Line::from(vec![Span::styled(said.join(" · "), look.text(role)), Span::styled(cost, muted)]);

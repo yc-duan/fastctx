@@ -331,6 +331,11 @@ pub(crate) fn take_left(identifier: &str) {
 }
 
 #[cfg(desktop)]
+pub(crate) fn previous_version() -> Option<String> {
+    desktop::previous_version()
+}
+
+#[cfg(desktop)]
 mod desktop {
     use std::path::{Path, PathBuf};
 
@@ -507,6 +512,11 @@ mod desktop {
         if let Some(updated) = take(&marker) {
             *LEFT.lock() = Some(updated);
         }
+    }
+
+    /// Startup can report the previous app without consuming the installer's handoff.
+    pub(super) fn previous_version() -> Option<String> {
+        LEFT.lock().as_ref().filter(|record| record.to == env!("CARGO_PKG_VERSION")).map(|record| record.from.clone())
     }
 
     fn take(marker: &Path) -> Option<Updated> {

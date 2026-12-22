@@ -9,6 +9,7 @@ pub mod calls;
 pub mod change;
 mod check;
 pub mod login;
+mod model_menu;
 pub mod risk;
 pub mod sign_in;
 pub mod usage;
@@ -174,6 +175,9 @@ fn about(ctx: &Ctx, line: &Listed<'_>) -> Vec<Row> {
         let bench = if login.workbench { words.kit_on() } else { words.kit_off() };
         rows.push(crate::pages::field(ctx, words.agents_workbench(), vec![Span::styled(bench, look.text(Role::Text))]));
     }
+    if let Some(week) = codex_week(ctx, line) {
+        rows.push(crate::pages::field(ctx, words.usage_week(), week));
+    }
     if let Fact::Known { value: limits } = &login.limits {
         if line.agent.as_str() == "antigravity" {
             rows.push(Row::new(Line::from(Span::styled(
@@ -207,6 +211,35 @@ fn about(ctx: &Ctx, line: &Listed<'_>) -> Vec<Row> {
         }
     }
     rows
+}
+
+/// Use the existing reader projection without fetching a report for every login.
+fn codex_week(ctx: &Ctx, line: &Listed<'_>) -> Option<Vec<Span<'static>>> {
+    let login = line.login;
+    let (spent, amount) = if let Some(personal) = &login.mine {
+        let figure = personal.figure?.0 as f64;
+        let home = (!login.default).then_some(login.dir.as_path());
+        let (_, grant) = crate::reach::lent(ctx.world.as_ref()?, line.machine, &line.agent, home)?;
+        if personal.ends.is_some_and(|at| at <= ctx.now) {
+            return None;
+        }
+        (figure * f64::from(personal.week) / 1000.0, figure * f64::from(grant.share.unwrap_or(100)) / 100.0)
+    } else {
+        let ledger = login.ledger.as_ref()?;
+        ledger.codex_base?;
+        if ledger.ends.is_some_and(|at| at <= ctx.now) {
+            return None;
+        }
+        let total = ledger.total?;
+        (total.spent.0 as f64, total.figure.0 as f64)
+    };
+    let part = spent / amount.max(1.0);
+    let mut values = bar(ctx, part.clamp(0.0, 1.0), 6);
+    values.push(Span::styled(
+        format!(" ≈{:.0}%  ${:.2} / ${:.2}", part * 100.0, spent / 1e6, amount / 1e6),
+        ctx.look.text(Role::Muted),
+    ));
+    Some(values)
 }
 
 /// Whose a login is, as far as it tells: the address, then the plan.
@@ -492,7 +525,8 @@ impl View for AgentsPage {
             } else if login.drift.is_some() {
                 vec![Span::styled(words.agents_drift(), look.text(Role::Accent))]
             } else {
-                fullest(ctx, line.agent.as_str(), &login.limits)
+                let reported = fullest(ctx, line.agent.as_str(), &login.limits);
+                if reported.is_empty() { codex_week(ctx, line).unwrap_or_default() } else { reported }
             };
             rows.push(Row::new(Line::from(left)).right(Line::from(right)).item(item));
         }

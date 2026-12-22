@@ -36,6 +36,25 @@ pub(super) fn canonical(home: Option<&Path>, homes: &[(PathBuf, bool)]) -> Optio
 }
 
 impl Link {
+    pub(super) async fn has_codex_budget(
+        &self,
+        machine: &MachineName,
+        account: &AccountName,
+        home: Option<&Path>,
+    ) -> Result<bool, String> {
+        if self.view().is_me(machine) {
+            return self.inner.node.codex_budget(home.map(Path::to_owned)).await;
+        }
+        let reply = Box::pin(self.inner.call(machine, account, Purpose::Look, RemoteCall::AgentLogins, None))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.message)?;
+        let RemoteReply::AgentLogins(logins) = reply else { return Ok(false) };
+        Ok(logins.codex.listed.iter().any(|login| {
+            login.codex_budget() && home.map_or(login.default, |dir| spelling(&login.dir) == spelling(dir))
+        }))
+    }
+
     pub(super) async fn login_homes(
         &self,
         machine: &MachineName,

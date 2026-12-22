@@ -180,6 +180,7 @@ pub(super) fn side(node: &crate::Node, context: &Context, kept: &Kept, agent: &A
                 Vec::new()
             },
             model_edits: None,
+            model_discovery: None,
             idle_compaction: None,
             change: None,
             drift: if connected { super::refresh::of(node, agent.name, &dir) } else { None },

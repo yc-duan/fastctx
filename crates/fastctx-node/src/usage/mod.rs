@@ -14,6 +14,7 @@ pub(crate) use checks_here::logins as login_checks;
 mod background;
 mod claude;
 mod codex;
+mod codex_price;
 pub(crate) use background::{background, live_usage};
 mod day_index;
 #[cfg(feature = "storage-drill")]
@@ -63,18 +64,27 @@ const WEEK_SECONDS: i64 = 7 * 24 * 60 * 60;
 
 #[derive(Default)]
 pub(crate) struct Usage {
+    prices: codex_price::Prices,
+    /// An unpriced reroute or subagent affects the running turn alone.
+    unpriced: Mutex<HashMap<ResidentId, String>>,
     books: Mutex<HashMap<PathBuf, Arc<open::Ledger>>>,
     failures: Mutex<HashMap<PathBuf, String>>,
     /// One lock for each login's check of its holds, by its ledger's name.
     enforcing: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     stopping: Mutex<std::collections::HashSet<(ResidentId, String)>>,
-    /// Each Claude Code login's ledger by when what its weeks came to is
+    /// Each metered login's ledger by when what its weeks came to is
     /// next due to be measured (`stir`).
     measuring: Mutex<HashMap<PathBuf, Timestamp>>,
     logins: Mutex<HashMap<ResidentId, PathBuf>>,
     legacy: Mutex<Option<HashMap<String, claude::Legacy>>>,
-    /// What was last told of each Claude Code login's week (`told`).
+    /// What was last told of each metered login's week (`told`).
     told: told::Told,
+}
+
+impl Usage {
+    pub(crate) fn open(world: &Path) -> Self {
+        Self { prices: codex_price::Prices::restore(world), ..Self::default() }
+    }
 }
 
 fn root(node: &Node) -> PathBuf {
@@ -122,7 +132,10 @@ pub(crate) fn set_expected(
     swing: Option<u8>,
 ) -> io::Result<()> {
     let path = ledger(node, agent, dir);
-    with_book(node, &path, |_| {
+    with_book(node, &path, |book| {
+        if agent == "codex" && book.subscription.is_none() {
+            return Err(io::Error::other("weekly shares require a supported ChatGPT subscription"));
+        }
         if let Some(swing) = swing {
             reckoning::set_swing(&path, swing)?;
         }
@@ -164,7 +177,7 @@ pub(crate) fn reset_usage(
 /// thread that may block, never two at once for a login, and not looked at
 /// again before it can be due.
 pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
-    if agent != "claude" {
+    if !matches!(agent, "claude" | "codex") {
         return;
     }
     let path = ledger(node, agent, dir);
@@ -176,13 +189,14 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
         // Taken while it is measured.
         due.insert(path.clone(), Timestamp::MAX);
     }
+    let agent = if agent == "claude" { "claude" } else { "codex" };
     let (node, dir) = (node.clone(), dir.to_path_buf());
     fastctx_platform::lasting::spawn(move || {
         let (node, path, dir) = (node.clone(), path.clone(), dir.clone());
         async move {
             let (working, at) = (node.clone(), path.clone());
             let measured = fastctx_platform::task::blocking(move || {
-                with_book(&working, &at, |book| reckoning::measure_due(&at, book, "claude", Timestamp::now()))
+                with_book(&working, &at, |book| reckoning::measure_due(&at, book, agent, Timestamp::now()))
             })
             .await;
             // Looked at again within the hour however long nothing is due: the
@@ -199,7 +213,7 @@ pub(crate) fn stir(node: &Arc<Node>, agent: &str, dir: &Path) {
             match measured {
                 // The week's figure may have moved: what holds those the login
                 // assists is looked at again.
-                Ok((_, true)) => after_reading(&node, "claude", &dir).await,
+                Ok((_, true)) => after_reading(&node, agent, &dir).await,
                 Ok(_) => {}
                 Err(error) => {
                     node.log.line(format_args!("measuring what the weeks of {} came to: {error}", path.display()))
@@ -239,7 +253,13 @@ pub(crate) async fn measurement(
             }
         }
     } else if about.host.agent.as_str() == "codex" {
-        codex::measured(node, &path, id, about, event)?
+        match codex::measured(node, &path, id, about, event) {
+            Ok(changed) => changed,
+            Err(error) => {
+                after_reading(node, "codex", &dir).await;
+                return Err(error);
+            }
+        }
     } else if about.host.agent.as_str() == crate::antigravity::HOST {
         antigravity::measured(node, &path, id, about, event)?
     } else {

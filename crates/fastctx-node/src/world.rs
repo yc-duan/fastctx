@@ -850,6 +850,17 @@ struct Handler {
 }
 
 impl fastctx_net::link::Node for Handler {
+    fn codex_budget(&self, home: Option<std::path::PathBuf>) -> BoxFuture<Result<bool, String>> {
+        let owner = self.node.clone();
+        Box::pin(async move {
+            let node = owner.upgrade().ok_or("the node is stopping")?;
+            let logins = crate::logins::here(&node).await.map_err(|e| e.message)?;
+            Ok(logins.codex.listed.iter().any(|login| {
+                login.codex_budget()
+                    && home.as_ref().map_or(login.default, |dir| crate::homes::same_dir(&login.dir, dir))
+            }))
+        })
+    }
     fn login_homes(&self, agent: &fastctx_types::AgentName) -> Result<Vec<(std::path::PathBuf, bool)>, String> {
         let node = self.node.upgrade().ok_or("the node is stopping")?;
         crate::logins::identities(&node, agent).map_err(|error| error.message)

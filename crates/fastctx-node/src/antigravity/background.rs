@@ -146,6 +146,7 @@ impl Work {
             _ => CallOutcome::Failed,
         };
         let charge = Charge {
+            service_tier: None,
             thread: self.agent.session().unwrap_or_default(),
             turn: Some(self.turn.clone()),
             sequence: 1,

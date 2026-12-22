@@ -18,10 +18,31 @@ pub struct ModelEdits {
     /// Rows of the World's table taken out, by full model id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
-    /// Model ids added, in the order they were added; offered after the
-    /// table's rows.
+    /// Model ids in insertion order. The picker may present them in a
+    /// different order based on the installed CLI and model versions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<String>,
+}
+
+/// The last matching probe. A failed retry can still have a useful catalog.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelDiscovery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_success: Option<jiff::Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<DiscoveryIssue>,
+}
+
+/// Keep diagnostics local. CLI output can contain private configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoveryIssue {
+    Missing,
+    Timeout,
+    Unsupported,
+    Invalid,
+    Denied,
+    Unavailable,
 }
 
 /// One change of a login's models.
@@ -34,6 +55,8 @@ pub enum ModelChange {
     Remove { model: String },
     /// Offers the World's own table again, as it comes.
     Reset,
+    /// Reread this login's CLI without modifying its list or preferences.
+    Refresh,
 }
 
 impl ModelEdits {
@@ -73,6 +96,7 @@ impl ModelEdits {
                 }
             }
             ModelChange::Reset => *self = Self::default(),
+            ModelChange::Refresh => return Err("a model refresh does not edit the list".to_owned()),
         }
         Ok(())
     }

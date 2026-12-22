@@ -532,8 +532,7 @@ pub(super) const KINDS: &[Registration] = &[
         GenericTombstone
     ),
     // Kept, not used in this release (design §28.52 52-0): there is no read
-    // position of a conversation to keep (the interface's `lastSeen` is its
-    // own device's). Not counted among the kinds synced.
+    // position of a conversation to keep. Not counted among the kinds synced.
     kind!(
         "account.read-position",
         Asset,

@@ -11,6 +11,24 @@ use fastctx_types::agents::Fact;
 use fastctx_types::logins::Identity;
 use serde_json::Value;
 
+/// A custom catalog or provider can advertise OpenAI model names without
+/// using the default subscription, even if it accepts a ChatGPT identity.
+pub fn subscription_provider(home: &Path) -> bool {
+    super::launch::read_config(home).is_ok_and(|config| {
+        let provider = super::provider::Provider::of(home, &config);
+        !provider.custom
+            && !provider.own_catalog
+            && config.get("model_providers").and_then(|v| v.get("openai")).is_none()
+            && config.get("openai_base_url").is_none()
+            && config
+                .get("profile")
+                .and_then(|p| p.as_str())
+                .and_then(|p| config.get("profiles")?.get(p))
+                .and_then(|p| p.get("openai_base_url"))
+                .is_none()
+    })
+}
+
 /// Who is logged in to the Codex home `home`, named as its app-server's
 /// `account/read` names it: how (`chatgpt`, `apiKey`, or as `auth.json`
 /// writes another way), and for a ChatGPT login the account's email and

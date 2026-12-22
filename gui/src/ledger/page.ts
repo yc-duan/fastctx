@@ -322,6 +322,7 @@ class AccountView {
     this.leavePage = true;
     this.check.close();
     this.sheet.dispose();
+    this.models.dismiss();
     this.first.stop();
     this.touched.disconnect();
     this.following?.();
@@ -414,6 +415,7 @@ class AccountView {
       || net.logins.some((login) => login.pending);
     const hold = this.first.hold(!this.failed && state.place.kind === "quota" && (waiting || loading));
     setNet({ ...net, unread: waiting || hold });
+    this.models.observe();
     draw();
   }
 
@@ -669,9 +671,15 @@ class AccountView {
         ?.accounts.hubs.find((hub) => hub.hub === this.holder(login).hub)?.assists
         .find((one) => one.account === person && one.machine === localName(machine) && one.agent === agent && sameHome(one.home, home));
       const same = !!kept && limitOf(kept, plateOf(login)) === limit;
+      if (agent === "codex" && (limit !== null || manages || kept?.share) &&
+          !options.store.world.peek()?.accounts.hubs.find((hub) => hub.hub === this.holder(login).hub)?.codex_budgets) {
+        throw new Error(t("请先更新本机与中枢，再设置 Codex 份额或共管。", "Update this device and hub to set Codex shares or managers."));
+      }
       const limits = same
         ? { ...(kept.weekly ? { weekly: kept.weekly } : {}), ...(kept.share ? { share: kept.share } : {}), ...(kept.daily ? { daily: kept.daily } : {}) }
-        : limit !== null
+        : agent === "codex"
+          ? (limit !== null || kept?.share ? { share: limit ?? 0 } : {})
+          : limit !== null
           ? // Dollars for a node that knows no shares; a share for one that does.
             { weekly: Math.round(((plateOf(login) * limit) / 100) * 1_000_000), share: limit, ...(kept?.daily ? { daily: kept.daily } : {}) }
           : {};
@@ -770,6 +778,7 @@ class AccountView {
         this.models.open({
           title: options.words.modelsOf(login.who),
           login: one,
+          current: () => this.recordOf(login).one,
           change: async (change) => {
             const record = await options.changeModels(machine, "claude", dir, change);
             this.took(record, machine);
@@ -867,7 +876,7 @@ class AccountView {
         const newest = this.seen.resets.get(login.id)?.find((made) => !made.undone);
         return newest ? reset(login, newest.id, null) : Promise.reject(new Error(t("没有可撤回的重置", "There is no reset to undo")));
       },
-      assist: (login, person, limit, until, manages, direct) => {
+      assist: async (login, person, limit, until, manages, direct) => {
         // The reader's own share, set by one who manages the login.
         const to = person === ME ? this.managing(login)?.account : person;
         if (!to) return Promise.reject(new Error(t("无权管理该机器的登录", "You cannot manage logins on this computer")));

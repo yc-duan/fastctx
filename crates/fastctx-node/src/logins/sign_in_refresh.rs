@@ -22,6 +22,7 @@ pub(super) fn ask(node: &Node) {
 /// Starts after recovery, asking for an initial pass as well as watching files.
 pub(crate) fn register(node: &Arc<Node>) {
     super::snapshot::register(node);
+    super::claude_catalog::register(node);
     passes::register(node, PASS, |node| async move {
         // Quota-only projections must not postpone the hourly full reading.
         super::snapshot::ask(&node);

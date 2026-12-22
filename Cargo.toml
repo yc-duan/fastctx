@@ -14,12 +14,16 @@ await_holding_invalid_type = "deny"
 pdf_oxide = { path = "vendor/pdf_oxide" }
 
 [workspace.package]
-version = "1.0.1-beta.35"
+version = "1.0.1-beta.36"
 edition = "2024"
 rust-version = "1.92"
 license = "Apache-2.0"
 repository = "https://github.com/yc-duan/fastctx"
 authors = ["yc-duan"]
+
+# Prereleases opt in individually. A version bump alone must never publish a beta to npm.
+[workspace.metadata.distribution]
+npm-beta = "1.0.1-beta.36"
 
 [workspace.dependencies]
 anyhow = "1"

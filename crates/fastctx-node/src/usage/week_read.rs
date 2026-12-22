@@ -116,7 +116,16 @@ pub(super) fn this_week(book: &Book, account: &Option<String>, week: Week) -> Op
             .filter(|(at, _)| *at >= first && *at < last)
             .fold(Usd::ZERO, |sum, (_, usd)| sum.saturating_add(*usd))
     };
-    let (spent, rise) = rose(&read.points, spent_between);
+    let points = match book.subscription {
+        Some(plan) => {
+            let start = read.points.partition_point(|(t, _)| *t < plan.since);
+            let stop =
+                read.points[start..].iter().position(|(_, u)| *u >= 1000).map_or(read.points.len(), |n| n + start);
+            &read.points[start..stop]
+        }
+        None => &read.points[..],
+    };
+    let (spent, rise) = rose(points, spent_between);
     (rise > 0).then_some((spent, rise))
 }
 
