@@ -112,24 +112,27 @@ def public_metadata(name):
 
 
 def check(name, integrity, tag):
-    """Return whether this artifact is live and the stable tag observed with it."""
+    """Return whether this artifact is live and the default tag observed with it."""
     metadata = public_metadata(name)
+    versions = metadata['versions']
     tags = metadata['dist-tags']
     latest = tags.get('latest')
+    established = name in ROOTS or any('-' not in v for v in versions)
+    if latest and latest not in versions:
+        raise ValueError(f'{name} points to a missing default version: {latest}')
     if latest and '-' in latest:
-        raise ValueError(f'{name} has a prerelease at latest: {latest}')
-    if latest and latest not in metadata['versions']:
-        raise ValueError(f'{name} points to a missing stable version: {latest}')
-    if tag == 'beta' and not latest:
-        # A new native target may debut on beta. Established stable installs
-        # must still have a default, including when resuming a partial upload.
-        if name in ROOTS or any('-' not in version for version in metadata['versions']):
-            raise ValueError(f'{name} has no latest tag for stable installs')
+        # npm also assigns latest to a new native package's first beta.
+        # Exclude its staging placeholder and never let a later beta take that tag.
+        releases = set(versions) - {'0.0.0-stage'}
+        if established or not releases or latest != min(releases, key=release_key):
+            raise ValueError(f'{name} has a prerelease at latest: {latest}')
+    if tag == 'beta' and not latest and established:
+        raise ValueError(f'{name} has no latest tag for stable installs')
     for current_tag in {'latest', tag}:
         value = tags.get(current_tag)
         if value and release_key(value) > release_key(VERSION):
             raise ValueError(f'{name} has a newer {current_tag} version: {value}')
-    current = metadata['versions'].get(VERSION)
+    current = versions.get(VERSION)
     if current is None:
         if tags.get(tag) == VERSION:
             raise ValueError(f'{name} points to a missing {VERSION}')
@@ -160,14 +163,16 @@ def publish(ready):
         path, digest = ready[name]
         subprocess.run(['npm', 'publish', str(path.resolve()), '--registry', REGISTRY,
                         '--access', 'public', '--tag', tag, '--ignore-scripts'], check=True)
-        # Both root names depend on every native package at this exact version.
-        for attempt in range(8):
+        # npm can accept an upload minutes before the public registry serves it.
+        # Retry only the read before either launcher can depend on this version.
+        for attempt in range(25):
+            if attempt:
+                time.sleep(min(2 * attempt, 15))
             visible, after = check(name, digest, tag)
             if tag == 'beta' and latest != after:
                 raise RuntimeError(f'{name}: latest changed from {latest} to {after} during beta publication')
             if visible:
                 break
-            time.sleep(2 + attempt)
         else:
             raise RuntimeError(f'{name}@{VERSION} has not become readable. Retry this job.')
     if pending(ready):

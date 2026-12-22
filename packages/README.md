@@ -46,7 +46,9 @@ npm view @fastctx/linux-arm64@VERSION dist.integrity
 npm view @fastctx/linux-arm64 dist-tags
 ```
 
-Configure GitHub Actions as a trusted publisher on that package for `yc-duan/fastctx`, workflow `release.yml`, with direct `npm publish` permission. Check the first-use deadline and permissions on all eight packages. Repeat the registry check. A matching manual upload is skipped by the tag job.
+A successful upload can take several minutes to appear in the public registry. Wait for the version and integrity to match before proceeding. For a new platform, npm may assign both `beta` and `latest` to its first beta and add a temporary `0.0.0-stage` record. Leave that first default in place until the first stable release. Neither launcher nor any platform with a stable release may have a beta at `latest`.
+
+Configure GitHub Actions as a trusted publisher on that package for `yc-duan/fastctx`, workflow `release.yml`, with direct `npm publish` permission. Repeat the registry check. The tag job skips a matching manual upload, so that upload cannot validate the new publisher. Check the [first-use deadline](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry) and permissions again before the next npm release.
 
 ## Publish and resume
 
