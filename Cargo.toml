@@ -23,7 +23,7 @@ authors = ["yc-duan"]
 
 # Prereleases opt in individually. A version bump alone must never publish a beta to npm.
 [workspace.metadata.distribution]
-npm-beta = "1.0.1-beta.36"
+npm-beta = "1.0.1-beta.37"
 
 [workspace.dependencies]
 anyhow = "1"
