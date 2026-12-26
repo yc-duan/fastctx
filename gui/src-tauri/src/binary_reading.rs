@@ -17,7 +17,29 @@ pub async fn read_binary(
     path: String,
     progress: Option<Channel<ReadProgress>>,
 ) -> Result<tauri::ipc::Response, String> {
-    let mut reading = world.read_file(machine, ReadFileRequest { path, range: FileRange::All });
+    receive(world.read_file(machine, ReadFileRequest { path, range: FileRange::All }), progress, false).await
+}
+
+/// In particular a phone cannot open the path in another machine's receipt.
+/// Resolve the receipt at the source, just as when saving an original.
+#[fastctx_gui_command::command]
+pub(crate) async fn read_attachment_media(
+    shell: tauri::State<'_, crate::Shell>,
+    attachment: fastctx_types::attachments::AttachmentSource,
+    read: Option<String>,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    webview: tauri::Webview,
+) -> Result<tauri::ipc::Response, String> {
+    let stream = shell.world().read_attachment(attachment);
+    let reading = receive(stream, crate::held_reads::channel(&webview, progress), true);
+    shell.held_reads.hold(read, reading).await.unwrap_or_else(|| Err(crate::held_reads::LET_GO.into()))
+}
+
+async fn receive(
+    mut reading: fastctx_client::Reading,
+    progress: Option<Channel<ReadProgress>>,
+    media: bool,
+) -> Result<tauri::ipc::Response, String> {
     tell(reading.progress(), progress);
     let mut bytes = Vec::new();
     let mut capacity = 0;
@@ -26,6 +48,15 @@ pub async fn read_binary(
             // The header, and room for all the file: again from the start
             // when the read starts over.
             Read::Opened(info) => {
+                if media
+                    && (info.length > 64 * 1024 * 1024
+                        || !info
+                            .attachment
+                            .as_ref()
+                            .is_some_and(|a| a.media_type.starts_with("image/") || a.media_type.starts_with("audio/")))
+                {
+                    return Err("Use Save as to open this attachment outside the viewer".into());
+                }
                 let header = serde_json::to_vec(&info).map_err(|error| error.to_string())?;
                 let header_length = u32::try_from(header.len()).map_err(|error| error.to_string())?;
                 let length = usize::try_from(info.length).map_err(|error| error.to_string())?;
@@ -38,7 +69,12 @@ pub async fn read_binary(
                 bytes.extend_from_slice(&header_length.to_le_bytes());
                 bytes.extend_from_slice(&header);
             }
-            Read::Bytes(block) => bytes.extend_from_slice(&block),
+            Read::Bytes(block) => {
+                if block.len() > capacity.saturating_sub(bytes.len()) {
+                    return Err("The received bytes exceed the file length".into());
+                }
+                bytes.extend_from_slice(&block);
+            }
         }
     }
     if bytes.len() != capacity {

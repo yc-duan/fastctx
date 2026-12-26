@@ -20,7 +20,7 @@ use fastctx_net::file_read::Part;
 type Sender = mpsc::Sender<Result<Part, Failure>>;
 type Receiver = mpsc::Receiver<Result<Part, Failure>>;
 
-fn start(node: Arc<Node>, acting: Acting, machine: Option<Written>, request: ReadFileRequest) -> Receiver {
+pub(crate) fn start(node: Arc<Node>, acting: Acting, machine: Option<Written>, request: ReadFileRequest) -> Receiver {
     // At most one data-message payload waits between the file/network and
     // IPC. Slow interfaces therefore stop the producer instead of buffering.
     let (sender, receiver) = mpsc::channel(1);

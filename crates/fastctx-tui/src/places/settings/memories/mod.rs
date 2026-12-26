@@ -44,7 +44,7 @@ enum Came {
 }
 
 enum Edit {
-    Configure(Choice, Option<u64>, bool),
+    Configure(Box<Choice>, Option<u64>, bool),
     Entry(Option<u64>, Option<u64>),
     Export,
     Search,

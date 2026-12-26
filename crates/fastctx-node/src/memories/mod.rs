@@ -28,7 +28,9 @@ mod worker;
 pub(crate) use bridge::tool;
 pub(crate) use cache::{Libraries, follow};
 pub(crate) use context::{automatic, note, prepare, project, search};
-pub(crate) use source::served;
+pub(crate) use organize::instructions;
+pub(crate) use source::{authored_input, served};
+pub(crate) use upgrade::schema as heading_schema;
 
 use crate::Node;
 use fastctx_net::{
@@ -39,7 +41,7 @@ use fastctx_types::{
     MachineName, TownName,
     access::{Acting, HubAccount},
     memories::{Project, Settings},
-    residents::{About, Origin},
+    residents::About,
 };
 use jiff::Timestamp;
 use std::sync::Arc;
@@ -97,18 +99,18 @@ impl Library {
     }
 
     fn coordinator(&self) -> bool {
-        self.settings.runner.device == self.device() && self.runner()
+        self.settings.runner.worker() == self.device() && self.runner()
     }
 
     fn assigned(&self, scope: &str) -> bool {
-        self.settings.for_scope(scope).device == self.device()
+        self.settings.for_scope(scope).worker() == self.device()
     }
 
     fn runner(&self) -> bool {
         let view = self.link.view();
         view.me().is_some_and(|me| {
             let id = fastctx_net::storage::id(me);
-            self.settings.workers().any(|r| r.device == id)
+            self.settings.workers().any(|r| r.worker() == id)
                 && memories::private(&view, &self.account().account, &view.me)
         })
     }
@@ -134,7 +136,6 @@ impl Library {
     fn owns(&self, machine: &MachineName, about: &About) -> bool {
         if !about.world_managed()
             || about.side
-            || !matches!(about.origin, Origin::User)
             || about.born_at < self.owner.opened
             || !self.permits(machine, &about.acting)
         {

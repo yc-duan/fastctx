@@ -66,7 +66,7 @@ impl Assignment {
         {
             return None;
         }
-        memories::runner(&view, name, &self.settings.runner.device).map(|m| m.name.clone())
+        memories::runner(&view, name, self.settings.runner.worker()).map(|m| m.name.clone())
     }
 
     pub fn here(&self, link: &Link) -> bool {

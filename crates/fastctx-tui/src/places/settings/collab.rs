@@ -216,8 +216,7 @@ fn free_name(collab: &Collab, kind: Kind) -> String {
         .expect("a name not taken")
 }
 
-/// A new preset of `kind` in `login`: a scout quick and many at once,
-/// without the screen.
+/// A scout starts with a lighter effort and a higher parallel limit.
 fn fresh(collab: &Collab, kind: Kind, login: &Known) -> Callee {
     let scout = kind == Kind::Scout;
     let model = login.models.iter().find(|model| model.is_default).or(login.models.first());
@@ -229,7 +228,7 @@ fn fresh(collab: &Collab, kind: Kind, login: &Known) -> Callee {
         login: login.login.clone(),
         model: None,
         effort: quick.then(|| SCOUT_EFFORT.to_string()),
-        screen: !scout,
+        screen: true,
         at_once: scout.then(|| AtOnce::Most(NonZeroU32::new(SCOUT_AT_ONCE).expect("eight"))),
         preset: Some(Preset { kind, prompt: None, rules: String::new() }),
     }

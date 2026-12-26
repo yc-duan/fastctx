@@ -162,6 +162,36 @@ impl RemoteCall {
     /// What this call is (`Contract`).
     pub fn contract(&self) -> Contract {
         let contract = match self {
+            Self::Desktop {
+                request:
+                    crate::desktop::Control::Access { enabled: false, .. } | crate::desktop::Control::Withdraw { .. },
+                ..
+            }
+            | Self::DesktopWork {
+                operation:
+                    crate::desktop::Operation::Release { .. } | crate::desktop::Operation::Access { enabled: false },
+                ..
+            } => Contract { pool: Pool::Stop, ..Contract::CONTROL },
+            Self::Desktop { request: crate::desktop::Control::Access { .. }, .. }
+            | Self::DesktopWork { operation: crate::desktop::Operation::Access { .. }, .. } => Contract {
+                within: Some(Duration::from_secs(15)),
+                pool: Pool::Input,
+                max_request_bytes: 32 * 1024,
+                ..Contract::CHANGE
+            },
+            Self::Desktop {
+                request: crate::desktop::Control::Setup { .. } | crate::desktop::Control::InUse { .. },
+                ..
+            }
+            | Self::DesktopWork { operation: crate::desktop::Operation::Setup, .. } => {
+                Contract { within: Some(Duration::from_secs(12)), max_request_bytes: 32 * 1024, ..Contract::QUERY }
+            }
+            Self::Desktop { .. } | Self::DesktopWork { .. } => Contract {
+                within: Some(Duration::from_secs(45)),
+                pool: Pool::Long,
+                max_request_bytes: 32 * 1024,
+                ..Contract::CHANGE
+            },
             Self::Composer { request: crate::composer::Request::Read, .. } => Contract::QUERY,
             Self::Composer { request: crate::composer::Request::Mutate { mutation }, .. }
                 if matches!(
@@ -217,6 +247,9 @@ impl RemoteCall {
             Self::Collaboration { .. } => Contract { cancellable: true, ..Contract::ASKS_AGENT },
             Self::Timeline { request: crate::timeline_pages::TimelineAsk::Moved { .. } } | Self::Topics { .. } => {
                 Contract { held: false, ..Contract::QUERY }
+            }
+            Self::BackgroundTask { .. } => {
+                Contract { max_request_bytes: 32 * 1024, cancellable: true, ..Contract::STREAM }
             }
             Self::ReviewGoal { .. } => Contract { max_request_bytes: 32 * 1024, ..Contract::START },
             Self::MemorySource { .. } => Contract::QUERY,
@@ -468,7 +501,8 @@ impl Call {
             Self::Timeline { .. } | Self::TimelinePreview { .. } | Self::Topics { .. } | Self::RemoteTopics { .. } => {
                 Leaving::Stop
             }
-            Self::ReadMedia { .. } | Self::FetchAttachment { .. } => Leaving::Stop,
+            Self::Desktop { .. } | Self::UseDesktop { .. } => Leaving::Finish,
+            Self::PrepareMedia { .. } | Self::ReadMedia { .. } | Self::FetchAttachment { .. } => Leaving::Stop,
             Self::PrepareCopies { .. } => Leaving::Finish,
             Self::Memory(crate::memory::MemoryCall::List { .. } | crate::memory::MemoryCall::Read { .. }) => {
                 Leaving::Stop
@@ -653,7 +687,10 @@ impl Call {
             Self::WorldNow { .. } | Self::WatchWorld { .. } => 32 * 1024 * 1024,
             // File requests, which also come in over local IPC.
             Self::FindFiles { request, .. } => file_search_bytes(request),
-            Self::ReadMedia { .. } | Self::Folders { .. } | Self::Thumbnail { .. } => 32 * 1024,
+            Self::Desktop { .. } | Self::UseDesktop { .. } => 32 * 1024,
+            Self::PrepareMedia { .. } | Self::ReadMedia { .. } | Self::Folders { .. } | Self::Thumbnail { .. } => {
+                32 * 1024
+            }
             Self::AttachmentThumbnail { .. } => 64 * 1024,
             Self::Lines { request, .. } => lines_bytes(request),
             Self::Saw { .. } => 2 * 1024 * 1024,

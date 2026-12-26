@@ -498,7 +498,7 @@ export interface EndAssistWords {
 const zhEndAssist: EndAssistWords = {
   endAssistTitle: (to) => `结束对 ${to} 的协助`,
   endAssistWhat: (to) =>
-    `结束后 ${to} 不能再用这个登录。${to} 借这个登录开过的会话，会从这台机器和中枢上删除，无法撤销。同事会话、和别人共用的会话会保留，并列出来供你处理。`,
+    `结束后 ${to} 不能再用这个登录。${to} 借这个登录开过的会话，会从这台机器和中枢上删除，无法撤销。派生代理会话和共享会话会保留，并列出来供你处理。`,
   endAssistGo: "结束并删除",
   endedAssist: (to) => `已结束对 ${to} 的协助，${to} 的会话正在删除`,
   endAssistStale: "这里看不到这份协助的凭据，请刷新后再结束",
@@ -507,7 +507,7 @@ const zhEndAssist: EndAssistWords = {
 const enEndAssist: EndAssistWords = {
   endAssistTitle: (to) => `Stop assisting ${to}`,
   endAssistWhat: (to) =>
-    `${to} will no longer use this login. The conversations ${to} opened with it are deleted from this machine and the hub; this cannot be undone. Colleague conversations, and ones shared with others, are kept and listed for you.`,
+    `${to} will no longer use this login. The conversations ${to} opened with it are deleted from this machine and the hub; this cannot be undone. Delegated agent conversations, and ones shared with others, are kept and listed for you.`,
   endAssistGo: "Stop and delete",
   endedAssist: (to) => `Stopped assisting ${to}; their conversations are being deleted`,
   endAssistStale: "This assistance's grant is not shown here; refresh, then end it",

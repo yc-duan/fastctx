@@ -2,6 +2,8 @@
 // conversation itself in a region that scrolls on its own, and the words
 // the user is about to send, always at the foot.
 
+import { ComputerUse } from "./computer-use";
+import { ReuseMedia } from "./generated/reuse";
 import { FailedDeliveries } from "./failed-deliveries";
 import { keepChoice } from "../app/model-memory";
 import { layerOpened } from "../app/back";
@@ -43,12 +45,12 @@ import { SideParts } from "../side/parts";
 import type { Address } from "../world/wire";
 import type { SideSeams } from "../side/seams";
 import type { ForkFrom } from "./fork-card";
-import type { AgentActivity, AgentWindow, MachineName, Tool } from "../world/events";
+import type { AgentActivity, AgentWindow, MachineName } from "../world/events";
 import { Pictures, type PictureSeams } from "./pictures";
 import type { HeldRead } from "../world/reads";
 import { glyph } from "./glyphs";
 import type { Conversation, Held } from "./conversation";
-import type { Entry, Gap } from "./model";
+import type { Gap } from "./model";
 import { escape, render } from "./prose";
 import { shownOf, skillsHtml } from "./said";
 import { Finder } from "./find";
@@ -56,20 +58,19 @@ import { TimelineFind } from "./timeline-find";
 import { FarFind } from "./find-far";
 import { contextOf, type ModelRequest } from "./requests";
 import { UsageBadge, ring } from "./usage-badge";
-import { UsagePop } from "./usage-pop";
-import { ContextSheet } from "./context-sheet";
-import type { CallSpan } from "./context-steps";
+import { UsageSheet } from "./usage/sheet";
+import type { ToolCall } from "../world/conversation-usage";
 import { headline } from "./tool";
 import { ConversationView, gone, modelName } from "./view";
-import { glideSent, type Glide } from "./sent-glide";
-import { ReaderScroll, remaining } from "./reader-scroll";
+import { ReadingTail } from "./reading-tail";
+import { ReadingVisit } from "./reading-visit";
+import { ReaderScroll } from "./reader-scroll";
 import { detailOf } from "../app/problem";
 import { standsUnder } from "./landing";
 import { QueueShelf } from "./queue-shelf";
 import { DraftFit } from "./fit-draft";
-import { Popover } from "./popover";
-import { Steady } from "../app/steady";
 import { composing } from "../typing";
+import { sends } from "../send-key";
 import { limitComposerInput } from "./composer/limit";
 import { missingCharacter, recoverable } from "./composer/errors";
 import { textareaText } from "./composer/characters";
@@ -290,10 +291,6 @@ const GAP_SLOWEST = 12;
  *  is read again, at the most: past that, it is drawn as it stands. */
 const HOLD_AT_MOST_MS = 4000;
 
-/** How long after a send the words sent are looked for to glide into place:
- *  words that wait in a queue instead are not, coming later. */
-const SENT_WITHIN_MS = 4000;
-
 export class ConversationPage {
   readonly element: HTMLElement;
   private view: ConversationView;
@@ -302,14 +299,8 @@ export class ConversationPage {
   /** The conversation's measure in the input's row, and what opens from
    *  it; where the host offers no controls, the context's share alone. */
   private badge: UsageBadge | null = null;
-  private usagePop: UsagePop | null = null;
-  /** Its button opens it and closes it; a press outside closes it, as the
-   *  model's panel does; it keeps the size it opened at. */
-  private usagePopover: Popover | null = null;
-  private usageSteady: Steady | null = null;
-  private steps: ContextSheet | null = null;
-  /** What the open pop-up was last drawn from. */
-  private usageDrawn = "";
+  private usageSheet: UsageSheet | null = null;
+  private computer?: ComputerUse;
   private input: HTMLTextAreaElement;
   private fitter: DraftFit;
   private readonly queueShelf: QueueShelf;
@@ -319,15 +310,14 @@ export class ConversationPage {
   private readonly keepLatest: ResizeObserver;
   private name: HTMLElement;
   private readonly reader: ReaderScroll;
-  private following = true;
-  /** Where what is shown ends, beneath the newest. */
-  private room: HTMLElement;
-  /** Pick up a local send after both the message and the composer are laid out. */
-  private placement: { until: number; top: number; height: number } | null = null;
+  private readonly tail: ReadingTail;
+  private readonly visit: ReadingVisit;
+  private readonly latest: HTMLButtonElement;
+  private readonly room: HTMLElement;
   private sentKey: string | null = null;
-  /** Words just sent gliding into place: the view keeps to its glide rather
-   *  than to the foot until it ends (`sent-glide.ts`). */
-  private glide: Glide | null = null;
+
+  private get following(): boolean { return this.tail.following; }
+
   /** A stop was asked for, its turn has not ended, and its host has not
    *  ended it within `STOP_OVERDUE_MS`: only then is the turn said to go on,
    *  with a way to stop it again. */
@@ -402,7 +392,7 @@ export class ConversationPage {
         ${someone.assistFrom ? `<span class="who-home">${glyph("machine", 14)}<span>${escape(words.assistFrom(someone.assistFrom))}</span></span>` : ""}
         <span class="who-state" hidden></span>
       </div>`,
-        `<button class="icon-button view-steps" type="button" aria-pressed="false" aria-label="${escape(words.viewSteps)}" title="${escape(words.viewSteps)}">${glyph("steps", 18)}</button><button class="icon-button find-toggle" type="button" aria-label="${escape(words.find.find)}" title="${escape(words.find.find)}">${glyph("search", 18)}</button>${
+        `${options.controls && markOf(someone.agent) === "codex" && !someone.assistFrom && someone.heldByWorld !== false ? ComputerUse.button(words.english) : ""}<button class="icon-button view-steps" type="button" aria-pressed="false" aria-label="${escape(words.viewSteps)}" title="${escape(words.viewSteps)}">${glyph("steps", 18)}</button><button class="icon-button find-toggle" type="button" aria-label="${escape(words.find.find)}" title="${escape(words.find.find)}">${glyph("search", 18)}</button>${
           options.manage
             ? `<button class="icon-button talk-menu-toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${escape(options.manage.words.more)}">${glyph("more", 20)}</button>`
             : ""
@@ -416,10 +406,10 @@ export class ConversationPage {
         <p class="composer-paused" hidden></p>
         <div class="composer-extras"><div class="queue-shelf"><div class="queue-content"><div class="composer-queue"></div></div></div></div>
         <form class="composer">
-          <div class="composer-menus"><div class="composer-menu usage-pop" hidden></div><div class="composer-menu said-pop" role="dialog" hidden></div><div class="jobs-pop" role="dialog" hidden></div></div>
+          <div class="composer-menus"><div class="composer-menu said-pop" role="dialog" hidden></div><div class="jobs-pop" role="dialog" hidden></div></div>
           <div class="composer-confirm" hidden></div>
           <div class="composer-tray"></div>
-          <div class="composer-field"><span class="composer-picked" hidden></span><textarea rows="1" enterkeyhint="send" placeholder="${escape(words.sendPlaceholder(someone.agent))}" aria-label="${escape(words.sendPlaceholder(someone.agent))}"></textarea></div>
+          <div class="composer-field"><span class="composer-picked" hidden></span><textarea rows="1" enterkeyhint="enter" placeholder="${escape(words.sendPlaceholder(someone.agent))}" aria-label="${escape(words.sendPlaceholder(someone.agent))}"></textarea></div>
           <p class="composer-text-note" role="status" hidden></p>
           <div class="composer-row">
             <div class="composer-tools"><button class="icon-button composer-attach" type="button" hidden></button><input class="composer-pick" type="file" multiple hidden><input class="composer-shot" type="file" accept="image/*" capture="environment" hidden><button class="composer-chip" type="button" hidden></button><button class="composer-jobs" type="button" hidden></button></div>
@@ -483,6 +473,8 @@ export class ConversationPage {
         } finally { this.findingPosition -= 1; }
       }, () => this.finder.refresh(), () => this.view.searchKnown());
     this.scroller.before(this.finder.element);
+    const computer = this.element.querySelector<HTMLButtonElement>(".cua-toggle");
+    if (computer) this.computer = new ComputerUse(computer, options.conversation, words.english);
     this.element.querySelector(".find-toggle")!.addEventListener("click", () => (this.finder.open ? this.finder.close() : this.finder.show()));
     this.element.querySelector(".view-steps")!.addEventListener("click", () => this.toggleSteps());
     document.addEventListener("keydown", this.findKey);
@@ -530,10 +522,6 @@ export class ConversationPage {
     phoneWide.addEventListener("change", this.placeDial);
     if (options.controls) {
       this.badge = new UsageBadge(this.context, options.controls.words.usage);
-      const usagePop = this.element.querySelector<HTMLElement>(".usage-pop")!;
-      this.usagePop = new UsagePop(usagePop, options.controls.words.usage, () => this.openSteps());
-      this.usageSteady = new Steady(usagePop);
-      this.usagePopover = new Popover(usagePop, this.context, () => this.usageSteady?.free());
     }
     this.input = this.element.querySelector("textarea")!;
     this.pickedChip = this.element.querySelector<HTMLElement>(".composer-picked")!;
@@ -573,11 +561,6 @@ export class ConversationPage {
         this.hideSaid();
         return;
       }
-      const pop = this.element.querySelector<HTMLElement>(".usage-pop")!;
-      if (event.key !== "Escape" || !this.usagePopover?.open) return;
-      const inside = pop.contains(document.activeElement) || document.activeElement === this.context;
-      this.usagePopover.hide();
-      if (inside) this.context.focus({ preventScroll: true });
     });
     if (options.attach) this.attaching(options.attach);
     if (options.composer) void this.share(options.composer);
@@ -603,13 +586,16 @@ export class ConversationPage {
       english: words.english,
       scroller: this.scroller,
       reading: () => this.readHistory(),
+      copyDenied: () => this.say(words.english ? "Could not copy. Select the text to copy it." : "无法写入剪贴板，请选中文字复制。"),
       following: () => this.following,
       // Words the user just sent glide into place at the foot.
+      departureRow: () => this.tail.departure,
       sent: (key) => { this.sentKey = key; },
       // Turns not held are read as the reader comes near them.
       near: (gap, side, explicit, into) => void this.fillGap(gap, side, explicit, into),
       here: options.here,
       residentMachine: someone.machine,
+      residentAddress: options.side?.self,
       agent: someone.agent,
       link: options.link,
       asks: controls && {
@@ -636,7 +622,30 @@ export class ConversationPage {
           : undefined,
       named: options.named,
     });
+    this.latest = this.element.querySelector<HTMLButtonElement>(".to-latest")!;
+    this.latest.addEventListener("click", () => this.toLatest());
+    this.tail = new ReadingTail(this.scroller, this.room, this.latest, this.view);
     this.view.watchOpening(false);
+    if (options.attach && options.controls) {
+      this.element.classList.add("can-reuse");
+      this.reuse = new ReuseMedia(main, words.english, {
+        file: file => {
+          if (!this.nodeTray && !this.tray) throw new Error(words.english ? "The draft is still opening." : "草稿还在打开。");
+          this.attachFiles([file]);
+        },
+        receipt: async file => {
+          if (this.session) await this.session.attach(file);
+          else if (this.tray && !this.openingComposer) this.tray.restore([file]);
+          else throw new Error(words.english ? "The draft is still opening." : "草稿还在打开。");
+        },
+        focus: words => {
+          if (this.left) return;
+          if (!this.input.value.trim() && !this.input.readOnly && !this.input.disabled) this.setWords(words);
+          this.input.focus();
+        },
+        failed: why => this.say(words.notDone(why), why, true),
+      });
+    }
     // The card at a fork's head goes back to where it came from.
     main.addEventListener("click", (event) => {
       const target = event.target as Element;
@@ -764,14 +773,11 @@ export class ConversationPage {
         this.update({ read: true });
       });
     };
-    this.latest = this.element.querySelector<HTMLButtonElement>(".to-latest")!;
-    this.latest.addEventListener("click", () => this.toLatest());
-    // The way back to each step's context, after one of its rows was
-    // opened here: the page as it was left.
+    // Return to the same tool list and scroll position after a jump.
     const back = this.element.querySelector<HTMLElement>(".steps-back")!;
     back.querySelector(".steps-back-go")!.addEventListener("click", () => {
       back.hidden = true;
-      this.openSteps(true);
+      this.usageSheet?.show(true);
     });
     back.querySelector(".steps-back-x")!.addEventListener("click", () => (back.hidden = true));
 
@@ -801,6 +807,13 @@ export class ConversationPage {
       this.fileMenu?.hide();
     });
     this.input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        if (!sends(event)) return;
+        if (event.repeat) {
+          event.preventDefault();
+          return;
+        }
+      }
       for (const menu of [this.fileMenu, this.commandMenu]) {
         if (menu?.key(event)) {
           event.preventDefault();
@@ -813,9 +826,7 @@ export class ConversationPage {
         this.pick(null);
         return;
       }
-      // Enter sends where there is a keyboard; on a touch screen it is a new
-      // line, and the button sends.
-      if (event.key === "Enter" && !event.shiftKey && !composing(event) && !matchMedia("(pointer: coarse)").matches) {
+      if (event.key === "Enter") {
         event.preventDefault();
         this.submit();
       }
@@ -824,116 +835,83 @@ export class ConversationPage {
     // being answered) keeps the newest in view while the reader follows.
     // The region itself shrinks when the composer grows (an attachment, a
     // longer draft): the same holds.
+    this.visit = new ReadingVisit(this.scroller, () => {
+      const place = this.following ? null : this.view.anchor();
+      this.sentKey = null;
+      this.tail.stop();
+      this.reader.reset();
+      this.unhold();
+      this.view.hold(true);
+      this.latestRead++;
+      return place;
+    }, () => {
+      cancelAnimationFrame(this.frame);
+      this.render();
+    });
     this.keepLatest = new ResizeObserver(() => {
-      if (this.suspended || !this.scroller.clientHeight) return;
-      this.keepPosition();
+      if (this.visit.away || !this.scroller.clientHeight) return;
+      if (this.visit.waiting) { this.visit.arrive(); return; }
+      this.tail.place();
       this.reader.resized();
     });
     this.keepLatest.observe(main);
     this.keepLatest.observe(this.scroller);
     this.reader = new ReaderScroll(this.scroller, {
-      available: () => !this.suspended && !this.left && (!this.following || this.view.hasRows()),
+      available: () => !this.visit.away && !this.visit.waiting && (!this.following || this.view.hasRows()),
       following: () => this.following,
       release: () => this.letGo(),
       latest: () => this.toLatest(),
       moved: () => this.view.readerMoved(),
-      pause: () => this.readHistory(),
+      pause: () => this.readHistory(true),
       follow: () => {
-        // The reader already reached the edge. No jump, reread or second
-        // scroll is needed, even if earlier pages are still loading.
+        if (!this.view.atLatest()) return;
         this.latestRead++;
         this.wantedTurn = null;
-        this.following = true;
-        this.drawLatest();
+        this.tail.follow();
+        if (this.view.followTail()) this.update();
       },
       draw: () => {
         this.element.classList.toggle("scrolled", this.scroller.scrollTop > 0);
-        this.drawLatest();
+        // A browser clamp can dispatch scroll before ResizeObserver runs.
+        if (!this.following) this.tail.place();
       },
     });
   }
 
-  private readHistory(): void {
-    this.following = false;
-    this.placement = null;
-    this.glide?.stop();
-    this.drawLatest();
-  }
-
-  private keepPosition(): void {
-    if (this.following && !this.glide) this.scroller.scrollTop = this.scroller.scrollHeight;
-    this.drawLatest();
-  }
-
-  private latest: HTMLButtonElement;
-
-  private drawLatest(): void {
-    // Unloaded ranges have space in the transcript. Gaps above the reader
-    // do not imply there is anything below them.
-    const hidden = this.following || remaining(this.scroller) <= 48;
-    if (this.latest.hidden !== hidden) this.latest.hidden = hidden;
+  private readHistory(gesture = false): void {
+    if (!gesture) this.reader.select();
+    this.sentKey = null;
+    this.tail.pause();
   }
 
   /** Back to the newest: at once, however far, and following it from
    *  there, as the reader asked, until they move the view again. */
   private latestRead = 0;
-  /** A normal navigation must choose the tail before the first layout.
-   * A retained page may still have an anchor and an outstanding history lookup. */
-  enterLatest(): void {
-    this.latestRead++;
+  private followLatest(): void {
     this.wantedTurn = null;
-    this.place = null;
-    this.placement = null;
+    this.latestRead++;
+    this.sentKey = null;
     this.reader.reset();
-    this.glide?.stop();
-    this.following = true;
-    this.unhold();
+    this.tail.follow();
+    this.view.followTail();
     this.forgetGaps();
     this.shownAgain();
-    this.update({read:true});
   }
 
   private toLatest(): void {
-    this.wantedTurn = null;
-    this.latestRead += 1;
-    this.placement = null;
-    this.reader.reset();
-    this.following = true;
+    this.followLatest();
     // A view held still while the reader's place is read again is let go
     // first, so the newest is drawn in the same frame as it is scrolled to,
     // rather than the held view scrolled to its empty end (codex-0fe83e04).
     this.unhold();
-    this.shownAgain();
-    this.glide?.stop();
     // The latest part is always held: there is nothing to read first.
     cancelAnimationFrame(this.frame);
     this.render();
-    this.scroller.scrollTop = this.scroller.scrollHeight;
-    this.drawLatest();
   }
 
-  /** Removing a queue row or clearing a draft can enlarge the viewport
-   * and clamp scrollTop before the bubble is laid out. Save its origin now. */
   private placeSent(): void {
-    this.placement = this.following && !this.reader.dragging
-      ? { until: performance.now() + SENT_WITHIN_MS, top: this.scroller.scrollTop, height: this.scroller.clientHeight }
-      : null;
-  }
-
-  private sent(key: string): void {
-    const placement = this.placement;
-    this.placement = null;
-    if (!placement || performance.now() > placement.until || !this.following || this.reader.dragging) return;
-    const words = this.view.elementOf(key);
-    if (!words) return;
-    this.glide?.stop();
-    // Declared first: a glide with nothing to move is done before it returns.
-    let glide: Glide | null = null;
-    glide = glideSent(this.scroller, this.room, words, placement, () => {
-      if (this.glide === glide) this.glide = null;
-      this.drawLatest();
-    });
-    this.glide = glide;
+    this.reader.sync();
+    if (!this.reader.dragging) this.tail.capture();
   }
 
   /** Reads the turns of a gap the reader came near, then draws them. */
@@ -1044,7 +1022,8 @@ export class ConversationPage {
     if (!latest) return;
     if (latest.end < this.trimmedAt) this.trimmedAt = 0;
     if (latest.end - latest.start <= LATEST_MOST || latest.end - this.trimmedAt <= LATEST_KEPT) return;
-    const reading = !this.following && this.place !== null && conversation.partOf(this.place.key) === latest;
+    const place = this.visit.place;
+    const reading = !this.following && place !== null && conversation.partOf(place.key) === latest;
     if (reading && !conversation.paged) return;
     this.trimming = true;
     this.trimmedAt = latest.end;
@@ -1110,6 +1089,10 @@ export class ConversationPage {
     }
     if (changed) this.update({ read: true });
   }
+  desktopStatus(active: boolean, revision?: number): void {
+    this.computer?.changed(active, revision);
+  }
+
   private trimming = false;
   /** Where the latest part ended when it was last cut, or tried. */
   private trimmedAt = 0;
@@ -1142,7 +1125,8 @@ export class ConversationPage {
     // Out of view, the conversation still grows: what it holds is bounded
     // as it comes, not when a frame is drawn, which a hidden window never
     // is; so in a hidden window, for a reader keeping to the newest.
-    if (!this.element.isConnected || (document.hidden && this.following)) this.boundAway();
+    if (!this.element.isConnected || this.visit.away) this.boundAway();
+    if (this.visit.away) return;
     if (!this.frame) this.frame = requestAnimationFrame(() => this.render());
   }
 
@@ -1157,8 +1141,20 @@ export class ConversationPage {
   private render(): void {
     if (!this.options.conversation.paged) this.finder.setScope(null);
     this.frame = 0;
-    if (!this.element.isConnected || this.holdingView) return;
-    this.view.update(this.read);
+    if (this.visit.away || !this.element.isConnected || !this.scroller.clientHeight || this.holdingView) return;
+    const arriving = this.visit.waiting;
+    const place = arriving ? this.visit.take() : null;
+    if (arriving) {
+      this.view.hold(false);
+      this.reader.rebase();
+      if (!place && !this.following && !this.wantedTurn) this.followLatest();
+    } else this.reader.sync();
+    // The last status line may disappear on a receipt even without a new
+    // bubble. Preserve the reader before the browser can clamp to that end.
+    if (!arriving && !this.following && !this.reader.dragging) this.tail.capture();
+    this.view.update(this.read || arriving, place && !this.following && !this.wantedTurn
+      ? { place, missing: () => this.followLatest() }
+      : undefined);
     (this.nodeQueue ?? this.queue).placed();
     this.firstPage.hidden = !this.options.conversation.openingPage || this.view.hasRows() || !!this.gone || !!this.away;
     this.read = false;
@@ -1170,12 +1166,9 @@ export class ConversationPage {
     this.drawAction();
     const failure = this.options.conversation.takeReadingFailure();
     if (failure) this.say(failure);
-    if (this.sentKey) {
-      this.queueShelf.flush();
-      this.sent(this.sentKey);
-      this.sentKey = null;
-    }
-    this.keepPosition();
+    this.queueShelf.flush();
+    this.tail.rendered(this.sentKey ? this.view.elementOf(this.sentKey) : null);
+    this.sentKey = null;
     this.bound();
   }
 
@@ -1214,49 +1207,29 @@ export class ConversationPage {
     this.side?.agents(conversation.agents());
   }
 
-  /** Where the reader was, kept while the page is out of view: following
-   *  the newest, or a block and how far down it they were. */
-  private place: { key: string; offset: number } | null = null;
   private suspended = false;
 
-  /** The page goes out of view and stays alive, its conversation still
-   *  followed. */
-  suspend(): void {
-    this.queueShelf.close();
-    this.reader.reset();
-    this.placement = null;
-    this.glide?.stop();
-    this.letGo();
-    this.view.stopOpening();
-    this.suspended = true;
-    if (this.element.isConnected) this.place = this.following ? null : this.view.anchor();
+  /** In a narrow split only the focused pane has a layout. */
+  covered(on: boolean): void {
+    this.visit.cover(on);
   }
 
-  /** The page is shown again, as it was left and as the conversation now
-   *  stands: where the reader was, if what they read is still held, else at
-   *  the newest. What they read is not read again first: the page stood
-   *  empty meanwhile, as long as that took, and a reader who had just sent
-   *  words was back in that wait each time they came (the user, 2026-11-20:
-   *  "每次进入一个会话…一直显示这个白屏…点一下这个滚动到最下方的这个按钮，
-   *  它里面内容一会马上出来…最简单的一个逻辑就是进入之后直接到最下面"). */
+  suspend(): void {
+    this.visit.park(true);
+    this.computer?.visible(false);
+    this.queueShelf.close();
+    this.view.stopOpening();
+    this.suspended = true;
+  }
+
   resume(): void {
     if (this.suspended) {
       this.view.watchOpening(true);
       this.suspended = false;
+      this.computer?.visible(true);
       void this.askOffers();
     }
-    // The desk wakes its pages before the shell mounts it. Restore only
-    // once the scroll region has its on-screen dimensions.
-    cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => {
-      this.render();
-      if (!this.element.isConnected) return;
-      if (this.following) this.scroller.scrollTop = this.scroller.scrollHeight;
-      // A reader whose view held nothing read as it was left has no place
-      // to go back to: they come to the newest, as where it is no longer
-      // held (codex-0fe83e04).
-      else if (!this.place || !this.view.restore(this.place)) this.toLatest();
-    });
+    this.visit.park(false);
   }
 
   /** What is held is read again (`conversation.ts`): the reader stays
@@ -1266,7 +1239,7 @@ export class ConversationPage {
   reopened(apply: () => void): void {
     // Out of view, where the reader stands is the page's to say as it is
     // shown again (`resume`).
-    if (this.suspended) {
+    if (this.visit.away || this.visit.waiting) {
       apply();
       this.update({ read: true });
       if (this.wantedTurn) this.bringTurn();
@@ -1394,7 +1367,7 @@ export class ConversationPage {
       cancelAnimationFrame(this.frame);
       this.render();
       this.view.bring(key);
-      this.drawLatest();
+      this.tail.place();
     };
     const held = first();
     if (held) return bring(held.key);
@@ -1446,16 +1419,19 @@ export class ConversationPage {
     clearTimeout(this.stopWatch);
     this.changes?.close();
     cancelAnimationFrame(this.frame);
+    this.visit.close();
     this.keepLatest.disconnect();
     this.reader.reset();
-    this.glide?.stop();
+    this.tail.stop();
     this.view.destroy();
     this.badge?.dispose();
     // What hears presses anywhere in the window goes with the page: it
     // would hold the page, and all it holds, for as long as the window.
     this.fitter.stop();
     this.queueShelf.dispose();
-    this.usagePopover?.dispose();
+    this.computer?.dispose();
+    this.reuse?.release();
+    this.usageSheet?.dispose();
     this.modelPanel?.dispose();
     this.jobs?.dispose();
     this.fileTabs?.leave();
@@ -1487,6 +1463,7 @@ export class ConversationPage {
   private session: ComposerSession | null = null;
   private sharedState: ComposerSessionState | null = null;
   private readonly unlimit: () => void;
+  private reuse?: ReuseMedia;
   private unbindShared: (() => void) | null = null;
   private nodeQueue: NodeQueue | null = null;
   private controlQueue: ControlQueue | null = null;
@@ -1547,13 +1524,18 @@ export class ConversationPage {
     this.nodeQueue = new NodeQueue(this.options.words.queue, this.options.attach?.words ?? null, session, say, this.options.attach?.stored??null, (id, text, attachments, sending) => {
       this.placeSent();
       this.onItsWay(id, text, attachments);
+      const key = this.onTheirWay.get(id);
+      if (key) this.sentKey = key;
       this.update();
       // The last local notification can precede the acknowledgement.
       // Reconcile with the latest snapshot after the local hold ends.
       const reconcile = (refused?: string) => {
         if (!this.left) this.showOnTheirWay(session.state.composer, refused);
       };
-      void sending.then(() => reconcile(), () => reconcile(id));
+      void sending.then((receipt) => {
+        if (key && receipt.delivery) this.options.conversation.named(key, receipt.delivery);
+        reconcile();
+      }, () => reconcile(id));
     }, this.options.words.english, this.textNote, (file) => this.openTextAttachment(file), this.pictures?.sent);
     this.queue.element.replaceWith(this.nodeQueue.element);
     // From now on the commands the node holds stand among the words.
@@ -1603,6 +1585,7 @@ export class ConversationPage {
   /** Shows words of the queue on their way as said, once each. */
   private onItsWay(id: string, text: string, attachments: readonly Attachment[]): void {
     if (this.onTheirWay.has(id) || this.departed.has(id)) return;
+    if (!this.following) this.placeSent();
     this.nodeQueue?.transfer();
     // The queue and what the agent heard come by two ways: words the agent
     // heard before the queue said they were going stand already.
@@ -1816,10 +1799,11 @@ export class ConversationPage {
     // as waiting to send; the node says once they go whether they queue.
     const connected = session.state.connected;
     const queued = connected && this.queues();
-    if (!queued && !recovered) this.placeSent();
+    if (!recovered) this.placeSent();
     const going = session.state.attachmentsOnTheirWay;
     const shown = (recovered?.attachments ?? (draft?.draft.attachments ?? []).filter((one) => !going.has(one.id))).map(sendingFile);
     let key = queued ? null : conversation.sending(text, here || null, shown);
+    if (key && !recovered) this.sentKey = key;
     if (key && !connected) conversation.sent(key, { state: "waiting", why: session.state.error?.message ?? "" });
     // Words that will wait for the turn to end are in the queue at once, as
     // sent from here, while the node of the conversation's machine takes
@@ -1863,8 +1847,10 @@ export class ConversationPage {
     const straightOn = () => {
       if (key || !waiting) return;
       this.placeSent();
+      this.nodeQueue?.transfer();
       waiting.done();
       key = conversation.sending(text, here || null, shown);
+      this.sentKey = key;
       conversation.settles(key, { again: sending.again, remove: withdraw });
       this.update();
     };
@@ -2002,12 +1988,13 @@ export class ConversationPage {
       this.sendShared(session, text);
       return;
     }
-    if (!this.options.conversation.busy() && this.released === null) this.placeSent();
+    this.placeSent();
     this.clear();
     // While a turn is under way, or a queued one is on its way, words wait
     // their turn instead of cutting into it.
     if (this.options.conversation.busy() || this.released !== null) {
       this.queue.add(text, attached);
+      this.update();
       return;
     }
     // Words the user sends while the queue waits on them: once their turn
@@ -2517,87 +2504,55 @@ export class ConversationPage {
     this.drawTurnActs();
   }
 
-  /** What the conversation has used, as its host says: its context, the
-   *  account's limits and when they reset, what it cost. */
+  /** Open immediately. The current account windows and the history
+   * report are independent reads, neither asks the provider. */
   private toggleUsage(): void {
-    const popover = this.usagePopover;
-    if (!popover) return;
-    if (popover.open) return popover.hide();
-    void this.showUsage(popover);
-  }
-
-  /** Opens the pop-up whole: what the host pushed since the page last
-   *  asked comes first, waited for a moment so the pop-up does not open
-   *  and then grow; nothing is read afresh from the provider for this. */
-  private async showUsage(popover: Popover): Promise<void> {
-    const asked = this.askOffers();
-    await Promise.race([asked, new Promise((done) => setTimeout(done, 150))]);
-    if (popover.open || !this.fillUsage()) return;
-    popover.show();
-    this.usageSteady?.hold();
-    void asked.then(() => {
-      if (popover.open) this.fillUsage();
-    });
-  }
-
-  /** Each step's context on a page of its own, over the conversation: what
-   *  the page holds of its requests and its calls (`context-sheet.ts`). A
-   *  call's row, or a step on the drawing, brings that call into view. */
-  private openSteps(again = false): void {
-    const controls = this.options.controls;
+    const { controls, conversation, words } = this.options;
     if (!controls) return;
-    this.usagePopover?.hide();
+    if (this.usageSheet?.open) return this.usageSheet.close();
     this.element.querySelector<HTMLElement>(".steps-back")!.hidden = true;
-    this.steps ??= new ContextSheet(controls.words.usage, (key) => {
-      if (this.view.openRow(key)) this.readHistory();
-      this.offerStepsBack();
-    });
-    const { conversation, words } = this.options;
-    const calls: CallSpan[] = [];
-    const tools = new Map<string, Extract<Entry, { kind: "tool" }>>();
-    for (const part of conversation.held()) {
-      for (const entry of part.fold.entries) {
-        if (entry.kind !== "tool") continue;
-        tools.set(entry.key, entry);
-        calls.push({ key: entry.key, item: entry.item, turn: entry.turn, ended: entry.ended?.at ?? null, size: returnedSize(entry.tool) });
-      }
-    }
-    this.steps.show(
-      {
-        requests: conversation.requests,
-        calls,
-        named: (key) => {
-          const entry = tools.get(key);
-          if (!entry) return null;
-          const line = headline(entry.tool, entry.ended, words, () => null, true);
-          return { glyph: line.glyph, action: line.action, object: line.object };
-        },
-      },
-      again,
-    );
+    this.usageSheet ??= new UsageSheet(conversation, controls.words.usage, words.english, () => ({
+      context: this.contextNow(conversation.requests), usage: this.offered?.usage ?? null, latest: conversation.requests,
+    }), (call, current) => this.openUsageCall(call, current));
+    this.usageSheet.show();
+    void this.askOffers();
   }
 
-  /** Over the composer, the way back to each step's context. */
+  private async openUsageCall(call: ToolCall, current: () => boolean): Promise<boolean> {
+    const { conversation } = this.options;
+    const epoch = conversation.readEpoch;
+    this.findingPosition++;
+    try {
+      const { place } = call;
+      if (place && !(await conversation.reachPosition(place))) return false;
+      if (this.left || !current() || epoch !== conversation.readEpoch) return false;
+      const key = place ? conversation.entriesAtPosition(place).find(entry => entry.kind === "tool")?.key : call.key;
+      if (!key) return false;
+      if (!this.stepsShown()) this.viewing("steps");
+      this.readHistory();
+      cancelAnimationFrame(this.frame);
+      this.render();
+      if (!this.view.openRow(key)) return false;
+      this.offerStepsBack();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.findingPosition--;
+    }
+  }
+
+  /** Return to the usage sheet without changing the reading anchor. */
   private offerStepsBack(): void {
     const controls = this.options.controls;
     if (!controls) return;
     const { usage } = controls.words;
     const back = this.element.querySelector<HTMLElement>(".steps-back")!;
-    back.querySelector(".steps-back-go span")!.textContent = usage.steps;
+    back.querySelector(".steps-back-go span")!.textContent = this.options.words.english ? "Tool calls" : "工具调用";
     const close = back.querySelector<HTMLElement>(".steps-back-x")!;
     close.setAttribute("aria-label", usage.close);
     close.title = usage.close;
     back.hidden = false;
-  }
-
-  /** Draws the usage pop-up from what the page holds. */
-  private fillUsage(): boolean {
-    if (!this.usagePop) return false;
-    const { conversation } = this.options;
-    const requests = conversation.requests;
-    const context = this.contextNow(requests);
-    this.usageDrawn = `${requests.length}:${requests[requests.length - 1]?.at}:${context?.used}`;
-    return this.usagePop.fill({ context, usage: this.offered?.usage ?? null, requests });
   }
 
   /** How much of the context is in use now: the host's latest report,
@@ -2817,7 +2772,7 @@ export class ConversationPage {
     if (command.source === "codex" && !given && !args) {
       if (command.name === "status" || command.name === "usage") {
         this.say("");
-        if (!this.usagePopover?.open) this.toggleUsage();
+        if (!this.usageSheet?.open) this.toggleUsage();
         return true;
       }
       if (command.name === "skills") {
@@ -3353,11 +3308,9 @@ export class ConversationPage {
     const used = this.contextNow(requests);
     if (this.badge) {
       this.badge.draw(used, requests);
-      // Without anything to measure, the limits still have a way in.
-      this.context.hidden = !this.badge.shows && !this.offered?.usage?.limits.length;
-      // The pop-up open follows each new request.
-      const pop = this.element.querySelector<HTMLElement>(".usage-pop")!;
-      if (!pop.hidden && this.usageDrawn !== `${requests.length}:${requests[requests.length - 1]?.at}:${used?.used}`) this.fillUsage();
+      // A host may report tool calls without sending token or limit figures.
+      this.context.hidden = !this.badge.shows && !this.offered?.usage?.limits.length && !conversation.hasTurns();
+      this.usageSheet?.changed();
     } else if (used && used.window) {
       const share = Math.min(1, used.used / used.window);
       const percent = Math.round(share * 100);
@@ -3409,10 +3362,4 @@ export class ConversationPage {
 function lasted(ms: number, words: Words): string {
   const minutes = Math.max(0, Math.round(ms / 60_000));
   return minutes < 60 ? words.minutes(minutes) : words.hours(Math.floor(minutes / 60), minutes % 60);
-}
-
-/** What a call returned to the model, in characters: its text, and about a
- *  page's worth for each picture. */
-function returnedSize(tool: Tool): number {
-  return tool.output.reduce((size, part) => size + (part.type === "text" ? part.text.length : 1_600), 0);
 }

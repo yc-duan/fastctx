@@ -1,82 +1,74 @@
-// Words just sent come into their place as the sheet beside a conversation
-// opens (`app/room.ts`): over one glide, the view is brought down to its foot,
-// what was there pushed up before them, and the words, their attachments with
-// them as one block, rise the rest of the way from below. One animation keeps
-// the time of both, so the scroll and the rise never part.
+import { msOf, onMotion, reducedMotion } from "../motion";
 
-import { msOf, reducedMotion } from "../motion";
-
-/** A glide under way. */
 export interface Glide {
-  /** Lets it go where it stands, as the reader takes the view. */
+  progress(): number;
   stop(): void;
 }
 
-/** Glides `scroller` from where it stands to its foot, `block`, the words
- *  just sent, rising whatever part of its height the scroll leaves; calls
- *  `done` once it stands at the foot or was let go. None where nothing is to
- *  move, the view put at its foot at once. */
+/** Animate the outgoing block, never a saved scrollTop. The owner of the
+ * viewport uses this same clock with the current, untransformed layout. */
 export function glideSent(
-  scroller: HTMLElement,
-  endMarker: HTMLElement,
-  block: HTMLElement,
-  before: { top: number; height: number },
+  block: HTMLElement | null,
+  end: HTMLElement,
+  rise: number,
+  draw: () => void,
   done: () => void,
 ): Glide | null {
-  const style = getComputedStyle(block);
-  const whole = reducedMotion() ? 0 : msOf(style.getPropertyValue("--glide"));
-  // A translated bubble may temporarily extend scrollHeight. Follow the
-  // untransformed layout, without feeding the animation back into itself.
-  const foot = () => Math.max(0, endMarker.offsetTop - scroller.clientHeight);
-  const target = foot();
-  // On a phone the last queued row can be taller than its bubble. Give
-  // that space back over the same glide instead of jumping down a row.
-  const released = Math.max(0, scroller.clientHeight - before.height);
-  const from = Math.min(target + released, Math.max(before.top, scroller.scrollTop));
-  const extra = Math.max(0, from - target);
-  const rise = Math.max(0, Math.round(block.getBoundingClientRect().height - Math.max(0, target - from)));
-  if (!whole || typeof block.animate !== "function" || (target - from < 1 && rise < 1)) {
-    scroller.scrollTop = scroller.scrollHeight;
-    done();
-    return null;
-  }
-  // As a transform, and its end heard as an event, as `room.ts` has it: an
-  // older system browser knows neither `translate` nor an animation's promise.
-  if (extra) endMarker.style.height = `${extra}px`;
-  if (scroller.scrollTop !== from) scroller.scrollTop = from;
-  const animation = block.animate([{ transform: `translateY(${rise}px)` }, { transform: "none" }], {
-    duration: whole,
+  // A newly queued message moves the composer, not a transcript bubble.
+  const clock = block ?? end;
+  if (reducedMotion() || typeof clock.animate !== "function") return null;
+  const style = getComputedStyle(clock);
+  const duration = msOf(style.getPropertyValue(block ? "--glide" : "--settle"));
+  if (duration <= 0) return null;
+  const animation = clock.animate(rise ? [{ transform: `translateY(${rise}px)` }, { transform: "none" }] : [], {
+    duration,
+    fill: "both",
     easing: style.getPropertyValue("--glide-easing").trim() || "ease",
   });
+  // Drive both effects from the same rendered frame. A compositor-only
+  // transform can get ahead of a busy main thread during reconciliation.
+  animation.pause();
+  animation.currentTime = 0;
+  let start: number | undefined;
   let frame = 0;
   let over = false;
-  const step = () => {
-    const progress = animation.playState === "finished" ? 1 : (animation.effect?.getComputedTiming().progress ?? 0);
-    // To the foot as it is now: the answer may be growing beneath already.
-    const end = foot();
-    const at = Math.round(from + (end - from) * progress);
-    if (extra) endMarker.style.height = `${Math.max(0, at - end)}px`;
-    // A smaller target can slow the glide, but must not reverse it.
-    if (scroller.scrollTop < at) scroller.scrollTop = at;
-    frame = requestAnimationFrame(step);
-  };
-  const end = () => {
+  const stop = () => {
     if (over) return;
     over = true;
     cancelAnimationFrame(frame);
-    if (extra) endMarker.style.height = "";
+    unlisten();
+    animation.oncancel = null;
+    animation.cancel();
+  };
+  const finish = () => {
+    if (over) return;
+    stop();
     done();
   };
-  frame = requestAnimationFrame(step);
-  animation.onfinish = () => {
+  const unlisten = onMotion(() => { if (reducedMotion()) finish(); });
+  const step = (time: number) => {
     if (over) return;
-    scroller.scrollTop = scroller.scrollHeight;
-    end();
+    start ??= time;
+    if (!end.isConnected || animation.playState === "idle" || time - start >= duration) return finish();
+    animation.currentTime = time - start;
+    draw();
+    frame = requestAnimationFrame(step);
   };
+  frame = requestAnimationFrame(step);
+  animation.oncancel = finish;
   return {
-    stop: () => {
-      animation.cancel();
-      end();
-    },
+    progress: () => animation.effect?.getComputedTiming().progress ?? 0,
+    stop,
   };
+}
+
+/** In history, only the portion already in view can arrive. Do not add
+ * any transformed overflow or move the transcript to reveal it. */
+export function showInPlace(block: HTMLElement, scroller: HTMLElement): void {
+  if (reducedMotion() || typeof block.animate !== "function") return;
+  const rect = block.getBoundingClientRect();
+  const view = scroller.getBoundingClientRect();
+  if (rect.top >= view.bottom || rect.bottom <= view.top) return;
+  const duration = msOf(getComputedStyle(block).getPropertyValue("--enter"));
+  if (duration > 0) block.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: "ease-out" });
 }

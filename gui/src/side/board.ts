@@ -20,6 +20,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { inShell, onComputer } from "../world/bridge";
 import type { Address } from "../world/wire";
 import type { Card } from "./shown";
+import type { PlanDraft } from "../plan/panel";
 
 /** What a board holds: one of the side's cards. The goal's is not one:
  *  its bar stands above the input. */
@@ -31,6 +32,17 @@ export interface FileAsked {
   machine: string;
   path: string;
   tab: "content" | "changes" | null;
+  selected?: boolean;
+}
+
+export interface EditorHandoff {
+  ticket: string;
+  draft: PlanDraft | null;
+}
+
+export interface Returning {
+  files: FileAsked[];
+  editor?: EditorHandoff | undefined;
 }
 
 /** Why a call failed, as it crosses between the windows. */
@@ -46,7 +58,7 @@ type Said =
   /** The desk shows this conversation no more: its boards shut. */
   | { kind: "bye"; talk: string }
   | { kind: "file"; board: string; file: FileAsked }
-  | { kind: "back"; board: string; files: FileAsked[] }
+  | ({ kind: "back"; board: string } & Returning)
   | { kind: "call"; board: string; id: number; method: string; args: unknown[] }
   | { kind: "reply"; board: string; id: number; value?: unknown; failure?: Failure }
   | { kind: "watch"; board: string; id: number; topic: string; args: unknown[] }
@@ -78,6 +90,7 @@ const CALL = 60_000;
  *  hears what is said, and who is told as boards come and go. */
 const standing = new Set<string>();
 const windows = new Map<string, Window>();
+const returning = new Map<string, number>();
 const hearers = new Set<(said: Said) => void>();
 const watchers = new Set<() => void>();
 
@@ -90,6 +103,9 @@ const talkOf = (board: string) => board.slice(board.indexOf(":") + 1);
 const say = (said: Said) => channel?.postMessage(JSON.stringify(said));
 
 function stands(key: string, there: boolean): void {
+  window.clearTimeout(returning.get(key));
+  returning.delete(key);
+  if (!there) windows.delete(key);
   if (standing.has(key) === there) return;
   if (there) standing.add(key);
   else standing.delete(key);
@@ -186,14 +202,6 @@ export function sendFile(address: Address, file: FileAsked, lost: () => void): b
   return true;
 }
 
-/** A board of this conversation was put back into the desk: the files it
- *  had open, to whoever shows the conversation. */
-export function onBack(heard: (of: (address: Address) => boolean, files: FileAsked[]) => void): void {
-  hearers.add((said) => {
-    if (said.kind === "back") heard((address) => talkOf(said.board) === talkKey(address), said.files);
-  });
-}
-
 /** Calls a card's window forward. */
 export function bringFront(address: Address, scope: Scope): void {
   const key = boardKey(address, scope);
@@ -206,7 +214,8 @@ export function bringFront(address: Address, scope: Scope): void {
 export function askBack(address: Address, scope: Scope): void {
   const key = boardKey(address, scope);
   say({ kind: "return", board: key });
-  window.setTimeout(() => stands(key, false), ANSWER);
+  window.clearTimeout(returning.get(key));
+  returning.set(key, window.setTimeout(() => stands(key, false), ANSWER));
 }
 
 /** What the desk's window answers and tells the boards of one
@@ -216,6 +225,8 @@ export interface Served {
   calls: Record<string, (board: string, ...args: never[]) => unknown>;
   /** Followed: told at once and as it changes, until its answer is called. */
   topics: Record<string, (board: string, tell: (...args: unknown[]) => void, ...args: never[]) => () => void>;
+  /** The owning conversation receives its pages even when another pane has focus. */
+  returned?(board: string, state: Returning): void;
   /** A board went: what was held for it is let go. */
   left?(board: string): void;
   /** Whether a failure says the thing asked for is not there. */
@@ -241,8 +252,10 @@ export function serve(address: Address, served: Served): () => void {
     // A board says it is here as it opens and whenever the desk asks who
     // is: what it follows by then stands. One reloaded said it went first;
     // a watch asked again under its number replaces the one before.
-    if (said.kind === "gone" || said.kind === "back") leave(board);
-    else if (said.kind === "call") {
+    if (said.kind === "gone" || said.kind === "back") {
+      leave(board);
+      if (said.kind === "back") served.returned?.(board, said);
+    } else if (said.kind === "call") {
       const { id, method, args } = said;
       const failed = (error: unknown) =>
         say({ kind: "reply", board, id, failure: { message: served.detail?.(error) ?? (error instanceof Error ? error.message : String(error)), gone: served.gone?.(error) ?? false } });
@@ -344,23 +357,29 @@ export class Remote {
  *  went as the window shuts; takes the files the desk sends, comes forward
  *  when called, goes `back` when asked back, and shuts when the desk shows
  *  its conversation no more. */
-export function standAs(address: Address, open: (file: FileAsked) => void, back: () => void): void {
+export function standAs(address: Address, open: (file: FileAsked) => void, back: () => Returning): void {
   if (!ONLY) return;
   const key = boardKey(address, ONLY);
   say({ kind: "here", board: key });
   hearers.add((said) => {
     if (said.kind === "who") say({ kind: "here", board: key });
     else if (said.kind === "bye") {
-      if (said.talk === talkKey(address)) shut();
+      if (said.talk === talkKey(address)) {
+        handedBack = true;
+        shut();
+      }
     } else if (said.board !== key) return;
     else if (said.kind === "file") {
       say({ kind: "got", board: key });
       open(said.file);
       window.focus();
     } else if (said.kind === "front") window.focus();
-    else if (said.kind === "return") back();
+    else if (said.kind === "return") putBack(address, back());
   });
-  window.addEventListener("pagehide", () => say({ kind: "gone", board: key }));
+  // Capture before the file readers and editor are disposed by the window.
+  window.addEventListener("pagehide", () => {
+    if (!handedBack) say({ kind: "back", board: key, ...back() });
+  }, { capture: true, once: true });
 }
 
 /** The files a board was opened with. */
@@ -373,10 +392,11 @@ export function firstFiles(): FileAsked[] {
   }
 }
 
-/** A board goes back into the desk: its files are handed over, and its
- *  window shuts. */
-export function putBack(address: Address, files: FileAsked[]): void {
-  if (!ONLY) return;
-  say({ kind: "back", board: boardKey(address, ONLY), files });
+let handedBack = false;
+
+export function putBack(address: Address, state: Returning): void {
+  if (!ONLY || handedBack) return;
+  handedBack = true;
+  say({ kind: "back", board: boardKey(address, ONLY), ...state });
   shut();
 }

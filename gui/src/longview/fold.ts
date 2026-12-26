@@ -123,7 +123,8 @@ export class TextFold {
     this.content.inert = !open;
     // Removing the footer belongs to the same heading-anchored mutation.
     const held = this.options.layout.hold(this.heading);
-    this.label(); held.correct(); held.release();
+    held.change(() => this.label());
+    held.release();
     this.pending = this.motion.to(this.height(), this.heading).then((result) => {
       if (operation !== this.operation || result.cancelled) return result;
       if (!open) {

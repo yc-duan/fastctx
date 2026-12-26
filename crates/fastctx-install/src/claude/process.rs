@@ -81,6 +81,7 @@ pub(crate) fn output(program: &Path, args: &[String], cwd: &Path, settings_home:
     use std::ffi::OsString;
     let mut environment: Vec<(OsString, OsString)> =
         std::env::vars_os().filter(|(key, _)| key != "CLAUDE_CONFIG_DIR").collect();
+    fastctx_hosts::search_path::extend(&mut environment);
     environment.push(("CLAUDE_CONFIG_DIR".into(), settings_home.into()));
     let arguments: Vec<_> = args.iter().map(std::ffi::OsStr::new).collect();
     let mut child = fastctx_platform::Child::spawn(program, &arguments, cwd, &environment)?;

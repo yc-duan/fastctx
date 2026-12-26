@@ -26,6 +26,7 @@ pub enum HereLine {
     Language,
     Theme,
     Plain,
+    SendKey,
     Talks,
     Name,
     Proxy,
@@ -55,6 +56,7 @@ enum HereOver {
     Language(Menu<Lang>),
     Theme(Menu<Option<Theme>>),
     Plain(Menu<bool>),
+    SendKey(Menu<bool>),
     Name(Form),
     Proxy(Form),
 }
@@ -86,6 +88,7 @@ impl Here {
             HereLine::Language,
             HereLine::Theme,
             HereLine::Plain,
+            HereLine::SendKey,
             HereLine::Talks,
             HereLine::Name,
             HereLine::Proxy,
@@ -136,6 +139,7 @@ impl Here {
             HereLine::Language => words.here_language(),
             HereLine::Theme => words.here_theme(),
             HereLine::Plain => words.here_plain(),
+            HereLine::SendKey => words.here_send_key(),
             HereLine::Talks => words.here_talks(),
             HereLine::Name => words.here_name(),
             HereLine::Proxy => words.here_proxy(),
@@ -155,6 +159,7 @@ impl Here {
             HereLine::Language => words.here_language_about(),
             HereLine::Theme => words.here_theme_about(),
             HereLine::Plain => words.here_plain_about(),
+            HereLine::SendKey => words.here_send_key_about(),
             HereLine::Talks => words.here_talks_about(),
             HereLine::Name => words.here_name_about(),
             HereLine::Proxy => words.here_proxy_about(),
@@ -179,6 +184,7 @@ impl Here {
             HereLine::Language => (if words.lang == Lang::Zh { "中文" } else { "English" }.to_string(), Role::Text),
             HereLine::Theme => (words.here_theme_name(crate::chosen::theme()).to_string(), Role::Text),
             HereLine::Plain => (words.here_plain_name(crate::plain::chosen()).to_string(), Role::Text),
+            HereLine::SendKey => (crate::chosen::message_keys().0.to_string(), Role::Text),
             HereLine::Talks => {
                 ((if ctx.conversations { words.kit_on() } else { words.kit_off() }).to_string(), Role::Text)
             }
@@ -238,6 +244,11 @@ impl Here {
                 let plain = crate::plain::chosen();
                 let items = [false, true].into_iter().map(|one| Item::new(words.here_plain_name(one), one)).collect();
                 self.over = Some(HereOver::Plain(Menu::new(words.here_plain(), items).on(|one| *one == plain)));
+            }
+            HereLine::SendKey => {
+                let modified = crate::chosen::modified_send();
+                let items = vec![Item::new("Enter", false), Item::new("Ctrl+Enter", true)];
+                self.over = Some(HereOver::SendKey(Menu::new(words.here_send_key(), items).on(|one| *one == modified)));
             }
             HereLine::Talks => return Act::Do(Job::Conversations { on: !ctx.conversations }),
             HereLine::Name => {
@@ -345,6 +356,19 @@ impl Here {
                     Act::Plain(crate::plain::chosen())
                 }
             },
+            HereOver::SendKey(menu) => {
+                match menu.key(key) {
+                    Chose::Nothing => return Act::Stay,
+                    Chose::Left => {}
+                    Chose::Took(value) => {
+                        if let Err(error) = crate::chosen::set_modified_send(value) {
+                            self.said = Some((error.to_string(), true));
+                        }
+                    }
+                }
+                self.over = None;
+                Act::Stay
+            }
             HereOver::Name(form) => match form.key(ctx, key) {
                 Formed::Nothing => Act::Stay,
                 Formed::Left => {
@@ -425,7 +449,7 @@ impl Here {
         match &mut self.over {
             Some(HereOver::Language(menu)) => menu.draw(ctx, frame, area),
             Some(HereOver::Theme(menu)) => menu.draw(ctx, frame, area),
-            Some(HereOver::Plain(menu)) => menu.draw(ctx, frame, area),
+            Some(HereOver::Plain(menu) | HereOver::SendKey(menu)) => menu.draw(ctx, frame, area),
             Some(HereOver::Name(form) | HereOver::Proxy(form)) => form.draw_panel(ctx, frame, area, None),
             None => {}
         }

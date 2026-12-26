@@ -27,6 +27,10 @@ export type Act =
   | "copy"
   | "search"
   | "image"
+  | "generateImage"
+  | "generateSound"
+  | "extendSound"
+  | "fetchSound"
   | "ask"
   | "message"
   | "fetch"
@@ -169,8 +173,9 @@ export interface Words {
   turnsBetween(turns: number): string;
   /** Back to the newest, from far up a conversation. */
   toLatest: string;
-  /** A long stretch's earlier rows, not shown yet. */
+  /** Steps outside the displayed portion of a long group. */
   stepsEarlier(steps: number): string;
+  stepsLater(steps: number): string;
   turn(how: string, reason: string | null): string | null;
   wentOnAs(job: string): string;
   /** On a tool's row: it failed, where nothing else says so. */
@@ -419,6 +424,10 @@ const zhActs: Record<Act, [string, string, string]> = {
   copy: ["复制", "复制中", "复制失败"],
   search: ["搜索", "搜索中", "搜索失败"],
   image: ["看图", "查看中", "查看失败"],
+  generateImage: ["生成图片", "正在生成图片", "图片生成失败"],
+  generateSound: ["生成音频", "正在生成音频", "音频生成失败"],
+  extendSound: ["续写音频", "正在续写音频", "音频续写失败"],
+  fetchSound: ["取回音频", "正在取回音频", "音频取回失败"],
   ask: ["调用", "调用中", "调用失败"],
   message: ["发送", "发送中", "发送失败"],
   fetch: ["获取", "获取中", "获取失败"],
@@ -443,6 +452,10 @@ const enActs: Record<Act, [string, string, string]> = {
   copy: ["Copied", "Copying", "Copy Failed"],
   search: ["Searched", "Searching", "Search Failed"],
   image: ["Viewed", "Viewing image", "Image Failed"],
+  generateImage: ["Generated an image", "Generating an image", "Image generation failed"],
+  generateSound: ["Generated audio", "Generating audio", "Audio generation failed"],
+  extendSound: ["Extended audio", "Extending audio", "Audio extension failed"],
+  fetchSound: ["Retrieved audio", "Retrieving audio", "Audio retrieval failed"],
   ask: ["Called", "Calling a model", "Call Failed"],
   message: ["Sent", "Writing to a model", "Message Failed"],
   fetch: ["Fetched", "Fetching", "Fetch Failed"],
@@ -563,7 +576,7 @@ export const zh: Words = {
       context_again: "压缩后的第一轮仍放不下上下文",
       standing_remind: "目标仍开着，这次停下没有留下能叫醒它的东西",
       standing_unwoken: "一直挂着的目标连续两次停下、没有留下能叫醒它的东西，已暂停",
-      waiting_changed: "同事的目标变了，这段对话等待的事随之改变",
+      waiting_changed: "派生代理的目标变更，等待条件已更新",
       review_exhausted: "已连续给出两次复核建议，保留此次停止",
       review_failed: "目标复核连续三次未完成",
       unreviewed: "未进行独立复核，已保留此次停止",
@@ -583,6 +596,7 @@ export const zh: Words = {
   turnsBetween: (turns) => (turns > 0 ? `中间还有 ${turns} 轮` : "中间还有记录"),
   toLatest: "回到最新",
   stepsEarlier: (steps) => `更早的 ${steps} 步`,
+  stepsLater: (steps) => `后面还有 ${steps} 步`,
   turn: (how, reason) => {
     if (how === "completed") return null;
     const said = how === "failed" ? "本轮失败" : how === "interrupted" ? "已中断" : `本轮结束：${how}`;
@@ -742,9 +756,9 @@ export const zh: Words = {
   regenerate: "重新回答",
   answered: (label, took) => (took ? `${label} 交回　${took}` : `${label} 交回`),
   answerFailed: (label) => `${label} 本轮失败`,
-  colleagueAsks: (question) => `同事问：${question}`,
+  colleagueAsks: (question) => `派生代理提问：${question}`,
   colleagueSaid: (label) => `${label} 说`,
-  colleagueAsked: "同事有一个问题",
+  colleagueAsked: "派生代理请求答复",
   goalReported: (label, status, took) =>
     status === "blocked" ? `${label} 受阻` : status === "paused" ? `${label} 已暂停` : `${label} 完成　${took}`,
   watchEnded: () => "已停止同步",
@@ -779,6 +793,7 @@ export const zh: Words = {
     fetchInterrupted: (name) => `${name}：连接中断，正在重连…`,
   },
   pictures: {
+    retry: "重试",
     close: "关闭",
     previous: "上一张",
     next: "下一张",
@@ -974,7 +989,7 @@ export const en: Words = {
       context_again: "The first turn after compaction still did not fit its context",
       standing_remind: "The goal stands, and this stop left nothing to wake it",
       standing_unwoken: "The standing goal stopped twice with nothing to wake it, and is paused",
-      waiting_changed: "The colleague's goal changed what this conversation waits for",
+      waiting_changed: "The delegated agent’s goal changed the waiting condition",
       review_exhausted: "This stop stands after two consecutive suggestions",
       review_failed: "Goal review failed three times",
       unreviewed: "This stop stands without an independent review",
@@ -994,6 +1009,7 @@ export const en: Words = {
   turnsBetween: (turns) => (turns === 1 ? "1 more turn between" : turns > 0 ? `${turns} more turns between` : "More turns between"),
   toLatest: "Back to latest",
   stepsEarlier: (steps) => (steps === 1 ? "1 earlier step" : `${steps} earlier steps`),
+  stepsLater: (steps) => (steps === 1 ? "1 more step" : `${steps} more steps`),
   turn: (how, reason) => {
     if (how === "completed") return null;
     const said = how === "failed" ? "Turn failed" : how === "interrupted" ? "Interrupted" : `Turn ended: ${how}`;
@@ -1155,9 +1171,9 @@ export const en: Words = {
   regenerate: "Answer again",
   answered: (label, took) => (took ? `${label} handed back after ${took}` : `${label} handed back`),
   answerFailed: (label) => `${label}: turn failed`,
-  colleagueAsks: (question) => `A colleague asks: ${question}`,
+  colleagueAsks: (question) => `A delegated agent asks: ${question}`,
   colleagueSaid: (label) => `${label} says`,
-  colleagueAsked: "A colleague asks a question",
+  colleagueAsked: "A delegated agent has a question",
   goalReported: (label, status, took) =>
     status === "blocked" ? `${label} is blocked` : status === "paused" ? `${label} paused` : `${label} done after ${took}`,
   watchEnded: () => "Sync stopped",
@@ -1192,6 +1208,7 @@ export const en: Words = {
     fetchInterrupted: (name) => `${name}: disconnected, reconnecting…`,
   },
   pictures: {
+    retry: "Retry",
     close: "Close",
     previous: "Previous",
     next: "Next",
@@ -1254,7 +1271,7 @@ export const en: Words = {
   hostRetryWhy: (reason) => known(reason, enProblems) ?? reason,
   queuedTurn: (ahead) => (ahead ? `Queued, ${ahead} ahead` : "Queued, next up"),
   queuedTurnWhy: "This agent login runs as many turns at once as it may; the owner's go first, then the assisted accounts' in turn",
-  queuedCalleeWhy: "As many colleagues are at work as the settings allow; it goes once one of them is done",
+  queuedCalleeWhy: "All agent slots are in use. This task starts when one becomes available.",
   queuedMemory: (ahead) => (ahead ? `Waiting for memory, ${ahead} ahead` : "Waiting for memory"),
   queuedMemoryWhy: "This machine has less memory available than it keeps free for its agents; it starts when a turn ends or memory frees up",
   jobEnded: (_job, machine) => `Background command on ${machine} ended`,

@@ -106,7 +106,8 @@ export const fixture = ${json.trimEnd()} satisfies {
     calls: unknown;
     // The upload's answer first; what a Talk with attachments answers is
     // the shell's.
-    replies: [{ reply: "uploaded" } & Attachment, ...unknown[]];
+    // The last frame supplies the verified media type to the in-app player.
+    replies: [{ reply: "uploaded" } & Attachment, ...unknown[], { kind: "file_read"; id: number; part: FileReadPart }];
     remote_calls: unknown;
     remote_replies: unknown;
     events: SessionEvent[];

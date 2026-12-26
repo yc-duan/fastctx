@@ -45,6 +45,38 @@ pub(super) async fn output(
     path: &str,
     serving: Option<ResidentId>,
 ) -> Option<Copy> {
+    read(node, written, job, path, serving, None).await
+}
+
+/// A historical image must come from this exact call, not another output
+/// with a similar name. It may only replay a bounded, complete local copy.
+pub(crate) async fn capture(
+    node: &Arc<Node>,
+    machine: &fastctx_types::MachineName,
+    job: &JobId,
+    resident: ResidentId,
+    call: String,
+    turn: String,
+    max: u64,
+) -> Option<Passing> {
+    let copy = read(node, &machine.into(), job, "", Some(resident), Some(Capture { call, turn, max })).await?;
+    copy.whole.then_some(copy.file)
+}
+
+struct Capture {
+    call: String,
+    turn: String,
+    max: u64,
+}
+
+async fn read(
+    node: &Arc<Node>,
+    written: &Written,
+    job: &JobId,
+    path: &str,
+    serving: Option<ResidentId>,
+    capture: Option<Capture>,
+) -> Option<Copy> {
     let library = node.assets.as_ref()?.library.clone();
     let machine = written.name.clone();
     let away = crate::timeline::copy::away(node, &machine);
@@ -75,25 +107,37 @@ pub(super) async fn output(
                         scope.hub.as_deref() == Some(link.hub().as_str())
                             && name.parse().is_ok_and(|recorded| link.view().same(&recorded, &machine))
                     });
+                if let Some(wanted) = &capture {
+                    return same
+                        && record["id"].as_str() == Some(job.as_str())
+                        && record["call_id"].as_str() == Some(&wanted.call)
+                        && record["turn"].as_str() == Some(&wanted.turn)
+                        && record["owner"]["resident"].as_str() == id.as_ref().map(ResidentId::as_str)
+                        && record["owner"]["machine"]
+                            .as_str()
+                            .and_then(|s| s.parse().ok())
+                            .is_some_and(|owner| asking.is_me(&owner));
+                }
                 same && (record["output"].as_str() == Some(&path) || record["stderr"].as_str() == Some(&path))
             })
             .collect();
         let [(scope, facts, named, entry)] = held.try_into().ok()?;
         let output = format!("{}{}", JobOutput::STREAM, facts.strip_prefix(JobFacts::STREAM).unwrap_or_default());
         // Taken only once read: asked for now where it is not here.
-        if !crate::assets::lazy::held(&asking, &scope, &output) {
+        if capture.is_none() && !crate::assets::lazy::held(&asking, &scope, &output) {
             return None;
         }
         let holding = scope.holding;
         let scope = scope.key;
         let record: serde_json::Value = serde_json::from_slice(&entry.body).ok()?;
-        let part = if record.get("output").and_then(serde_json::Value::as_str) == Some(path.as_str()) {
-            "output"
-        } else if record.get("stderr").and_then(serde_json::Value::as_str) == Some(path.as_str()) {
-            "stderr"
-        } else {
-            return None;
-        };
+        let part =
+            if capture.is_some() || record.get("output").and_then(serde_json::Value::as_str) == Some(path.as_str()) {
+                "output"
+            } else if record.get("stderr").and_then(serde_json::Value::as_str) == Some(path.as_str()) {
+                "stderr"
+            } else {
+                return None;
+            };
         let end: Option<serde_json::Value> = library
             .item(&scope, &output, format!("{named}/end").as_bytes())
             .ok()?
@@ -109,8 +153,13 @@ pub(super) async fn output(
             // reading it directly. A missing archive block is different.
             let loss = if part == "output" { "output_lost" } else { "stderr_lost" };
             let retained = record.get(loss).and_then(|loss| loss["kept_bytes"].as_u64());
-            (!lost || retained == Some(bytes)).then_some(bytes)
+            (!lost || capture.is_none() && retained == Some(bytes)).then_some(bytes)
         });
+        if let Some(wanted) = &capture
+            && length? > wanted.max
+        {
+            return None;
+        }
         if length.is_none() && !away {
             return None;
         }
@@ -138,6 +187,9 @@ pub(super) async fn output(
                 let (offset, size) = (body.get("offset")?.as_u64()?, body.get("length")?.as_u64()?);
                 let [object] = piece.objects.as_slice() else { return None };
                 // A piece past a gap: what runs on unbroken is all there is.
+                if capture.is_some() && (size == 0 || at.checked_add(size)? > length?) {
+                    return None;
+                }
                 if offset != at || object.size != size || library.size(&object.hash).ok()? != Some(size) {
                     break 'pieces;
                 }
@@ -165,7 +217,8 @@ pub(super) async fn output(
         if library.holding(&scope).ok()? != Some(holding) {
             return None;
         }
-        let notes = if part == "output"
+        let notes = if capture.is_none()
+            && part == "output"
             && let Some(owner) = record
                 .get("owner")
                 .and_then(|value| serde_json::from_value::<fastctx_types::Address>(value.clone()).ok())

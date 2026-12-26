@@ -1,15 +1,6 @@
 //! The account-editable collaboration guidance and fixed World tool text.
 
-pub const GOAL_RUNTIME_REQUIRED: &str = "The colleague goal runtime is not connected.";
-/// Why a computer in no network asks for no colleague: where goals are
-/// offered, a colleague works toward one, kept with an account on its hub.
-pub fn needs_network(goals: bool) -> &'static str {
-    if goals {
-        "Colleagues need this computer to be in a network, where their goals are kept."
-    } else {
-        "Colleagues need this computer to be in a network."
-    }
-}
+pub const NEEDS_NETWORK: &str = "Colleagues need this computer to be in a network.";
 pub const NOT_YOUR_COLLEAGUE: &str = "A conversation stops only colleagues it asked for.";
 pub const NO_NESTING: &str = "Colleagues do not ask for colleagues.";
 pub const TREE_HUB_OLD: &str = "Update the hub to read collaboration trees.";
@@ -74,13 +65,8 @@ pub fn ask_limit_in_all(most: u32) -> String {
     format!(" All of them together work on at most {most} of your requests at once.")
 }
 
-/// A colleague's message_colleague: to the agent that asked it.
-pub const MESSAGE_ASKER_DESCRIPTION: &str = "Send a time-sensitive question or correction to the requesting conversation. This wakes it immediately. Its reply arrives at a tool boundary. The final answer is delivered automatically.";
-
-/// A colleague names someone else in message_colleague.
-pub fn only_asker(asker: &crate::ResidentId) -> String {
-    format!("A colleague messages only the agent that asked it, {asker}.")
-}
+/// Routing without an explicit destination does not require a caller preset.
+pub const MESSAGE_ASKER_DESCRIPTION: &str = "Send a time-sensitive question or correction to the requesting conversation. This wakes it immediately. A reply, if any, arrives at a tool boundary.";
 
 /// What a colleague's message_colleague answers once its words are kept for
 /// the agent that asked it.
@@ -119,7 +105,6 @@ pub const WATCH_ENDED: &str = "the watch of the collaboration ended";
 pub const TREE_UNANSWERED: &str = "the conversation's machine did not return its collaboration tree";
 pub const TREE_INVISIBLE: &str = "the conversation is not visible to this account";
 pub const TREE_DEADLINE: &str = "the collaboration query deadline was reached";
-pub const GOAL_DEADLINE: &str = "the goal state was not read before the query deadline";
 pub const NATIVE_CYCLE: &str = "the host reported a cycle in agent parents";
 pub const NATIVE_DEADLINE: &str = "reading native agents exceeded the query deadline";
 pub const NATIVE_HISTORY_DEADLINE: &str = "its history was not read before the query deadline";
@@ -130,7 +115,7 @@ pub fn recorded_colleague(error: impl std::fmt::Display) -> String {
     format!("invalid recorded colleague: {error}")
 }
 
-/// A machine of an earlier release would start a colleague without a goal.
+/// A machine too old to keep a colleague's work across turns.
 pub fn colleague_host_old(machine: impl std::fmt::Display) -> String {
     format!("update {machine} to ask a colleague there")
 }
@@ -151,10 +136,6 @@ pub fn runs_it(agent: Option<&str>) -> &'static str {
         Some("antigravity") => "It is Gemini, run by Antigravity. ",
         Some(_) => "",
     }
-}
-
-pub fn goal_failed(id: &crate::ResidentId, failure: impl std::fmt::Display) -> String {
-    format!("colleague {id} was created, but its goal could not be opened: {failure}")
 }
 
 pub fn first_request_failed(id: &crate::ResidentId, error: impl std::fmt::Display) -> String {

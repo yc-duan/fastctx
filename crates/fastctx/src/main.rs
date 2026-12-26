@@ -75,6 +75,7 @@ mod stop;
 mod talk;
 mod talk_between;
 mod targets;
+mod task_login;
 mod timer;
 mod turn_facts;
 mod uninstall;
@@ -453,6 +454,10 @@ enum Command {
 fn main() -> ExitCode {
     if std::env::args_os().nth(1).is_some_and(|argument| argument == "work") {
         return finish(work::run().map(|()| ExitCode::SUCCESS));
+    }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|argument| argument == "desktop-worker") {
+        return finish(fastctx_node::run_desktop_worker().map(|()| ExitCode::SUCCESS));
     }
     // Image workers must set their memory limit before starting a runtime or
     // entering the World; failures remain isolated from the serving node.

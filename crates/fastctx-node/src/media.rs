@@ -2,6 +2,8 @@
 //! where a job could open them. An attachment is resolved from a delivered
 //! receipt at the home and remains at its current storage computer.
 
+pub(crate) mod prepare;
+
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use fastctx_types::{

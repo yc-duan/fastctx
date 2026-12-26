@@ -262,7 +262,7 @@ export class HomePage {
     const { words } = this.options;
     const name = this.name(r);
     const trouble = r.now?.trouble;
-    const lasted = words.lasted(Math.max(0, this.now.getTime() - Date.parse(r.now!.since)));
+    const lasted = r.turn_queued ? t("排队中", "Queued") : words.lasted(Math.max(0, this.now.getTime() - Date.parse(r.now!.since)));
     const hint = trouble ? `${trouble.text}\n${words.ago(this.now.getTime() - Date.parse(trouble.at))}` : "";
     const address = addressOf(r);
     const machine = this.machineName(address.machine);
@@ -271,7 +271,7 @@ export class HomePage {
     return `<li data-key="${escape(keyOf(address))}"${called ? ' class="front-called"' : ""}>
       <a class="front-row" href="${escape(this.options.link(address))}" title="${escape([this.about(r, name), hint].filter(Boolean).join("\n"))}">
         ${this.agent(r)}<span class="front-name">${escape(name)}</span><span class="front-for">${escape(lasted)}</span>
-        <span class="front-pulse${trouble ? " troubled" : ""}"></span><span class="front-detail">${escape(detail)}</span>
+        ${r.turn_queued ? glyph("clock", 14) : `<span class="front-pulse${trouble ? " troubled" : ""}"></span>`}<span class="front-detail">${escape(detail)}</span>
       </a></li>`;
   }
 

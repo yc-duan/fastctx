@@ -58,6 +58,9 @@ mod cut_history;
 mod data;
 mod delivery;
 mod desk;
+mod desktop;
+#[cfg(windows)]
+pub use desktop::run_desktop_worker;
 mod devices;
 mod directory_changes;
 mod ending;
@@ -308,6 +311,8 @@ pub(crate) struct Node {
     /// The latest read of each conversation's collaboration asked for here
     /// (`colleagues::tree::Reads`).
     collaboration_reads: colleagues::tree::Reads,
+    desktop: desktop::Service,
+    timeline_usage: fastctx_client::timeline_usage::Cache,
     collaboration_followed: colleagues::live::Followed,
     cut_histories: cut_history::CutHistories,
     /// A measurement shared by concurrent readers.
@@ -938,6 +943,7 @@ pub async fn run_prepared(
                 environment.push(("CODEX_HOME".into(), codex_home));
             }
             let home = fastctx_platform::user_home().context("finding the home directory")?;
+            fastctx_hosts::search_path::extend(&mut environment);
             let antigravity = antigravity::Antigravity::new(environment.clone());
             let codex_log = log.clone();
             let (codex, codex_heard) = codex::hosts::CodexHosts::new(
@@ -1038,6 +1044,8 @@ pub async fn run_prepared(
                 alone_ledgers: Default::default(),
                 registered: Default::default(),
                 collaboration_reads: Default::default(),
+                desktop: Default::default(),
+                timeline_usage: Default::default(),
                 collaboration_followed: Default::default(),
                 cut_histories: Default::default(),
                 inventory: Default::default(),

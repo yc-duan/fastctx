@@ -18,6 +18,7 @@ pub(super) async fn exercise(
     let storage = fastctx_client::storage::settings(world, None, Some(account.clone())).await?;
     let computer = storage.devices.iter().find(|d| d.name == machine("alice-pc")).context("review computer")?;
     let runner = Runner {
+        via: None,
         host: fastctx_types::memories::Host::Codex,
         device: computer.id.clone(),
         machine: computer.name.clone(),

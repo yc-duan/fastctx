@@ -88,7 +88,7 @@ fn validate(node: &Node, asked: &Asked) -> Result<Caller, Failure> {
     let caller = caller::of(node, &asked.peer)?;
     crate::admission::local::admit(node, &asked.peer, &asked.call)?;
     // A conversation changes only the accounts it works for, on the machine
-    // it lives on, and no colleague changes them (`town::voice`).
+    // it lives on (`town::voice`).
     user(node, asked)?;
     match &*asked.call {
         Call::AccountRecords { request, .. } => {

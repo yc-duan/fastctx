@@ -79,8 +79,8 @@ impl Words {
 
     pub(crate) fn talks_delete_all_what(&self) -> &'static str {
         self.pick(
-            "每一段都将从所有机器与设备中删除，无法恢复：对话与附件、各台机器上的命令与输出、智能体自己的记录、各设备上的副本。",
-            "Each goes from every machine and device, for good: its messages and attachments, its commands and their output on every machine, its agent's own record, the copies on devices.",
+            "将从所有设备永久删除这些对话和对应的派生代理会话（包括未归档的会话），以及附件、命令与输出、智能体自己的记录和各设备上的副本。",
+            "This permanently deletes the listed conversations and their delegated agents, including unarchived agents. It includes messages, attachments, commands and output, agent records and copies on all devices.",
         )
     }
 
@@ -340,8 +340,8 @@ impl Words {
 
     pub(crate) fn now_asked(&self, who: &str, label: &str) -> String {
         match self.lang {
-            Lang::Zh => format!("{who} 请了同事「{label}」"),
-            Lang::En => format!("{who} asked a colleague: \"{label}\""),
+            Lang::Zh => format!("{who} 创建了派生代理「{label}」"),
+            Lang::En => format!("{who} delegated a task: \"{label}\""),
         }
     }
 

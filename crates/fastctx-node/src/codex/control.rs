@@ -432,9 +432,12 @@ async fn fork(
         .await
         .map_err(Failure::new)?;
     let (working, source, child, held_target) = (node.clone(), parent.clone(), id.clone(), target_place.clone());
+    let (from_thread, to_thread) = (thread.to_owned(), fork.clone());
     fastctx_platform::task::spawn_blocking(move || {
         let (_gate, _source_guard, _target) = (gate, source_guard, held_target);
         crate::attachments::inherit_envelopes(&working, &source, &child, inherited.files)?;
+        crate::attachments::frames::inherit(&working, &source, &child, inherited.sampled)?;
+        super::sound::inherit(&working, &source, &child, &from_thread, &to_thread, inherited.sounds)?;
         crate::context::input::inherit(
             &working.world.conversation(&source),
             &working.world.conversation(&child),

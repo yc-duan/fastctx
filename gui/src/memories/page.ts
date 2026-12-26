@@ -1,3 +1,4 @@
+import { onLine } from "./runner-place";
 //! One projection per signed-in account. Never attach the previous
 //! reader's data to a new page or let a late reply replace a newer edit.
 
@@ -245,7 +246,7 @@ class Page implements Account {
   online(names: string[]): void {
     const settings = this.overview?.settings;
     const computers = [settings?.runner, this.overview?.dream?.schedule?.runner, ...Object.values(settings?.by_project ?? {})];
-    const changed = computers.some(r => r && this.seenOnline.includes(r.machine) !== names.includes(r.machine));
+    const changed = computers.some(r => r && onLine(r, this.seenOnline) !== onLine(r, names));
     this.seenOnline = names;
     if (changed && this.supported) this.draw();
   }
@@ -427,8 +428,8 @@ class Page implements Account {
 
   private draw(): void {
     const view = this.overview;
-    const machine = view?.settings?.runner.machine;
-    const offline = !!machine && !this.seenOnline.includes(machine);
+    const runner = view?.settings?.runner;
+    const offline = !!runner && !onLine(runner, this.seenOnline);
     this.desk.paint(view, this.book, offline, this.saving, this.seenOnline);
     this.chat.update(view, this.seenOnline);
     this.find(".mem-introductory").hidden = this.blocked;

@@ -359,8 +359,8 @@ for (const session of sessions) {
       // `panel` is a conversation with its side open at its overview;
       // `panel-goal-blocked` and the like with its goal in that state;
       // `panel-talk` with a colleague it asked opened beside it,
-      // `panel-agent` one of the host's agents read in a sheet, and
-      // `panel-all` everyone who works with it in theirs; `panel-menu` with
+      // `panel-agent` a native agent at the row that sent it, and
+      // `panel-all` the full list of colleagues; `panel-menu` with
       // the menu of where it stands open; `panel-where` with where it works
       // pulled out of the corner's line; `panel-shut` with the side folded
       // away to that line, and `panel-shut-where` so, pulled out.
@@ -374,11 +374,37 @@ for (const session of sessions) {
           expression: `new Promise((r) => setTimeout(() => { const name = document.querySelector('.sidebar .talk-item[data-resident] .talk-name'); const from = name.getBoundingClientRect(); const box = document.querySelector('.sp-split').getBoundingClientRect(); const x = box.left + box.width * ${at[0]}, y = box.top + box.height * ${at[1]}; const pointer = (type, cx, cy) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: cx, clientY: cy }); name.dispatchEvent(pointer('pointerdown', from.left + 8, from.top + 8)); window.dispatchEvent(pointer('pointermove', from.left + 30, from.top + 20)); window.dispatchEvent(pointer('pointermove', x, y)); setTimeout(r, 600); }, 600))`,
         });
       } else if (named.startsWith("panel") || named.startsWith("history-side")) {
-        const opened = named === "history-side-all" || named === "history-side-project-all" || named === "history-side-project-doc" ? `'.sp-history-mark'` : named === "panel-file" ? `'a[data-file$="控制环.md"]'` : named === "panel-talk" ? `'.sh-page [data-id="codex-b10g"]'` : named === "panel-agent" ? `'.sh-page [data-id="b7c1d9e4f2"]'` : named === "panel-all" ? `'.sh-page [data-open="team"]'` : named === "panel-plan" || named.startsWith("panel-plan-") ? `'.sh-page [data-open="plan"]'` : named === "panel-goal" ? `'.gb-act[data-act="expand"]'` : named === "panel-menu" ? `'.sp-more'` : named === "panel-where" || named === "panel-shut-where" ? `'.sw-line:not([hidden])'` : named === "panel-bottom" || named === "panel-left" ? `'.sp-menu-row[data-dock="${named.slice("panel-".length)}"]'` : named.startsWith("panel-goalpage-") ? `'.sh-page [data-open="goal"]'` : null;
+        const clicks = [];
+        const dock = named === "panel-bottom" || named === "panel-left";
+        if (named === "history-side-all" || named === "history-side-project-all" || named === "history-side-project-doc") clicks.push(".sp-history-mark");
+        else if (named === "panel-file") clicks.push('a[data-file$="控制环.md"]');
+        else if (named === "panel-talk") clicks.push('.sh-switch [data-section="colleagues"]', '.sh-page [data-id="codex-b10g"]');
+        else if (named === "panel-agent") clicks.push('.sh-switch [data-section="agents"]', '.sh-card[data-of="agents"] .cp-entry');
+        else if (named === "panel-all") clicks.push('.sh-switch [data-section="colleagues"]');
+        else if (named === "panel-plan" || named.startsWith("panel-plan-")) clicks.push('.sh-switch [data-section="plan"]');
+        else if (named === "panel-goal") clicks.push('.gb-act[data-act="expand"]');
+        else if (named.startsWith("panel-goalpage-")) clicks.push('.sh-switch [data-section="goal"]');
+        else if (named === "panel-where" || named === "panel-shut-where") clicks.push(".sw-line:not([hidden])");
+        else if (named === "panel-layout" && size.mobile) clicks.push(".sp-arrange");
+        else if (named === "panel-menu" || named === "panel-layout" || dock) {
+          clicks.push(".sp-more");
+          if (dock || named === "panel-layout") clicks.push(`.talk-menu [data-act="${named.slice("panel-".length)}"]`);
+        }
         await send("Runtime.evaluate", {
           awaitPromise: true,
-          // The row to press is waited for: an agent comes as the stream goes.
-          expression: `new Promise((r) => { if (!document.querySelector(".sp-host.sp-shown") !== ${named.startsWith("panel-shut")}) document.querySelector(".sp-toggle")?.click(); let tries = 0; const press = () => { const row = ${opened ? `([...document.querySelectorAll(${opened})].find((one) => one.offsetParent) ?? document.querySelector(${opened}))` : "null"}; if (row) row.click(); else if (${opened ? "true" : "false"} && tries++ < 40) return setTimeout(press, 200); setTimeout(r, 1300); }; setTimeout(press, 300); })`,
+          expression: `(async () => {
+            if (!document.querySelector(".sp-host.sp-shown") !== ${named.startsWith("panel-shut")}) document.querySelector(".sp-toggle")?.click();
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            await wait(300);
+            for (const selector of ${JSON.stringify(clicks)}) {
+              for (let tries = 0; tries < 40; tries++) {
+                const row = [...document.querySelectorAll(selector)].find(one => one.offsetParent);
+                if (row) { row.click(); break; }
+                await wait(200);
+              }
+            }
+            await wait(1300);
+          })()`,
         });
       }
       // The first document of the history the side now shows, read there.

@@ -3,14 +3,13 @@
 // model chooses by; the login it runs in, Codex's or Claude Code's, with its
 // model and effort; the text its callers are given, the World's as it reads
 // for that login's host until rewritten, and what the account adds to its rules;
-// under 「更多」, how many work at once and whether it may use the screen. A
+// and how many may work at once. A
 // new one starts from one of the World's presets or from nothing. Where
 // presets are not kept, it is a callee as before them, without its texts.
 // A rule broken is said beside its field; what the World refuses, under the
 // fields, its own words a touch away.
 
 import { effortLabel } from "../conversation/effort-slider";
-import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { inHost, kindOf, sameAgentLogin, type Callee, type PresetKind, type PresetTexts } from "../world/collab";
 import { atOnceChoices, atOnceOf, atOnceSaid, type CalleeLogin, type Shown } from "./collab-presets";
@@ -39,7 +38,7 @@ export interface PresetOpening {
 const NAME = /^[a-z0-9-]+$/;
 const KINDS: PresetKind[] = ["review", "scout", "own"];
 
-type Choice = "kind" | "login" | "model" | "effort" | "atOnce" | "screen";
+type Choice = "kind" | "login" | "model" | "effort" | "atOnce";
 
 export class PresetSheet {
   private readonly sheet = new Sheet("ps-sheet");
@@ -133,9 +132,6 @@ export class PresetSheet {
       ${choices("effort", words.effort)}
       ${choices("atOnce", words.atOnce, words.atOnceSaid)}
       ${texts}
-      <details class="sa-more"><summary>${glyph("chevron", 14)}<span>${escape(p.more)}</span></summary>
-        ${choices("screen", words.screen, words.screenSaid)}
-      </details>
       <p class="sheet-note" role="alert" hidden></p>
       <footer class="sheet-foot">${kept ? `<button class="text-button danger-text" type="button" data-ps-remove>${escape(words.removeCallee)}</button>` : "<span></span>"}<button class="sheet-go" type="submit">${escape(words.save)}</button></footer>`;
     this.drawChoices();
@@ -200,15 +196,11 @@ export class PresetSheet {
       model: row("model", [["", words.modelDefault], ...offered], callee.model ?? ""),
       effort: row("effort", [["", words.modelDefault], ...efforts], callee.effort ?? ""),
       atOnce: row("atOnce", atOnce.choices, atOnce.chosen),
-      screen: row("screen", [["on", p.allowed], ["off", p.refused]], callee.screen ? "on" : "off"),
     };
     for (const [kind, html] of Object.entries(rows)) {
       const place = this.sheet.body.querySelector<HTMLElement>(`[data-ps-choices="${kind}"]`);
       if (place && place.innerHTML !== html) place.innerHTML = html;
     }
-    // The screen is Codex's to use: a login of Claude Code's has no such choice.
-    const screen = this.sheet.body.querySelector<HTMLElement>('[data-ps-choices="screen"]')?.closest<HTMLElement>(".field");
-    if (screen) screen.hidden = callee.login.agent !== "codex";
   }
 
   private choose(choice: Choice, value: string): void {
@@ -249,9 +241,6 @@ export class PresetSheet {
         break;
       case "atOnce":
         callee.at_once = atOnceSaid(value);
-        break;
-      case "screen":
-        callee.screen = value === "on";
         break;
     }
     this.drawChoices();

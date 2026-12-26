@@ -72,10 +72,10 @@ pub(super) fn rows(ctx: &Ctx, view: &Overview, width: usize) -> Vec<Row> {
             lines.push(format!(
                 "{}    {}    {}",
                 s.runner.host.label(),
-                s.runner.machine,
+                crate::places::task_login::source(w, &s.runner),
                 s.runner.model.as_deref().unwrap_or(w.pick("自动", "Auto"))
             ));
-            lines.push(s.runner.dir.display().to_string());
+            lines.push(crate::places::task_login::hint(w, &s.runner));
             if s.on {
                 lines.push(format!("{}    {}", w.pick("下次", "Next"), s.next));
             }

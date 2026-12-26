@@ -26,6 +26,7 @@ use crate::{Address, MachineName, NoticeId};
 pub mod attachments;
 pub mod control;
 mod details;
+pub mod generated;
 pub mod held;
 pub use held::Fingerprint;
 pub mod images;
@@ -240,6 +241,13 @@ pub enum Watched {
         /// it stopped at once, not only the one where the stop was pressed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         halted: Option<String>,
+        /// A live grant exists. No window title, machine or capability is
+        /// published here. Only the owning user's control API can read it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        computer_use: bool,
+        /// A change in desktop controls, without an app name or permission token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer_revision: Option<u32>,
     },
     /// For a viewer that follows the conversation's collaboration instead of
     /// its history (the `collaboration` of its watch): the whole of it as it

@@ -2,7 +2,7 @@ import { CanvasCamera, type CameraOptions } from "./camera";
 import { DropTargets, nearestItem, type ValidTarget } from "./drop";
 import { placeLabels } from "./labels";
 import { onMotion, reducedMotion } from "../motion";
-import { inputOf, pressFelt } from "../app/press";
+import { inputOf, pressFelt, touchHandled } from "../app/press";
 import type { Bounds, CanvasEvent, CanvasFrame, CanvasHandle, CanvasItem, Draft, Point } from "./types";
 import "./canvas.css";
 
@@ -468,7 +468,9 @@ export class MapCanvas {
     if (changed) this.schedule();
   }
   private keyOf(target: EventTarget | null): string | null { return target instanceof Element ? target.closest<HTMLElement>("[data-item]")?.dataset.item ?? null : null; }
-  private itemAt(point: Point): string | null { return nearestItem(this.items, point, p => this.camera.toScreen(p), this.camera.view.scale)?.key ?? null; }
+  private itemAt(point: Point, finger = false): string | null {
+    return nearestItem(this.items, point, p => this.camera.toScreen(p), this.camera.view.scale, finger)?.key ?? null;
+  }
   private isControl(target: EventTarget | null): boolean { return target instanceof Node && (this.control.contains(target) || this.overlay.contains(target)); }
   private local(e: { clientX: number; clientY: number }): Point { return [e.clientX - this.rect.left, e.clientY - this.rect.top]; }
   private point(key: string | null, at: Point): void {
@@ -489,7 +491,7 @@ export class MapCanvas {
     this.stopLongPress();
     if (!held) return;
     this.longPressed = true;
-    this.select(held.item, held.point);
+    if (!this.itemIndex.get(held.item)?.menu) this.select(held.item, held.point);
     this.options.event({ kind: "context", key: held.item, at: held.point, input: "touch" });
     pressFelt();
   }
@@ -513,7 +515,7 @@ export class MapCanvas {
     const point = this.local(e);
     this.longPressed = false;
     this.stopLongPress();
-    const item = middle ? null : this.itemAt(point);
+    const item = middle ? null : this.itemAt(point, e.pointerType === "touch");
     this.pointers.set(e.pointerId, { point, start: point, item, moved: false, touch: e.pointerType === "touch", middle, frame, add: e.ctrlKey || e.metaKey });
     this.element.setPointerCapture(e.pointerId);
     if (middle) {
@@ -590,7 +592,10 @@ export class MapCanvas {
     this.stopLongPress();
     if (this.draft && this.draftPointer === e.pointerId) { this.refreshDraft(this.local(e)); this.finishDraft(this.local(e)); }
     else if (pointer.frame && pointer.moved) this.drawFrame(pointer.start, this.local(e), true, !!pointer.add);
-    else if (!pointer.middle && !pointer.moved && !this.longPressed && this.pointers.size === 1) this.select(pointer.item, this.local(e), !!pointer.add);
+    else if (!pointer.middle && !pointer.moved && !this.longPressed && this.pointers.size === 1) {
+      if (pointer.touch) touchHandled();
+      this.select(pointer.item, this.local(e), !!pointer.add);
+    }
     this.pointers.delete(e.pointerId);
     if (this.element.hasPointerCapture(e.pointerId)) this.element.releasePointerCapture(e.pointerId);
     this.schedule();

@@ -1,6 +1,6 @@
 //! User-only line sources, owned by live connections and the holding file.
 
-mod copied;
+pub(crate) mod copied;
 pub(crate) mod drill;
 mod projection;
 pub(crate) mod reading;

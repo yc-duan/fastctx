@@ -246,6 +246,7 @@
   --add-fg: #7cb27c;
   --add-line: #23863633;
   --add-char: #2ea04366;
+  --mod-fg: #d29922;
   --del-fg: #c96a6a;
   --del-line: #da363333;
   --del-char: #f8514966;
@@ -312,6 +313,7 @@
   --add-fg: #7cb27c;
   --add-line: #23863633;
   --add-char: #2ea04366;
+  --mod-fg: #d29922;
   --del-fg: #c96a6a;
   --del-line: #da363333;
   --del-char: #f8514966;
@@ -371,6 +373,7 @@
   --add-fg: #1c9c1c;
   --add-line: #dafbe180;
   --add-char: #aceebb99;
+  --mod-fg: #9a6700;
   --del-fg: #c92626;
   --del-line: #ffebe980;
   --del-char: #ff818266;

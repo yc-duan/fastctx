@@ -47,6 +47,10 @@ pub(crate) enum Piece {
         /// The turn the user asked to stop, until it ends.
         #[serde(skip_serializing_if = "Option::is_none")]
         halted: Option<String>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        computer_use: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        computer_revision: Option<u32>,
     },
     /// The part the page holds in place of all it held, read from the
     /// conversation's timeline (`replica`): opened anew, or its timeline

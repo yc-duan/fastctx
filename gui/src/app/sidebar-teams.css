@@ -1,0 +1,107 @@
+/* The bend tracks the parent's agent mark, leaving the row itself available
+   for opening, dragging, a long press and the usual conversation menu. */
+.sidebar-team {
+  position: relative;
+  min-width: 0;
+  margin-top: calc(-1 * var(--row-gap));
+}
+.sidebar-team::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto calc(var(--space-3) + 8px);
+  width: 10px;
+  height: 15px;
+  border: solid var(--text-3);
+  opacity: 0.55;
+  border-width: 0 0 1.5px 1.5px;
+  border-bottom-left-radius: 8px;
+  pointer-events: none;
+}
+.team-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  margin-inline: calc(var(--space-3) + 19px) var(--space-1);
+}
+.team-toggle, .team-more, .team-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 30px;
+  min-width: 0;
+  padding: 2px var(--space-1);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  font-size: var(--size-fine);
+  color: var(--text-2);
+  transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
+}
+.team-toggle { flex: 1; }
+.separate-team { margin-top: 0; }
+.separate-team::before { content: none; }
+.separate-team .team-head { margin-inline-start: var(--space-1); }
+.separate-team .team-source {
+  min-width: 0;
+  flex: 1 3 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+  color: var(--text-3);
+}
+.separate-team .team-work { flex-shrink: 1; }
+.team-find { flex: none; width: 32px; justify-content: center; }
+.team-more { max-width: calc(100% - 16px); margin-inline-start: 16px; }
+.team-find > .glyph, .team-toggle > .glyph, .team-more > .glyph {
+  flex: none;
+  transition: transform var(--settle) var(--ease);
+}
+.team-more > .glyph, .team-toggle[aria-expanded="false"] > .glyph { transform: rotate(-90deg); }
+.team-label, .team-work, .team-more > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+.team-label { flex-shrink: 0; max-width: calc(100% - 22px); }
+.team-work { color: var(--text-3); }
+.team-toggle.working .team-work { color: var(--text-2); }
+.team-toggle.waiting .team-work { color: var(--accent); }
+.team-toggle.current-team,
+.team-toggle:hover, .team-find:hover, .team-more:hover {
+  background: var(--hairline);
+  color: var(--text-strong);
+}
+.team-toggle:focus-visible, .team-more:focus-visible, .team-find:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.sidebar .team-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--row-gap);
+  margin: var(--row-gap) 0 var(--space-1);
+  padding-inline-start: 20px;
+  animation: team-arrive var(--settle) var(--ease) both;
+}
+.sidebar .team-rows .team-rows { padding-inline-start: 12px; }
+.sidebar .team-rows .team-rows .team-rows { padding-inline-start: 0; }
+.team-rows .talk-parent-mark, .team-shelf .talk-parent-mark { display: none; }
+@keyframes team-arrive {
+  from { transform: translateY(-4px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@media (pointer: coarse), (hover: none) {
+  .team-toggle, .team-more, .team-find { min-height: var(--touch-target); }
+  .team-find { width: var(--touch-target); }
+  .sidebar-team::before { height: calc(var(--touch-target) / 2); }
+}
+@container navigation (max-width: 250px) {
+  .team-toggle { gap: var(--space-1); }
+  .team-toggle:has(.team-work) .team-label { flex-shrink: 1; }
+  .team-toggle.waiting .team-work { flex-shrink: 0; max-width: 58%; }
+  .sidebar .team-rows { padding-inline-start: 12px; }
+}
+:root[data-reduced] .sidebar .team-rows { animation: none; }

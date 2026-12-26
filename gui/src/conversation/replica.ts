@@ -9,6 +9,7 @@
 
 import type { SessionEvent } from "../world/events";
 import { withoutCutRows } from "./cut-short";
+import { recorded } from "./visual/evidence";
 
 export interface Place { order: string; item: string }
 
@@ -100,7 +101,8 @@ export function member(event: SessionEvent | undefined): boolean {
 }
 
 /** The event of `shown` as a span holds it, and as it is folded. */
-export const held = (shown: Shown): SessionEvent => (shown.deferred ? withoutCutRows(shown.event) : shown.event);
+export const held = (shown: Shown): SessionEvent =>
+  shown.deferred ? recorded(withoutCutRows(shown.event), shown.deferred.object) : shown.event;
 
 export function spanOf(part: ReplicaPart): Span {
   const deferred = new Map<string, { bytes: number; object: string }>();

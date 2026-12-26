@@ -234,6 +234,12 @@ fn tell(
     event: HostEvent,
     plain: fn(&Arc<Node>, String, HostEvent) -> std::io::Result<()>,
 ) {
+    if matches!(event, HostEvent::Sound { .. }) {
+        if let Err(error) = plain(node, root.to_string(), event) {
+            node.log.line(format_args!("saving a Sound result from {agent}: {error}"));
+        }
+        return;
+    }
     let told: Vec<SessionEvent> = match &event {
         HostEvent::Happened { event, .. } => vec![event.clone()],
         // Its app-server stopped under its turn.
@@ -255,7 +261,10 @@ fn tell(
             })
             .collect(),
         // The desk and the loading of an agent's thread are its own.
-        HostEvent::Desk { .. } | HostEvent::Unloaded { .. } | HostEvent::Synchronized { .. } => Vec::new(),
+        HostEvent::Desk { .. }
+        | HostEvent::Unloaded { .. }
+        | HostEvent::Synchronized { .. }
+        | HostEvent::Sound { .. } => Vec::new(),
     };
     node.codex.acknowledge(&event);
     if told.iter().any(|event| matches!(event.happened, Happened::TurnEnded { .. }))

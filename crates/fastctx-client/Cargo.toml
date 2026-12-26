@@ -19,7 +19,7 @@ fastctx-types = { path = "../fastctx-types" }
 fastctx-update = { path = "../fastctx-update" }
 jiff.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"
 tempfile = "3"
 thiserror.workspace = true

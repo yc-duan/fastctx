@@ -15,6 +15,8 @@ import type { AgentRun } from "./agents";
 import { Conversation } from "./conversation";
 import { ConversationView, type Context } from "./view";
 import { detailOf } from "../app/problem";
+import { layoutScroll } from "../layout-scroll";
+import { ReaderScroll } from "./reader-scroll";
 import { handOnAtEdge } from "../scroll-handoff";
 import { sayWaiting } from "../app/waiting";
 
@@ -33,9 +35,6 @@ export interface AgentBoxContext {
 /** How long a record read again waits after the last, as an agent not
  *  seen whole takes steps: a few of them at a time rather than each. */
 const AGAIN = 1500;
-
-/** How near its end a box is still following it, in pixels. */
-const NEAR = 24;
 
 export class AgentBox {
   readonly element: HTMLElement;
@@ -58,7 +57,8 @@ export class AgentBox {
   private readAt = "";
   private frame = 0;
   private closed = false;
-  private sized = { client: 0, content: 0 };
+  private readonly reader: ReaderScroll;
+  private readonly sizing: ResizeObserver;
 
   constructor(
     private run: AgentRun,
@@ -80,13 +80,39 @@ export class AgentBox {
       scroller: this.scroller,
       nested: true,
       reading: () => {
+        this.reader.select();
         this.following = false;
         context.reading();
       },
       following: () => this.following,
       ...(context.lines ? { lines: context.lines } : {}),
     });
-    this.scroller.addEventListener("scroll", this.scrolled, { passive: true });
+    this.reader = new ReaderScroll(this.scroller, {
+      available: () => !this.closed && this.view.hasRows(),
+      following: () => this.following,
+      moved: () => this.view.readerMoved(),
+      pause: () => {
+        this.following = false;
+        context.reading();
+      },
+      follow: () => {
+        if (!this.view.atLatest()) return;
+        this.following = true;
+        if (this.view.followTail()) this.draw();
+      },
+      latest: () => {
+        this.following = true;
+        this.view.followTail();
+        this.draw();
+      },
+    });
+    this.sizing = new ResizeObserver(() => {
+      if (!this.scroller.clientHeight || this.closed) return;
+      if (this.following) layoutScroll(this.scroller, this.scroller.scrollHeight);
+      this.reader.resized();
+    });
+    this.sizing.observe(this.scroller);
+    this.sizing.observe(this.element.querySelector(".agent-transcript")!);
     run.held += 1;
     this.recorded = !run.whole && !!context.record;
     if (this.recorded) void this.read();
@@ -128,7 +154,8 @@ export class AgentBox {
     this.closed = true;
     cancelAnimationFrame(this.frame);
     clearTimeout(this.again);
-    this.scroller.removeEventListener("scroll", this.scrolled);
+    this.sizing.disconnect();
+    this.reader.reset();
     this.view.destroy();
     this.let(this.run);
   }
@@ -203,7 +230,7 @@ export class AgentBox {
       this.say(activity.unavailable ? this.context.words.agents.unreadable : null, activity.unavailable ?? "");
       if (page) this.following = page.direction !== "later";
       this.draw();
-      if (page?.direction === "later") this.scroller.scrollTop = 0;
+      if (page?.direction === "later") layoutScroll(this.scroller, 0);
       // It took more steps while it was read.
       if (this.latest && readMark(this.run) !== this.readAt && !this.again) this.again = window.setTimeout(() => void this.read(), AGAIN);
     } catch (error) {
@@ -223,7 +250,7 @@ export class AgentBox {
     this.view.update(this.recorded);
     if (!this.conversation.blocks().length && !this.note.textContent) this.say(this.context.words.agents.nothing);
     else if (this.note.textContent === this.context.words.agents.nothing && this.conversation.blocks().length) this.say(null);
-    if (this.following) this.scroller.scrollTop = this.scroller.scrollHeight;
+    if (this.following) layoutScroll(this.scroller, this.scroller.scrollHeight);
   }
 
   /** `waits`: what is said is awaited (`sayWaiting`). */
@@ -255,18 +282,6 @@ export class AgentBox {
     if (this.foot.textContent !== said) this.foot.textContent = said;
     this.foot.classList.toggle("wrong", run.state === "failed");
   }
-
-  /** The reader scrolled in it: it follows its end only while they are at
-   *  the end. */
-  private scrolled = (): void => {
-    const { scrollTop, clientHeight, scrollHeight } = this.scroller;
-    if (clientHeight !== this.sized.client || scrollHeight !== this.sized.content) {
-      this.sized = { client: clientHeight, content: scrollHeight };
-      if (this.following) this.scroller.scrollTop = scrollHeight;
-      return;
-    }
-    this.following = scrollTop + clientHeight >= scrollHeight - NEAR;
-  };
 }
 
 /** What a record read again is read for: more steps, or another state. */

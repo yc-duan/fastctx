@@ -134,8 +134,27 @@ pub enum Call {
         resident: ResidentId,
         machine: Option<crate::access::Written>,
     },
+    Desktop {
+        resident: ResidentId,
+        machine: Option<Written>,
+        request: crate::desktop::Control,
+    },
+    UseDesktop {
+        resident: ResidentId,
+        turn: Option<String>,
+        machine: Option<MachineName>,
+        action: crate::desktop::Action,
+    },
+    PrepareMedia {
+        resident: ResidentId,
+        turn: Option<String>,
+        reference: crate::media::Reference,
+    },
     ReadMedia {
         resident: ResidentId,
+        /// Native item that requested these frames, if the adapter knows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
         source: crate::media::Source,
         selection: Box<crate::media::Selection>,
     },
@@ -1354,6 +1373,8 @@ pub enum Reply {
         result: crate::file_read::FileReadResult,
     },
     Media(Box<crate::media::Page>),
+    MediaPrepared(Box<crate::media::Prepared>),
+    Desktop(Box<crate::desktop::Answer>),
     Thumbnail(crate::thumbnail::Thumbnail),
     Lines(crate::lines::Reply),
     Asked {
@@ -1669,7 +1690,8 @@ impl Call {
             Self::ArchiveTool { .. } | Self::MemoryNote { .. } => Some(Purpose::ExecutionControl),
             Self::Recall { .. } => Some(Purpose::Observation),
             Self::ReadMedia { .. } => Some(Purpose::Observation),
-            Self::FetchAttachment { .. } => Some(Purpose::ExecutionControl),
+            Self::Desktop { .. } | Self::UseDesktop { .. } => Some(Purpose::ExecutionControl),
+            Self::PrepareMedia { .. } | Self::FetchAttachment { .. } => Some(Purpose::ExecutionControl),
             Self::Account { .. }
             | Self::AccountRecords { .. }
             | Self::Accounts { .. }
@@ -1840,7 +1862,8 @@ impl Reply {
         match self {
             Self::Recalled { .. } => Some(Purpose::Observation),
             Self::Media { .. } => Some(Purpose::Observation),
-            Self::AttachmentFetched { .. } => Some(Purpose::ExecutionControl),
+            Self::Desktop(_) => Some(Purpose::ExecutionControl),
+            Self::MediaPrepared(_) | Self::AttachmentFetched { .. } => Some(Purpose::ExecutionControl),
             Self::AccountRecords { .. }
             | Self::Accounts { .. }
             | Self::AgentActivity { .. }

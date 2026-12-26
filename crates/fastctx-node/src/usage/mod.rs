@@ -39,7 +39,7 @@ mod week_read;
 
 use crate::Node;
 pub(crate) use allowance::{after_reading, default_login, login as login_dir, recheck};
-pub(crate) use assessment::turn_limit;
+pub(crate) use assessment::{background_allowed, turn_limit};
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ResidentId;
 use fastctx_types::access::{Acting, HubAccount};
@@ -65,6 +65,7 @@ const WEEK_SECONDS: i64 = 7 * 24 * 60 * 60;
 #[derive(Default)]
 pub(crate) struct Usage {
     prices: codex_price::Prices,
+    pub(crate) watching: crate::leases::Registry<String, tokio::sync::watch::Sender<()>>,
     /// An unpriced reroute or subagent affects the running turn alone.
     unpriced: Mutex<HashMap<ResidentId, String>>,
     books: Mutex<HashMap<PathBuf, Arc<open::Ledger>>>,

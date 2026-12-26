@@ -3,7 +3,7 @@ import type { CanvasHandle, CanvasItem, Point } from "./types";
 export type ValidTarget = (handle: CanvasHandle, item: CanvasItem) => boolean;
 
 /** Resolve overlapping hit areas by distance to the drawn centre, not DOM order. */
-export function nearestItem(items: readonly CanvasItem[], screen: Point, project: (point: Point) => Point, scale: number): CanvasItem | null {
+export function nearestItem(items: readonly CanvasItem[], screen: Point, project: (point: Point) => Point, scale: number, finger = false): CanvasItem | null {
   let nearest: CanvasItem | null = null;
   let distance = Infinity;
   let reached: CanvasItem | null = null;
@@ -16,7 +16,8 @@ export function nearestItem(items: readonly CanvasItem[], screen: Point, project
     if (item.box) {
       const [left, top] = project([item.box.x, item.box.y]);
       const [right, bottom] = project([item.box.x + item.box.width, item.box.y + item.box.height]);
-      if (screen[0] < left || screen[0] > right) continue;
+      const extra = finger && item.menu ? Math.max(0, (44 - (right - left)) / 2) : 0;
+      if (screen[0] < left - extra || screen[0] > right + extra) continue;
       if (screen[1] >= top && screen[1] <= bottom) return item;
       const away = Math.abs(screen[1] - (top + bottom) / 2);
       if (away <= Math.max(22, (bottom - top) / 2) && away < off) { reached = item; off = away; }

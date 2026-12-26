@@ -11,7 +11,6 @@ use fastctx_types::{
         Book,
         dialogue::{Suggestion, Update},
     },
-    residents::Origin as Birth,
 };
 use jiff::Timestamp;
 use std::{io, sync::Arc};
@@ -26,11 +25,10 @@ fn allowed(node: &Node, id: &ResidentId, library: &Library) -> bool {
             && library.owns(&library.link.view().me, &record.about)
             && crate::logins::workbench::drives(node, &record.about);
     }
-    crate::here::birth_origin(node, id) == Some(Birth::User)
-        && crate::here::born_in(node, id).is_some_and(|(acting, agent, home)| {
-            library.permits(&library.link.view().me, &acting)
-                && crate::logins::workbench::is_open(node, &acting, &agent, home.as_deref())
-        })
+    crate::here::born_in(node, id).is_some_and(|(owner, agent, home)| {
+        library.permits(&library.link.view().me, &owner)
+            && crate::logins::workbench::is_open(node, &owner, &agent, home.as_deref())
+    })
 }
 
 pub(crate) fn automatic(node: &Node, id: &ResidentId, acting: &Acting) -> bool {

@@ -10,6 +10,7 @@ import { ProxyRow, type ProxySeam } from "./proxy-row";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { appearance } from "./appearance";
+import { shortcuts } from "./shortcuts";
 import type { KeptNow, Legacy, Setup, WorldNow } from "../world/bridge";
 import type { Renewing } from "./renewal";
 import { UpdateLine } from "./update-line";
@@ -109,6 +110,7 @@ export class SettingsPage implements Page {
   readonly title: string;
   private stop: () => void;
   private stopLook: () => void;
+  private stopShortcuts: () => void;
   private updateLine: UpdateLine | null = null;
   private diagnostics?: Diagnostics;
   private retained?: RetainedJobs;
@@ -160,9 +162,7 @@ export class SettingsPage implements Page {
       <div class="settings st-room"><div class="st-sheet scroller">
         <section class="st-pane" id="st-pane-look" role="tabpanel" aria-labelledby="st-tab-look" data-pane="look"><div class="look"></div></section>
         <section class="st-pane settings-device" id="st-pane-device" role="tabpanel" aria-labelledby="st-tab-device" data-pane="device"><dl class="facts settings-name" hidden></dl><dl class="facts device"></dl><dl class="facts settings-app" hidden></dl><dl class="facts settings-service" hidden></dl><dl class="facts settings-phone" hidden></dl>${diagnosticsRow()}${options.computer ? `<dl class="facts" data-retained hidden></dl><div class="st-removal"><button class="text-button danger-text settings-uninstall" type="button" data-uninstall>${glyph("logout", 16)}<span>${escape(options.removalWords.open)}</span></button></div>` : ""}</section>
-        <section class="st-pane settings-keys" id="st-pane-keys" role="tabpanel" aria-labelledby="st-tab-keys" data-pane="keys"><dl class="facts keys">${words.keyList
-          .map(([keys, what]) => `<dt>${keys.split(" ").map((key) => `<kbd>${escape(key)}</kbd>`).join(" ")}</dt><dd>${escape(what)}</dd>`)
-          .join("")}</dl></section>
+        <section class="st-pane settings-keys" id="st-pane-keys" role="tabpanel" aria-labelledby="st-tab-keys" data-pane="keys"></section>
       </div></div>`;
     this.element.querySelector("[data-report]")!.addEventListener("click", () => {
       this.diagnostics ??= new Diagnostics();
@@ -206,6 +206,7 @@ export class SettingsPage implements Page {
       );
     }
     if (options.phone) this.phone = new PhoneRow(this.element.querySelector<HTMLElement>(".settings-phone")!, words, options.phone);
+    this.stopShortcuts = shortcuts(this.element.querySelector<HTMLElement>(".settings-keys")!, words);
     this.showTab(keptTab());
     const computer = options.computer;
     if (computer) {
@@ -234,6 +235,7 @@ export class SettingsPage implements Page {
     this.retained?.close();
     this.stop();
     this.stopLook();
+    this.stopShortcuts();
     this.updateLine?.leave();
     this.renaming?.dispose();
   }

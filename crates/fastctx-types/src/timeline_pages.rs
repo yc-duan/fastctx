@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 pub const PAGE_EVENTS: u32 = 400;
 /// The most bytes of events one page holds, one event at least.
 pub const PAGE_BYTES: u32 = 1024 * 1024;
+/// First paint on a phone asks for a short suffix. Older pages and
+/// incremental reads keep their normal budgets.
+pub const PHONE_TAIL_EVENTS: u32 = 80;
+pub const PHONE_TAIL_BYTES: u32 = 128 * 1024;
 /// The most bytes one read of an object gives.
 pub const OBJECT_BYTES: u32 = 256 * 1024;
 
@@ -58,6 +62,8 @@ pub enum TimelineAsk {
     /// `after` of them: `through` an earlier answer gave, 0 for all. A
     /// machine that keeps no such records answers that it does not.
     Files { resident: ResidentId, after: u64, max_items: u32 },
+    /// Per-conversation counters, independent of the viewer’s loaded pages.
+    Usage { resident: ResidentId, query: crate::timeline_usage::Query },
 }
 
 /// The most file changes one answer holds.
@@ -71,7 +77,8 @@ impl TimelineAsk {
             | Self::Running { resident, .. }
             | Self::Object { resident, .. }
             | Self::Changes { resident, .. }
-            | Self::Files { resident, .. } => resident,
+            | Self::Files { resident, .. }
+            | Self::Usage { resident, .. } => resident,
         }
     }
 }
@@ -79,6 +86,9 @@ impl TimelineAsk {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TimelineTold {
+    Usage {
+        reading: crate::timeline_usage::Reading,
+    },
     Running {
         event: Option<Box<crate::session::SessionEvent>>,
         mark: Option<crate::session::Mark>,

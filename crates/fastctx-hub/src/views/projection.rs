@@ -10,6 +10,7 @@ use std::{collections::HashMap, sync::Arc};
 pub(super) struct Fields {
     pub(super) reach: bool,
     pub(super) own: bool,
+    pub(super) desktop: bool,
     pub(super) others: bool,
     pub(super) withheld: bool,
     pub(super) counters: Rights,

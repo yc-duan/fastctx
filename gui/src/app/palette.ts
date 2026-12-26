@@ -40,10 +40,10 @@ export class Palette {
   private chosen = 0;
   private scope = "";
   private marked: HTMLElement | null = null;
-  /** How many of `shown` the list holds, and the group the last of them
-   *  is in. */
+  /** Half-open range currently rendered. Wrapping from the top does
+   *  not require mounting every earlier colleague. */
+  private first = 0;
   private drawn = 0;
-  private group = "";
   private catalog: { item: PaletteItem; text: string }[] = [];
 
   constructor(private readonly options: PaletteOptions) {
@@ -64,7 +64,8 @@ export class Palette {
     this.list = this.dialog.querySelector<HTMLElement>(".palette-list")!;
     this.dialog.querySelector(".sheet-close")!.addEventListener("click", () => this.close());
     this.list.addEventListener("scroll", () => {
-      if (this.drawn < this.shown.length && this.list.scrollHeight - this.list.scrollTop < 2 * this.list.clientHeight) {
+      if (this.first && this.list.scrollTop < this.list.clientHeight) this.earlier();
+      else if (this.drawn < this.shown.length && this.list.scrollHeight - this.list.scrollTop < 2 * this.list.clientHeight) {
         this.more(this.drawn + BATCH);
       }
     }, { passive: true });
@@ -72,6 +73,7 @@ export class Palette {
       if (this.dialog.open) return;
       this.catalog = [];
       this.shown = [];
+      this.first = this.drawn = 0;
       this.list.replaceChildren();
       this.marked = null;
     });
@@ -136,6 +138,7 @@ export class Palette {
 
   private draw(): void {
     this.marked = null;
+    this.first = this.drawn = 0;
     this.list.scrollTop = 0;
     const words = this.input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     this.shown = this.catalog.filter(({ text }) => words.every((word) => text.includes(word))).map(({ item }) => item);
@@ -144,32 +147,55 @@ export class Palette {
       this.input.removeAttribute("aria-activedescendant");
       return;
     }
-    this.list.innerHTML = "";
-    this.drawn = 0;
-    this.group = "";
-    this.more(BATCH);
+    this.batch(0);
     this.mark();
   }
 
-  /** Grow the accessible list up to `until`, preserving existing rows. */
+  private batch(first: number): void {
+    this.marked = null;
+    this.first = first;
+    this.drawn = Math.min(this.shown.length, first + BATCH);
+    this.list.innerHTML = this.entries(first, this.drawn, "");
+  }
+
+  private entries(start: number, end: number, group: string): string {
+    let html = "";
+    for (let index = start; index < end; index += 1) {
+      const item = this.shown[index]!;
+      if (item.group !== group) html += `<li class="palette-group" role="presentation">${escape(item.group)}</li>`;
+      group = item.group;
+      const label = [item.label, item.note].filter(Boolean).join(" ");
+      html += `<li class="palette-item" role="option" aria-label="${escape(label)}" aria-selected="false" aria-posinset="${index + 1}" aria-setsize="${this.shown.length}" id="palette-item-${index}" data-index="${index}"><span class="palette-label">${escape(item.label)}</span>${item.note ? `<span class="palette-note">${escape(item.note)}</span>` : ""}</li>`;
+    }
+    return html;
+  }
+
   private more(until: number): void {
     const end = Math.min(until, this.shown.length);
-    if (end > this.drawn) {
-      let html = "";
-      for (let index = this.drawn; index < end; index += 1) {
-        const item = this.shown[index]!;
-        if (item.group !== this.group) html += `<li class="palette-group" role="presentation">${escape(item.group)}</li>`;
-        this.group = item.group;
-        const label = [item.label, item.note].filter(Boolean).join(" ");
-        html += `<li class="palette-item" role="option" aria-label="${escape(label)}" aria-selected="false" aria-posinset="${index + 1}" aria-setsize="${this.shown.length}" id="palette-item-${index}" data-index="${index}"><span class="palette-label">${escape(item.label)}</span>${item.note ? `<span class="palette-note">${escape(item.note)}</span>` : ""}</li>`;
-      }
-      this.list.insertAdjacentHTML("beforeend", html);
-      this.drawn = end;
+    if (end <= this.drawn) return;
+    const group = this.shown[this.drawn - 1]?.group ?? "";
+    this.list.insertAdjacentHTML("beforeend", this.entries(this.drawn, end, group));
+    this.drawn = end;
+  }
+
+  /** Preserve both the selected element and the reader's scroll position. */
+  private earlier(): void {
+    const start = Math.max(0, this.first - BATCH);
+    if (start === this.first) return;
+    const { scrollHeight, scrollTop } = this.list;
+    if (this.shown[this.first - 1]?.group === this.shown[this.first]?.group) {
+      this.list.firstElementChild?.remove();
     }
+    this.list.insertAdjacentHTML("afterbegin", this.entries(start, this.first, ""));
+    this.first = start;
+    this.list.scrollTop = scrollTop + (this.list.scrollHeight - scrollHeight);
   }
 
   private mark(): void {
-    if (this.chosen >= this.drawn) this.more(this.chosen + 1);
+    if (this.chosen === 0 && this.first > 0) this.batch(0);
+    else if (this.chosen < this.first) this.earlier();
+    else if (this.chosen >= this.drawn + BATCH) this.batch(this.chosen + 1 - BATCH);
+    else if (this.chosen >= this.drawn) this.more(this.drawn + BATCH);
     const element = this.list.querySelector<HTMLElement>(`[data-index="${this.chosen}"]`);
     if (this.marked !== element) {
       this.marked?.classList.remove("chosen");

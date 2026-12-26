@@ -306,7 +306,7 @@ impl Words {
     }
 
     pub(crate) fn team_colleagues(&self) -> &'static str {
-        self.pick("模型协作", "Colleagues")
+        self.pick("派生代理", "Delegated agents")
     }
 
     pub(crate) fn team_agents(&self) -> &'static str {
@@ -314,7 +314,7 @@ impl Words {
     }
 
     pub(crate) fn team_none(&self) -> &'static str {
-        self.pick("暂无模型协作或子代理", "No colleagues or subagents yet")
+        self.pick("暂无派生代理或子代理", "No delegated agents or subagents yet")
     }
 
     pub(crate) fn team_unreadable(&self) -> &'static str {

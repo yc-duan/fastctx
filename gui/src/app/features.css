@@ -412,19 +412,31 @@
   padding: 0;
 }
 
+.feature-now .roster { max-height: min(54dvh, 480px); }
 .feature-now a {
-  display: flex;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2);
-  min-height: 32px;
-  color: var(--text-2);
+  align-content: center;
+  column-gap: var(--space-2);
+  min-width: 0;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-s);
+  color: var(--text);
   text-decoration: none;
 }
-
-.feature-now-for {
-  font-size: var(--size-text);
-  color: var(--text-3);
+.feature-now a:hover, .feature-now a:focus-visible { background: var(--hairline); }
+.feature-now a > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
+.feature-now-for {
+  grid-column: 2;
+  font-size: var(--size-fine);
+  color: var(--text-2);
+}
+.feature-now a.waiting > .glyph { color: var(--accent); }
 
 .feature-save-bar {
   position: sticky;

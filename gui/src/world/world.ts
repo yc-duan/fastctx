@@ -131,6 +131,9 @@ export interface Action {
 }
 
 export interface ResidentNow {
+  turn_queued?: boolean;
+  /** A compact list projection, never the goal text or its evidence. */
+  team_goal?: { status: "active" | "complete" | "blocked" | "paused"; parent?: string };
   entered_at?: Timestamp;
   about: About;
   town: TownName | null;
@@ -282,7 +285,7 @@ export interface MachineFacts {
   source_stops?: boolean;
   /** It reads such a question carried on a colleague's words. */
   goal_question_words?: boolean;
-  /** It opens a colleague's goal before its first input. */
+  /** It understands colleague goals. A normal request is not itself a goal. */
   goal_colleagues?: boolean;
   /** It starts a colleague as the preset it was asked as. */
   colleague_presets?: boolean;

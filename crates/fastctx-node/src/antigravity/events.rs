@@ -107,6 +107,7 @@ fn usage_of(node: &Node, id: &ResidentId, event: &SessionEvent) -> Option<Sessio
         }
     };
     let usage = json!({
+        "turnTotal": true,
         "total": { "totalTokens": counted },
         "last": {
             "inputTokens": input_tokens,

@@ -370,7 +370,8 @@
         "Object",
         "Changes",
         "Running",
-        "Files"
+        "Files",
+        "Usage"
       ]
     }
   },
@@ -389,7 +390,8 @@
         "Changes",
         "Reread",
         "Running",
-        "Files"
+        "Files",
+        "Usage"
       ]
     }
   },
@@ -1242,6 +1244,24 @@
   },
   {
     "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "BackgroundTask",
+    "purpose": "ExecutionControl",
+    "capability": "task_handoff",
+    "mapping": "crates/fastctx-types/src/remote.rs",
+    "nested": {
+      "type": "crates/fastctx-types/src/background.rs::Job",
+      "variants": [
+        "Organize",
+        "Headings",
+        "Dream",
+        "Summary",
+        "Drawing",
+        "Review"
+      ]
+    }
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
     "variant": "ReviewGoal",
     "purpose": "ExecutionControl",
     "capability": "background_codex",
@@ -1284,6 +1304,55 @@
   },
   {
     "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "Desktop",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "UseDesktop",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "Desktop",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "Desktop",
+    "purpose": "ExecutionControl",
+    "capability": "computer_use",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "DesktopWork",
+    "purpose": "ExecutionControl",
+    "capability": "computer_use",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "Desktop",
+    "purpose": "ExecutionControl",
+    "capability": "computer_use",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "PrepareMedia",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
     "variant": "FetchAttachment",
     "purpose": "ExecutionControl",
     "capability": "node_ipc",
@@ -1293,6 +1362,13 @@
     "type": "crates/fastctx-types/src/calls.rs::Reply",
     "variant": "Media",
     "purpose": "Observation",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "MediaPrepared",
+    "purpose": "ExecutionControl",
     "capability": "node_ipc",
     "mapping": "crates/fastctx-types/src/calls.rs"
   },

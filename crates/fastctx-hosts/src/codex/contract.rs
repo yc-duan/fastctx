@@ -1,5 +1,5 @@
-//! Frozen app-server 0.160.0 contracts. The session fixture was captured from
-//! the unmodified official binary; only paths and opaque IDs are normalized.
+//! Frozen app-server contracts. The 0.160.0 session fixture came from the
+//! unmodified official binary; only paths and opaque IDs are normalized.
 
 use super::{CodexHost, HostEvent, history, items, millis};
 use fastctx_types::session::{Content, Does, Happened, SessionChange, ToolStatus, What};
@@ -130,6 +130,21 @@ fn presentation_fields_and_hidden_items_follow_the_frozen_contract() {
     assert!(matches!(&tool.output[..], [Content::Other{..}, Content::AudioUrl{url}, Content::Other{..}]
         if url == "data:audio/wav;base64,YQ=="));
     assert_eq!(call.detail.unwrap()["mcpAppUi"]["resourceUri"], "ui://a");
+    // The official 0.179.0 notification nests the connector in appContext,
+    // unlike the core event. Retain the resource but never its bearer URL.
+    let sound = json!({
+        "type":"mcpToolCall","id":"clip","server":"codex_apps","tool":"sound.get_audio_result",
+        "appContext":{"connectorId":"connector_openai_audiogen"},"status":"completed",
+        "result":{"content":[{"type":"resource_link","uri":"sediment://file_abcdef",
+            "name":"clip.wav","mimeType":"audio/wav","size":230444,
+            "_meta":{"openai/downloadUrl":"https://example.invalid/temporary"}}]}
+    });
+    let files = super::generated::files(&sound);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].url.as_deref(), Some("https://example.invalid/temporary"));
+    let projected = serde_json::to_string(&item(sound, true)).unwrap();
+    assert!(projected.contains("sediment://file_abcdef"));
+    assert!(!projected.contains("example.invalid"));
     let dynamic = item(
         json!({"type":"dynamicToolCall","id":"d","tool":"x","arguments":"123","status":"completed","success":true,"contentItems":[{"type":"inputImage","imageUrl":"https://example.org/x.png"},{"type":"inputAudio","audioUrl":"data:audio/wav;base64,YQ=="}]}),
         true,
@@ -174,23 +189,19 @@ fn presentation_fields_and_hidden_items_follow_the_frozen_contract() {
     assert!(
         matches!(hook,items::Read::Words{text,message} if text == "first\nsecond" && message.hook_fragments.len()==2)
     );
-    for raw in [
-        json!({"type":"imageGeneration","id":"g","status":"failed","result":"","failure":null}),
-        json!({"type":"fileChange","id":"p","status":"completed","changes":[]}),
-    ] {
-        let hidden = item(raw.clone(), true);
-        assert!(matches!(hidden.what, What::Hidden { .. }));
-        assert_eq!(hidden.detail, Some(raw));
-    }
+    let raw = json!({"type":"fileChange","id":"p","status":"completed","changes":[]});
+    let hidden = item(raw.clone(), true);
+    assert!(matches!(hidden.what, What::Hidden { .. }));
+    assert_eq!(hidden.detail, Some(raw));
     // Reasoning without a summary is thinking all the same, its private
     // content never shown.
     let thought = item(json!({"type":"reasoning","id":"r","summary":[],"content":["private"]}), true);
     assert_eq!(thought.what, What::Thinking { text: String::new(), duration_ms: None });
-    let limit = item(
-        json!({"type":"imageGeneration","id":"g","status":"failed","result":"","failure":{"type":"usageLimitExceeded","limitId":"image_gen","resetsAt":null}}),
-        true,
-    );
-    assert!(matches!(limit.what, What::Tool(tool) if tool.status == ToolStatus::Failed));
+    for failure in [Value::Null, json!({"type":"usageLimitExceeded","limitId":"image_gen","resetsAt":null})] {
+        let attempt =
+            item(json!({"type":"imageGeneration","id":"g","status":"failed","result":"","failure":failure}), true);
+        assert!(matches!(attempt.what, What::Tool(tool) if tool.status == ToolStatus::Failed));
+    }
 }
 
 #[test]

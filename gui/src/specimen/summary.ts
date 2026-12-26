@@ -64,6 +64,13 @@ export function sampleTasks(reader: Reader): Assignment {
           { name: "work@example.com", runner: { ...runner, dir: runner.dir + "-work" }, models: ["gpt-5.4-mini"] },
           { name: "studio@example.com", runner: { machine: "desktop", device: "desktop", dir: "C:\\Users\\me\\.gemini", host: "antigravity", model: null }, models: ["Gemini Flash"], efforts: { "Gemini Flash": ["low", "high"] } },
           { name: "Studio API", runner: { ...runner, dir: "/Users/me/.codex-api" }, models: ["studio/text-v2:fast", "studio/chat"], efforts: { "studio/text-v2:fast": ["low", "high", "max"], "studio/chat": [] } },
+          {
+            name: "cy@example.com", runner: {
+              machine: "cy-mac", device: "cy-mac", dir: "/Users/cy/.codex", model: null,
+              via: { owner: "cy", keeper: { machine: "desktop", device: "desktop" }, grant: "sample", default_login: true },
+            },
+            models: ["gpt-5.5"], efforts: { "gpt-5.5": ["low", "medium", "high"] },
+          },
           { name: "studio@example.com", runner: { ...runner, machine: "laptop", device: "laptop", dir: "/Users/me/.codex" }, models: ["gpt-5.5"] },
         ],
       };

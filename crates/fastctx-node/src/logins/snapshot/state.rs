@@ -104,6 +104,7 @@ fn empty(node: &Node) -> MachineLogins {
         background_codex: true,
         codex_providers: true,
         memory_dream: true,
+        task_handoff: true,
         others: BTreeMap::new(),
         folders: Vec::new(),
     }
@@ -149,11 +150,16 @@ fn load(node: &Node, held: &mut Held) -> Result<(), Failure> {
         return Err(Failure::new("the saved older login reply exceeds its row budget"));
     }
     held.body = serde_json::to_vec(&saved).map_err(|error| Failure::new(error.to_string()))?;
+    let mut saved = saved;
+    if let Some(agents) = &saved.agents {
+        legacy::programs(&mut saved.logins, agents);
+    }
     held.agents = saved.agents.map(Arc::new);
     held.value = Some(Arc::new(MachineLogins {
         background_codex: true,
         codex_providers: true,
         memory_dream: true,
+        task_handoff: true,
         ..saved.logins
     }));
     held.projected = true;
@@ -571,6 +577,7 @@ fn save(
     revision: u64,
 ) -> Result<(), Failure> {
     validate(&value)?;
+    legacy::programs(&mut value, &agents);
     for side in [&mut value.codex, &mut value.claude].into_iter().chain(value.others.values_mut()) {
         for login in side.listed.iter_mut().chain(&mut side.candidates) {
             login.change = None;

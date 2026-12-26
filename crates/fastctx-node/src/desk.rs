@@ -27,6 +27,12 @@ pub struct Desk {
 }
 
 impl Desk {
+    #[cfg(windows)]
+    pub(crate) fn occupied(&self) -> bool {
+        let state = self.state.lock();
+        state.holder.is_some() || !state.calling.is_empty()
+    }
+
     pub fn held_by(&self, resident: &ResidentId) -> bool {
         self.state.lock().holder.as_ref().is_some_and(|(holder, _)| holder == resident)
     }
@@ -112,6 +118,7 @@ pub fn turn_ended(node: &Arc<Node>, resident: &ResidentId, turn: &str) {
 }
 
 pub fn removed(node: &Arc<Node>, resident: &ResidentId) {
+    crate::desktop::retire(node, resident);
     node.desk.state.lock().waiting.remove(resident);
 }
 

@@ -4,7 +4,7 @@
 
 mod activity;
 mod assignment;
-pub use assignment::{Host, status_key};
+pub use assignment::{Handoff, Host, Station, status_key};
 mod archive;
 mod catalog;
 mod plain;
@@ -52,6 +52,10 @@ pub const UPGRADE: &str = "update the hub and the computer running the agent to 
 pub struct Runner {
     #[serde(default, skip_serializing_if = "Host::codex")]
     pub host: Host,
+    /// When the selected login is not on a private computer, its machine
+    /// only runs the host. The account's own computer retains the records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Box<Handoff>>,
     /// A membership identity, stable through a rename but not reenrollment.
     pub device: String,
     pub machine: MachineName,
@@ -87,7 +91,14 @@ pub fn compat_daily() -> u16 {
 impl Runner {
     pub fn validate(&self) -> Result<(), String> {
         if self.device.is_empty() || self.dir.as_os_str().is_empty() {
-            return Err("choose a workbench login on one of your computers".into());
+            return Err("choose a workbench login".into());
+        }
+        if let Some(via) = &self.via
+            && (self.device.len() != 43
+                || via.grant.is_some() && !self.host.codex()
+                || via.keeper.as_ref().is_some_and(|k| k.device.len() != 43 || k.device == self.device))
+        {
+            return Err("invalid workbench assignment".into());
         }
         if self.model.as_ref().is_some_and(|m| !model_id(m)) {
             return Err("choose a valid model ID for the selected workbench login".into());

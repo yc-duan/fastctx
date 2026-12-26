@@ -2,7 +2,7 @@
 //! with the command line as a conversation runs it: for the account it
 //! works for and no other, even with another logged in on its machine; of
 //! the machines that account holds; on the machine it lives on, a job of
-//! it elsewhere being refused; a colleague acts on itself alone; its words
+//! it elsewhere being refused; colleagues have the same account scope; their words
 //! to another conversation are its own, and a conversation it opens says
 //! who opened it; what it sets for itself (`voice_own`). Each answer is held
 //! against what the rule says it must be, and what a change changed is read
@@ -206,7 +206,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         json!(remote),
     );
 
-    // A colleague acts on itself alone.
+    // Run the same account and goal checks from a delegated conversation.
     let login = AgentLogin { machine: machine(A), agent: agent.clone(), home: None };
     let before = owner.collab_read(None, Some(name("owner"))).await?;
     owner
@@ -254,20 +254,27 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     let colleague: Address = serde_json::from_value(reply["colleague"].clone()).context("the colleague's address")?;
     anyhow::ensure!(idle_after(&a, colleague.resident.as_str(), None).await, "the colleague did not settle");
     let (ok, text) = said(&a, Some(&colleague), &["machine", "room", A], None).await;
-    record("a colleague is refused the account's machines", !ok && text.contains("colleague"), json!(text));
-    let (ok, text) = said(&a, Some(&colleague), &["conversation", "rename", &second_tag, "taken"], None).await;
-    record("a colleague is refused the account's other conversations", !ok && text.contains("colleague"), json!(text));
+    record("a colleague reads its account's machine", ok && text.contains("MB is kept free"), json!(text));
+    let (ok, text) = said(&a, Some(&colleague), &["conversation", "rename", &second_tag, "by-colleague"], None).await;
+    record(
+        "a colleague acts on another conversation of its account",
+        ok && titled(&a, &second, "by-colleague").await,
+        json!(text),
+    );
+    let (ok, text) = said(&a, Some(&colleague), &["profile", "notes", "--as", "bob"], None).await;
+    record("a colleague cannot borrow a second login", !ok && text.contains("acts only for"), json!(text));
     let colleague_tag = colleague.resident.to_string();
     let (ok, text) = said(&a, Some(&colleague), &["conversation", "rename", &colleague_tag, "itself"], None).await;
     record("a colleague renames itself", ok, json!(text));
-    let (ok, text) = said(&a, Some(&colleague), &["goal", "set", "VOICE_COLLEAGUE_GOAL"], None).await;
-    record("a colleague sets itself no goal", !ok && text.contains("works toward no goal"), json!(text));
-    let (ok, text) = said(&a, Some(&colleague), &["agent", "consent", A], None).await;
-    record(
-        "a colleague is refused the consent of the account's machines",
-        !ok && text.contains("colleague"),
-        json!(text),
-    );
+    super::voice_own::goal(&a, &owner, &colleague).await?;
+    super::voice_own::consent(base, &a, &colleague, C, B).await;
+    let nested = ask(
+        &a,
+        json!({"call":"ask","resident":colleague.resident,"label":"nested","prompt":"NESTED","callee":"helper","login":null}),
+    )
+    .await;
+    let reason = nested.err().map(|e| e.to_string()).unwrap_or_default();
+    record("delegation stops at one level", reason.contains("do not ask for colleagues"), json!(reason));
 
     // The person at the computer.
     let (ok, text) = said(&a, None, &["hub", "log"], None).await;

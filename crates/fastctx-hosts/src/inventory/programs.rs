@@ -417,8 +417,10 @@ fn on_path(at: &Where, mut found: Vec<Found>, command: &str, unreadable: &mut Ve
     } else {
         vec![command.to_string()]
     };
-    let first =
-        at.path().into_iter().find_map(|dir| names.iter().map(|name| dir.join(name)).find(|path| path.is_file()));
+    let first = at
+        .path()
+        .into_iter()
+        .find_map(|dir| names.iter().map(|name| dir.join(name)).find(|path| crate::search_path::runnable(path)));
     if let Some(first) = first {
         let known = found.iter_mut().find(|program| program.entries.iter().any(|entry| same_file(entry, &first)));
         match known {

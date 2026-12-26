@@ -1,7 +1,7 @@
 //! A list can be read before its picture is ready. The same record is
 //! replaced conditionally, so a late picture cannot follow a newer plan.
 
-use super::{Assignment, Link, Node, OBSOLETE, Role, Session, sketch, summarize};
+use super::{Assignment, Link, Node, OBSOLETE, Session, sketch, summarize};
 use fastctx_net::{background, memories, storage};
 use fastctx_types::{
     Address,
@@ -131,8 +131,7 @@ impl Worker<'_> {
                 self.node,
                 self.link,
                 self.assigned,
-                Role::Plan,
-                summarize::instructions(illustrate),
+                fastctx_types::background::Job::Summary { illustrate },
                 thread,
             )
             .await?;
@@ -187,8 +186,9 @@ impl Worker<'_> {
         Some(format!("{}:{}", storage::id(member), member.added))
     }
 
-    async fn open(&self, owner: &Address, version: u64, guide: &str) -> Result<Session<'_>, String> {
-        let mut session = Session::open(self.node, self.link, self.assigned, Role::Plan, guide).await?;
+    async fn open(&self, owner: &Address, version: u64) -> Result<Session<'_>, String> {
+        let mut session =
+            Session::open(self.node, self.link, self.assigned, fastctx_types::background::Job::Drawing).await?;
         session.plan = Some((owner.clone(), version));
         Ok(session)
     }
@@ -206,16 +206,14 @@ impl Worker<'_> {
             return self.save(card, Some(expected), device, painting).await;
         }
         let Some(Picture::Film(art)) = picture else { return Ok(Outcome::Done) };
-        let mut session = self.open(&card.owner, card.version, include_str!("illustrate.txt")).await?;
+        let mut session = self.open(&card.owner, card.version).await?;
         session.painting = Some(painting.clone());
         let input = json!({"scene":art.scene,"title":title,"steps":steps}).to_string();
-        let schema = json!({"type":"object","additionalProperties":false,"required":["drawing"],
-            "properties":{"drawing":{"type":"string"}}});
-        let reply = session.ask(&input, schema.clone()).await?;
+        let reply = session.ask(&input).await?;
         let mut strokes = sketch::decode(&reply);
         if let Err(why) = strokes {
             let retry = format!("{why} Return a complete, corrected drawing of the same scene. Use only film marks.");
-            strokes = sketch::decode(&session.ask(&retry, schema).await?);
+            strokes = sketch::decode(&session.ask(&retry).await?);
         }
         match strokes {
             Ok(marks) => art.strokes = Some(marks),

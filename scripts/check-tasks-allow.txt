@@ -9,6 +9,7 @@ crates/fastctx/src/wake_guard.rs::run One launcher owner pipe. The independent d
 crates/fastctx-client/src/composer.rs::watch_composer One composer subscription. Losing its sender closes Composing::next and a new watch subscribes afresh.
 crates/fastctx-client/src/conversation/mod.rs::read One conversation watch generation. Queue closure interrupts the watch and broke reopens it from held history.
 crates/fastctx-client/src/device/file_read.rs::read_attachment One attachment read. Queue closure without a terminal result returns an explicit error.
+crates/fastctx-node/src/codex/sound.rs::receive One bounded result batch. Each download is guarded; the source tool receipt remains available to reopen the task after a fault.
 crates/fastctx-hosts/src/codex/identify.rs::ask_once One identification probe. RPC deadlines bound it and ask_once kills and waits for its temporary app-server.
 crates/fastctx-hub/src/catalog.rs::new Catalog ownership pump. Editing::drop restores the committed state and returns the store on requester unwind.
 crates/fastctx-hub/src/control.rs::session One hub client session. Losing the writer drops its stop sender and ends the session.
@@ -24,6 +25,7 @@ crates/fastctx-node/src/assets/objects.rs::by_challenge One object proof. The pa
 crates/fastctx-node/src/codex/watch.rs::requests One Codex watch. Losing the filter closes its dedicated events queue.
 crates/fastctx-node/src/colleagues/live.rs::watch One collaboration viewer. Losing its forwarder closes the viewer queue while the shared keeper remains.
 crates/fastctx-node/src/colleagues.rs::left One departure notification over a finite machine list. Later departures run independently.
+crates/fastctx-node/src/desktop/leases.rs::release_later One turn-specific release with at most one retry. The target independently checks for an abandoned session.
 crates/fastctx-node/src/file_read/mod.rs::attachment_for One attachment read. Losing the producer closes the queue and IPC reports a missing result.
 crates/fastctx-node/src/server/watching/documents.rs::open One local or remote composer subscription. Producer loss closes its queue and ends that subscription.
 crates/fastctx-node/src/server/watching.rs::serve One local IPC watch connection. Reader loss closes the command queue and tears it down.

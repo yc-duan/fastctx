@@ -1,4 +1,4 @@
-//! Only handover identities and file references carry over from the
+//! Only handover identities and references to received files carry over from the
 //! official thread. Release the rest of each page as it arrives.
 
 use super::{CodexHost, history, items};
@@ -11,9 +11,27 @@ use std::sync::Arc;
 pub struct ForkInputs {
     pub clients: BTreeSet<String>,
     pub files: Vec<Envelope>,
+    /// Only tool identities actually present in the child thread, never their download URLs.
+    pub sounds: Vec<(String, String)>,
+    pub sampled: Vec<String>,
 }
 
 impl ForkInputs {
+    fn result(&mut self, turn: &str, item: &serde_json::Value) {
+        let Some(id) = item["id"].as_str() else { return };
+        if item["status"] != "completed" {
+            return;
+        }
+        if super::generated::sound(item) {
+            self.sounds.push((turn.to_owned(), id.to_owned()));
+        } else if item["type"] == "mcpToolCall"
+            && item["server"] == "fastctx"
+            && item["tool"] == fastctx_types::media::TOOL
+        {
+            self.sampled.push(id.to_owned());
+        }
+    }
+
     fn take(&mut self, text: &str, message: &UserMessage) {
         if let Some(client) = &message.client_id {
             self.clients.insert(client.clone());
@@ -50,6 +68,8 @@ impl CodexHost {
                         && let items::Read::Words { text, message } = items::read(item, true)
                     {
                         inputs.take(&text, &message);
+                    } else if let Some(turn) = entry["turnId"].as_str() {
+                        inputs.result(turn, item);
                     }
                     Ok(())
                 },
@@ -58,8 +78,14 @@ impl CodexHost {
             .map_err(|e| e.to_string())?;
         } else {
             for event in self.history(thread, owner).await? {
-                if let Happened::Heard { message: Some(message), text, .. } = event.happened {
-                    inputs.take(&text, &message);
+                match event.happened {
+                    Happened::Heard { message: Some(message), text, .. } => inputs.take(&text, &message),
+                    Happened::Finished { turn, item } => {
+                        if let Some(detail) = &item.detail {
+                            inputs.result(&turn, detail);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

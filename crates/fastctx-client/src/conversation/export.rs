@@ -136,6 +136,10 @@ impl Order {
                     };
                     (who, Cow::Borrowed(text.as_str()), false)
                 }
+                Happened::Changed { change: fastctx_types::session::SessionChange::Metadata { metadata }, .. } => {
+                    let Some(sound) = fastctx_types::session::generated::Sound::read(metadata) else { continue };
+                    (Cow::Borrowed("Sound"), Cow::Owned(sound.description()), false)
+                }
                 Happened::Finished { turn, item } => {
                     self.first.entry(turn.clone()).or_insert(order);
                     match &item.what {

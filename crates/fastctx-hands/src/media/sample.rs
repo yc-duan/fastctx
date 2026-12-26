@@ -1,7 +1,11 @@
 //! Return only the requested interval. Read frame times from the frame
 //! actually encoded, which can differ from the seek point on VFR sources.
 
-use super::codec;
+use super::{
+    codec,
+    probe::{Movie, Seek},
+    window::Scale,
+};
 use std::path::Path;
 
 pub(super) const PICTURES: usize = 3 * 1024 * 1024;
@@ -11,11 +15,19 @@ pub(super) async fn frame(
     path: &Path,
     track: u32,
     at: u64,
-    scale: &str,
-    origin: i64,
+    scale: &Scale,
+    movie: &Movie,
 ) -> Result<Option<(u64, Vec<u8>)>, String> {
-    let mut cmd = codec::seek(path, at, true);
-    let scale = format!("{scale},settb=AVTB,showinfo");
+    // A transport-stream seek can land on a packet after the preceding
+    // keyframe. Decode a preroll and trim in the same clock we report.
+    let seek = match movie.seek {
+        Seek::Indexed => at,
+        Seek::Transport => at.saturating_sub(5_000_000),
+        Seek::Sequential => 0,
+    };
+    let mut cmd = codec::seek(path, seek, true);
+    let target = movie.origin.saturating_add_unsigned(at);
+    let scale = format!("settb=AVTB,trim=start_pts={target},{},format=yuvj420p,showinfo", scale.filter());
     cmd.args([
         "-map",
         &format!("0:{track}"),
@@ -44,7 +56,7 @@ pub(super) async fn frame(
         .ok_or("ffmpeg did not report a presentation timestamp for this frame")?;
     // Subtract after rescaling. Offsetting in the stream time base can
     // round a frame across the edge of a requested window.
-    Ok(Some((time.saturating_sub(origin).max(0) as u64, jpeg)))
+    Ok(Some((time.saturating_sub(movie.origin).max(0) as u64, jpeg)))
 }
 
 pub(super) async fn sound(
@@ -82,6 +94,10 @@ pub(super) async fn sound(
     if pcm.is_empty() {
         return Ok(None);
     }
+    Ok(Some(wave(pcm, rate)))
+}
+
+pub(super) fn wave(pcm: Vec<u8>, rate: u32) -> Vec<u8> {
     // A non-seekable WAV muxer cannot fill in the final sizes. The
     // bounded PCM block lets us write a complete, seekable WAV instead.
     let len = pcm.len() as u32;
@@ -94,5 +110,5 @@ pub(super) async fn sound(
     wav.extend_from_slice(b"\x02\0\x10\0data");
     wav.extend_from_slice(&len.to_le_bytes());
     wav.extend_from_slice(&pcm);
-    Ok(Some(wav))
+    wav
 }

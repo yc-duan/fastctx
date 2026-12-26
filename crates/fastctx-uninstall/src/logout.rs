@@ -84,6 +84,8 @@ async fn open_saying(
         roles: true,
         versions: false,
         version_parts: false,
+        desktop_target: None,
+        task_handoff: false,
         codex_budgets: false,
         due: false,
         project_deletes: false,

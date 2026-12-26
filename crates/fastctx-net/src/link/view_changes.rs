@@ -62,7 +62,21 @@ impl super::Link {
     }
 }
 
+pub(super) enum Notice {
+    Same,
+    Numbers,
+    Directory,
+}
+
 impl Inner {
+    pub(super) fn announce_view(&self, notice: Notice) {
+        match notice {
+            Notice::Same => {}
+            Notice::Numbers => self.node.numbers_changed(),
+            Notice::Directory => self.node.directory_changed(),
+        }
+    }
+
     pub(super) fn begin_view(&self, generation: u64) {
         let mut publication = self.publishing_view.lock();
         if generation > publication.generation {
@@ -92,10 +106,7 @@ impl Inner {
                     return;
                 }
                 match self.refresh().await {
-                    Ok(()) => {
-                        self.node.directory_changed();
-                        break;
-                    }
+                    Ok(()) => break,
                     Err(error) => {
                         self.node.log(format!("asking the hub for the view: {error}; trying again"));
                         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -132,15 +143,10 @@ impl Inner {
                     member.since = member.since.map(|at| self.local(at));
                     member.settled = member.settled.map(|at| self.local(at));
                 }
-                let numbers = synced_alone(&current, &view);
                 match self.adopt_held(view, &publishing) {
-                    Ok(()) => {
+                    Ok(notice) => {
                         drop(publishing);
-                        if numbers {
-                            self.node.numbers_changed();
-                        } else {
-                            self.node.directory_changed();
-                        }
+                        self.announce_view(notice);
                         return;
                     }
                     Err(error) => error,
@@ -158,7 +164,7 @@ impl Inner {
 
     /// Takes `view`, its times by this machine's clock, as this member's
     /// view now.
-    pub(super) fn adopt(&self, generation: u64, view: View) -> Result<(), String> {
+    pub(super) fn adopt(&self, generation: u64, view: View) -> Result<Notice, String> {
         let mut publishing = self.publishing_view.lock();
         if publishing.generation != generation
             || self.connection.lock().as_ref().is_none_or(|current| current.generation != generation)
@@ -166,18 +172,23 @@ impl Inner {
             return Err("the connection that supplied the directory ended".into());
         }
         if publishing.has_base && view.revision > 0 && view.revision < self.view().revision {
-            return Ok(());
+            return Ok(Notice::Same);
         }
-        self.adopt_held(view, &publishing)?;
+        let first = !publishing.has_base;
+        let notice = self.adopt_held(view, &publishing)?;
         publishing.has_base = true;
         self.view_synced.store(generation, Ordering::Release);
         // A requested snapshot can be identical to the last one on disk.
         self.view_updates.notify_waiters();
-        Ok(())
+        Ok(if first { Notice::Directory } else { notice })
     }
 
     /// `adopt`, by one who already holds the view's publishing.
-    fn adopt_held(&self, mut view: View, _publishing: &std::sync::MutexGuard<'_, Publication>) -> Result<(), String> {
+    fn adopt_held(
+        &self,
+        mut view: View,
+        _publishing: &std::sync::MutexGuard<'_, Publication>,
+    ) -> Result<Notice, String> {
         // Who came or went since the hub made it.
         self.with_presences(&mut view);
         if view.hub != self.hub {
@@ -196,6 +207,13 @@ impl Inner {
         let current = self.view();
         let revision = std::mem::replace(&mut view.revision, current.revision);
         let changed = *current != view;
+        let notice = if !changed {
+            Notice::Same
+        } else if synced_alone(&current, &view) {
+            Notice::Numbers
+        } else {
+            Notice::Directory
+        };
         view.revision = revision;
         if changed {
             self.follow_addresses(&view);
@@ -230,7 +248,7 @@ impl Inner {
             *current = Arc::new(next);
         }
         self.reroute_if_changed();
-        Ok(())
+        Ok(notice)
     }
 
     /// Writes the view held to disk: at once when none was written within

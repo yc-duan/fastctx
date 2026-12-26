@@ -278,8 +278,22 @@ impl ResidentNow {
     }
 }
 
+/// A list can show a colleague's goal without reading its messages, plan
+/// or host history. Only older, explicitly assigned goals have a parent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamGoal {
+    pub status: crate::goals::Status,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResidentNow {
+    /// Waiting for a turn slot, not for a user response or an input delivery.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turn_queued: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_goal: Option<TeamGoal>,
     /// Start of the current project membership, including a stay outside
     /// all projects. Older senders cannot establish this boundary.
     #[serde(default, skip_serializing_if = "Option::is_none")]

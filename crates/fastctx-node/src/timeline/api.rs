@@ -117,6 +117,20 @@ async fn read(
             if marked {
                 return Ok(super::copy::anew(&request));
             }
+            if let TimelineAsk::Usage { query, .. } = &request {
+                let source = fastctx_client::timeline_usage::Source::assets(&held, true);
+                if let Some(reading) = node.timeline_usage.read(source, query.clone()).await? {
+                    // The signed-in reader or the network can change during a scan.
+                    let again = fastctx_platform::roles::in_place("checking the conversation's reader", || {
+                        super::copy::of(node, &resident, machine.as_ref())
+                    })?;
+                    if again.as_ref().is_none_or(|copy| copy.scope() != held.scope()) {
+                        return Err(Failure::refused("this conversation is no longer held"));
+                    }
+                    return Ok(TimelineTold::Usage { reading });
+                }
+                return elsewhere(node, machine, request, marked, way).await;
+            }
             if matches!(request, TimelineAsk::Page { .. }) {
                 if let Some(told) = fastctx_client::history_window::local(&held, &request).await? {
                     return Ok(told);
@@ -172,6 +186,11 @@ async fn elsewhere(
             continue;
         }
         let facts = crate::facts::declared(node, &link, &machine.name, &account).await.map_err(failure)?;
+        if matches!(request, TimelineAsk::Usage { .. })
+            && !(link.view().timeline_usage && matches!(&facts, Ok(RemoteReply::Facts(facts)) if facts.timeline_usage))
+        {
+            return Ok(TimelineTold::Usage { reading: fastctx_types::timeline_usage::Reading::Unsupported });
+        }
         // The files a conversation changed: never asked of a hub or a
         // machine that does not know the question; none known there.
         if matches!(request, TimelineAsk::Files { .. })
@@ -297,6 +316,26 @@ pub(crate) async fn here(node: &Arc<Node>, request: TimelineAsk) -> Result<Timel
                     more: read.more,
                 })
             })
+        }
+        TimelineAsk::Usage { resident, query } => {
+            use fastctx_client::timeline_usage::Source;
+            use fastctx_types::timeline_usage::Reading;
+            let source = fastctx_platform::roles::in_place("locating the usage timeline", || {
+                if let Some(held) = super::local::held(node, &resident)? {
+                    return Ok::<_, Failure>(Some(Source::assets(&held, false)));
+                }
+                if reads::initializing(node, &resident)? {
+                    return Ok(None);
+                }
+                Ok(Some(Source::Local { content: node.content()?.clone(), stream: super::stream(&resident) }))
+            })?;
+            let reading = if let Some(source) = source {
+                node.timeline_usage.read(source, query).await?.unwrap_or(Reading::Preparing { examined: 0 })
+            } else {
+                super::wanted_content(node, &resident);
+                Reading::Preparing { examined: 0 }
+            };
+            Ok(TimelineTold::Usage { reading })
         }
         TimelineAsk::Files { after, max_items, .. } => {
             fastctx_platform::roles::in_place("reading a conversation's file changes", || {

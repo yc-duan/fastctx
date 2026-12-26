@@ -71,6 +71,8 @@ mod thumbnail;
 mod timeline;
 #[cfg(feature = "replica")]
 pub mod timeline_copy;
+#[cfg(feature = "replica")]
+pub mod timeline_usage;
 mod topics;
 pub mod town;
 pub mod world;
@@ -165,6 +167,9 @@ pub struct Client {
     pub timer_pages: bool,
     /// Answers the files a conversation changed (`TimelineAsk::Files`).
     pub file_changes: bool,
+    pub timeline_usage: bool,
+    pub computer_use: bool,
+    pub prepare_media: bool,
     /// The connected node's facts, including when another starter won.
     pub node_lifetime: Option<Box<fastctx_types::node_lifetime::NodeLifetime>>,
 }
@@ -239,6 +244,9 @@ impl Client {
                 collaboration_watch,
                 timer_pages,
                 file_changes,
+                timeline_usage,
+                computer_use,
+                prepare_media,
             } => Ok(Self {
                 connection,
                 next: 0,
@@ -261,6 +269,9 @@ impl Client {
                 collaboration_watch,
                 timer_pages,
                 file_changes,
+                timeline_usage,
+                computer_use,
+                prepare_media,
             }),
             Welcome::Refused { reason, mismatch } => {
                 let mismatch = mismatch.or_else(|| renewal::legacy_mismatch(&reason));
@@ -398,6 +409,19 @@ impl Client {
 
     /// Sends `call` and waits for its answer.
     pub async fn call(&mut self, call: Call) -> Result<Reply, CallError> {
+        if !self.computer_use && matches!(&call, Call::Desktop { .. } | Call::UseDesktop { .. }) {
+            return Ok(Reply::Desktop(Box::new(fastctx_types::desktop::Issue::Older.answer())));
+        }
+        if !self.prepare_media && matches!(&call, Call::PrepareMedia { .. }) {
+            return Err(CallError::Failed(Failure::not_run("update the Fastctx node to prepare media references")));
+        }
+        if !self.timeline_usage
+            && matches!(&call, Call::Timeline { request: fastctx_types::timeline_pages::TimelineAsk::Usage { .. }, .. })
+        {
+            return Ok(Reply::Timeline(fastctx_types::timeline_pages::TimelineTold::Usage {
+                reading: fastctx_types::timeline_usage::Reading::Unsupported,
+            }));
+        }
         if !self.file_changes
             && matches!(&call, Call::Timeline { request: fastctx_types::timeline_pages::TimelineAsk::Files { .. }, .. })
         {

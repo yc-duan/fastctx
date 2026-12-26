@@ -314,9 +314,18 @@ function assistantsFrom(world: WorldNow): Assistant[] {
  *  they are (`world-network.md`, 共享机器与智能体协助). Null for any other
  *  machine. */
 export function assistingOwner(world: WorldNow | null, machine: string): string | null {
-  const one = assistantsOn(world, machine)[0];
-  return one ? (one.owner ?? "") : null;
+  if (!world) return null;
+  const names = once(assistingNames, world, () => {
+    const byName = new Map<string, string>();
+    for (const one of assistantsOf(world)) {
+      for (const name of [one.machine, one.written]) if (!byName.has(name)) byName.set(name, one.owner ?? "");
+    }
+    return byName;
+  });
+  return names.get(machine) ?? null;
 }
+
+const assistingNames = new WeakMap<WorldNow, Map<string, string>>();
 
 /** The assisting logins on one machine, as `name` or as written. */
 export function assistantsOn(world: WorldNow | null, machine: string): Assistant[] {
@@ -365,7 +374,8 @@ function groupsFrom(world: WorldNow): Group[] {
  *  (`world-gui.md`, 侧栏、首页与机器页上列的对话). */
 export function residentIn(world: WorldNow, group: Group, resident: ResidentNow): boolean {
   const lives = resident.about.machine;
-  if (!group.machines.some((machine) => machine.name === lives) && !group.assistants.some((one) => one.machine === lives)) return false;
+  if (!group.machines.some((m) => m.name === lives || m.written === lives)
+    && !group.assistants.some((one) => one.machine === lives || one.written === lives)) return false;
   const acting = resident.about.acting;
   if (!acting || acting.kind === "here") return true;
   const ours = loginsOf(world.accounts);

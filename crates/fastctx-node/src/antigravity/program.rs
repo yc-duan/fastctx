@@ -112,7 +112,7 @@ fn candidates(environment: &[(OsString, OsString)], home: &Path) -> Vec<PathBuf>
     let suffix = if cfg!(windows) { ".exe" } else { "" };
     let mut found: Vec<PathBuf> = Vec::new();
     for path in dirs.iter().flat_map(|dir| PROGRAMS.iter().map(move |name| dir.join(format!("{name}{suffix}")))) {
-        if fastctx_platform::disk::metadata(&path).is_ok_and(|meta| meta.is_file())
+        if fastctx_hosts::search_path::runnable(&path)
             && !found.iter().any(|known| crate::homes::same_dir(known, &path))
         {
             found.push(path);

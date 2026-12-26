@@ -1,6 +1,7 @@
 //! The background host may return private text with a failure. Only
 //! predetermined diagnostic messages may enter the account's status.
 
+pub const BUSY: &str = "The login has no free turn slots yet.";
 pub const WORKBENCH: &str = "The workbench is closed, paused, or unavailable.";
 pub const LOGIN: &str = "The login needs attention. Check that it is still signed in.";
 pub const MODEL: &str = "This login cannot use the selected model or effort.";

@@ -2,17 +2,18 @@
 // gesture. Upward intent must win before the next render. Follow again only
 // at the actual lower edge, never because a resize made the view shorter.
 
+import { atLayoutPosition, recordScroll } from "../layout-scroll";
 import { cancelHandoff } from "../scroll-handoff";
 
 interface Reader {
   available(): boolean;
   following(): boolean;
-  release(): void;
+  release?(): void;
   moved(): void;
   pause(): void;
   follow(): void;
   latest(): void;
-  draw(): void;
+  draw?(): void;
 }
 
 /** Scroll offsets can be fractional even though both heights are integral. */
@@ -35,15 +36,15 @@ export class ReaderScroll {
   private steering: AbortController | null = null;
   private towardEnd = false;
   private lastLayout = -Infinity;
-  private top = 0;
   private height = 0;
   private content = 0;
   revision = 0;
 
   constructor(private readonly box: HTMLElement, private readonly reader: Reader) {
+    recordScroll(box);
     const passive = { passive: true };
     for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"] as const) {
-      box.addEventListener(kind, () => reader.release(), { capture: true, passive: true });
+      box.addEventListener(kind, () => reader.release?.(), { capture: true, passive: true });
     }
     box.addEventListener("wheel", (event) => {
       if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
@@ -89,11 +90,33 @@ export class ReaderScroll {
 
   get dragging(): boolean { return !!this.drag || !!this.steering; }
 
+  /** Native movement may already be visible before its event is dispatched. */
+  sync(): void {
+    if (!atLayoutPosition(this.box)) this.scrolled();
+  }
+
   /** A stream or the keyboard can change the scroll range without firing
    * a scroll event. Later native scrolling must use the new dimensions. */
   resized(): void {
     this.height = this.box.clientHeight;
     this.content = this.box.scrollHeight;
+  }
+
+  /** Disclosing a row or jumping to a hit supersedes earlier momentum
+   * and any layout scroll event that has not been delivered yet. */
+  select(): void {
+    cancelHandoff(this.box);
+    this.towardEnd = false;
+    this.revision++;
+    recordScroll(this.box);
+  }
+
+  /** Reattachment can reset scrollTop before any scroll event. It is not
+   * upward intent, even when the pane has exactly its previous size. */
+  rebase(): void {
+    this.reset();
+    recordScroll(this.box);
+    this.resized();
   }
 
   reset(): void {
@@ -135,8 +158,7 @@ export class ReaderScroll {
     const { scrollTop, scrollHeight, clientHeight } = box;
     if (!clientHeight) return;
     const resized = clientHeight !== this.height || scrollHeight !== this.content;
-    const went = scrollTop - this.top;
-    this.top = scrollTop;
+    const went = recordScroll(box);
     this.height = clientHeight;
     this.content = scrollHeight;
     if (!reader.available()) return;
@@ -147,12 +169,17 @@ export class ReaderScroll {
     const below = scrollHeight - clientHeight - scrollTop;
     if (went > 0 && below <= EDGE && (this.towardEnd || !resized)) {
       this.reachedEnd();
+    } else if (went && !resized && !reader.following() && !this.dragging) {
+      // Momentum continues after touchend. An earlier send must not pull
+      // that movement back on the next frame.
+      this.revision++;
+      reader.pause();
     } else if (went < 0 && !resized && below > EDGE && reader.following()) {
       // Some system scroll bars and accessibility actions send no wheel.
       this.towardEnd = false;
       this.read();
     }
-    reader.draw();
+    reader.draw?.();
   }
 
   private pressed(event: PointerEvent): void {

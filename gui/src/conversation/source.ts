@@ -7,7 +7,7 @@
 
 import type { Address, SessionEvent } from "../world/events";
 import { after, whyOf } from "../world/again";
-import { conversationPreview, conversationSearch, conversationCut, conversationFiles, conversationFind, conversationIndex, conversationLocate, conversationObject, conversationPage, conversationPart, unwatch, watch, type Piece } from "../world/bridge";
+import { conversationPreview, conversationSearch, conversationCut, conversationDesktop, conversationUsage, conversationFiles, conversationFind, conversationIndex, conversationLocate, conversationObject, conversationPage, conversationPart, unwatch, watch, type Piece } from "../world/bridge";
 import type { PartSource, Window } from "./conversation";
 import type { ReplicaPart, ReplicaRecord } from "./replica";
 import type { Tape } from "./tape";
@@ -49,7 +49,7 @@ export interface ConversationFeed {
   refused(why: string): void;
   /** Whether it works now, on which turn, and which words its machine
    *  keeps on their way in; after every event before it. */
-  now(busy: boolean, turn: string | null, kept: import("./model").KeptWords[], halted: string | null): void;
+  now(busy: boolean, turn: string | null, kept: import("./model").KeptWords[], halted: string | null, computerUse: boolean, computerRevision?: number): void;
 }
 
 export interface Reading {
@@ -112,6 +112,19 @@ export const watched: ConversationSource = {
         const expanded = await conversationObject(owner, object, bytes);
         if (closed || refused || id !== owner) throw new Error("the conversation closed while its content was opening");
         return expanded;
+      },
+      desktop: async (request) => {
+        const owner = current();
+        if (closed || refused) throw new Error("this conversation is unavailable");
+        const result = await conversationDesktop(owner, request);
+        if (closed || refused || id !== owner) throw new Error("the conversation changed during desktop access");
+        return result;
+      },
+      usage: async (query) => {
+        const owner = current();
+        const result = await conversationUsage(owner, query);
+        if (closed || refused || id !== owner) throw new Error("the conversation changed during a usage reading");
+        return result;
       },
       files: async (after) => {
         const owner = current();
@@ -198,7 +211,7 @@ export const watched: ConversationSource = {
           decline(piece.error, attempted);
           return;
         case "now":
-          feed.now(piece.busy, piece.turn, piece.kept ?? [], piece.halted ?? null);
+          feed.now(piece.busy, piece.turn, piece.kept ?? [], piece.halted ?? null, piece.computer_use === true, piece.computer_revision);
       }
     };
     // A watch that could not start is tried again, as `../world/again.ts`

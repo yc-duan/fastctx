@@ -165,7 +165,7 @@ fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 /// The image without its alpha channel, as if laid on white paper: a JPEG
 /// holds no transparency, and what is transparent is most often meant to
 /// show the page behind it.
-fn flattened(image: &DynamicImage) -> RgbImage {
+pub(crate) fn flattened(image: &DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {
         return image.to_rgb8();
     }

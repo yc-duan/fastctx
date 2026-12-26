@@ -42,6 +42,17 @@ impl Words {
         }
     }
 
+    pub(crate) fn here_send_key(&self) -> &'static str {
+        self.pick("发送消息", "Send message")
+    }
+
+    pub(crate) fn here_send_key_about(&self) -> &'static str {
+        self.pick(
+            "选择 Ctrl+Enter 后，Enter 换行。终端无法区分两个按键时，还可用 Ctrl+S 发送。",
+            "With Ctrl+Enter selected, Enter inserts a new line. Use Ctrl+S to send in terminals that cannot distinguish the two keys.",
+        )
+    }
+
     pub(crate) fn here_plain(&self) -> &'static str {
         self.pick("字符", "Characters")
     }

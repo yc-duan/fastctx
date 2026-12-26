@@ -13,7 +13,9 @@
 // it lies over the whole desk, where the conversation works said in its
 // own line.
 
-import { cardNames, cardPressed, cardRows, onCardsChosen } from "./shown";
+import { ActsMenu } from "../app/acts-menu";
+import { arrangeCards } from "./arrange";
+import { cardMenu } from "./card-menu";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { msOf, reducedMotion } from "../motion";
@@ -53,7 +55,7 @@ export interface Tab {
   /** The whole of what it is, for the pointer resting on its name. */
   title?: string | undefined;
   /** The file it reads, where it reads one. */
-  file?: { machine: string; path: string } | undefined;
+  file?: { machine: string; path: string; readonly tab: "changes" | "content" } | undefined;
   page: SidePage;
   /** It was shut: what it held is let go. A part's page has none, and is
    *  kept for when the part is opened again. */
@@ -88,7 +90,8 @@ export class SidePane {
   private drawnTabs = "";
   private readonly body: HTMLElement;
   private readonly margin: HTMLElement;
-  private readonly menu: HTMLElement;
+  private readonly menu = new ActsMenu();
+  private available: readonly Dock[] = [];
   /** Opens the history, where the side lies over the desk and the corner's
    *  mark is not drawn. */
   private readonly historyMark: HTMLButtonElement;
@@ -117,7 +120,7 @@ export class SidePane {
     this.element.className = "sp-panel";
     this.element.hidden = true;
     this.element.setAttribute("aria-label", words.panel);
-    this.element.innerHTML = `<div class="sp-sheet"><div class="sp-margin" aria-hidden="true"></div><header class="sp-head"><div class="sp-line"><div class="sp-where"></div><div class="sp-acts"><button class="icon-button sp-history-mark" type="button" hidden>${glyph("journal", 18)}</button>${seams.back ? `<button class="icon-button sp-put-back" type="button" aria-label="${escape(words.board.back)}" title="${escape(words.board.back)}">${glyph("dock-right", 18)}</button>` : `<button class="icon-button sp-shut" type="button" aria-label="${escape(words.shut)}" title="${escape(words.shut)}">${glyph("close", 18)}</button>`}</div></div></header><div class="sp-tabs" hidden><div class="sp-tabs-run" role="tablist"></div>${seams.out ? `<button class="icon-button sp-out" type="button" aria-label="${escape(words.board.out)}" title="${escape(words.board.out)}">${glyph("dock-out", 18)}</button>` : ""}</div><div class="sp-body"></div></div>`;
+    this.element.innerHTML = `<div class="sp-sheet"><div class="sp-margin" aria-hidden="true"></div><header class="sp-head"><div class="sp-line"><div class="sp-where"></div><div class="sp-acts">${seams.back ? "" : `<button class="icon-button sp-arrange" type="button" title="${escape(words.home.layout)}" aria-label="${escape(words.home.layout)}" aria-haspopup="dialog">${glyph("tune", 18)}</button>`}<button class="icon-button sp-history-mark" type="button" hidden>${glyph("journal", 18)}</button>${seams.back ? `<button class="icon-button sp-put-back" type="button" aria-label="${escape(words.board.back)}" title="${escape(words.board.back)}">${glyph("dock-right", 18)}</button>` : `<button class="icon-button sp-shut" type="button" aria-label="${escape(words.shut)}" title="${escape(words.shut)}">${glyph("close", 18)}</button>`}</div></div></header><div class="sp-tabs" hidden><div class="sp-tabs-run" role="tablist"></div>${seams.out ? `<button class="icon-button sp-out" type="button" aria-label="${escape(words.board.out)}" title="${escape(words.board.out)}">${glyph("dock-out", 18)}</button>` : ""}</div><div class="sp-body"></div></div>`;
     // Where the side stands is the side's own to choose: its "⋯" is there
     // while the side is.
     this.more = document.createElement("div");
@@ -125,38 +128,18 @@ export class SidePane {
     // and comes back into it at the side's own pace (`side.css`).
     this.more.className = "sp-dock away";
     this.more.inert = true;
-    this.more.innerHTML = `<span class="sp-more-room"><button class="icon-button sp-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${escape(words.more)}" title="${escape(words.more)}">${glyph("more", 18)}</button></span><div class="sp-menu" role="menu" hidden><div class="sp-menu-cards"></div><div class="sp-menu-rule" aria-hidden="true"></div>${(["right", "bottom", "left"] as const)
-      .map((dock) => `<button class="sp-menu-row" type="button" role="menuitemradio" aria-checked="false" data-dock="${dock}">${glyph(`dock-${dock}`, 16)}<span>${escape(words.docks[dock])}</span></button>`)
-      .join("")}</div>`;
+    this.more.innerHTML = `<span class="sp-more-room"><button class="icon-button sp-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${escape(words.more)}" title="${escape(words.more)}">${glyph("more", 18)}</button></span>`;
     this.sheet = this.element.querySelector(".sp-sheet")!;
     this.whereSlot = this.element.querySelector(".sp-where")!;
     this.strip = this.element.querySelector(".sp-tabs")!;
     this.run = this.strip.querySelector(".sp-tabs-run")!;
     this.body = this.element.querySelector(".sp-body")!;
     this.margin = this.element.querySelector(".sp-margin")!;
-    this.menu = this.more.querySelector(".sp-menu")!;
     const more = this.more.querySelector<HTMLButtonElement>(".sp-more")!;
-    more.addEventListener("click", () => this.openMenu(this.menu.hidden));
-    // What the overview shows, over where the side stands: the same rows
-    // the overview's own menu has, drawn again as they are chosen.
-    const cards = this.menu.querySelector<HTMLElement>(".sp-menu-cards")!;
-    const names = cardNames(words);
-    const drawCards = () => {
-      cards.innerHTML = cardRows(names);
-    };
-    drawCards();
-    onCardsChosen(drawCards);
-    this.menu.addEventListener("click", (event) => {
-      if (cardPressed(event.target as HTMLElement)) return;
-      const dock = (event.target as HTMLElement).closest<HTMLElement>(".sp-menu-row")?.dataset.dock as Dock | undefined;
-      if (!dock) return;
-      this.openMenu(false);
-      this.seams.dock(dock);
-    });
-    document.addEventListener("pointerdown", (event) => {
-      const target = event.target as HTMLElement;
-      if (!this.menu.hidden && !this.menu.contains(target) && !more.contains(target)) this.openMenu(false);
-    });
+    more.addEventListener("click", () => cardMenu(this.menu, more, words, {
+      placement: { current: this.dock, available: this.available, set: (at) => seams.dock(at) },
+    }));
+    this.element.querySelector(".sp-arrange")?.addEventListener("click", () => arrangeCards(words));
     this.element.querySelector(".sp-shut")?.addEventListener("click", () => this.close());
     this.element.querySelector(".sp-put-back")?.addEventListener("click", () => this.seams.back?.());
     this.strip.querySelector(".sp-out")?.addEventListener("click", () => this.seams.out?.());
@@ -202,7 +185,11 @@ export class SidePane {
       { passive: false },
     );
     this.element.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && this.element.classList.contains("sp-over") && !this.seams.back) this.close();
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || this.seams.back) return;
+      if (this.stepBack()) {
+        event.stopPropagation();
+        event.preventDefault();
+      } else if (this.element.classList.contains("sp-over")) this.close();
     });
     new ResizeObserver(() => this.rule()).observe(this.sheet);
   }
@@ -220,7 +207,12 @@ export class SidePane {
   /** Steps back within the page in view; false where it has nowhere to
    *  step back from, or the side is shut. */
   stepBack(): boolean {
-    return this.open && (this.page()?.back?.() ?? false);
+    if (!this.open) return false;
+    if (this.page()?.back?.()) return true;
+    const home = this.set?.parts[0];
+    if (!home || this.shown() === home.id) return false;
+    this.select(home.id);
+    return true;
   }
 
   /** Still drawn as it shuts. */
@@ -272,7 +264,7 @@ export class SidePane {
   /** Shuts it immediately; it stays drawn briefly for the size transition. */
   close(): void {
     if (!this.open) return;
-    this.openMenu(false);
+    this.menu.close();
     this.more.classList.add("away");
     this.more.inert = true;
     const ms = reducedMotion() ? 0 : msOf(getComputedStyle(this.element).getPropertyValue("--glide"));
@@ -340,6 +332,7 @@ export class SidePane {
   /** Where there is no room beside the conversations, as on a phone, the
    *  side lies over the whole desk. */
   over(over: boolean): void {
+    this.menu.close();
     this.element.classList.toggle("sp-over", over);
   }
 
@@ -349,21 +342,10 @@ export class SidePane {
     this.dock = dock;
     this.height = 0;
     this.rule();
-    for (const row of this.menu.querySelectorAll<HTMLElement>("[data-dock]")) row.setAttribute("aria-checked", String(row.dataset.dock === dock));
   }
 
-  /** The places the desk has room for the side at now; the others are not
-   *  offered. */
   fitting(docks: readonly Dock[]): void {
-    for (const row of this.menu.querySelectorAll<HTMLButtonElement>("[data-dock]")) {
-      const disabled = !docks.includes(row.dataset.dock as Dock);
-      if (row.disabled !== disabled) row.disabled = disabled;
-    }
-  }
-
-  private openMenu(open: boolean): void {
-    this.menu.hidden = !open;
-    this.more.querySelector(".sp-more")!.setAttribute("aria-expanded", String(open));
+    this.available = docks;
   }
 
   /** Whether `id` is a part of the conversation shown, or a tab open. */
@@ -430,9 +412,14 @@ export class SidePane {
     this.strip.hidden = !html;
     const chosen = this.run.querySelector<HTMLElement>(".sp-tab.chosen");
     if (!chosen) return;
+    if (chosen.classList.contains("fixed")) {
+      this.run.scrollLeft = 0;
+      return;
+    }
+    const fixed = this.run.querySelector<HTMLElement>(".sp-tab.fixed")?.offsetWidth ?? 0;
     const left = chosen.offsetLeft;
     const right = left + chosen.offsetWidth;
-    if (left < this.run.scrollLeft) this.run.scrollLeft = left;
+    if (left - fixed < this.run.scrollLeft) this.run.scrollLeft = left - fixed;
     else if (right > this.run.scrollLeft + this.run.clientWidth) this.run.scrollLeft = right - this.run.clientWidth;
   }
 

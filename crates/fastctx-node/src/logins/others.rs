@@ -153,6 +153,7 @@ pub(super) fn side(node: &crate::Node, context: &Context, kept: &Kept, agent: &A
             .map_err(|error| Failure::new(format!("reading how {} stands: {error}", dir.display())))?;
         let known = kept.of(agent.name).logins.iter().find(|login| crate::homes::same_dir(&login.dir, &dir));
         let login = Login {
+            program_ready: None,
             default: crate::homes::same_dir(&dir, &default),
             found,
             identity: Some(

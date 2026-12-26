@@ -2,6 +2,7 @@
 // input, and the pages the panel holds.
 
 import { en, zh } from "../words";
+import { enTeam, zhTeam, type TeamWords } from "../teams/words";
 import type { GoalStatus, NodeState, PausedBy } from "./types";
 
 export interface SideWords {
@@ -19,6 +20,18 @@ export interface SideWords {
     hidden: string;
     /** Said in a card's place while it stands in a window of its own. */
     away: string;
+    layout: string;
+    focus(name: string): string;
+    overview: string;
+    hint: string;
+    sizes: Record<"auto" | "half" | "full", string>;
+    height(name: string): string;
+    resize(name: string): string;
+    pixels: string;
+    earlier(name: string): string;
+    later(name: string): string;
+    restore: string;
+    done: string;
   };
   /** A file read in the side, on a tab of its own. */
   file: FileWords;
@@ -131,6 +144,7 @@ export interface GoalWords {
 }
 
 export interface CollabWords {
+  team: TeamWords;
   empty: string;
   states: Record<NodeState, string>;
   goal: Record<GoalStatus, string>;
@@ -170,7 +184,15 @@ export const zhSide: SideWords = {
   pages: { plan: "计划", goal: "目标", collab: "协作", history: "笔记", files: "文件" },
   syncFailed: "暂时无法同步",
   retry: "重试",
-  home: { name: "概览", none: "暂无计划与协作", shows: "侧栏显示的内容", hidden: "都收起来了，右键选择要显示的内容", away: "在独立窗口" },
+  home: {
+    name: "概览", none: "这段对话还没有可显示的内容", shows: "侧栏显示的内容", hidden: "卡片已隐藏", away: "在独立窗口",
+    focus: (name) => `单独查看${name}`, overview: "返回概览",
+    layout: "侧栏布局", hint: "拖动卡片底边调高，布局在本机共用。",
+    sizes: { auto: "自动", half: "半栏", full: "整栏" },
+    height: (name) => `${name}高度`, resize: (name) => `拖动调整${name}高度，双击恢复自动`,
+    pixels: "自定高度（像素）", earlier: (name) => `上移${name}`, later: (name) => `下移${name}`,
+    restore: "全部恢复自动高度", done: "完成",
+  },
   file: { outside: "用默认程序打开", reading: "读取中…", missing: "找不到这个文件", failed: "读取失败", interrupted: "连接中断，正在重连…" },
   panel: "侧面板",
   shut: "收起侧面板",
@@ -248,13 +270,14 @@ export const zhSide: SideWords = {
     at: (ms, now) => clock(ms, now, "zh-CN", "", "明天"),
   },
   collab: {
-    empty: "暂无模型协作或子代理",
-    states: { working: "工作中", waiting: "等待回复", done: "已交回", failed: "失败", stopped: "已停止", idle: "空闲", unknown: "状态未知" },
+    team: zhTeam,
+    empty: "暂无派生代理或子代理",
+    states: { working: "工作中", waiting: "等待回复", queued: zhTeam.states.queued, done: "本轮已结束", failed: "失败", stopped: "已停止", idle: "空闲", unknown: "状态未知" },
     goal: { active: "进行中", paused: "已暂停", blocked: "阻碍", complete: "已完成" },
     took: zh.took,
     ago: (span) => `${span}前`,
     now: "现在",
-    groups: { colleagues: "模型协作", agents: "子代理", side: "侧边对话" },
+    groups: { colleagues: "派生代理", agents: "子代理", side: "侧边对话" },
     began: (at) => `${at} 开始`,
     tokens: (n) => (n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万 token` : `${n} token`),
     steps: (n) => `${n} 步`,
@@ -269,7 +292,15 @@ export const enSide: SideWords = {
   pages: { plan: "Plan", goal: "Goal", collab: "Team", history: "Notes", files: "Files" },
   syncFailed: "Sync interrupted",
   retry: "Retry",
-  home: { name: "Overview", none: "No plan or helpers yet", shows: "What the side shows", hidden: "Everything is put away; right-click to choose what is shown", away: "In its own window" },
+  home: {
+    name: "Overview", none: "Nothing to show in this conversation yet", shows: "What the side shows", hidden: "Cards are hidden", away: "In its own window",
+    focus: (name) => `Focus on ${name}`, overview: "Back to overview",
+    layout: "Panel layout", hint: "Drag a card’s bottom edge to resize it. All conversations on this device share this layout.",
+    sizes: { auto: "Auto", half: "Half", full: "Full" },
+    height: (name) => `${name} height`, resize: (name) => `Drag to resize ${name}. Double-click to reset.`,
+    pixels: "Custom height in pixels", earlier: (name) => `Move ${name} up`, later: (name) => `Move ${name} down`,
+    restore: "Reset all heights", done: "Done",
+  },
   file: { outside: "Open with default app", reading: "Reading…", missing: "File not found", failed: "Could not read this file", interrupted: "Disconnected, reconnecting…" },
   panel: "Side panel",
   shut: "Close the side panel",
@@ -345,13 +376,14 @@ export const enSide: SideWords = {
     at: (ms, now) => clock(ms, now, "en-GB", "", "tomorrow"),
   },
   collab: {
-    empty: "No colleagues or subagents yet",
-    states: { working: "Working", waiting: "Waiting for you", done: "Handed back", failed: "Failed", stopped: "Stopped", idle: "Idle", unknown: "Status unknown" },
+    team: enTeam,
+    empty: "No delegated agents or subagents yet",
+    states: { working: "Working", waiting: "Waiting for you", queued: enTeam.states.queued, done: "Turn ended", failed: "Failed", stopped: "Stopped", idle: "Idle", unknown: "Status unknown" },
     goal: { active: "Under way", paused: "Paused", blocked: "Blocked", complete: "Done" },
     took: en.took,
     ago: (span) => `${span} ago`,
     now: "now",
-    groups: { colleagues: "Model collaboration", agents: "Subagents", side: "Side conversations" },
+    groups: { colleagues: "Delegated agents", agents: "Subagents", side: "Side conversations" },
     began: (at) => `Began ${at}`,
     tokens: (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k tokens` : `${n} tokens`),
     steps: (n) => `${n} step${n === 1 ? "" : "s"}`,

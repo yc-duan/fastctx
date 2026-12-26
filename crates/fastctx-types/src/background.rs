@@ -10,6 +10,44 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 pub mod brief;
+
+/// The host builds its own prompt and tool policy. A caller cannot supply
+/// executable paths, MCP configuration or arbitrary host instructions.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "task", rename_all = "snake_case")]
+pub enum Job {
+    Organize { project: bool, migrating: bool },
+    Headings,
+    Dream,
+    Summary { illustrate: bool },
+    Drawing,
+    Review { cause: crate::goals::runtime::ReviewCause },
+}
+impl Job {
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Self::Organize { .. } | Self::Headings => "organize_memories",
+            Self::Dream => "dream",
+            Self::Review { .. } => Role::Goal.purpose(),
+            Self::Summary { .. } | Self::Drawing => Role::Plan.purpose(),
+        }
+    }
+
+    pub fn archive(self) -> Option<bool> {
+        match self {
+            Self::Organize { .. } => Some(false),
+            Self::Dream => Some(true),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Execution {
+    pub runner: Runner,
+    pub job: Job,
+    pub opened: Timestamp,
+}
 pub mod film;
 
 pub const SETTINGS: &str = "codex_tasks";

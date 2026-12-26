@@ -27,6 +27,10 @@ impl State {
 }
 
 impl Revocations {
+    pub fn revision(&self) -> u64 {
+        self.state.lock().sequence
+    }
+
     pub fn contains(&self, scope: &str) -> bool {
         let state = self.state.lock();
         state.closing.contains_key(scope) || state.closed.contains_key(scope)

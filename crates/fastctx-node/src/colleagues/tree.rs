@@ -254,16 +254,8 @@ async fn branch(node: &Arc<Node>, id: &ResidentId, acting: &Acting, deadline: In
         Origin::Colleague { label, .. } => Some(label.clone()),
         Origin::User => None,
     };
-    let goal = async {
-        if label.is_none() || !crate::goals::colleagues::offered() {
-            return Ok(None);
-        }
-        match tokio::time::timeout_at(deadline, crate::goals::colleagues::summary(node, id)).await {
-            Ok(result) => result.map_err(|error| error.message),
-            Err(_) => Err(fastctx_types::collab_prompt::GOAL_DEADLINE.into()),
-        }
-    };
-    let ((agents, unavailable, reading), goal) = tokio::join!(super::native::read(node, id, deadline), goal);
+    let (agents, unavailable, reading) = super::native::read(node, id, deadline).await;
+    let goal = Ok(label.as_ref().and_then(|_| crate::goals::colleagues::summary(node, &about)));
     visible(node, acting, id)?;
     Ok(Branch {
         address: Address { machine: node.machine(), resident: id.clone() },

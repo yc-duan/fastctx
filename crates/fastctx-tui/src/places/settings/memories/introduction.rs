@@ -54,8 +54,8 @@ impl Memories {
         paragraph(
             &mut rows,
             w.pick(
-                "选择自有电脑上已开启工作台的 工作台登录。整理会使用该登录的额度。",
-                "Choose a workbench login on your own computer. This uses its allowance.",
+                "选择能开启对话的 Codex 或 Antigravity 登录，也可以用协助。整理会使用该登录的额度。",
+                "Choose a Codex or Antigravity login, including one offered to you. Its allowance will be used.",
             ),
             Role::Muted,
         );

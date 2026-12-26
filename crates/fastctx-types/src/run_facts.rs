@@ -152,6 +152,9 @@ pub enum DisplayPiece {
     /// Index among the image blocks of the host's original tool result, without another copy.
     Image {
         image: u32,
+        /// Digest of the encoded block, not of a file at its current path.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        encoded_sha256: Option<String>,
         mime: String,
         width: u32,
         height: u32,

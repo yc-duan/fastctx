@@ -242,6 +242,17 @@ pub(super) async fn serve(
                     }
                     Err(error)=>{
                         node.log.line(format_args!("memory organizer stopped: {}",error.chars().take(200).collect::<String>()));
+                        if matches!(error.as_str(),problems::BUSY|problems::WORKBENCH|problems::LIMIT) {
+                            let (why, delay) = match error.as_str() {
+                                problems::BUSY => (problems::BUSY, 15),
+                                problems::LIMIT => (problems::LIMIT, 300),
+                                _ => (problems::WORKBENCH, 60),
+                            };
+                            report.status.problem = Some(why.into());
+                            retry.insert(key, Retry { failures:0, at:Some(Instant::now()+Duration::from_secs(delay)) });
+                            dirty=true;
+                            continue;
+                        }
                         report.status.problem=Some(problems::UNFINISHED.into());
                         let count=retry.get(&key).map_or(1,|r|r.failures.saturating_add(1));
                         let at=(count<problems::MAX_FAILURES).then(||Instant::now()+Duration::from_secs(300));

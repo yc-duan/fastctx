@@ -8,13 +8,13 @@ use super::{Answer, Arc, Call, Content, Reply, Session};
 pub(crate) fn definition() -> Value {
     json!({
         "name": TOOL,
-        "description": "Read a video or audio recording where it is stored. Use machine (the same name and access as on) with an absolute path, or just attachment_id for a file sent here. Use modalities: [] for metadata. Sample frames for an overview, then narrow start/end (seconds) to see or hear details. To continue, repeat the same arguments with cursor set to next_cursor. In exec, pass image blocks to image(block), audio blocks to audio(block), and text blocks to text(block.text).",
+        "description": "Read a video, animation (GIF, APNG, WebP) or audio recording where it is stored. Use machine (as in on) with an absolute path, or just attachment_id for a file sent here. For Sound, use the WAV's sediment://file_… URI as attachment_id. For editing an original image or continuing Sound from its signed .dat, use prepare_media instead. Use fastctx attachment fetch URI in run for a local copy. Keep temporary download links private. Use modalities: [] for metadata. Sample frames for an overview, then narrow start/end (seconds). Animations play once. To continue, repeat the same arguments with cursor set to next_cursor. In exec, pass image blocks to image(block), audio blocks to audio(block), and text blocks to text(block.text).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "machine": { "type": "string", "description": "The computer holding the path." },
                 "path": { "type": "string", "description": "Absolute local file path on machine." },
-                "attachment_id": { "type": "string", "description": "An attachment id from this conversation." },
+                "attachment_id": { "type": "string", "description": "An attachment ID or Sound resource URI from this conversation." },
                 "modalities": { "type": "array", "items": { "type": "string", "enum": ["frames", "audio"] }, "uniqueItems": true, "description": "Defaults to frames for video, audio for sound alone. Request both to listen while watching." },
                 "start": { "type": "number", "minimum": 0, "description": "First second, inclusive." },
                 "end": { "type": "number", "exclusiveMinimum": 0, "description": "End second, exclusive. Defaults to the end of the file." },
@@ -38,7 +38,7 @@ pub(crate) fn definition() -> Value {
     })
 }
 
-fn request(mut arguments: Value) -> Result<(Source, Selection), String> {
+pub(super) fn source(arguments: &mut Value) -> Result<Source, String> {
     let fields = arguments.as_object_mut().ok_or("expected an object")?;
     let get = |v: Value| v.as_str().map(str::to_owned).ok_or("a file name, machine or id must be a string");
     let source = match (fields.remove("machine"), fields.remove("path"), fields.remove("attachment_id")) {
@@ -47,10 +47,15 @@ fn request(mut arguments: Value) -> Result<(Source, Selection), String> {
             path: get(path)?,
         },
         (None, None, Some(id)) => {
-            Source::Attachment { id: fastctx_types::NoticeId::try_from(get(id)?).map_err(|e| e.to_string())? }
+            Source::Attachment { id: fastctx_types::session::generated::attachment_id(&get(id)?)? }
         }
         _ => return Err("give machine and path together, or just attachment_id".into()),
     };
+    Ok(source)
+}
+
+fn request(mut arguments: Value) -> Result<(Source, Selection), String> {
+    let source = source(&mut arguments)?;
     let selection = serde_json::from_value(arguments).map_err(|error| error.to_string())?;
     Ok((source, selection))
 }
@@ -66,7 +71,9 @@ impl Session {
             Err(error) => return Answer::error(error),
         };
         let wants_sound = selection.modalities.as_ref().map(|items| items.contains(&Modality::Audio));
-        let call = Call::ReadMedia { resident: whereabouts.resident.clone(), source, selection: Box::new(selection) };
+        let item = self.woken().then(|| meta?.get("callId")?.as_str().map(str::to_owned)).flatten();
+        let call =
+            Call::ReadMedia { resident: whereabouts.resident.clone(), item, source, selection: Box::new(selection) };
         let result = async {
             let mut client = self.client(meta).await?;
             client.call(call).await.map_err(|error| error.to_string())

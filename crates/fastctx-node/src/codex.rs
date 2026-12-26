@@ -25,6 +25,7 @@ pub(crate) mod native_context;
 pub(crate) mod native_lifetime;
 pub(crate) mod report_store;
 mod reports;
+pub(crate) mod sound;
 pub mod spawned;
 pub(crate) mod steering;
 pub(crate) mod submitted;
@@ -146,6 +147,7 @@ async fn adopt_one(node: &Arc<Node>, resident: &crate::residents::OnRecord, firs
 pub struct Unclaimed {
     state: fastctx_platform::sync::Mutex<reports::State>,
     persisting: crate::leases::Registry<String, tokio::sync::Mutex<()>>,
+    sounds: sound::Pending,
     workers: crate::leases::Registry<String, fastctx_platform::doing::Mutex<()>>,
     starting: fastctx_platform::sync::Mutex<usize>,
 }
@@ -223,7 +225,7 @@ impl Drop for Starting {
 /// Whether a report is kept on disk until it is applied.
 fn durable(event: &HostEvent) -> bool {
     match event {
-        HostEvent::Synchronized { .. } => false,
+        HostEvent::Synchronized { .. } | HostEvent::Sound { .. } => false,
         HostEvent::Happened { event, .. } => event.happened.kept(),
         HostEvent::Unloaded { .. } | HostEvent::Desk { .. } | HostEvent::Gone { .. } => true,
     }
@@ -242,6 +244,10 @@ fn enqueue(node: &Arc<Node>, thread: String, event: HostEvent) -> std::io::Resul
 }
 
 fn plain(node: &Arc<Node>, thread: String, event: HostEvent) -> std::io::Result<()> {
+    if let HostEvent::Sound { thread: source, turn, item, at, files } = event {
+        sound::receive(node, &thread, source, turn, item, at, files);
+        return Ok(());
+    }
     let (flush, drain) = reports::push(node, thread.clone(), event);
     if flush {
         let (node, thread) = (node.clone(), thread.clone());
@@ -310,7 +316,7 @@ async fn drain_reports(node: &Arc<Node>, thread: &str, background: bool) {
                 Ok(())
             } else {
                 match event {
-                    HostEvent::Synchronized { .. } => Ok(()),
+                    HostEvent::Synchronized { .. } | HostEvent::Sound { .. } => Ok(()),
                     HostEvent::Unloaded { .. } => {
                         if node.residents.about(&id).is_some_and(|(about, _)| {
                             !node.codex.of(node, &about).is_ok_and(|codex| codex.loaded(thread))
@@ -459,9 +465,13 @@ async fn heard(node: &Arc<Node>, event: HostEvent) {
                 (thread.clone(), HostEvent::Gone { how: how.clone(), turns: vec![(thread, turn)], facts: observed })
             })
             .collect(),
-        event @ (HostEvent::Happened { .. } | HostEvent::Desk { .. } | HostEvent::Unloaded { .. }) => {
+        event @ (HostEvent::Happened { .. }
+        | HostEvent::Sound { .. }
+        | HostEvent::Desk { .. }
+        | HostEvent::Unloaded { .. }) => {
             let thread = match &event {
                 HostEvent::Happened { thread, .. }
+                | HostEvent::Sound { thread, .. }
                 | HostEvent::Desk { thread, .. }
                 | HostEvent::Unloaded { thread } => thread.clone(),
                 _ => unreachable!(),

@@ -1,0 +1,31 @@
+/* Long task batches must not bury a conversation's requester. */
+.talks-page .talks-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.talks-page .talks-filter {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  max-width: 48%;
+  min-height: 38px;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--size-text);
+  border-radius: var(--radius-s);
+}
+.talks-filter span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.talks-filter .glyph { flex: none; }
+.talks-page .talks-filter.selected { background: var(--accent-wash); color: var(--text-strong); }
+.talks-page .talks-filter:is(:hover, [aria-expanded="true"]) { background: var(--hairline); }
+@media (pointer: coarse), (hover: none) {
+  .talks-page .talks-filter, .talks-page .talks-search { min-height: var(--touch-target); }
+}

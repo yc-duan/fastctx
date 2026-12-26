@@ -63,7 +63,6 @@ fn settings() -> Value {
         "enable_fanout",
         "goals",
         "hooks",
-        "image_generation",
         "memories",
         "multi_agent",
         "multi_agent_v2",

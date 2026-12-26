@@ -1,12 +1,6 @@
-//! Whether a conversation may ask the World what the user at a screen may
-//! (`design-2` §7, 同权): a conversation asks for the accounts it works for,
-//! never for another account logged in on the same machine; of a machine as
-//! a whole, only where an account it works for holds that machine, and on
-//! one, where such an account may work there, as the person is judged; and
-//! it asks on the machine it lives on, whose node reaches the others. A
-//! colleague, which another conversation asked, acts on itself alone. A few
-//! are the person's alone: a sealed conversation's archive read, the user's
-//! own goal control, and the panes of the app itself.
+//! A conversation acts for the same accounts whether the user opened it
+//! or another conversation requested it. A few calls, including access to
+//! a sealed archive and control of the app itself, require a person.
 
 use super::caller::{self, Caller};
 use crate::Node;
@@ -60,28 +54,21 @@ pub(crate) fn may(node: &Node, peer: &Peer, of: Of<'_>) -> Result<Caller, Failur
     };
     residing(node, &asker)?;
     let acting = crate::around::acting_of(node, &caller);
-    // A colleague does the work it was asked; the account's settings, its
-    // machines and its other conversations are for those that work for it.
-    let colleague = crate::voice::asker_of(node, &asker.resident).is_some();
     let refusal = match of {
         Of::Person(why) => Some(why.to_string()),
-        Of::Conversation { resident, machine }
-            if colleague && !(*resident == asker.resident && machine.is_none_or(|machine| node.is_here(machine))) =>
-        {
-            Some("a colleague acts on itself alone; another conversation is for those that work for its account".to_string())
-        }
-        Of::Account { .. } | Of::Serving(_) | Of::Machine(_) | Of::Work(_) if colleague => Some(
-            "a colleague does the work it was asked; the account's settings and machines are for the conversations that work for it"
-                .to_string(),
-        ),
         Of::Account { hub, account } => (!works_for(node, &acting, hub, account))
             .then(|| "a conversation acts only for the account it works for".to_string()),
         Of::Serving(account) => (!node.serves(&acting, &account.hub, &account.account))
             .then(|| "a conversation acts only for the account it works for".to_string()),
-        Of::Machine(target) if target.is_none_or(|target| node.is_here(target)) => (!owns_here(node, &acting))
-            .then(|| "a conversation acts for this computer as a whole only where the account it works for owns it".to_string()),
-        Of::Machine(target) => (!holds(node, &acting, target))
-            .then(|| "a conversation acts for a machine as a whole only where the account it works for holds it".to_string()),
+        Of::Machine(target) if target.is_none_or(|target| node.is_here(target)) => {
+            (!owns_here(node, &acting)).then(|| {
+                "a conversation acts for this computer as a whole only where the account it works for owns it"
+                    .to_string()
+            })
+        }
+        Of::Machine(target) => (!holds(node, &acting, target)).then(|| {
+            "a conversation acts for a machine as a whole only where the account it works for holds it".to_string()
+        }),
         Of::Work(target) => (!works_on(node, &acting, target))
             .then(|| "a conversation works on a machine only where the account it works for may".to_string()),
         Of::Conversation { resident, machine } => {
@@ -105,9 +92,7 @@ pub(crate) fn may(node: &Node, peer: &Peer, of: Of<'_>) -> Result<Caller, Failur
     }
 }
 
-/// Whether the conversation `asker` asks on the machine it lives on, where
-/// it is known whether another conversation asked it; the node there
-/// reaches the others.
+/// A resident asks through its home node, which reaches the others.
 pub(crate) fn residing(node: &Node, asker: &fastctx_types::Address) -> Result<(), Failure> {
     if node.is_me(&asker.machine) {
         return Ok(());
@@ -164,10 +149,7 @@ pub(crate) fn person(
     }
 }
 
-/// What a conversation may not do to a conversation, whatever it may do to
-/// it otherwise: set a goal, the user's alone (`goals`), through the World or
-/// its host's own command; and a colleague forking itself, whose fork would
-/// be born no colleague.
+/// Agents use the goal API, not the user-only slash command.
 pub(crate) fn control_allowed(
     node: &Node,
     peer: &Peer,
@@ -185,18 +167,6 @@ pub(crate) fn control_allowed(
             "{} runs this: a goal is set by the user; a conversation sets itself one or marks its own with fastctx goal",
             asker.resident
         )));
-    }
-    // A fork is a conversation of the account's own, whether asked for as
-    // one or through the host's command.
-    let fork = match control {
-        Control::Fork { .. } => true,
-        Control::Command { name, .. } => {
-            matches!(name.trim_start_matches('/').to_ascii_lowercase().as_str(), "fork" | "branch")
-        }
-        _ => false,
-    };
-    if fork && crate::voice::asker_of(node, &asker.resident).is_some() {
-        return Err(Failure::refused(format!("{} runs this: a colleague does not fork", asker.resident)));
     }
     Ok(())
 }

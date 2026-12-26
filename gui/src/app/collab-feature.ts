@@ -14,13 +14,13 @@ import { modelName } from "../conversation/view";
 import { collaboration } from "../film/collaboration";
 import type { Built, Shape } from "../film/reel";
 import type { Login } from "../world/accounts";
-import { actsFor } from "../world/accounts";
+import { WorkingList } from "./collab-working";
 import { AccountChoice } from "./profile-account";
 import { ProfileText } from "./profile-text";
 import { enProfile, zhProfile } from "./profile-words";
 import type { AgentModel, WorldAgents } from "../world/agents";
 import { kindOf, readCollab, sameAgentLogin, writeCollab, type Collab, type CollabView } from "../world/collab";
-import { agentName, titleOf } from "../world/names";
+import { agentName } from "../world/names";
 import { accountOf, homeChoice, homeLabel, homesOf, listed, usableHome, type HomeWords } from "./agent-homes";
 import { CallersSheet, type CallerLogin } from "./callers-sheet";
 import { atOnceChoices, atOnceInAll, atOnceSaid, defaultLogin, fresh, shownPresets, withRemoved, withSaved, type CalleeLogin, type Shown } from "./collab-presets";
@@ -31,7 +31,7 @@ import { PresetSheet } from "./preset-sheet";
 import { detailOf } from "./problem";
 import { assistantsOf, inNoNetwork, machineNamed, openersOn, sameHome, sameLogin } from "./reach";
 import { effect } from "./signals";
-import { residentsOf, type Store } from "./store";
+import type { Store } from "./store";
 import { waiting } from "./waiting";
 
 export interface CollabOptions {
@@ -59,6 +59,7 @@ export class CollabFeature {
   private readonly presetSheet: PresetSheet;
   private readonly callersSheet: CallersSheet;
   private readonly choice: AccountChoice;
+  private working: WorkingList | null = null;
   private cancelQuestion: (() => void) | null = null;
   private draft: ProfileText | null = null;
   private account: Login | null = null;
@@ -131,6 +132,8 @@ export class CollabFeature {
     this.cancelQuestion = null;
     this.presetSheet.dismiss();
     this.callersSheet.dismiss();
+    this.working?.leave();
+    this.working = null;
     clearTimeout(this.saidTimer);
     this.said = false;
     this.busy = false;
@@ -470,7 +473,7 @@ export class CollabFeature {
       <section class="cp-section"><h2 class="section-title" title="${escape(words.rulesHint)}">${escape(p.rulesAll)}</h2>
         <div class="prompt-paper cp-paper"><textarea class="prompt-text cp-rules" rows="4" spellcheck="false" placeholder="${escape(words.rulesHint)}" aria-label="${escape(p.rulesAll)}">${escape(this.typed ?? collab.rules)}</textarea></div>
         <footer class="prompt-foot cp-foot"><span class="prompt-note" role="status"></span><button class="sheet-go" type="button" data-act="save-rules">${escape(words.save)}</button></footer></section>
-      <section class="cp-section"><h2 class="section-title">${escape(words.now)}</h2><ul class="feature-now"></ul></section>`;
+      <section class="cp-section"><h2 class="section-title">${escape(words.now)}</h2><div class="feature-now"></div></section>`;
   }
 
   /** A preset: which it is, the name the calling model chooses it by, when
@@ -521,25 +524,15 @@ export class CollabFeature {
     return `<button class="cp-line" type="button" data-act="callers"><span class="cp-counts">${counts}</span><span class="cp-use" title="${escape(where)}">${escape(where)}</span><span class="cp-go" aria-hidden="true">${glyph("chevron", 14)}</span></button>`;
   }
 
-  /** Who works for whom now: the GPTs asked in that are at work. */
   private drawNow(): void {
     const list = this.frame.body.querySelector<HTMLElement>(".feature-now");
-    if (!list) return;
-    const { words } = this.frame;
-    const residents = residentsOf(this.options.store.world.peek());
-    const working = residents.filter((r) => this.account && actsFor(r.about.acting, this.account)
-      && r.about.origin.kind === "colleague" && r.now?.activity === "busy");
-    const html = working.length
-      ? working
-          .map((r) => {
-            const origin = r.about.origin.kind === "colleague" ? r.about.origin : null;
-            const asker = origin ? residents.find((one) => one.about.id === origin.asked_by.resident && one.about.machine === origin.asked_by.machine) : undefined;
-            const askerName = asker ? (titleOf(asker) ?? `${agentName(asker.about.host.agent)} ${asker.about.machine}`) : (origin?.asked_by.resident ?? "");
-            return `<li><a href="${link({ kind: "talk", address: { resident: r.about.id, machine: r.about.machine } })}">${agentGlyph(r.about.host.agent, 14)}<span>${escape(titleOf(r) ?? r.about.id)}</span><span class="feature-now-for">${escape(words.workingFor(askerName))} ${escape(r.about.machine)}</span></a></li>`;
-          })
-          .join("")
-      : `<li class="feature-quiet">${escape(words.nobodyNow)}</li>`;
-    if (list.innerHTML !== html) list.innerHTML = html;
+    if (!list) {
+      this.working?.leave();
+      this.working = null;
+      return;
+    }
+    this.working ??= new WorkingList(this.frame.words, this.options.english);
+    this.working.show(list, this.options.store.world.peek(), this.account);
   }
 
   /** Under the rules: the way to save what is typed, and that it was. */

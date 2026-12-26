@@ -49,11 +49,16 @@ const ASKING: Duration = Duration::from_secs(30);
 /// began.
 const STARTING: Duration = Duration::from_secs(120);
 
+mod background;
+pub(crate) use background::{Reservation, reserve};
+
 #[derive(Default)]
 pub(crate) struct Slots(Mutex<HashMap<String, Login>>);
 
 #[derive(Default)]
 struct Login {
+    /// Background tasks hold the same login without a conversation ID.
+    background: usize,
     /// The limit the vendor's refusals set, widened since; none is none.
     found: Option<f64>,
     halved: Option<Instant>,
@@ -165,7 +170,7 @@ impl Defaults {
 pub(crate) fn admit(node: &Arc<Node>, id: &ResidentId, about: &About) -> Result<(), Queued> {
     let defaults = Defaults::of(node);
     let Some((key, dir)) = defaults.login(about) else { return Ok(()) };
-    let hard = hard(node, about, &dir, &defaults);
+    let hard = hard(node, &about.host.agent, &dir, &defaults);
     let assisted = assisted(node, about);
     let lines = colleague_lines(node, about);
     let now = Instant::now();
@@ -179,14 +184,15 @@ pub(crate) fn admit(node: &Arc<Node>, id: &ResidentId, about: &About) -> Result<
         line.prune(now, &running);
         match most {
             Some(most) if !line.starting.iter().any(|(starting, _)| starting == id) => {
-                match line.waiting.iter_mut().find(|waiting| waiting.id == *id) {
-                    Some(waiting) => waiting.asked = now,
-                    None => line.waiting.push(Waiting { id: id.clone(), assisted: None, asked: now }),
-                }
+                let arrived = line.wait(id, None, now);
                 let order = line.order();
                 let place = order.iter().position(|waiting| waiting == id).expect("it waits in line");
                 let free = (*most as usize).saturating_sub(running.len() + line.starting.len());
                 if place >= free {
+                    drop(slots);
+                    if arrived {
+                        node.residents.pending_changed(id);
+                    }
                     return Err(Queued { ahead: place as u32, line: which.line(*most) });
                 }
                 others.extend(order.into_iter().take(free).filter(|waiting| waiting != id));
@@ -216,17 +222,15 @@ pub(crate) fn admit(node: &Arc<Node>, id: &ResidentId, about: &About) -> Result<
         wake(node, others);
         return Ok(());
     };
-    match login.waiting.iter_mut().find(|waiting| waiting.id == *id) {
-        Some(waiting) => {
-            waiting.asked = now;
-            waiting.assisted = assisted;
-        }
-        None => login.waiting.push(Waiting { id: id.clone(), assisted, asked: now }),
-    }
+    let arrived = login.wait(id, assisted, now);
     let order = login.order();
     let place = order.iter().position(|waiting| waiting == id).expect("it waits in line");
-    let free = (limit as usize).saturating_sub(running.len() + login.starting.len());
+    let free = (limit as usize).saturating_sub(running.len() + login.starting.len() + login.background);
     if place >= free {
+        drop(slots);
+        if arrived {
+            node.residents.pending_changed(id);
+        }
         return Err(Queued { ahead: place as u32, line: Line::Login });
     }
     // Its login has room for it: those ahead of it within the room go too,
@@ -334,6 +338,22 @@ fn most(node: &Node, about: &About) -> Option<u32> {
     AtOnce::most(said)
 }
 
+/// Snapshot all queues once for a directory read. Computing positions for
+/// each row separately would repeatedly sort and walk the same lines.
+pub(crate) fn queued(node: &Node) -> std::collections::HashSet<ResidentId> {
+    let now = Instant::now();
+    let ids: Vec<_> = node
+        .turn_slots
+        .0
+        .lock()
+        .values()
+        .flat_map(|line| &line.waiting)
+        .filter(|w| now.saturating_duration_since(w.asked) < ASKING)
+        .map(|w| w.id.clone())
+        .collect();
+    ids.into_iter().collect()
+}
+
 /// How many turns wait ahead of `id`'s, while it waits for one, and whether
 /// it waits in a line of its own, its callee's or its asker's, rather than
 /// its login's.
@@ -381,7 +401,7 @@ pub(crate) fn ended(node: &Arc<Node>, id: &ResidentId, about: &About, end: &Turn
     let defaults = Defaults::of(node);
     let Some((key, dir)) = defaults.login(about) else { return };
     let refused = refused_for_rate(node, about, &dir, end);
-    let hard = hard(node, about, &dir, &defaults);
+    let hard = hard(node, &about.host.agent, &dir, &defaults);
     let lines = colleague_lines(node, about);
     let now = Instant::now();
     let mut slots = node.turn_slots.0.lock();
@@ -410,30 +430,13 @@ pub(crate) fn ended(node: &Arc<Node>, id: &ResidentId, about: &About, end: &Turn
     let login = slots.entry(key.clone()).or_default();
     login.unqueued(&mut running);
     login.starting.retain(|(starting, _)| starting != id);
-    if refused {
-        if login.halved.is_none_or(|at| now.duration_since(at) >= HALVING_AT_MOST) {
-            login.halve(running.len() + 1, now);
-            node.log.line(format_args!(
-                "the vendor refused a turn of {key} for too many requests: at most {} at once now",
-                login.shown()
-            ));
-        }
-    } else if end.how == TurnHow::Completed
-        && let Some(found) = login.found
-    {
-        if login.halved.is_none_or(|at| now.duration_since(at) >= CALM) {
-            login.found = None;
-            node.log.line(format_args!("{key} had no refusal for an hour: no limit on its turns at once again"));
-        } else {
-            login.found = Some(found + 1.0 / found);
-        }
-    }
+    login.feedback(node, &key, running.len() + login.background + 1, refused, end.how == TurnHow::Completed, now);
     login.prune(now, &running);
-    let room = login
-        .limit(hard)
-        .map_or(usize::MAX, |limit| (limit as usize).saturating_sub(running.len() + login.starting.len()));
+    let room = login.limit(hard).map_or(usize::MAX, |limit| {
+        (limit as usize).saturating_sub(running.len() + login.starting.len() + login.background)
+    });
     next.extend(login.order().into_iter().take(room));
-    if login.waiting.is_empty() && login.found.is_none() && login.starting.is_empty() {
+    if login.background == 0 && login.waiting.is_empty() && login.found.is_none() && login.starting.is_empty() {
         slots.remove(&key);
     }
     drop(slots);
@@ -441,6 +444,26 @@ pub(crate) fn ended(node: &Arc<Node>, id: &ResidentId, about: &About, end: &Turn
 }
 
 impl Login {
+    /// Account for ordinary and background turns against one congestion window.
+    fn feedback(&mut self, node: &Node, key: &str, active: usize, refused: bool, completed: bool, now: Instant) {
+        if refused {
+            if self.halved.is_none_or(|at| now.duration_since(at) >= HALVING_AT_MOST) {
+                self.halve(active, now);
+                node.log.line(format_args!(
+                    "the vendor refused a turn of {key} for too many requests: at most {} at once now",
+                    self.shown()
+                ));
+            }
+        } else if completed && let Some(found) = self.found {
+            if self.halved.is_none_or(|at| now.duration_since(at) >= CALM) {
+                self.found = None;
+                node.log.line(format_args!("{key} had no refusal for an hour: no limit on its turns at once again"));
+            } else {
+                self.found = Some(found + 1.0 / found);
+            }
+        }
+    }
+
     /// The most turns at once: the lower of the one found and the owner's.
     fn limit(&self, hard: Option<u32>) -> Option<u32> {
         let found = self.found.map(|found| found.floor().max(1.0) as u32);
@@ -460,6 +483,17 @@ impl Login {
         let before = self.found.map_or(ran as f64, |found| found.min(ran as f64));
         self.found = Some((before / 2.0).floor().max(1.0));
         self.halved = Some(now);
+    }
+
+    /// Refreshing a place must not wake directory readers on every retry.
+    fn wait(&mut self, id: &ResidentId, assisted: Option<HubAccount>, now: Instant) -> bool {
+        if let Some(waiting) = self.waiting.iter_mut().find(|waiting| waiting.id == *id) {
+            waiting.asked = now;
+            waiting.assisted = assisted;
+            return false;
+        }
+        self.waiting.push(Waiting { id: id.clone(), assisted, asked: now });
+        true
     }
 
     fn leave(&mut self, id: &ResidentId) {
@@ -552,9 +586,9 @@ fn assisted(node: &Node, about: &About) -> Option<HubAccount> {
 
 /// The owner's limit on the login `dir`: the lowest any live assistance of
 /// it carries, as each hub keeps them.
-fn hard(node: &Node, about: &About, dir: &std::path::Path, defaults: &Defaults) -> Option<u32> {
+fn hard(node: &Node, agent: &fastctx_types::AgentName, dir: &std::path::Path, defaults: &Defaults) -> Option<u32> {
     let now = jiff::Timestamp::now();
-    let default = match about.host.agent.as_str() {
+    let default = match agent.as_str() {
         "codex" => Some(defaults.codex.as_path()),
         "claude" => defaults.claude.as_deref(),
         _ => None,
@@ -567,7 +601,7 @@ fn hard(node: &Node, about: &About, dir: &std::path::Path, defaults: &Defaults) 
             view.directory
                 .assists
                 .iter()
-                .filter(|assist| assist.machine == here && assist.agent == about.host.agent && assist.live(now))
+                .filter(|assist| assist.machine == here && &assist.agent == agent && assist.live(now))
                 .filter(|assist| {
                     let home = assist.home.as_deref().or(default);
                     home.is_some_and(|home| crate::homes::same_dir(home, dir))

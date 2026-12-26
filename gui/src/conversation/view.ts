@@ -30,16 +30,21 @@
 // appears only once the turn is over.
 
 import { Terminal } from "../terminal/dialog";
+import { generatedPicture } from "./generated/result";
+import { standalone } from "./visual/evidence";
+import { card as visualCard, mount as mountVisual } from "./visual/card";
+import { picture as madePicture } from "./generated/picture";
+import { listen as listenToSound, soundCard } from "./generated/sound";
 import { transcript } from "../terminal/transcript";
 import { firstVisible } from "../measurements";
 import { retainedRows, retainKeys } from "./view-retained";
 import { diffCard, unifiedDiff, type DiffCard, type DiffKind } from "./diff-card";
 import { handOnAtEdge } from "../scroll-handoff";
+import { atLayoutPosition, layoutScroll } from "../layout-scroll";
 import { noticeAnswer } from "./notice-answer";
 import { openingMessage } from "./opening";
 import { reducedMotion } from "../motion";
-import { ActsMenu } from "../app/acts-menu";
-import { onHeld } from "../app/press";
+import { copyFrom } from "../app/copy-button";
 import type { AgentActivity, AgentWindow, Change, Content, Health, MachineName, Notice, Speaker, Tool, TurnEnd } from "../world/events";
 import type { Attachment } from "../world/attachments";
 import type { Decoding } from "../world/remote-lines";
@@ -49,7 +54,7 @@ import { folderName, type Focus } from "../world/focus";
 import { answerOf, drawAsk, readAsk, type AskWords } from "./asks";
 import type { Words } from "../words";
 import { forkCard, type ForkFrom } from "./fork-card";
-import { glyph, type GlyphName } from "./glyphs";
+import { glyph } from "./glyphs";
 import { diffLines, figures, fileRow } from "../files/changed";
 import { commonFolder, tally, type ChangedFile, type FileChange } from "../files/model";
 import type { FilesWords } from "../files/words";
@@ -61,6 +66,9 @@ import { card as summaryCard } from "../plan/brief/card";
 import type { CardDelivery } from "../world/background";
 import { isThinking, runsOf, startsAgent, type Activity, type Block, type Entry, type Gap, type Say, type SendState, type ShownAttachment } from "./model";
 import { AgentBox } from "./agent-box";
+import { StepAnchor } from "./step-anchor";
+import type { ReadingPlace } from "./reading-visit";
+import { StepWindow, type StepRequest } from "./step-window";
 import { toldSaid, type AgentRun } from "./agents";
 import { Conversation, type Into } from "./conversation";
 import { eventParts, searchText } from "./event-find";
@@ -83,6 +91,7 @@ import { troubled } from "./deeds/fan";
 import { shortCommand } from "./deeds/rows";
 import { cardsOf, type Card } from "./cards/cards";
 import { bunched, cardsIn, type Bunch } from "./cards/bunch";
+import { locateRow } from "./cards/locate";
 import { lineHtml, lineText } from "./cards/lines";
 import { headline, onlyWrites, tenseOf, writeHeadline } from "./tool";
 import { drawDiagrams } from "./diagrams";
@@ -121,6 +130,7 @@ export interface Context {
   /** The machine the resident lives on: where the agents it starts work,
    *  which name a machine only where they worked elsewhere. */
   residentMachine: MachineName;
+  residentAddress?: import("../world/wire").Address | undefined;
   /** The agent by the name it goes by ("Claude", "Codex"), where it is
    *  known: words whose host does not start name it. */
   agent?: string | undefined;
@@ -144,6 +154,7 @@ export interface Context {
   /** The reader opened or closed something: the page stops keeping the
    *  newest in view, so nothing moves under their hand. */
   reading(): void;
+  copyDenied?(): void;
   /** Whether the page keeps the newest in view: then the foot is what is
    *  drawn. Always, where none says. */
   following?: (() => boolean) | undefined;
@@ -154,6 +165,8 @@ export interface Context {
   near?: ((gap: Gap, side: "end" | "start", explicit?: boolean, into?: Into) => void) | undefined;
   /** Where words being sent leave from (`flight.ts`). */
   departure?: (() => Departure | null) | undefined;
+  /** The row that a send is gliding away from, if any. */
+  departureRow?: () => string | undefined;
   /** Words just sent are on the page, laid out: the newest of them. */
   sent?: ((key: string) => void) | undefined;
   /** Where another resident's conversation opens, where it can. */
@@ -236,10 +249,6 @@ const HOLD = 200;
  *  scroll or a dragged scroll bar moves it at every frame. */
 const GLIDE_MS = 250;
 
-/** How many of its latest rows a stretch opens on, and how many more each
- *  ask for the earlier brings: three screens of rows. */
-const STRETCH_ROWS = 60;
-
 type ToolEntry = Extract<Entry, { kind: "tool" }>;
 type AskEntry = Extract<Entry, { kind: "ask" }>;
 type HeardEntry = Extract<Entry, { kind: "heard" }>;
@@ -252,6 +261,7 @@ interface Stretch {
   box: HTMLElement;
   rows: HTMLElement;
   drawn: Map<string, { signature: string; element: HTMLElement }>;
+  revealed?: { source: string; leaf: string };
   /** What its heading was last drawn from. */
   heading: string;
 }
@@ -295,17 +305,6 @@ function undeliveredWhy(why: UndeliveredWhy, words: Words): string {
   }
 }
 
-/** The menu the user's words raise when held on a touch screen. */
-const heldMenu = new ActsMenu();
-
-/** The mark an action of words held has in their menu, as it has under
- *  them. */
-function heldIcon(button: HTMLElement): GlyphName {
-  if (button.dataset.copy !== undefined || button.dataset.copyTurn !== undefined) return "copy";
-  const act = button.dataset.turnAct;
-  return act === "regenerate" || act === "fork" ? act : "edit";
-}
-
 export class ConversationView {
   private retainedWindow: readonly unknown[] | null = null;
   private openRows = new Set<string>();
@@ -332,9 +331,9 @@ export class ConversationView {
   private readonly changedOpen = new Set<string>();
   private readonly changedRows = new Map<string, { from: FileChange["rows"]; rows: DiffRow[] | null | "reading" }>();
   private readonly changedMarks = new Map<string, number>();
-  /** How many of their latest rows long stretches show, where more than
-   *  `STRETCH_ROWS` were asked for. */
-  private stretchRows = new Map<string, number>();
+  /** Keep a group's reading window across virtual row recycling. */
+  private stretchRows = new Map<string, StepWindow>();
+  private readonly stepAnchor = new StepAnchor();
   private slots = new Map<string, Slot>();
   private byElement = new WeakMap<HTMLElement, Slot>();
   /** Long texts open under rows, by row, to be let go when the row is. */
@@ -515,28 +514,30 @@ export class ConversationView {
     // The reader moving the view themselves during a change of view lets go
     // of the words it holds.
     for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"]) {
-      context.scroller.addEventListener(kind, () => (this.steady = null), { passive: true });
+      context.scroller.addEventListener(kind, () => {
+        this.steady = null;
+        this.stepAnchor.release();
+        this.layoutAnchor.release();
+      }, { capture: true, passive: true });
     }
     // What happens in an agent's box under one of its rows is that box's
     // own view's to answer.
+    // A touch can dismiss the keyboard and enlarge the pane before click.
+    // Claim the reading position while the pressed control is still there.
+    const insideCard = "button.dd-opener-line, .dd-raw, .dd-more, .wrapped-more, .io-more, .lv-more, .lv-fold-heading, details > summary";
+    root.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "touch" || !event.isPrimary || !this.own(event)) return;
+      const button = (event.target as Element).closest(
+        `${insideCard}, [data-fold], [data-open], [data-unfold], [data-asked], [data-earlier], [data-later], [data-changed-fold], [data-changed-file], [data-changed-more], [data-event-whole]`,
+      );
+      if (button && !button.matches(':disabled, [aria-disabled="true"]')) this.context.reading();
+    }, { capture: true, passive: true });
+    // Card-local handlers also accept mouse and keyboard activation.
+    root.addEventListener("click", (event) => {
+      if (event.isTrusted && this.own(event) && (event.target as Element).closest(insideCard)) this.context.reading();
+    }, true);
     root.addEventListener("click", (event) => {
       if (this.own(event)) this.click(event);
-    });
-    // On a touch screen the latest answer has its actions under it; an
-    // earlier answer's, and the user's own words', are not shown, and held,
-    // they float up beside them.
-    onHeld(root, ".bubble", (bubble, event, input) => {
-      if (input !== "touch" || !this.own(event)) return false;
-      const acts = bubble.closest<HTMLElement>(".block")?.querySelector<HTMLElement>(".user-acts");
-      if (!acts || (event.target as HTMLElement).closest("a, button, pre")) return false;
-      return this.heldMenu(bubble, acts);
-    });
-    onHeld(root, ".block", (block, event, input) => {
-      if (input !== "touch" || !this.own(event)) return false;
-      const acts = block.querySelector<HTMLElement>(":scope > .answer-acts:not(.latest), :scope > .message-acts > .answer-acts:not(.latest)");
-      // Code, links and pictures keep the system's own long press.
-      if (!acts || (event.target as HTMLElement).closest("a, button, pre, code, img, .katex, .turn-acts")) return false;
-      return this.heldMenu(block, acts);
     });
     // Enter in an answer's field answers, as the card's first button would.
     root.addEventListener("keydown", (event) => {
@@ -569,7 +570,7 @@ export class ConversationView {
 
   /** Brings the page up to the conversation as it now stands; `read` when
    *  what is new came as history rather than as it happened. */
-  update(read = false): void {
+  update(read = false, visit?: { place: ReadingPlace; missing(): void }): void {
     if (this.keptStill) return;
     this.terminal?.update();
     const source = this.mode === "said" ? this.conversation.chatBlocks() : this.conversation.blocks();
@@ -580,7 +581,16 @@ export class ConversationView {
     if (!this.live) for (const block of blocks) if (block.kind === "heard" && block.sending) this.flown.add(block.key);
     this.adopt(blocks);
     this.retainWindow();
-    const drawn = this.lay(read);
+    if (visit) {
+      // Pick the first visible rows from the retained block, never from
+      // the scrollTop of a just-remounted DOM (which may have become zero).
+      const slot = this.slots.get(visit.place.key);
+      if (slot?.element.isConnected && this.heights.index(slot.key) !== undefined && slot.element.offsetHeight) {
+        const offset = Math.min(slot.element.offsetHeight - 1, visit.place.offset);
+        this.pin = { slot, top: this.context.scroller.getBoundingClientRect().top - offset };
+      } else visit.missing();
+    }
+    const drawn = this.lay(read, false, !!visit);
     this.unfolding.clear();
     const says = this.context.nested ? null : this.lineSays(source);
     // Words rising this frame land before the line beneath them is drawn.
@@ -614,19 +624,30 @@ export class ConversationView {
     const old = this.blocks;
     this.blocks = blocks;
     let same = old.length === blocks.length;
-    for (let index = 0; same && index < blocks.length; index += 1) same = old[index]!.key === blocks[index]!.key;
+    for (let index = 0; same && index < blocks.length; index += 1) {
+      const a = old[index]!;
+      const b = blocks[index]!;
+      same = a.key === b.key;
+      if (a.kind === "gap" && b.kind === "gap" && b.paged) {
+        same &&= a.start === b.start && a.end === b.end && a.measured === b.measured && a.unmeasured === b.unmeasured;
+      }
+    }
     if (same) return;
-    this.pageGaps.measure(blocks, this.eachEvent, this.room().gap);
+    this.pageGaps.measure(blocks, this.mode, this.room().gap, () => this.eventHeight());
     const present = new Set<string>();
     for (const block of blocks) present.add(block.key);
+    // A row can be replaced even when no page gap changes, for example
+    // when a delivery receives its recorded key. Pin a surviving row before
+    // removing anything, not the first row that happens to be left after it.
+    if (!(this.context.following?.() ?? true) && this.shown.some((slot) => !present.has(slot.key))) {
+      this.pin ??= this.keptInView(present);
+    }
     // What goes may be as tall as most of the conversation (a gap): until
     // what comes in its place is laid out, the space below stands in for
     // it, so the page is never shorter than where its reader is, and the
     // browser does not move the reader to its end meanwhile.
     if (old.some((block) => block.kind === "gap" && block.paged && !present.has(block.key))) {
-      // Where the reader is, said before anything goes: once the gap is
-      // gone, what is drawn stands elsewhere until it is laid out again.
-      if (!(this.context.following?.() ?? true)) this.pin ??= this.anchorNow();
+      // Keep scrollTop addressable until the replacement has been mounted.
       const room = Math.ceil(this.heights.total() + (this.context.scroller.clientHeight || innerHeight));
       this.below.style.height = `${room}px`;
       this.spaceBelow = -1;
@@ -679,9 +700,17 @@ export class ConversationView {
   private keptStill = false;
   hold(on: boolean): void {
     this.keptStill = on;
+    if (on) {
+      cancelAnimationFrame(this.laying);
+      this.laying = 0;
+      clearTimeout(this.settling);
+      this.settling = 0;
+      this.scrolledAt = -Infinity;
+      this.readerLayout = false;
+    }
   }
 
-  private lay(read = false, moved = false): HTMLElement[] {
+  private lay(read = false, moved = false, returning = false): HTMLElement[] {
     if (this.keptStill) return [];
     const scroller = this.context.scroller;
     const n = this.blocks.length;
@@ -699,8 +728,8 @@ export class ConversationView {
     const anchor = following || moved ? null : (pinned ?? this.anchorNow());
     // Following the foot, or put somewhere, nothing is owed to where the
     // blocks stood.
-    if (following || moved) this.shift = 0;
-    const gliding = !following && !moved && this.gliding();
+    if (following || moved || returning) this.shift = 0;
+    const gliding = !following && !moved && !returning && this.gliding();
     // An agent's box grows with what it holds, up to a height: it is laid
     // out for the tallest it can be, not for how tall it is so far.
     const view = this.context.nested ? Math.max(scroller.clientHeight, innerHeight) : scroller.clientHeight || innerHeight;
@@ -708,14 +737,12 @@ export class ConversationView {
     let top = following ? Math.max(0, this.heights.total() - view) : scroller.scrollTop - origin;
     const at = anchor ? this.heights.index(anchor.slot.key) : undefined;
     if (anchor && at !== undefined) {
-      // Laid out as the heights now say, the reader's block is here: the
-      // view goes there first, and is set right once it is drawn. While
-      // the reader scrolls, the blocks come to the view instead.
+      // Predict which rows to mount. Only their actual displacement after
+      // layout may move the viewport; the estimate must never scroll it.
       top = this.heights.top(at) - (anchor.top - scroller.getBoundingClientRect().top);
       if (gliding) this.shift -= origin + top - scroller.scrollTop;
-      else scroller.scrollTop = origin + top;
     }
-    let first = n ? this.heights.find(Math.max(0, top - view * ABOVE)) : 0;
+    let first = n ? this.firstVisible(top, view, following) : 0;
     let last = n ? this.heights.find(top + view * (1 + BELOW)) : -1;
     // A block the reader has focus or a selection in stays, near enough.
     for (const slot of this.shown) {
@@ -820,7 +847,6 @@ export class ConversationView {
         this.context.near?.(block, index < first ? "end" : "start");
       }
     }
-    this.weigh();
     return drawn;
   }
 
@@ -835,22 +861,30 @@ export class ConversationView {
 
   retryGap(key: string): void { this.asked.delete(key); }
 
-  private scrolled = (): void => {
-    this.scrolledAt = performance.now();
-    if (!this.settling) this.settling = window.setTimeout(this.rested, GLIDE_MS);
+  private scrolled = (event?: Event): void => {
+    if (this.keptStill) return;
+    if (!event || !atLayoutPosition(this.context.scroller)) {
+      this.stepAnchor.release();
+      this.scrolledAt = performance.now();
+      if (!this.settling) this.settling = window.setTimeout(this.rested, GLIDE_MS);
+    }
+    this.queueLayout();
+  };
+
+  private queueLayout(): void {
     if (this.laying) return;
     this.laying = requestAnimationFrame(() => {
       this.laying = 0;
       const readerMoved = this.readerLayout;
       this.readerLayout = false;
-      if (!this.root.isConnected) return;
+      if (!this.root.isConnected || !this.context.scroller.clientHeight) return;
       // Near the top there is no room left to owe the position anything
       // in: it is given back before the reader gets there.
       const scroller = this.context.scroller;
       if (this.shift && scroller.scrollTop < Math.abs(this.shift) + (scroller.clientHeight || innerHeight)) this.giveBack();
       if (readerMoved || this.scrollNeedsLayout()) this.lay();
     });
-  };
+  }
 
   /** Whether the view scrolled a moment ago: the browser may still be
    *  gliding it. */
@@ -867,7 +901,7 @@ export class ConversationView {
       this.settling = window.setTimeout(this.rested, left);
       return;
     }
-    if (this.root.isConnected) this.giveBack();
+    if (this.root.isConnected && this.context.scroller.clientHeight) this.giveBack();
   };
 
   /** Puts the blocks drawn back where the heights have them and the view
@@ -906,6 +940,14 @@ export class ConversationView {
     this.spaced = { above: this.spaceAbove, shift: this.shift };
   }
 
+  private firstVisible(top: number, view: number, following: boolean): number {
+    const first = this.heights.find(Math.max(0, top - view * ABOVE));
+    const key = following && this.context.departureRow?.();
+    if (!key) return first;
+    const from = this.heights.index(key);
+    return from !== undefined && from < first && first - from <= HOLD ? from : first;
+  }
+
   /** Scrolling inside the mounted range changes no blocks or spacing. A
    * changed range or spacer still takes the full anchored layout path. */
   private scrollNeedsLayout(): boolean {
@@ -920,7 +962,7 @@ export class ConversationView {
     const top = anchor && at !== undefined
       ? this.heights.top(at) - (anchor.top - scroller.getBoundingClientRect().top)
       : following ? Math.max(0, this.heights.total() - view) : scroller.scrollTop - this.origin();
-    let first = this.heights.find(Math.max(0, top - view * ABOVE));
+    let first = this.firstVisible(top, view, following);
     let last = this.heights.find(top + view * (1 + BELOW));
     for (const slot of this.shown) {
       if (!this.holding(slot)) continue;
@@ -943,7 +985,9 @@ export class ConversationView {
     // A hidden pane reports zero sizes. They are not measurements of the text.
     if (!scroller.clientHeight || !scroller.clientWidth) return;
     const following = this.context.following?.() ?? true;
-    const reader = following ? Infinity : this.heights.find(Math.max(0, scroller.scrollTop - this.origin()));
+    const group = this.stepAnchor.group;
+    const pinned = group?.dataset.key ? this.heights.index(group.dataset.key) : undefined;
+    const reader = following ? Infinity : pinned ?? this.heights.find(Math.max(0, scroller.scrollTop - this.origin()));
     let moved = 0;
     for (const entry of entries) {
       const slot = this.byElement.get(entry.target as HTMLElement);
@@ -968,7 +1012,10 @@ export class ConversationView {
       if (went) this.keepStill(went);
       return;
     }
-    if (moved) {
+    if (pinned !== undefined) {
+      const shift = moved + this.stepAnchor.take();
+      if (shift) this.keepStill(shift);
+    } else if (moved) {
       if (this.gliding()) this.takeUp(moved);
       else this.keepStill(moved);
     }
@@ -993,7 +1040,7 @@ export class ConversationView {
     const scroller = this.context.scroller;
     const whole = this.whole(by);
     const from = scroller.scrollTop;
-    if (whole) scroller.scrollTop = from + whole;
+    if (whole) layoutScroll(scroller, from + whole);
     // Where the view is at an end and the scroll took less, the fraction is
     // not carried either: it would move what the scroll could not.
     if (scroller.scrollTop - from === whole) this.carry(by);
@@ -1039,6 +1086,7 @@ export class ConversationView {
   showing(mode: "said" | "steps"): void {
     this.changing?.();
     if (mode === this.mode) return;
+    this.stepAnchor.release();
     const glide = reducedMotion() || !this.root.isConnected ? 0 : msOf(getComputedStyle(this.root).getPropertyValue("--glide"));
     if (!glide) {
       this.root.dataset.view = mode;
@@ -1230,7 +1278,7 @@ export class ConversationView {
         ((block.kind === "heard" && !block.notice && !block.sending && (!block.from || block.from.kind === "user")) ||
           (block.kind === "prose" && block.prose === "message" && conversation.lastMessageOf(turn) === block.key));
       const touch = matchMedia("(hover: none)").matches;
-      const acts = !has ? 0 : !touch ? 32 : conversation.latestEnded() === turn ? 22 : 0;
+      const acts = !has ? 0 : touch ? 44 : 32;
       const room = this.room();
       const previous = this.blocks[index - 1];
       const start = (block.kind === "heard" && (!block.from || block.from.kind === "user") && !block.notice) || previous?.kind === "ended";
@@ -1242,40 +1290,17 @@ export class ConversationView {
   }
 
 
-  /** How tall an event is, taken over all that is laid out: the height of
-   *  the blocks held over the events they are of. */
-  private eachEvent = 12;
-  /** Which fifth of a doubling `eachEvent` is in: a gap is laid out again
-   *  only when it moves to another. */
-  private eachStep = 0;
-  private weigh(): void {
+  /** Only sample the ordinary, folded shape of a page. A single open tool
+   * can be taller than all the other visible turns together. */
+  private eventHeight(): number {
     let events = 0;
     for (const part of this.conversation.held()) events += Math.max(0, part.end - part.start);
-    if (events < 32) return;
+    if (events < 32) return 12;
     let px = 0;
-    let gaps = false;
-    for (let index = 0; index < this.blocks.length; index += 1) {
-      if (this.blocks[index]!.kind === "gap") gaps = true;
-      else px += this.heights.height(index);
+    for (const [index, block] of this.blocks.entries()) {
+      if (block.kind !== "gap" && !(block.kind === "heard" && block.sending)) px += this.guess(block, index);
     }
-    if (px <= 0) return;
-    this.eachEvent = Math.min(400, Math.max(1, px / events));
-    const step = Math.round(Math.log2(this.eachEvent) * 4) & 63;
-    if (step === this.eachStep) return;
-    this.eachStep = step;
-    if (!gaps) return;
-    this.pageGaps.measure(this.blocks, this.eachEvent, this.room().gap);
-    for (let index = 0; index < this.blocks.length; index += 1) {
-      const block = this.blocks[index]!;
-      if (block.kind !== "gap" || !block.paged) continue;
-      this.measured.delete(block.key);
-      const slot = this.slots.get(block.key);
-      if (slot) slot.signature = null;
-      this.heights.set(index, this.guess(block, index));
-    }
-    // Laid out again with them so, the reader kept where they are.
-    this.readerLayout = true;
-    this.scrolled();
+    return px > 0 ? Math.min(400, Math.max(1, px / events)) : 12;
   }
 
   /** How tall the blocks from `first` to `last` stand together, as they
@@ -1466,14 +1491,17 @@ export class ConversationView {
     const target = match.document.target;
     const slot = this.reveal(target.block, target.row, target.long !== undefined || target.selector !== undefined);
     if (!slot) return;
-    if (target.row) await this.filling.get(target.row);
+    const shown = this.visibleRowKey(slot, target.row ?? slot.key);
+    if (target.row) await this.filling.get(shown);
     if (target.long !== undefined) {
-      const long = this.longs.get(target.row ?? slot.key)?.[target.long];
+      const long = this.longs.get(shown)?.[target.long];
       const line = match.document.text.slice(0, match.start).split("\n").length - 1;
       if (long) await long.reveal(line);
     }
     this.measureMounted();
-    this.lay(false, true);
+    // A far match can narrow a long group's mounted range. Let the finder
+    // measure and position the hit before recycling against the old viewport.
+    this.queueLayout();
     for (let node = this.findRange(match)?.startContainer.parentElement; node && node !== slot.element; node = node.parentElement) {
       if (node instanceof HTMLDetailsElement) node.open = true;
     }
@@ -1504,15 +1532,14 @@ export class ConversationView {
    *  conversation does not hold that row. */
   openRow(key: string, open = false): boolean {
     const group = this.blocks.find((block) => block.kind === "activity-group" && block.members.some((member) => member.key === key));
-    if (!group) return false;
-    const slot = this.reveal(group.key, key, open);
-    const row = slot?.stretch?.drawn.get(key)?.element;
+    const slot = group ? this.reveal(group.key, key, open) : this.reveal(key, key, open);
+    const row = slot && this.visibleRow(slot, key);
     if (!row) return false;
     this.context.reading();
     const scroller = this.context.scroller;
     const box = row.getBoundingClientRect();
     const top = box.top - scroller.getBoundingClientRect().top;
-    scroller.scrollTop += top - Math.max(0, (scroller.clientHeight - box.height) / 2);
+    layoutScroll(scroller, scroller.scrollTop + top - Math.max(0, (scroller.clientHeight - box.height) / 2));
     // The row was put by where it stands on the page: the heights drawn are
     // taken now, so the sizes' report of them moves it no second time.
     this.measureMounted();
@@ -1543,35 +1570,59 @@ export class ConversationView {
       stretch.box.style.height = "";
       slot.signature = this.signature(slot.block);
     }
-    // A row among a long stretch's earlier rows: its rows shown back to it.
-    if (rowKey && stretch && slot.block.kind === "activity-group" && !stretch.drawn.has(rowKey)) {
-      const keys = runsOf(slot.block.members).flatMap((run) => this.rowsOf(run)).map((one) => one.key);
-      const from = keys.indexOf(rowKey);
-      if (from >= 0 && keys.length - from > (this.stretchRows.get(slot.key) ?? STRETCH_ROWS)) {
-        this.stretchRows.set(slot.key, Math.ceil((keys.length - from) / STRETCH_ROWS) * STRETCH_ROWS);
-        this.rows(stretch, slot.block);
+    if (rowKey && stretch && slot.block.kind === "activity-group") {
+      delete stretch.revealed;
+      if (!stretch.drawn.has(rowKey)) {
+        const layout = this.gathered(slot.block);
+        const route = locateRow(layout, rowKey);
+        if (!route) return null;
+        this.rows(stretch, slot.block, layout, { index: layout.length - route.fromEnd });
+        // Open the surrounding groups, not the command or change itself.
+        for (const ancestor of route.keys.slice(0, -1)) {
+          const row = this.visibleRow(slot, ancestor);
+          if (!row) return null;
+          this.disclose(ancestor, row);
+        }
+        stretch.revealed = { source: rowKey, leaf: route.keys.at(-1)! };
       }
     }
-    const element = rowKey === slot.key ? slot.element : rowKey ? stretch?.drawn.get(rowKey)?.element : undefined;
-    if (element && rowKey && open && !this.openRows.has(rowKey)) {
-      const button = element.querySelector<HTMLElement>("[data-open]");
-      const box = element.querySelector<HTMLElement>(".fold-box");
-      if (button && box) {
-        this.openRows.add(rowKey);
-        button.setAttribute("aria-expanded", "true");
-        this.fill(rowKey, element);
-        this.motions.get(box)?.destroy();
-        this.motions.delete(box);
-        box.inert = false;
-        box.style.height = "";
-      }
+    if (rowKey && open) {
+      const row = this.visibleRow(slot, rowKey);
+      if (row) this.disclose(this.visibleRowKey(slot, rowKey), row);
     }
     return slot;
+  }
+
+  private visibleRowKey(slot: Slot, key: string): string {
+    const found = slot.stretch?.revealed;
+    return found?.source === key ? found.leaf : key;
+  }
+
+  private visibleRow(slot: Slot, key: string): HTMLElement | null {
+    if (key === slot.key) return slot.element;
+    const row = this.visibleRowKey(slot, key);
+    return slot.stretch?.drawn.get(row)?.element ??
+      slot.stretch?.rows.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"]`) ?? null;
+  }
+
+  private disclose(key: string, element: HTMLElement): void {
+    if (this.openRows.has(key)) return;
+    const button = element.querySelector<HTMLElement>("[data-open]");
+    const box = element.querySelector<HTMLElement>(".fold-box");
+    if (!button || !box) return;
+    this.openRows.add(key);
+    button.setAttribute("aria-expanded", "true");
+    this.fill(key, element);
+    this.motions.get(box)?.destroy();
+    this.motions.delete(box);
+    box.inert = false;
+    box.style.height = "";
   }
 
   /** Brings a block onto the page, the view moved to it where it was far:
    *  a third of the way down. False when it is not laid out. */
   bring(key: string): boolean {
+    this.stepAnchor.release();
     const index = this.heights.index(key);
     if (index === undefined) return false;
     const shown = this.slots.get(key);
@@ -1581,7 +1632,7 @@ export class ConversationView {
     // What the position is owed is given first: the layout that follows
     // owes it nothing, and would leave the view off by as much.
     this.giveBack();
-    scroller.scrollTop = this.origin() + this.heights.top(index) - (scroller.clientHeight || innerHeight) / 3;
+    layoutScroll(scroller, this.origin() + this.heights.top(index) - (scroller.clientHeight || innerHeight) / 3);
     this.lay(false, true);
     return this.slots.get(key)?.element.isConnected ?? false;
   }
@@ -1590,12 +1641,12 @@ export class ConversationView {
     const target = match.document.target;
     const slot = this.slots.get(target.block);
     if (!slot || slot.signature === null) return null;
-    const row = target.row === slot.key ? slot.element : target.row ? slot.stretch?.drawn.get(target.row)?.element : slot.element;
+    const row = this.visibleRow(slot, target.row ?? slot.key);
     if (!row) return null;
     let element: HTMLElement | null = target.selector ? row.querySelector(target.selector) : row;
     let offsets: TextMatch = match;
     if (target.long !== undefined) {
-      const long = this.longs.get(target.row ?? slot.key)?.[target.long];
+      const long = this.longs.get(this.visibleRowKey(slot, target.row ?? slot.key))?.[target.long];
       if (!long) {
         const note = row.querySelector<HTMLElement>(".io-note");
         return note ? displayedText(note).range(match) : null;
@@ -1665,13 +1716,13 @@ export class ConversationView {
     const index = this.heights.index(anchor.key);
     if (index === undefined) return false;
     const scroller = this.context.scroller;
-    scroller.scrollTop = this.origin() + this.heights.top(index) + anchor.offset;
+    layoutScroll(scroller, this.origin() + this.heights.top(index) + anchor.offset);
     this.lay(false, true);
     // Restoration already uses the mounted DOM's position. Record its real
     // heights now, so ResizeObserver cannot charge the same correction twice.
     this.measureMounted();
     const slot = this.slots.get(anchor.key);
-    if (slot?.element.isConnected) scroller.scrollTop += slot.element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + anchor.offset;
+    if (slot?.element.isConnected) layoutScroll(scroller, scroller.scrollTop + slot.element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + anchor.offset);
     return true;
   }
 
@@ -1726,10 +1777,13 @@ export class ConversationView {
     cancelAnimationFrame(this.laying);
     this.line.remove();
     clearTimeout(this.ticking);
+    clearTimeout(this.settling);
+    this.layoutAnchor.destroy();
   }
 
   /** Lets go of what a slot holds open. */
   private forget(slot: Slot): void {
+    if (this.stepAnchor.group === slot.element) this.stepAnchor.release();
     if (slot.stretch) {
       for (const row of slot.stretch.drawn.keys()) this.letGo(row);
       for (const clock of slot.stretch.head.querySelectorAll<HTMLElement>(".group-time")) this.clocks.delete(clock);
@@ -1851,6 +1905,14 @@ export class ConversationView {
       }
       this.letGo(block.key);
       element.innerHTML = (block.kind === "heard" ? this.chatMoment(block.key) : "") + this.entry(block);
+      if (block.kind === "sound") {
+        this.closers.set(block.key, [listenToSound(element, block.result, this.context.english)]);
+      } else if (block.kind === "tool") {
+        // The tool may just have left a group after its pictures arrived.
+        this.cards.delete(block.key);
+        this.bunches.delete(block.key);
+        mountVisual(element, block, this.context.residentAddress, this.context.english);
+      }
       // A plan long enough to scroll in its card hands the wheel on to the
       // conversation at its ends.
       for (const plan of element.querySelectorAll<HTMLElement>(".ask-plan")) handOnAtEdge(plan);
@@ -1858,7 +1920,7 @@ export class ConversationView {
     } finally {
       // A row that folds open says it inside what it opens (`fill`): a line
       // of its own under it, as under a picture's card, belongs to nothing.
-      const folds = block.kind !== "activity-group" && !!element.querySelector(".fold-content");
+      const folds = block.kind === "tool" || block.kind !== "activity-group" && !!element.querySelector(".fold-content");
       const keys = block.kind === "activity-group" ? block.members.filter((member) => member.kind === "prose").map((member) => member.key) : folds ? [] : [block.key];
       const deferred = keys.filter((key) => this.conversation.deferred(key));
       const fullParent = block.kind === "activity-group" ? slot.stretch!.rows : element;
@@ -2081,7 +2143,11 @@ export class ConversationView {
         return this.agentTold(entry);
       case "command":
         return this.command(entry);
+      case "sound":
+        return soundCard(entry.result, this.context.english, sizeOf);
       case "tool":
+        return generatedPicture(entry.tool) ? madePicture(entry, this.context.residentAddress, this.context.english)
+          : visualCard(entry, this.context.words, this.openRows.has(entry.key));
       case "activity":
       // Said as words to the user, among the blocks (`askedSay`).
       case "question":
@@ -2361,25 +2427,6 @@ export class ConversationView {
     return drawAsk(entry.key, ask, entry.state, this.context.residentMachine, asks.words);
   }
 
-  /** A turn's actions as a sheet risen from the bottom, each with its
-   *  name: a press does what the mark beside the turn would. */
-  /** The user's words held on a touch screen: their actions as a small
-   *  menu beside them, each doing what its mark does. */
-  /** The actions of the words held, as a menu beside them. */
-  private heldMenu(bubble: HTMLElement, acts: HTMLElement): boolean {
-    const buttons = [...acts.querySelectorAll<HTMLButtonElement>("button.turn-icon")];
-    const shown = buttons.filter((button) => !(button.dataset.needs && !this.root.classList.contains(`can-${button.dataset.needs}`)));
-    if (!shown.length) return false;
-    heldMenu.open(
-      bubble,
-      "",
-      shown.map((button, index) => ({ act: String(index), icon: heldIcon(button), label: button.getAttribute("aria-label") ?? "" })),
-      (act) => shown[Number(act)]?.click(),
-      true,
-    );
-    return true;
-  }
-
   /** The user chose in a card: an option is marked, an answer is sent. */
   private async choose(target: HTMLElement): Promise<void> {
     const asks = this.context.asks;
@@ -2646,9 +2693,9 @@ export class ConversationView {
       // A long message shows its first lines, the rest a press away.
       if (key && longWords(text)) {
         const open = this.unfolded.has(key);
-        return `${who}<div class="bubble long${open ? " open" : ""}${state}" data-own-press><div class="bubble-text">${userWords(text)}</div><button class="bubble-more" type="button" data-unfold="${escape(key)}" aria-expanded="${open}">${escape(open ? words.bubbleLess : words.bubbleMore)}</button></div>${note}`;
+        return `${who}<div class="bubble long${open ? " open" : ""}${state}"><div class="bubble-text">${userWords(text)}</div><button class="bubble-more" type="button" data-unfold="${escape(key)}" aria-expanded="${open}">${escape(open ? words.bubbleLess : words.bubbleMore)}</button></div>${note}`;
       }
-      return `${who}<div class="bubble${state}" data-own-press>${userWords(text)}</div>${note}`;
+      return `${who}<div class="bubble${state}">${userWords(text)}</div>${note}`;
     }
     // Words from another resident, or the World's own telling from a node
     // too old to say it as facts: never in the user's bubble. The head notes
@@ -2749,24 +2796,51 @@ export class ConversationView {
   /** A stretch's rows as its members now stand: thinking with nothing
    *  between is one row, and a stretch that is only thinking holds its
    *  words, its heading having said the rest. */
-  private rows(stretch: Stretch, group: Activity): void {
+  private gathered(group: Activity): (Row | Card | Bunch)[] {
     const runs = runsOf(group.members);
-    let rows: Row[];
-    let hidden = 0;
-    if (thoughtOnly(group)) rows = [this.thoughtWords(runs[0] as ProseEntry[])];
-    else {
-      // What it did, a row a thing, what goes by alike gathered; a stretch
-      // of hundreds of rows opens on its latest, the earlier coming a few
-      // screens at a time from a line above them.
-      const cut = this.conversation.cutShort();
-      const all = bunched(
-        runs.flatMap((run) => this.partsOf(run)),
-        (part): part is Card => !("html" in part),
-      ).map((part) => ("html" in part ? part : this.lineRow(part, cut)));
-      const limit = this.stretchRows.get(group.key) ?? STRETCH_ROWS;
-      rows = all.length > limit ? all.slice(all.length - limit) : all;
-      hidden = all.length - rows.length;
+    if (thoughtOnly(group)) return [this.thoughtWords(runs[0] as ProseEntry[])];
+    return bunched(runs.flatMap((run) => this.partsOf(run)), (part): part is Card => !("html" in part));
+  }
+
+  /** Reaching a visible "more steps" button is not reaching the latest
+   * step. Keep the control under the reader until they ask to skip ahead. */
+  atLatest(): boolean {
+    for (const slot of this.shown) {
+      if (!slot.stretch || !this.stretchRows.get(slot.key)?.later || !this.openStretches.has(slot.key)) continue;
+      const more = slot.stretch.rows.querySelector(".rows-later")?.getBoundingClientRect();
+      if (!more?.height) continue;
+      const view = this.context.scroller.getBoundingClientRect();
+      if (more.bottom > view.top && more.top < view.bottom) return false;
     }
+    return true;
+  }
+
+  /** Switching back to the live tail also releases any pinned row ranges.
+   * Invalidate only groups that have withheld newer steps. */
+  followTail(): boolean {
+    this.stepAnchor.release();
+    this.layoutAnchor.release();
+    let changed = false;
+    // Keep the actual first row of an up-to-date group in case the reader
+    // stops following before the next tool arrives.
+    for (const [key, range] of this.stretchRows) {
+      const slot = this.slots.get(key);
+      if (!slot?.stretch || !this.openStretches.has(key)) {
+        range.follow();
+      } else if (range.later) {
+        slot.signature = "";
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private rows(stretch: Stretch, group: Activity, layout = this.gathered(group), request?: StepRequest): void {
+    const cut = this.conversation.cutShort();
+    let range = this.stretchRows.get(group.key);
+    if (!range) this.stretchRows.set(group.key, range = new StepWindow());
+    const [hidden, end] = range.range(layout, this.context.following?.() ?? true, request);
+    const rows = layout.slice(hidden, end).map((part) => ("html" in part ? part : this.lineRow(part, cut)));
     let earlier = stretch.rows.querySelector<HTMLButtonElement>(":scope > .rows-earlier");
     if (hidden > 0) {
       if (!earlier) {
@@ -2821,6 +2895,27 @@ export class ConversationView {
         drawn.element.remove();
         stretch.drawn.delete(key);
       }
+    }
+    // A late insertion and a removal can cancel out in the group's total
+    // height. Resolve the local offset after this render even in that case.
+    if (this.stepAnchor.group === stretch.box.parentElement) {
+      queueMicrotask(() => {
+        const shift = this.stepAnchor.take();
+        if (shift) this.keepStill(shift);
+      });
+    }
+    let later = stretch.rows.querySelector<HTMLButtonElement>(":scope > .rows-later");
+    if (!range.later) later?.remove();
+    else {
+      if (!later) {
+        later = document.createElement("button");
+        later.type = "button";
+        later.className = "rows-later";
+        later.dataset.later = group.key;
+        stretch.rows.append(later);
+      }
+      const said = this.context.words.stepsLater(range.later);
+      if (later.textContent !== said) later.textContent = said;
     }
   }
 
@@ -3638,6 +3733,8 @@ export class ConversationView {
   private readsUnasked(key: string, owner: string): boolean {
     const cut = this.conversation.cutShortOf(owner);
     if (!cut || cut.bytes > WHOLE_UNASKED || this.coming(owner)) return false;
+    const item = this.conversation.get(owner);
+    if (item?.kind === "tool" && standalone(item.tool)) return false;
     if (!this.changeOnly(key)) return true;
     const entry = this.conversation.get(owner);
     return entry?.kind === "tool" && mayLackEntries(entry.tool);
@@ -3864,6 +3961,20 @@ export class ConversationView {
     }
     const longs: OpenedText[] = [];
     const closers: (() => void)[] = [];
+    if (standalone(tool)) {
+      const writes = (tool.run?.writes ?? []).map((write) => this.writeRowOf(entry, write));
+      if (writes.length) {
+        const rows = document.createElement("div");
+        rows.className = "rows";
+        rows.innerHTML = writes.map((write) => write.html()).join("");
+        content.append(rows);
+        for (const write of writes) {
+          const row = rows.querySelector<HTMLElement>(`[data-row="${CSS.escape(write.key)}"]`);
+          if (row && this.openRows.has(write.key)) this.fill(write.key, row);
+        }
+        closers.push(() => writes.forEach((write) => this.letGo(write.key)));
+      }
+    }
     content.append(this.commandWords(entry, null, longs, closers));
     this.longs.set(key, longs);
     this.closers.set(key, closers);
@@ -3878,7 +3989,7 @@ export class ConversationView {
     const { tool } = entry;
     const deeds = this.deedsOf(entry);
     const kept = (deeds ?? []).filter((_, index) => !only || only.includes(index));
-    const drawn = kept.filter((deed) => deed.kind !== "plain" && deed.kind !== "writes");
+    const drawn = kept.filter((deed) => deed.kind !== "plain" && deed.kind !== "writes" && !(deed.kind === "picture" && standalone(tool)));
     const plains = kept.filter((deed): deed is PlainDeed & Deed => deed.kind === "plain");
     // A run that went on after the call came back says so above all it did.
     const job = tool.does.as === "command" && tool.does.job && (!only || drawn.length === 0) ? goingOn(tool.does.job, tool.machine, this.context.words.deeds) : null;
@@ -3969,7 +4080,7 @@ export class ConversationView {
       if (sent.end.kind === "stopped") end = { kind: "stopped", said: words.deeds.ended(sent.end) };
       else if (troubled(sent.end)) end = { kind: "failed", said: words.deeds.ended(sent.end) };
     } else if (ending && !sent && !does.job && does.exit !== null && does.exit !== 0) end = { kind: "failed", said: words.exited(does.exit) };
-    const pictures = sent ? "" : imagesOf(tool.output);
+    const pictures = sent ? "" : detailsMedia(tool);
     // The commands of the row where it is one `on`'s or a few of the
     // run's; else the script as given.
     const command = scoped?.length ? scoped.map((deed) => deed.command) : givenLines(does.command);
@@ -4044,16 +4155,9 @@ export class ConversationView {
       words: words.deeds,
       inspect: (step) => this.inspection(entry.key, undefined, step),
       picture: (deed) => {
-        // What the model saw, where its host's record kept every picture
-        // the call gave, in their order. A host may keep only a preview in
-        // words of a large result (Codex, past a mebibyte), and a run's
-        // answer leaves out pictures past its budget: then each is drawn
-        // from its file, by the machine holding it.
         const kept = tool.output.filter((content) => content.type === "image" || content.type === "image_url" || content.type === "image_ref");
         const given = (tool.run?.steps ?? []).reduce((count, step) => count + (step.kind === "view" ? (step.pictures?.length ?? 0) : 0), 0);
-        if (kept.length === given) return imagesOf(kept.slice(deed.index, deed.index + 1));
-        if (deed.page !== null || !/^image\/(png|jpeg|gif|webp)$/.test(deed.mime)) return "";
-        return `<img class="io-image" data-picture data-path="${escape(deed.path)}"${deed.machine ? ` data-machine="${escape(deed.machine)}"` : ""} alt="${escape(deed.path.split(/[\\/]/).pop() ?? "")}">`;
+        return kept.length === given ? imagesOf(kept.slice(deed.index, deed.index + 1)) : "";
       },
       file: (deed) => this.fileCard(deed),
     };
@@ -4070,7 +4174,7 @@ export class ConversationView {
       command: lines(given),
       lines: lines(output),
       nothing: "",
-      pictures: imagesOf(tool.output),
+      pictures: detailsMedia(tool),
       layout: this.layoutAnchor,
       words: {
         more: words.moreLines,
@@ -4249,7 +4353,8 @@ export class ConversationView {
       if (!entry || (entry.kind !== "command" && entry.kind !== "tool")) return null;
       previous = entry;
       stamp = entry.stamp;
-      const frame = transcript(entry, this.context, imagesOf, part, step);
+      const frame = transcript(entry, this.context, entry.kind === "tool" && standalone(entry.tool)
+        ? (output) => imagesOf(output.filter((c) => c.type === "audio_url")) : imagesOf, part, step);
       if (frame && this.conversation.deferred(owner)) {
         const more = this.coming(owner) ? this.wholeComing(owner) : this.wholeButton(owner);
         frame.more = more;
@@ -4364,7 +4469,7 @@ export class ConversationView {
       return;
     }
     const target = (event.target as HTMLElement).closest<HTMLElement>(
-      "[data-open], [data-fold], [data-gap], [data-earlier], [data-asked], .code-copy, .ask-option, [data-ask], [data-copy], [data-copy-turn], [data-turn-act], [data-turn-calls]",
+      "[data-open], [data-fold], [data-gap], [data-earlier], [data-later], [data-asked], .code-copy, .ask-option, [data-ask], [data-copy], [data-copy-turn], [data-turn-act], [data-turn-calls]",
     );
     if (!target) return;
     if (target.dataset.asked !== undefined) {
@@ -4378,15 +4483,12 @@ export class ConversationView {
       if (slot) this.draw(slot);
       return;
     }
-    if (target.dataset.earlier !== undefined) {
-      // More of a long stretch's earlier rows, beneath the line asked: it
-      // stays where it is, the rest moving down.
-      const key = target.dataset.earlier;
-      const slot = this.slots.get(key);
+    const stepGroup = target.dataset.earlier ?? target.dataset.later;
+    if (stepGroup !== undefined) {
+      const slot = this.slots.get(stepGroup);
       if (slot?.stretch && slot.block.kind === "activity-group") {
         this.context.reading();
-        this.stretchRows.set(key, (this.stretchRows.get(key) ?? STRETCH_ROWS) + STRETCH_ROWS);
-        this.rows(slot.stretch, slot.block);
+        this.rows(slot.stretch, slot.block, undefined, target.dataset.earlier !== undefined ? "earlier" : "later");
       }
       return;
     }
@@ -4422,14 +4524,7 @@ export class ConversationView {
         : entry?.kind === "prose" || entry?.kind === "heard"
           ? entry.text
           : "";
-      void navigator.clipboard?.writeText(text).then(() => {
-        target.classList.add("copied");
-        target.innerHTML = glyph("check", 16);
-        setTimeout(() => {
-          target.classList.remove("copied");
-          target.innerHTML = glyph("copy", 16);
-        }, 1400);
-      });
+      void copyFrom(target, this.context.words.copied, text, this.context.copyDenied);
       return;
     }
     if (target.classList.contains("ask-option") || target.dataset.ask) {
@@ -4441,7 +4536,7 @@ export class ConversationView {
       void navigator.clipboard?.writeText(code).then(() => {
         target.classList.add("copied");
         setTimeout(() => target.classList.remove("copied"), 1400);
-      });
+      }, this.context.copyDenied ?? (() => {}));
       return;
     }
     if (target.dataset.fold) {
@@ -4451,6 +4546,7 @@ export class ConversationView {
       if (!slot || !stretch || slot.block.kind !== "activity-group" || target.hasAttribute("aria-disabled")) return;
       const group = slot.block;
       const open = !this.openStretches.has(key);
+      this.stepAnchor.release();
       if (open) this.openStretches.add(key);
       else this.openStretches.delete(key);
       if (open) this.closedStretches.delete(key);
@@ -4473,6 +4569,7 @@ export class ConversationView {
     const open = !this.openRows.has(key);
     if (open) this.openRows.add(key);
     else this.openRows.delete(key);
+    this.stepAnchor.pin(row);
     target.setAttribute("aria-expanded", String(open));
     if (open) this.opened.add(key);
     else this.opened.delete(key);
@@ -4533,11 +4630,15 @@ export function gone(error: unknown): boolean {
   return code === "source_missing" || code === "original_gone" || code === "output_not_retained";
 }
 
+function detailsMedia(tool: Tool): string {
+  return imagesOf(standalone(tool) ? tool.output.filter((part) => part.type === "audio_url") : tool.output);
+}
+
 function imagesOf(output: Content[]): string {
   return output
     .map((content) => {
-      if (content.type === "image") return `<img class="io-image" data-picture alt="" src="data:${escape(content.mime)};base64,${content.base64}">`;
-      if (content.type === "audio_url" && /^data:audio\/(wav|mpeg|ogg|webm|mp4);base64,/i.test(content.url)) {
+      if (content.type === "image") return `<img class="io-image" data-picture alt="" src="data:${escape(content.mime)};base64,${escape(content.base64)}">`;
+      if (content.type === "audio_url" && /^data:audio\/(wav|x-wav|mpeg|ogg|opus|webm|mp4|flac|aac);base64,/i.test(content.url)) {
         return `<audio class="io-audio" controls preload="none" src="${escape(content.url)}"></audio>`;
       }
       if (content.type === "image_url") return `<img class="io-image" data-picture alt="" src="${escape(content.url)}">`;

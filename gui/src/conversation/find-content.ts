@@ -10,6 +10,7 @@ import { htmlText } from "./find-text";
 import type { FindPart, FindTarget } from "./find-index";
 import type { Card } from "./cards/cards";
 import { givenLines } from "./printout";
+import { generatedPicture } from "./generated/result";
 
 /** A diff line's displayed fields, without syntax coloring or DOM work. */
 export function displayedDiff(line: string, numbered: boolean, unchanged: (n: number) => string): string {
@@ -97,6 +98,21 @@ export class FindContent {
     const { words } = this.rendering;
     const part = (key: string, stamp: string, target: Omit<FindTarget, "block">, read: FindPart["read"]): FindPart =>
       ({ key: `${block.key}/${key}`, stamp, target: { block: block.key, ...target }, read });
+    const details = function* (key: string, stamp: string, tool: Tool): Iterable<FindPart> {
+      const { given, shown, output, ending } = toolText(tool, words);
+      // A run's card says its command above what it printed; it says
+      // how it ended where it did not end well.
+      const does = tool.does;
+      const run = does.as === "command";
+      let index = 0;
+      if (does.as === "command") {
+        const command = givenLines(does.command).join("\n");
+        yield part(`${key}/in`, stamp, { row: key, long: index++ }, () => command);
+      } else if (given) yield part(`${key}/in`, stamp, { row: key, long: index++ }, () => given.replace(/\n$/, ""));
+      if (shown || output) yield part(`${key}/out`, stamp, { row: key, long: index }, () => shown ? shown.lines.join("\n") : output.replace(/\n$/, ""));
+      const failed = does.as === "command" && !does.job && does.exit !== null && does.exit !== 0;
+      if (ending && (!run || failed)) yield part(`${key}/end`, stamp, { row: key, selector: run ? ".po-end, .dd-foot-line .io-end" : ".io-end" }, () => ending);
+    };
     const stamp = String(block.stamp);
     // Turns not held are found by the shell, not here.
     if (block.kind === "gap" || block.kind === "brief") return;
@@ -106,6 +122,7 @@ export class FindContent {
     }
     if (block.kind !== "activity-group") {
       yield part("body", stamp, {}, () => this.rendering.entry(block));
+      if (block.kind === "tool" && !generatedPicture(block.tool)) yield* details(block.key, stamp, block.tool);
       if (block.kind === "heard" && this.rendering.notice(block)) {
         const notice = block.notice!;
         if (notice.kind === "answer" && notice.end.last_message) {
@@ -156,19 +173,7 @@ export class FindContent {
               index += 1;
             }
           } else {
-            const { given, shown, output, ending } = toolText(member.tool, words);
-            // A run's card says its command above what it printed; it says
-            // how it ended where it did not end well.
-            const does = member.tool.does;
-            const run = does.as === "command";
-            let index = 0;
-            if (does.as === "command") {
-              const command = givenLines(does.command).join("\n");
-              yield part(`${row.key}/in`, rowStamp, { row: row.key, long: index++ }, () => command);
-            } else if (given) yield part(`${row.key}/in`, rowStamp, { row: row.key, long: index++ }, () => given.replace(/\n$/, ""));
-            if (shown || output) yield part(`${row.key}/out`, rowStamp, { row: row.key, long: index }, () => shown ? shown.lines.join("\n") : output.replace(/\n$/, ""));
-            const failed = does.as === "command" && !does.job && does.exit !== null && does.exit !== 0;
-            if (ending && (!run || failed)) yield part(`${row.key}/end`, rowStamp, { row: row.key, selector: run ? ".po-end, .dd-foot-line .io-end" : ".io-end" }, () => ending);
+            yield* details(row.key, rowStamp, member.tool);
           }
         }
       }

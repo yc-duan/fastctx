@@ -1,22 +1,15 @@
-//! Colleague birth and the requester's authority over its goal.
+//! A conversation owns the goals it opens. Previously assigned goals keep
+//! their recorded requester and any outstanding completion promise.
 
 use super::{intents, operations, scope, state, words};
 use crate::Node;
-use fastctx_types::goals::{Author, Goal, Owner, Request, Status, Updated, UserChange, View};
+use fastctx_types::goals::{Author, Goal, Owner, Status, Updated, UserChange, View};
 use fastctx_types::ipc::Failure;
 use fastctx_types::residents::{About, Origin, Pending, PendingState};
 use fastctx_types::session::Speaker;
 use fastctx_types::{Address, NoticeId, ResidentId};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-
-/// Whether a colleague works toward a goal: not for now, in any build
-/// (user 2026-11-03). Each of its turns ends with its answer, which reaches
-/// its asker, as what it tells on its way does (`world-colleagues.md`,
-/// 两个工具).
-pub(crate) fn offered() -> bool {
-    false
-}
 
 pub(crate) fn ready(node: &Node) -> Result<(), Failure> {
     if !node.goals.records.available() {
@@ -28,81 +21,32 @@ pub(crate) fn ready(node: &Node) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Older nodes can accept Ask yet create a colleague without an autonomous goal.
-/// A colleague's goal as the collaboration tree draws it.
-pub(crate) async fn summary(
-    node: &Arc<Node>,
-    resident: &ResidentId,
-) -> Result<Option<fastctx_types::collab::GoalSummary>, Failure> {
+/// Use the same accepted view that drives the conversation. Opening a team
+/// does not start a separate account read per branch or copy goal text.
+pub(crate) fn summary(node: &Node, about: &About) -> Option<fastctx_types::collab::GoalSummary> {
     use fastctx_types::collab::{GoalState, GoalSummary};
-    let account = scope::resolve(node, resident, None).await?;
-    let address = Address { machine: node.machine(), resident: resident.clone() };
-    let view = operations::read(node, &address, &account).await?;
-    Ok(view.goal.map(|goal| {
+    let (account, summary) = {
+        let views = node.goals.views.lock();
+        let view = views.get(&about.id)?;
+        let goal = view.goal.as_ref().filter(|goal| goal.retired.is_none())?;
         let state = match goal.status {
             Status::Active => GoalState::Active,
             Status::Complete => GoalState::Complete,
             Status::Blocked => GoalState::Blocked,
             Status::Paused => GoalState::Paused,
         };
-        let elapsed = (jiff::Timestamp::now().as_millisecond() - goal.created_at.as_millisecond()).max(0) as u64;
-        GoalSummary {
+        let until = if goal.active() { jiff::Timestamp::now() } else { goal.changed_at };
+        let summary = GoalSummary {
             state,
             started_at: goal.created_at,
-            elapsed_ms: elapsed,
-            id: Some(goal.id),
-            parent: goal.parent,
-            objective: Some(goal.objective),
-        }
-    }))
-}
-
-/// Open the birth goal once. Retrying creation never replaces or resumes an existing goal.
-pub(crate) async fn open(
-    node: &Arc<Node>,
-    resident: &ResidentId,
-    owner: &Address,
-    objective: &str,
-) -> Result<(), Failure> {
-    ready(node)?;
-    let (about, _) = node.residents.about(resident).ok_or_else(|| crate::forget::gone(node, resident))?;
-    let Origin::Colleague { asked_by, .. } = about.origin else {
-        return Err(Failure::refused(words::OWNER_ONLY));
+            elapsed_ms: (until.as_millisecond() - goal.created_at.as_millisecond()).max(0) as u64,
+            id: Some(goal.id.clone()),
+            parent: goal.parent.clone(),
+            objective: None,
+        };
+        (view.account.clone(), summary)
     };
-    if !super::same(node, owner, &asked_by) {
-        return Err(Failure::refused(words::OWNER_ONLY));
-    }
-    let gate = crate::control_queue::gate(node, resident);
-    let _action = gate.lock().await;
-    let _place = node.places.using(resident.as_str()).await;
-    let account = scope::resolve(node, resident, None).await?;
-    let address = Address { machine: node.machine(), resident: resident.clone() };
-    let operation = format!("colleague-open:{resident}");
-    if let Some(mut intent) = intents::read(&node.world.conversation(resident), &operation).await.map_err(failure)? {
-        operations::finish(node, &mut intent).await?;
-        return Ok(());
-    }
-    let view = operations::read(node, &address, &account).await?;
-    if view.goal.is_some() {
-        return Ok(());
-    }
-    match operations::call_held(
-        node,
-        address,
-        account,
-        Author::World,
-        None,
-        Request::Change {
-            operation,
-            expected: view.version,
-            change: UserChange::Open { objective: objective.to_string(), standing: false },
-        },
-    )
-    .await?
-    {
-        Updated::Conflict { .. } => Err(Failure::new(words::CLI_CONFLICT)),
-        _ => Ok(()),
-    }
+    node.serves(&about.acting, &account.hub, &account.account).then_some(summary)
 }
 
 /// Called under the handover action and management gates, before submitting the input.
@@ -121,6 +65,16 @@ pub(crate) async fn incoming(
         return Ok(());
     };
     if !super::same(node, address, asked_by) || !input.readers.iter().any(|reader| super::same(node, reader, asked_by))
+    {
+        return Ok(());
+    }
+    // An ordinary follow-up cannot change a goal opened in this chat.
+    if node
+        .goals
+        .views
+        .lock()
+        .get(resident)
+        .is_some_and(|view| view.goal.as_ref().is_none_or(|goal| !matches!(goal.owner, Owner::Conversation { .. })))
     {
         return Ok(());
     }
@@ -153,6 +107,9 @@ pub(crate) fn validate_legacy_receipt(path: &std::path::Path, bytes: &[u8]) -> s
 
 fn attempt(view: &View, delivery: &NoticeId) -> Option<Attempt> {
     let goal = view.goal.as_ref()?;
+    if !matches!(goal.owner, Owner::Conversation { .. }) {
+        return None;
+    }
     (view.pending.is_none() && goal.status == Status::Blocked && goal.retired.is_none()).then(|| Attempt {
         goal: goal.id.clone(),
         expected: view.version,
@@ -316,28 +273,10 @@ pub(super) fn authorize(
         Author::Resident { address }
             if super::same(node, address, resident) && matches!(change, UserChange::Open { standing: false, .. }) =>
         {
-            let colleague = node
-                .residents
-                .about(&resident.resident)
-                .is_some_and(|(about, _)| matches!(about.origin, Origin::Colleague { .. }));
-            if colleague && !offered() {
-                return Err(Failure::refused(words::COLLEAGUE_NO_GOAL));
-            }
             if goal.is_none_or(|goal| goal.status == Status::Complete) {
                 return Ok(());
             }
             return Err(Failure::refused(words::GOAL_IN_FORCE));
-        }
-        Author::World
-            if goal.is_none() && node.is_me(&resident.machine) && matches!(change, UserChange::Open { .. }) =>
-        {
-            if node
-                .residents
-                .about(&resident.resident)
-                .is_some_and(|(about, _)| matches!(about.origin, Origin::Colleague { .. }))
-            {
-                return Ok(());
-            }
         }
         _ => {}
     }

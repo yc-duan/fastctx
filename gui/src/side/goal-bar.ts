@@ -12,6 +12,7 @@ import type { GoalShown } from "./types";
 import type { GoalWords } from "./words";
 
 export interface GoalActs {
+  tick?(): void;
   pause(): void;
   resume(): void;
   clear(): Promise<boolean>;
@@ -94,7 +95,10 @@ export class GoalBar {
     const acts = [this.button("clear", "close", words.clear), turn, this.acts.expand ? this.button("expand", "expand", words.expand) : ""].join("");
     const state = goal.standing && goal.status === "active" ? words.barStanding : words.bar[goal.status];
     this.element.innerHTML = `<span class="gb-mark" aria-hidden="true">${glyph("goal", 16)}</span><span class="gb-state">${escape(state)}</span><span class="gb-text" title="${escape(goal.objective)}">${escape(goal.objective)}</span><span class="gb-when"${why}>${escape(when)}</span><span class="gb-acts">${acts}</span>`;
-    if (goal.status === "active") this.tick = window.setTimeout(() => this.draw(), TICK_MS);
+    if (goal.status === "active") this.tick = window.setTimeout(() => {
+      this.draw();
+      this.acts.tick?.();
+    }, TICK_MS);
   }
 
   private startClearing(): void {

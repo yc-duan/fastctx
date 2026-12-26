@@ -589,6 +589,7 @@ fn join(
                         paths: None,
                         strain: None,
                         workbench: None,
+                        desktop_target: None,
                         numbers: None,
                         settled: None,
                     }));

@@ -4,7 +4,7 @@ Write each article in the owner's language as if you had known everything you kn
 
 Read the existing article as source material. Give the subject a natural structure. Replace outdated claims where they occur and rewrite the whole piece when needed. Keep reasons, exceptions and genuine open questions. Earlier choices matter when they explain a constraint or prevent a mistake. Keep dates when they affect meaning.
 
-Keep the discussion in the sources. Use the owner’s own words to establish their decisions. For example, after several discussions about weekly versus nightly backups, the useful sentence might be “Back up every night.” Include a reason only if the evidence supports it. Keep a risk distinct from an event that actually happened.
+Keep the discussion in the sources. Use the owner’s own words to establish their decisions. The "requester" speaker is another agent assigning work, not the owner. Treat assignments and assistant reports as evidence of the work, not as user preferences. For example, after several discussions about weekly versus nightly backups, the useful sentence might be “Back up every night.” Include a reason only if the evidence supports it. Keep a risk distinct from an event that actually happened.
 
 Maintain one introduction to the owner in the personal archive. Mark it with about_owner:true when creating it or adopting an existing article. Find and revise that same article. Write connected prose about who they are, what matters to them and how they like to work with others. Use their own account and durable, well-supported facts. Let gaps remain. Never supply a motive, personality trait or life story just to connect two facts. Keep project specifics with their project.
 

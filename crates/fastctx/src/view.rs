@@ -15,8 +15,8 @@ use fastctx_types::{Address, Call, TownName};
 /// Look at files: numbered text, images, PDF pages, and Office content.
 #[derive(Args)]
 pub struct ViewArgs {
-    /// An attachment id supplied with the user's words.
-    #[arg(long, value_name = "ID")]
+    /// An attachment id or Sound resource URI from this conversation.
+    #[arg(long, value_name = "ID", value_parser = fastctx_types::session::generated::attachment_id)]
     attachment: Vec<fastctx_types::NoticeId>,
     /// Only lines FIRST-LAST (or one line), counting from 1, of every file.
     #[arg(long, value_name = "FIRST-LAST")]
@@ -176,7 +176,11 @@ fn record(world: &WorldDir, seen: Vec<fastctx_types::residents::Seen>) -> anyhow
 #[derive(clap::Subcommand)]
 pub enum Attachment {
     /// Put an attachment in this conversation's scratch and print its absolute path.
-    Fetch { id: fastctx_types::NoticeId },
+    Fetch {
+        /// An attachment id or Sound resource URI from this conversation.
+        #[arg(value_parser = fastctx_types::session::generated::attachment_id)]
+        id: fastctx_types::NoticeId,
+    },
 }
 
 fn fetch(id: fastctx_types::NoticeId) -> anyhow::Result<String> {

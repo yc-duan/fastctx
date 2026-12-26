@@ -61,7 +61,6 @@ import "./app/waiting.css";
 import "./app.css";
 import "./app/risk.css";
 import "./conversation/talk-usage.css";
-import "./conversation/context-sheet.css";
 import "./home/home.css";
 import "./home/front.css";
 import "./project/project.css";
@@ -235,7 +234,7 @@ import { LASTING, actsFor, loginsOf, type AccountChange, type Login, type TokenS
 import { assistantOf, assistantsOf, groupsOf, inNoNetwork, loginKey, loginLabel, machineNamed, machineWritten, machinesOf, residentIn } from "./app/reach";
 import { folders as foldersOf, type Folders } from "./world/focus";
 import { ComposerSession } from "./conversation/composer";
-import { allowPrivacy, attachmentThumbnail, exportText, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
+import { allowPrivacy, attachmentMedia, attachmentThumbnail, exportText, fetchAttachment, fetchFile, openLocal, reveal, saveAs, thumbnail, thumbnailUrl, type Saved, type Thumbnail } from "./world/files";
 import { askProgram } from "./app/program-sheet";
 import { enProgram, zhProgram } from "./app/program-words";
 import { specimenComposer, type SpecimenComposer } from "./specimen/composer";
@@ -1287,7 +1286,7 @@ function askForget(r: ResidentNow, then?: () => void): void {
   const also = [working ? words.deleteWorking : "", isUnreached(world, r) ? words.deleteAway(placeSaid(r)) : ""].filter(Boolean);
   // The colleagues it asked go with it.
   const parts = words.deleteParts(words.hostRecord(r.about.host.agent));
-  const colleagues = colleaguesAsked([...residentsOf(world, true), ...unreachedOf(world, true)], addressOf(r));
+  const colleagues = colleaguesAsked(world, addressOf(r));
   if (colleagues > 0) parts.push(words.deleteColleagues(colleagues));
   forgetConfirm.ask({
     title: words.deleteTitle(name),
@@ -2226,6 +2225,7 @@ function liveTalk(address: Address): DeskTalk {
       // record holds), the largest picture its machine makes of it.
       original: async (picture, max, held) => {
         if (picture.attachment) {
+          if ("tool_image" in picture.attachment) return attachmentMedia(picture.attachment, held);
           // A computer that is a device of a network, not a machine of its
           // own, cannot read its own files this way: the picture is asked.
           const whole = !asDevice && here
@@ -2449,8 +2449,9 @@ function liveTalk(address: Address): DeskTalk {
       page.refused(why);
       page.update();
     },
-    now: (busy, turn, kept, halted) => {
+    now: (busy, turn, kept, halted, computerUse, computerRevision) => {
       nowTold = true;
+      page.desktopStatus(computerUse, computerRevision);
       conversation.now(busy, turn, kept, halted);
       page.update();
       checks.poke();
@@ -3663,6 +3664,21 @@ const palette = new Palette({
     const logins = loginsOf(world?.accounts);
     const names = new Map(world?.towns.map((t) => [t.town, t.record.name]));
     const conversations = workbench ? talksOf(world, talkActs).listed : [];
+    const main: PaletteItem[] = [];
+    const colleagues: PaletteItem[] = [];
+    for (const r of conversations) {
+      const origin = r.about.origin;
+      const title = titleOf(r);
+      const colleague = origin.kind === "colleague";
+      const section = colleague ? colleagues : main;
+      section.push({
+        group: colleague ? paletteWords.colleagues : paletteWords.agents,
+        label: title ?? someoneSaid(r),
+        note: [title ? someoneSaid(r) : null, r.town ? names.get(r.town) ?? r.town : null].filter(Boolean).join(" "),
+        match: [r.about.id, r.town, r.about.model, colleague && origin.label, colleague && origin.asked_by.resident].filter(Boolean).join(" "),
+        run: go({ kind: "talk", address: addressOf(r) }),
+      });
+    }
     const items: PaletteItem[] = [
       ...(workbench
         ? [
@@ -3705,13 +3721,8 @@ const palette = new Palette({
       { group: paletteWords.places, label: shellWords.settings, run: go({ kind: "settings" }) },
       ...(logins.length ? [{ group: paletteWords.places, label: shellWords.account, run: go({ kind: "account" }) }] : []),
       { group: paletteWords.places, label: shellWords.logIn, run: go({ kind: "login" }) },
-      ...conversations.map((r) => ({
-        group: paletteWords.agents,
-        label: titleOf(r) ?? someoneSaid(r),
-        note: [titleOf(r) ? someoneSaid(r) : null, r.town ? names.get(r.town) ?? r.town : null].filter(Boolean).join(" "),
-        match: [r.about.id, r.town].filter(Boolean).join(" "),
-        run: go({ kind: "talk", address: addressOf(r) }),
-      })),
+      ...main,
+      ...colleagues,
       ...(inNoNetwork(world) ? [] : machinesOf(world)).map((machine) => ({
         group: paletteWords.machines,
         label: machine.written,

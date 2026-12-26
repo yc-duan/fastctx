@@ -87,40 +87,56 @@ impl Write<'_> {
                 if kind == fastctx_types::memories::KIND && !memories::visible(directory, account, key) {
                     return Err("the memory project is no longer accessible".into());
                 }
-                if (kind == background::SETTINGS
-                    || (kind == fastctx_types::memories::KIND && key == fastctx_types::memories::SETTINGS))
-                    && record.body["on"] == true
-                {
-                    let device =
-                        record.body["runner"]["device"].as_str().ok_or("a background task needs a computer")?;
-                    fastctx_net::memories::runner(directory, account, device)
-                        .ok_or("choose a private computer owned by this account")?;
+                let old = self.previous.filter(|r| !r.metadata.deleted).map(|r| &r.body);
+                let enabled = record.body["on"] == true && old.is_none_or(|before| before["on"] != true);
+                let validate = |raw: &serde_json::Value,
+                                prior: Option<&serde_json::Value>,
+                                required: bool|
+                 -> Result<(), String> {
+                    let runner: fastctx_types::memories::Runner =
+                        serde_json::from_value(raw.clone()).map_err(|_| "invalid background assignment")?;
+                    if !required
+                        && let Some(prior) = prior
+                        && let Ok(saved) = serde_json::from_value::<fastctx_types::memories::Runner>(prior.clone())
+                        && (runner.same_assignment(&saved)
+                            || saved.worker().is_empty()
+                                && runner.same_login(&saved)
+                                && runner.model == saved.model
+                                && runner.effort == saved.effort)
+                    {
+                        return Ok(());
+                    }
+                    super::assignment::authorize(directory, account, &runner).map(|_| ())
+                };
+                let memory = kind == fastctx_types::memories::KIND;
+                if kind == background::SETTINGS && record.body["on"] == true {
+                    validate(&record.body["runner"], None, true)?;
                 }
-                if kind == fastctx_types::memories::KIND
-                    && key == fastctx_types::memories::SETTINGS
-                    && record.body["on"] == true
-                    && let Some(routes) = record.body["by_project"].as_object()
-                {
-                    for (project, target) in routes {
-                        if !memories::visible(directory, account, project)
-                            || target["device"]
-                                .as_str()
-                                .and_then(|d| fastctx_net::memories::runner(directory, account, d))
-                                .is_none()
-                        {
-                            return Err("a memory project or computer is no longer available".into());
+                if memory && key == fastctx_types::memories::SETTINGS {
+                    if record.body["on"] == true {
+                        validate(&record.body["runner"], old.map(|r| &r["runner"]), enabled)?;
+                    }
+                    if let Some(routes) = record.body["by_project"].as_object() {
+                        for (project, target) in routes {
+                            let previous = old.and_then(|r| r["by_project"].get(project));
+                            if !memories::visible(directory, account, project) {
+                                if record.body["on"] == true || previous != Some(target) {
+                                    return Err("a memory project is no longer available".into());
+                                }
+                                continue;
+                            }
+                            validate(target, previous, false)?;
                         }
                     }
                 }
-                if kind == fastctx_types::memories::KIND
-                    && key == fastctx_types::memories::dream::KEY
-                    && record.body["on"] == true
-                    && (record.body["active"].is_object()
-                        || self.previous.is_none_or(|old| old.body["runner"] != record.body["runner"]))
-                {
-                    let device = record.body["runner"]["device"].as_str().ok_or("Dream needs a private computer")?;
-                    fastctx_net::memories::runner(directory, account, device)
-                        .ok_or("Dream needs a private computer")?;
+                // Releasing a lease must still work after the login or its
+                // grant has disappeared. A new lease always rechecks it.
+                if memory && key == fastctx_types::memories::dream::KEY && record.body["on"] == true {
+                    validate(
+                        &record.body["runner"],
+                        old.map(|r| &r["runner"]),
+                        enabled || record.body["active"].is_object(),
+                    )?;
                 }
                 if kind == background::BRIEF {
                     let owner: fastctx_types::Address =

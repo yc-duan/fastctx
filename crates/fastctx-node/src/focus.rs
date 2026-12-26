@@ -14,7 +14,7 @@ use fastctx_types::focus::{Focus, FocusedMachine, Folders, Outlined};
 use fastctx_types::ipc::Failure;
 use fastctx_types::layout::ConversationDir;
 use fastctx_types::remote::{RemoteCall, RemoteReply};
-use fastctx_types::residents::{About, Origin};
+use fastctx_types::residents::About;
 use fastctx_types::{MachineName, ResidentId};
 use serde::{Deserialize, Serialize};
 
@@ -353,13 +353,10 @@ async fn refresh_selection(node: &Arc<Node>, id: &ResidentId, force: bool) -> Re
     .map_err(failed)
 }
 
-/// Whether the user may point this conversation at machines and folders:
-/// one they opened from fastctx.
+/// Only Fastctx-started conversations receive the user's focus changes.
 pub(crate) fn pointable(about: &About) -> Result<(), Failure> {
-    if !matches!(about.origin, Origin::User) || !about.world_started {
-        return Err(Failure::not_run(
-            "only a conversation the user opened from fastctx is pointed at machines and folders",
-        ));
+    if !about.world_started {
+        return Err(Failure::not_run("choose a conversation started by Fastctx to select machines and folders"));
     }
     Ok(())
 }

@@ -21,6 +21,7 @@ import type { ComposerUpdated } from "../world/composer";
 import { glyph } from "./glyphs";
 import { escape } from "./prose";
 import { composing } from "../typing";
+import { sends } from "../send-key";
 import { limitComposerInput } from "./composer/limit";
 import { textareaText } from "./composer/characters";
 import { attachText, showTextNotice } from "./text-attachment";
@@ -264,10 +265,10 @@ export class NodeQueue {
     const target = event.target as HTMLElement;
     if (target.classList.contains("queue-edit")) {
       if (composing(event)) return;
-      if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
+      if (event.key === "Escape" || sends(event)) {
         event.preventDefault();
         event.stopPropagation();
-        void this.finish();
+        if (!event.repeat) void this.finish();
       }
       return;
     }
@@ -348,9 +349,13 @@ export class NodeQueue {
     const said = (text: string) => text.replace(/\s+/g, " ").trim();
     // Words sent from here that the node's queue now holds are its own row,
     // which takes their place without rising in again.
+    const matched = new Set<string>();
     this.going = this.going.filter((one) => {
-      const held = queue.find((item) => !one.before.has(item.id) && said(item.draft.text) === said(one.text));
-      if (held) this.rows?.add(held.id);
+      const held = queue.find((item) => !matched.has(item.id) && !one.before.has(item.id) && said(item.draft.text) === said(one.text));
+      if (held) {
+        matched.add(held.id);
+        this.rows?.add(held.id);
+      }
       return !held;
     });
     // The one being changed is gone from the queue: it was sent or removed.
@@ -405,7 +410,7 @@ export class NodeQueue {
           return `<li class="queue-row going unsure" data-going="${at}"><span class="queue-spot" aria-hidden="true"></span><span class="queue-text" title="${escape(one.text)}">${escape(said(one.text))}</span>${files(one.files)}<span class="queue-state">${escape(words.unsure)}</span><span class="queue-acts"><button class="icon-button" type="button" data-queue="take" aria-label="${escape(words.remove)}" title="${escape(words.remove)}">${glyph("close", 14)}</button></span></li>`;
         }
         const state = one.slow ? `<span class="queue-state">${escape(words.sending)}</span>` : "";
-        return `<li class="queue-row going${fresh}"><span class="queue-spot" aria-hidden="true"></span><span class="queue-text" title="${escape(one.text)}">${escape(said(one.text))}</span>${files(one.files)}${state}</li>`;
+        return `<li class="queue-row queue-message going${fresh}"><span class="queue-spot" aria-hidden="true"></span><span class="queue-text" title="${escape(one.text)}">${escape(said(one.text))}</span>${files(one.files)}${state}<span class="queue-acts" aria-hidden="true"></span></li>`;
       })
       .join("");
     const html = `${head}<ol class="queue-rows">${rows}${before(queue.length)}${going}${unsure}</ol>`;

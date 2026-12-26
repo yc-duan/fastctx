@@ -1,5 +1,5 @@
-//! Asking a colleague, which works toward no goal in any build: it opens
-//! no goal; what it tells with message_colleague reaches the conversation
+//! Asking a colleague does not itself set a goal. What it tells with
+//! message_colleague reaches the conversation
 //! that asked it and wakes it; the end of its turn comes back too; and that
 //! conversation no longer waits for it once the turn ended
 //! (`world-colleagues.md`, 两个工具). Then the conversation may have one at
@@ -97,7 +97,7 @@ pub(super) async fn exercise(
         ask(&root, json!({"call":"turn_evidence","resident":parent,"turn":null,"refresh_limits":false})).await?;
     let waited = evidence["evidence"]["waiting"].to_string().contains(&id);
     anyhow::ensure!(idle_after(&root, &id, None).await, "the release colleague did not settle");
-    record("a colleague opens no goal", block(&root, &id, "goal").is_empty(), json!(block(&root, &id, "goal")));
+    record("the request itself sets no goal", block(&root, &id, "goal").is_empty(), json!(block(&root, &id, "goal")));
     // What it told wakes the conversation that asked it, and so does the end
     // of its turn: the asker takes a turn after the one it asked in.
     let woke = idle_after(&root, parent.as_str(), asked_turn).await;

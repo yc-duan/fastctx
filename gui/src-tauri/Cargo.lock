@@ -1884,7 +1884,7 @@ checksum = "c6e8948ce679d00a02a94739ea185595dca7118ed04feb991127e443bd3d761f"
 
 [[package]]
 name = "fastctx-client"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "base64 0.22.1",
  "fastctx-content",
@@ -1906,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-content"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "fastctx-platform",
  "fastctx-storage",
@@ -1918,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-gui"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "ashpd",
  "base64 0.22.1",
@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-gui-command"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1966,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-hands"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",
@@ -1978,6 +1978,7 @@ dependencies = [
  "fastctx-platform",
  "fastctx-types",
  "getrandom 0.3.4",
+ "gif",
  "globset",
  "ignore",
  "image",
@@ -1999,13 +2000,14 @@ dependencies = [
 
 [[package]]
 name = "fastctx-hosts"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "base64 0.22.1",
  "fastctx-platform",
  "fastctx-types",
  "filetime",
  "futures-util",
+ "getrandom 0.3.4",
  "jiff",
  "jsonc-parser",
  "jsonschema",
@@ -2024,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-hub"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -2059,7 +2061,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-install"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2097,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-jobs"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "fastctx-platform",
  "fastctx-storage",
@@ -2110,7 +2112,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-net"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "argon2 0.5.3",
  "base64 0.22.1",
@@ -2150,7 +2152,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-office"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "anyhow",
  "num-bigint 0.4.8",
@@ -2162,7 +2164,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-pdf"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "fontdb",
  "hayro",
@@ -2178,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-platform"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "async-io",
  "fastctx-types",
@@ -2192,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-ripgrep"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "fastctx-platform",
  "flate2",
@@ -2202,7 +2204,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-storage"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "fastctx-platform",
  "rusqlite",
@@ -2211,7 +2213,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-sync"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "fastctx-platform",
  "fastctx-storage",
@@ -2222,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-types"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "base64 0.22.1",
  "icu_casemap",
@@ -2241,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "fastctx-update"
-version = "1.0.1-beta.36"
+version = "1.0.1-beta.37"
 dependencies = [
  "base64 0.22.1",
  "fastctx-net",

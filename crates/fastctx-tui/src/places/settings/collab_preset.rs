@@ -1,6 +1,6 @@
 //! One preset of the account's model collaboration: its name and when it is
-//! asked, the login it runs in, its model and how hard it reasons, whether
-//! it may work the screen, how many of it work at once, the text its
+//! asked, the login it runs in, its model and how hard it reasons,
+//! how many of it work at once, the text its
 //! callers are given and the rules it is given itself. A line each, changed
 //! and saved at once.
 
@@ -34,7 +34,6 @@ pub enum Part {
     Login,
     Model,
     Effort,
-    Screen,
     AtOnce,
     Prompt,
     Rules,
@@ -109,15 +108,12 @@ impl PresetPage {
         self.logins.iter().find(|one| one.login == callee.login)
     }
 
-    /// The lines there are: only Codex works a screen, and a hub from
-    /// before presets keeps neither of a preset's texts.
+    /// A hub from before presets keeps neither of a preset's texts.
     fn parts(&self) -> Vec<Part> {
-        let Some((callee, _)) = self.preset() else { return Vec::new() };
-        let mut parts = vec![Part::Name, Part::UseWhen, Part::Login, Part::Model, Part::Effort];
-        if callee.login.agent.as_str() == "codex" {
-            parts.push(Part::Screen);
+        if self.preset().is_none() {
+            return Vec::new();
         }
-        parts.push(Part::AtOnce);
+        let mut parts = vec![Part::Name, Part::UseWhen, Part::Login, Part::Model, Part::Effort, Part::AtOnce];
         if !self.legacy() {
             parts.extend([Part::Prompt, Part::Rules]);
         }
@@ -230,7 +226,6 @@ impl PresetPage {
                     .map_or(model.clone(), |one| one.display_name.clone()),
             },
             Part::Effort => callee.effort.as_deref().map_or(standard, |effort| words.effort(effort)),
-            Part::Screen => (if callee.screen { words.kit_on() } else { words.kit_off() }).to_string(),
             Part::AtOnce => at_once_said(ctx, AtOnce::most(callee.at_once)),
             Part::Prompt => match callee.preset.as_ref().and_then(|preset| preset.prompt.as_ref()) {
                 Some(own) => words.settings_prompt_size(own.len()),
@@ -249,10 +244,6 @@ impl PresetPage {
         let title = words.preset_line(part, callee.kind());
         match part {
             Part::Prompt | Part::Rules => return Act::Push(Page::View(Box::new(self.text(ctx, part)))),
-            Part::Screen => {
-                let screen = !callee.screen;
-                return self.save(ctx, None, move |callee| callee.screen = screen);
-            }
             Part::Login => {
                 let logins = self.logins();
                 if logins.is_empty() {

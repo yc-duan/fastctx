@@ -6,7 +6,7 @@ use crate::{
     app::{Act, Ctx},
     kit::{
         fields::{Field, Form, Formed},
-        panel::{Chose, Item, Menu},
+        panel::{Chose, Menu},
         scroll::Scroll,
     },
     pages::Page,
@@ -99,7 +99,7 @@ impl Assignment {
             .as_ref()
             .and_then(|v| v.settings.as_ref())
             .map(|s| &s.runner)
-            .filter(|r| r.dir == choice.runner.dir && r.device == choice.runner.device);
+            .filter(|r| r.same_login(&choice.runner));
         let automatic = || vec![(w.pick("自动", "Automatic").to_string(), String::new())];
         let mut models = automatic();
         models.extend(choice.models.iter().map(|id| (id.clone(), id.clone())));
@@ -115,7 +115,8 @@ impl Assignment {
                 w.pick("型号", "Model"),
                 models,
                 prior.and_then(|r| r.model.as_deref()).unwrap_or(""),
-            ),
+            )
+            .hint(crate::places::task_login::hint(w, &choice.runner)),
             Field::choice(
                 "effort",
                 w.pick("推理强度", "Effort"),
@@ -180,13 +181,7 @@ impl View for Assignment {
                 self.note = Some(ctx.words.pick("没有可用的工作台登录", "No eligible workbench login").to_string());
             }
             Ok(Answer::Logins { choices }) => {
-                let items = choices
-                    .into_iter()
-                    .map(|c| {
-                        let dir = c.runner.dir.display().to_string();
-                        Item::new(format!("{} · {}", c.runner.machine, c.name.as_deref().unwrap_or(&dir)), c).about(dir)
-                    })
-                    .collect();
+                let items = crate::places::task_login::options(&ctx.words, choices);
                 self.picking = Some(Menu::new(ctx.words.pick("选择登录", "Choose login"), items).finding());
             }
             Ok(Answer::Saved) => {
@@ -275,12 +270,12 @@ impl View for Assignment {
                 &format!(
                     "{} · {} · {}",
                     if s.on { w.kit_on() } else { w.kit_off() },
-                    s.runner.machine,
+                    crate::places::task_login::place(w, &s.runner),
                     s.runner.model.as_deref().unwrap_or(w.pick("自动选择", "Automatic"))
                 ),
                 Ink::Text,
             );
-            add(&text::fit_tail(&s.runner.dir.display().to_string(), parts.body.width as usize), Ink::Muted);
+            add(&crate::places::task_login::hint(w, &s.runner), Ink::Muted);
             if self.role == Role::Plan {
                 let format = if s.illustrated() {
                     w.pick("生成文字和插图", "Generate steps and illustrations")

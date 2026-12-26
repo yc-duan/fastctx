@@ -340,6 +340,8 @@ pub fn greeting(identity: &Identity, binding: &[u8; 32], position: Letters, addr
             versions: false,
             version_parts: true,
             codex_budgets: false,
+            desktop_target: None,
+            task_handoff: false,
             due: true,
             project_deletes: true,
             project_entry: true,

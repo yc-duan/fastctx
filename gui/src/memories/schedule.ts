@@ -1,3 +1,4 @@
+import { location, loginHint, onLine } from "./runner-place";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { picture } from "../film/picture";
@@ -49,9 +50,8 @@ function evening(minute: number) {
 }
 
 function identity(r: Runner, t: Words): string {
-  const login = r.dir.split(/[\\/]/).filter(Boolean).at(-1);
   return `<span class="mem-engine"><span>${escape(r.model || t("自动选择", "Automatic"))}</span>
-    <small title="${escape(r.dir)}">${escape([hostName(r), r.machine, login].filter(Boolean).join("　"))}</small></span>`;
+    <small title="${escape(loginHint(r, t))}">${escape([hostName(r), location(r, t)].filter(Boolean).join("　"))}</small></span>`;
 }
 
 function zoneLabel(s: Schedule): string {
@@ -83,7 +83,7 @@ export function dreamPanel(view: Overview, t: Words, online: string[], saving: b
   const waiting = s?.on && (!!s.requested || Date.parse(s.next) <= Date.now());
   const off = !view.settings?.on;
   const state = off ? t("记忆已关闭", "Memory is off") : !s?.on ? t("未开启", "Off")
-    : !online.includes(s.runner.machine) ? t("执行电脑离线", "Computer offline")
+    : !onLine(s.runner, online) ? t("等待电脑上线", "Waiting for computer")
     : active ? s.active?.accepted ? t("正在整理","Organizing") : t("正在启动","Starting")
     : waiting ? t("等待记忆智能体空闲","Waiting for idle agents") : t("已开启","On");
   const n = s?.calendar.every_days ?? 7;

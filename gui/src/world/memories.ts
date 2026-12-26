@@ -2,7 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { observe } from "./delivery";
 
 export interface Reader { hub: string; account: string }
-export interface Runner { host?: "codex" | "antigravity"; device: string; machine: string; dir: string; model: string | null; effort?: string | null }
+interface Handoff {
+  owner: string;
+  grant?: string;
+  keeper: { machine: string; device: string } | null;
+  default_login?: boolean;
+}
+export interface Runner { via?: Handoff; host?: "codex" | "antigravity"; device: string; machine: string; dir: string; model: string | null; effort?: string | null }
 export interface Choice { runner: Runner; name: string | null; models: string[]; efforts?: Record<string, string[]> }
 export interface Settings { by_project?: Record<string, Runner>; on: boolean; runner: Runner; since: string; requested: string | null; import?: string | null }
 export interface Intake { used_classic: boolean; notes: number; projects: number }

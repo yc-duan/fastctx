@@ -105,6 +105,10 @@ pub struct Member {
     /// views, and none from a machine that never told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbench: Option<bool>,
+    /// Its node can host Computer Use. Visible to the machine's owner
+    /// only; actual readiness is checked on demand on the chosen device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_target: Option<bool>,
     /// The numbers its answers to others stand at, as it last told the hub,
     /// while online, each only where this view's reader may ask it for that
     /// kind (`fastctx_types::numbers`): a member keeping an answer knows when
@@ -142,6 +146,8 @@ pub struct Presence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbench: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_target: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numbers: Option<fastctx_types::numbers::Numbers>,
 }
 
@@ -156,6 +162,7 @@ impl Presence {
             paths: member.paths.clone(),
             strain: member.strain,
             workbench: member.workbench,
+            desktop_target: member.desktop_target,
             numbers: member.numbers,
         }
     }
@@ -169,6 +176,7 @@ impl Presence {
         member.paths = self.paths.clone();
         member.strain = self.strain;
         member.workbench = self.workbench;
+        member.desktop_target = self.desktop_target;
         member.numbers = self.numbers;
     }
 }
@@ -891,6 +899,9 @@ pub struct View {
     /// Can coordinate a scheduled, exclusive archive consolidation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub memory_dream: bool,
+    /// Can run a background assignment without becoming its data holder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub task_handoff: bool,
     /// Can page previously published plan cards from the conversation's plan stream.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_card_history: bool,
@@ -1032,6 +1043,11 @@ pub struct View {
     /// changed (`TimelineAsk::Files`); an earlier hub is never asked it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file_changes: bool,
+    /// Supports bounded whole-conversation usage readings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_usage: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub computer_use: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scratch_locations: bool,
     /// The hub relays resident goal commands and requester controls.
@@ -1158,6 +1174,7 @@ impl View {
             background_codex: false,
             codex_providers: false,
             memory_dream: false,
+            task_handoff: false,
             plan_card_history: false,
             collect_output: false,
             health: false,
@@ -1190,6 +1207,8 @@ impl View {
             goal_control: false,
             timeline_pages: false,
             file_changes: false,
+            timeline_usage: false,
+            computer_use: false,
             scratch_locations: false,
             goal_commands: false,
             goal_set: false,

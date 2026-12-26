@@ -81,6 +81,11 @@ fn residents() -> Vec<ResidentNow> {
         .into_iter()
         .enumerate()
         .map(|(i, activity)| ResidentNow {
+            turn_queued: i == 2,
+            team_goal: (i == 1).then_some(fastctx_types::town::TeamGoal {
+                status: fastctx_types::goals::Status::Paused,
+                parent: Some("goal-1".into()),
+            }),
             entered_at: Some(at()),
             opened_by: None,
             source: None,
@@ -387,6 +392,8 @@ fn nodes() -> Vec<NodesReply> {
         collaboration_watch: false,
         timeline_reads: false,
         file_changes: false,
+        timeline_usage: false,
+        computer_use: false,
         topics: false,
         watch_live: false,
         completion_receipts: false,

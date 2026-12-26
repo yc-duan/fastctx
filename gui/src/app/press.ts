@@ -16,8 +16,13 @@ interface Haptics {
   press?(): void;
 }
 
-/** A press ended in a long press: the click it may end in is not a tap. */
+/** A menu opened at pointerup can otherwise receive the same touch's
+ * compatibility click, even on its newly mounted dismiss layer. */
 let swallow = false;
+
+export function touchHandled(): void {
+  swallow = true;
+}
 
 /** Follows what the last pointer down was, and swallows the click a long
  *  press may end in. Once, as the interface starts. */
@@ -32,10 +37,11 @@ export function installPresses(): void {
     },
     { capture: true, passive: true },
   );
+  document.addEventListener("keydown", () => { swallow = false; }, true);
   document.addEventListener(
     "click",
     (event) => {
-      if (!swallow) return;
+      if (!swallow || !event.isTrusted) return;
       swallow = false;
       event.preventDefault();
       event.stopPropagation();
@@ -74,7 +80,7 @@ export function onHeld(root: HTMLElement, selector: string, held: (element: HTML
  *  gives its own (through the shell, which needs no permission to), and the
  *  click the press ends in is swallowed. */
 export function pressFelt(): void {
-  swallow = true;
+  touchHandled();
   const shell = (window as { WorldWindow?: Haptics }).WorldWindow;
   if (typeof shell?.press === "function") shell.press();
   else navigator.vibrate?.(8);

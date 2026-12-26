@@ -54,5 +54,5 @@ export type AttachmentSource = Attachment | {
   /** An image a tool gave back, by the tool's item and the image's place
    *  among the images it gave. */
   owner: Address;
-  tool_image: { turn?: string; item: string; image: number };
+  tool_image: { turn?: string; item: string; image: number; record?: string };
 };

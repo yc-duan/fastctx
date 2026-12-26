@@ -18,6 +18,12 @@ impl RemoteCall {
     /// How this call is meant to answer, even while its handler is being adapted.
     pub fn response(&self) -> Response {
         match self {
+            Self::Desktop {
+                request: crate::desktop::Control::Setup { .. } | crate::desktop::Control::InUse { .. },
+                ..
+            }
+            | Self::DesktopWork { operation: crate::desktop::Operation::Setup, .. } => Response::Answer,
+            Self::Desktop { .. } | Self::DesktopWork { .. } => Response::Submit,
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentLogins
@@ -96,6 +102,7 @@ impl RemoteCall {
             | Self::CollectOutput { .. }
             | Self::Follow { .. }
             | Self::McpServe { .. }
+            | Self::BackgroundTask { .. }
             | Self::Assets
             | Self::On { .. }
             | Self::PipeOut { .. }
@@ -259,6 +266,9 @@ impl Call {
             | Self::ReadFile { .. }
             | Self::ReadLineNotes { .. }
             | Self::ReadLines { .. }
+            | Self::Desktop { .. }
+            | Self::UseDesktop { .. }
+            | Self::PrepareMedia { .. }
             | Self::Reopened { .. }
             | Self::Upload { .. }
             | Self::Wait { .. }
@@ -478,6 +488,7 @@ fn timeline(request: &crate::timeline_pages::TimelineAsk) -> Response {
         | TimelineAsk::Object { .. }
         | TimelineAsk::Running { .. }
         | TimelineAsk::Changes { .. }
+        | TimelineAsk::Usage { .. }
         | TimelineAsk::Files { .. } => Response::Answer,
     }
 }

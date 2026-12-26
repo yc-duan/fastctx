@@ -286,38 +286,32 @@
   display: none;
 }
 
-/* On a touch screen the latest answer keeps its actions under it; an
-   earlier answer and the user's own words carry none, and held, theirs
-   float up beside them. */
+/* Leave text selection and the callout to the system. A separate row
+   gives each completed message its actions without covering the text. */
 @media (hover: none) {
   .turn-acts {
     --shown: 1;
-  }
-
-  .user-acts,
-  .answer-acts:not(.latest) {
-    display: none;
-  }
-
-  /* A finger's room round each glyph, the glyphs where a pointer's would
-     be: the larger buttons reach out past the edge and into the gap below,
-     not into the page's rhythm. */
-  .turn-acts {
-    margin-top: -6px;
-    margin-bottom: -12px;
+    margin-top: 0;
   }
 
   .answer-acts {
-    margin-left: -12px;
+    margin-left: -10px;
   }
 
   .user-acts {
-    margin-right: -12px;
+    margin-right: -10px;
   }
 
   .turn-icon {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* The floating jump button has its own lane along the right edge. */
+@media (hover: none) and (max-width: 600px) {
+  .user-acts {
+    margin-right: 40px;
   }
 }
 

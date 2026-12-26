@@ -36,7 +36,7 @@ struct Draft {
     image: Option<Image>,
 }
 
-fn schema(illustrate: bool) -> Value {
+pub(super) fn schema(illustrate: bool) -> Value {
     let mut spec = json!({
         "type":"object","additionalProperties":false,"required":["title","steps"],
         "properties":{
@@ -92,7 +92,6 @@ pub(super) async fn summarize(
         parts.push(text);
         rest = next;
     }
-    let schema = schema(illustrate);
     let mut summary = None;
     for (n, part) in parts.iter().enumerate() {
         let mut input = json!({"part":n+1,"parts":parts.len(),"plan":part,"prior_summary":summary});
@@ -109,12 +108,12 @@ pub(super) async fn summarize(
             let brief = draft.brief(illustrate, previous)?;
             Some((draft, brief))
         };
-        let output = session.ask(&input.to_string(), schema.clone()).await?;
+        let output = session.ask(&input.to_string()).await?;
         let (draft, brief) = match parse(&output) {
             Some(valid) => valid,
             None => {
                 let correction = "Correct the last summary. Use only the schema. Respect every length limit and use focus at most once. Keep the facts unchanged.";
-                parse(&session.ask(correction, schema.clone()).await?).ok_or(INVALID)?
+                parse(&session.ask(correction).await?).ok_or(INVALID)?
             }
         };
         if n + 1 == parts.len() {

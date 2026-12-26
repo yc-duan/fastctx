@@ -13,6 +13,8 @@ Call::Run the run tool, which every conversation's shell is
 Call::StoreRunFacts what a run did, kept by the run tool as it ends
 Call::RecordRunFailure a run that failed to start, kept by the run tool
 Call::ReadMedia the Codex workbench-only read_media tool, scoped to an active session
+Call::PrepareMedia the Codex prepare_media tool, scoped to the requesting turn
+Call::UseDesktop the Codex computer_use tool, acting only within the user's live computer grant
 Call::Ask the ask_colleague tool
 Call::Message the message_colleague tool; a conversation's `fastctx talk` says words to another as its own
 Call::Say the message_user tool
@@ -41,6 +43,7 @@ Call::TimelinePreview the conversation page's first view of a conversation's las
 Call::AgentActivity the conversation page drawing what a background agent is doing; `fastctx conversation agent` reads its messages
 Call::Offers the conversation page's list of what its input box offers
 Call::Composer the input box's shared draft, typed by a person
+Call::Desktop the user's computer picker and app permissions in a watched conversation, not an agent command
 Call::Layer the attach page's view of a login's layer; `fastctx apply` and `fastctx unapply` change it
 Call::PreviewAgentChange the attach page's preview; `fastctx apply` says what it changes as it changes it
 Call::ReadFile the file viewer; `fastctx view` reads files

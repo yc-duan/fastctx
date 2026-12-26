@@ -1,3 +1,4 @@
+import { sourceName } from "../memories/runner-place";
 import type { Sheet } from "../app/confirm";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -179,7 +180,7 @@ export function taskSettings(
           ? role === "plan" && view.settings?.illustrate === false ? t("仅文字", "Text only") : t("已开启", "On")
           : t("未开启", "Off");
       control.setAttribute("aria-label", `${taskLabel(role, t)}${t("，", ", ")}${control.querySelector("small")!.textContent}`);
-      control.title = issue ? reason(issue, t) : view?.settings?.on ? view.settings.runner.machine : taskLabel(role, t);
+      control.title = issue ? reason(issue, t) : view?.settings?.on ? sourceName(view.settings.runner, t) : taskLabel(role, t);
       control.onclick = () => {
         if (active !== source) return;
         if (!view) {

@@ -4,8 +4,8 @@
    away from the page as the long press comes. A finger drags no link and no
    picture, for the same reason; a drag the interface wants it draws itself. */
 :root[data-input="touch"] [data-own-press],
-:root[data-input="touch"] [data-own-press] *:not(input):not(textarea),
-:root[data-input="touch"] [title] {
+:root[data-input="touch"] [data-own-press] *:not(input, textarea, [contenteditable]),
+:root[data-input="touch"] [title]:not(input, textarea, [contenteditable], .bubble *, .prose *) {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;

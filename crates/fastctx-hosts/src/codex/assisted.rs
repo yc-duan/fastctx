@@ -180,9 +180,16 @@ async fn chatgpt_tokens(owner: &AppServer, token: &str) -> Result<Value, String>
 
 /// Applied after account preferences, at both birth and cold resume.
 pub fn configure_thread(config: &mut Value) {
-    for name in ["plugins", "remote_plugin", "recommended_plugins", "memories", "hooks", "apps"] {
+    for name in ["plugins", "remote_plugin", "recommended_plugins", "memories", "hooks"] {
         config["features"][name] = false.into();
     }
+    // Sound's tools share one catalog and history. Other Apps, the
+    // owner's personal plugin settings and local MCP servers stay out.
+    config["features"]["apps"] = true.into();
+    config["apps"] = json!({
+        "_default":{"enabled":false},
+        "connector_openai_audiogen":{"enabled":true}
+    });
     config["project_doc_max_bytes"] = 0.into();
     config["skills"] = json!({"include_instructions":false,"bundled":{"enabled":false}});
     config["memories"] = json!({"generate_memories":false,"use_memories":false});

@@ -29,7 +29,7 @@ pub(super) struct Stored {
     #[serde(default)]
     mcp_off: std::collections::BTreeSet<String>,
     #[serde(default)]
-    private_chat: bool,
+    private_chat: Option<bool>,
     #[serde(default)]
     idle_compaction: crate::logins::idle::IdleChoice,
     #[serde(default)]
@@ -56,6 +56,8 @@ impl TryFrom<Stored> for About {
             None if stored.origin == Origin::User => crate::access::Acting::Here,
             None => return Err("a colleague's record has no account identity"),
         };
+        // Older colleagues never recorded whether the requester was private.
+        let private_chat = stored.private_chat.unwrap_or(matches!(stored.origin, Origin::Colleague { .. }));
         Ok(Self {
             id: stored.id,
             host: stored.host,
@@ -71,7 +73,7 @@ impl TryFrom<Stored> for About {
             acting,
             focus: stored.focus,
             mcp_off: stored.mcp_off,
-            private_chat: stored.private_chat,
+            private_chat,
             idle_compaction: stored.idle_compaction,
             home: stored.home,
             login: stored.login,

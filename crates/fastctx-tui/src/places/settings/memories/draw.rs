@@ -79,11 +79,9 @@ impl Memories {
                     }
                     let model = runner.model.as_deref().unwrap_or(w.pick("自动选择", "Automatic"));
                     let effort = runner.effort.as_deref().unwrap_or_else(|| w.pick("自动", "Auto"));
-                    let login = runner.dir.file_name().and_then(|s| s.to_str()).unwrap_or(runner.host.label());
-                    rows.push(Row::new(quiet(
-                        ctx,
-                        format!("{}   {}   {login}   {model}   {effort}", runner.host.label(), runner.machine),
-                    )));
+                    let place = crate::places::task_login::place(w, runner);
+                    rows.push(Row::new(quiet(ctx, format!("{place}   {model}   {effort}"))));
+                    rows.push(Row::new(quiet(ctx, crate::places::task_login::hint(w, runner))));
                     if let Some(status) = &view.status {
                         let total = status.input.saturating_add(status.output);
                         rows.push(Row::new(quiet(ctx, format!("{} UTC · {total} tokens", status.day))));

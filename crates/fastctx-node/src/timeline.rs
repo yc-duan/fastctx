@@ -122,6 +122,16 @@ pub(crate) fn joined_anew(node: &crate::Node) {
     }
 }
 
+/// Bring forward an outstanding recovery check when its first live
+/// viewer arrives. A cold node can already have a valid timeline that
+/// ended one item before the host. Never wait on recovery to open a page.
+pub(crate) fn first_viewer(node: &crate::Node, resident: &ResidentId) {
+    if node.assets.is_some() {
+        let starting = jiff::Timestamp::now().duration_since(node.started).unsigned_abs() < RESCAN_AFTER;
+        tail::viewed(node, resident, starting);
+    }
+}
+
 /// Names what builds timelines, before the node's jobs start.
 pub(crate) fn register(node: &Arc<crate::Node>) {
     #[cfg(feature = "timeline-drill")]

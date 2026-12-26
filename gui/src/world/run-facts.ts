@@ -159,7 +159,7 @@ export type DisplayPiece =
   | { kind: "text"; first_line: number; text: string }
   | { kind: "part_of_line"; line: number; from: number; to: number; of: number; text: string }
   | { kind: "omitted"; first_line: number; last_line: number }
-  | { kind: "image"; image: number; mime: string; width: number; height: number }
+  | { kind: "image"; image: number; encoded_sha256?: string; mime: string; width: number; height: number }
   | { kind: "unreadable"; line: number; reason: string };
 
 export interface OutputSpan { note?: OutputNote; piece: DisplayPiece }

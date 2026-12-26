@@ -93,8 +93,8 @@ pub struct Goal {
     /// leaves to wake it (`world-goal.md`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub standing: bool,
-    /// For a colleague's goal, the goal of the conversation that asked it,
-    /// as it was when it asked.
+    /// A requester's goal recorded by older versions. Newly opened goals
+    /// belong to this conversation independently of how it was started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
     pub created_at: Timestamp,

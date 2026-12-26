@@ -74,7 +74,7 @@ function again(cards: readonly Card[]): (Card | Bunch)[] {
     const first = cards[index]!;
     let end = index + 1;
     while (end < cards.length && sameThing(first, cards[end]!)) end += 1;
-    if (end - index >= AGAIN) out.push({ kind: "bunch", key: `${first.key}*`, family: "again", parts: cards.slice(index, end) });
+    if (end - index >= AGAIN) out.push({ kind: "bunch", key: `${first.key}*again`, family: "again", parts: cards.slice(index, end) });
     else out.push(first);
     index = end;
   }

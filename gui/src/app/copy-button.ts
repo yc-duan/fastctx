@@ -14,12 +14,19 @@ export function copyButton(text: string, label: string, extra = ""): string {
 
 /** Copies what `button` holds, saying `copied` with a tick for a moment;
  *  where the clipboard is refused, nothing changes. */
-export async function copyFrom(button: HTMLElement, copied: string): Promise<void> {
+export async function copyFrom(
+  button: HTMLElement,
+  copied: string,
+  text = button.dataset.copy ?? "",
+  denied?: () => void,
+): Promise<void> {
   try {
-    await navigator.clipboard.writeText(button.dataset.copy ?? "");
+    await navigator.clipboard.writeText(text);
   } catch {
+    denied?.();
     return;
   }
+  button.dataset.name ??= button.getAttribute("aria-label") ?? "";
   const name = (said: string, mark: "copy" | "check") => {
     button.setAttribute("aria-label", said);
     button.title = said;

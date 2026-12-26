@@ -1,5 +1,5 @@
 //! Each feature decides whether to run and where. They share only the
-//! choice of a private workbench login and the account record transport.
+//! choice of an authorized workbench login and the account record transport.
 
 use crate::{Error, World};
 use fastctx_types::{

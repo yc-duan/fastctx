@@ -92,6 +92,21 @@ impl Editor {
         self.caret += text.len();
     }
 
+    /// Ctrl+S remains usable when a terminal sends the same code for
+    /// Enter and Ctrl+Enter. Other forms keep their own Enter behavior.
+    pub(crate) fn message_key(&mut self, key: &KeyEvent) -> Edit {
+        if crate::chosen::modified_send() {
+            if key.modifiers == KeyModifiers::CONTROL && matches!(key.code, KeyCode::Enter | KeyCode::Char('s')) {
+                return Edit::Enter;
+            }
+            if key.code == KeyCode::Enter {
+                self.insert("\n");
+                return Edit::Changed;
+            }
+        }
+        self.key(key)
+    }
+
     pub fn key(&mut self, key: &KeyEvent) -> Edit {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);

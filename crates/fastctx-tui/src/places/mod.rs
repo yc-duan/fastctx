@@ -23,6 +23,7 @@ pub mod settings;
 pub mod side;
 pub(crate) mod stored;
 pub mod talks;
+mod task_login;
 mod words;
 mod words_help;
 

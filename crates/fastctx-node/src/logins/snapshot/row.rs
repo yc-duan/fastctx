@@ -147,6 +147,7 @@ pub(super) async fn one(
         week,
         swing,
         launcher,
+        program_ready: None,
         models,
         model_edits,
         model_discovery,

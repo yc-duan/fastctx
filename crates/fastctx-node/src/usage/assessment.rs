@@ -115,6 +115,24 @@ fn needs_line(agent: &str, model: Option<&str>) -> bool {
     agent == "claude" && model.is_none_or(fastctx_hosts::claude::pricing::is_fable)
 }
 
+/// A background agent has a real login and a chargeable account, not a
+/// synthetic resident. Use the same prices, completed receipts and holds.
+pub(crate) fn background_allowed(node: &Node, account: &HubAccount, dir: &Path, model: &str, rule: Assist) -> bool {
+    if rule.five_hour.is_none() && rule.share.is_none() {
+        return true;
+    }
+    if rule.share.is_some() && node.usage.prices.quote(model, None).rates.is_none() {
+        return false;
+    }
+    let path = super::ledger(node, "codex", dir);
+    let rules = HashMap::from([(account.clone(), rule)]);
+    super::with_book(node, &path, |book| {
+        let limits = assess(&path, book, "codex", &rules, Some(model), Timestamp::now());
+        Ok(!limits.by_account.contains_key(account) && limits.line.is_none())
+    })
+    .unwrap_or(false)
+}
+
 pub(crate) fn turn_limit(node: &Node, about: &About, model: Option<&str>) -> Option<Hold> {
     Limits::read(node, about, accounts(about), model).for_conversation(about)
 }

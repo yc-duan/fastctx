@@ -40,7 +40,7 @@ impl Budget {
         mut session: super::Session<'_>,
         bytes: usize,
     ) -> Option<Reader> {
-        if !self.fits(session.window(), bytes) || session.thread.take_compaction() {
+        if !session.thread.loaded() || !self.fits(session.window(), bytes) || session.thread.take_compaction() {
             return None;
         }
         self.count += 1;
@@ -101,7 +101,9 @@ impl Readers {
     }
 
     pub fn retire(&mut self, worker: &Worker<'_>) {
-        if !self.0.is_empty() && !super::available(worker.node, &worker.assigned.settings.runner) {
+        if !self.0.is_empty()
+            && !super::available(worker.node, &worker.assigned.account, &worker.assigned.settings.runner)
+        {
             self.0.clear();
         } else {
             self.0.retain(|(reader, _)| reader.valid(worker));

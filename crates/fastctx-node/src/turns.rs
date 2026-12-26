@@ -187,16 +187,9 @@ async fn apply_inner(
             let request_id = request_id.as_str().map(str::to_string).unwrap_or_else(|| request_id.to_string());
             crate::asked::settle(node, id, |asked| asked.waits && asked.id == request_id)?;
         }
-        Happened::Finished { item, .. } => {
-            // What it asked without stopping goes where its words go: a
-            // colleague's to the conversation it works for; a session working
-            // for the user keeps it in the conversation the user reads.
-            if let Some(said) = crate::asked::asked_without_stopping(item)
-                && !crate::goals::questions::route(node, id, item, event.at).await?
-                && crate::voice::speaks(node, id)
-                && let Err(error) = crate::voice::tell_asker(node, id, &said, &[]).await
-            {
-                node.log.line(format_args!("keeping what {id} asked without stopping: {}", error.message));
+        Happened::Finished { turn, item } => {
+            if question_key.is_some() {
+                crate::goals::questions::route(node, id, turn, item, event.at).await?;
             }
             // A Codex thread keeps its first instructions through compacting
             // its conversation; a change they no longer say is told again,
@@ -373,6 +366,18 @@ async fn finish_at(
     additional: &[Address],
     ended_at: Option<Timestamp>,
 ) -> std::io::Result<()> {
+    // Release desktop input before fallible history reads or duplicate completion paths.
+    if turn.is_empty()
+        && end.how == TurnHow::Interrupted
+        && node
+            .residents
+            .now(id)
+            .is_some_and(|now| now.turn.is_none() && now.activity == fastctx_types::residents::Activity::Busy)
+    {
+        crate::desktop::retire(node, id);
+    } else {
+        crate::desktop::turn_ended(node, id, turn);
+    }
     let Some((about, _)) = node.residents.about(id) else { return Ok(()) };
     let directory = node.world.conversation(id);
     if crate::delivery::terminal_header(&directory, turn).await?.is_some() {

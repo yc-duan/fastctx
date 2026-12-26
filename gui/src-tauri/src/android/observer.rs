@@ -226,7 +226,9 @@ fn observe(who: WorldWho, bridge: &Bridge, observed: &mut Observed) -> Result<()
                 && let Some(rule) = policy.rules.iter().find(|rule| {
                     Some(rule.when) == transition
                         && (!rule.user_started_only
-                            || (resident.about.world_started && matches!(resident.about.origin, Origin::User)))
+                            || (resident.about.world_started
+                                && (matches!(resident.about.origin, Origin::User)
+                                    || resident.now.as_ref().is_some_and(|n| n.last_heard_user == Some(true)))))
                 })
             {
                 let asked = resident.now.as_ref().and_then(|now| now.asked.as_ref());

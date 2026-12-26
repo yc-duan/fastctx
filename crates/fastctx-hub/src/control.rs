@@ -57,6 +57,8 @@ pub(crate) struct Asking {
 
 /// What a member says of itself when its session opens.
 pub(crate) struct Said {
+    pub desktop_target: Option<bool>,
+    pub task_handoff: bool,
     pub replicated_records: bool,
     pub replica_births: bool,
     pub call_details: bool,
@@ -356,7 +358,7 @@ pub(crate) async fn session(
                 let Some(frame) = transport.heartbeat.borrow_and_update().clone() else { continue };
                 if let Up::Ping { health, workbench, numbers, .. } = &frame {
                     heard.heartbeat(&hub, &name, key, generation, health.as_ref());
-                    crate::workbench::heard(&hub, &name, *workbench);
+                    crate::workbench::heard(&hub, &name, generation, *workbench);
                     crate::workbench::numbers_heard(&hub, &name, generation, numbers.as_deref().copied());
                 }
                 Some(Err(frame))
@@ -717,6 +719,7 @@ async fn open(
             versions: said.versions,
             version_parts: said.version_parts,
             codex_budgets: said.codex_budgets,
+            task_handoff: said.task_handoff,
             cancels: said.cancels,
             presence: said.presence,
             number_updates: said.number_updates,
@@ -724,6 +727,7 @@ async fn open(
             project_entry: said.project_entry,
             view_deltas: said.view_deltas,
         };
+        crate::workbench::opened(&hub, name, key, generation, said.desktop_target);
         let replaced = sessions.insert(name.clone(), session);
         drop(sessions);
         drop(store);

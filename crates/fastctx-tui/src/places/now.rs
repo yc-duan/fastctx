@@ -106,7 +106,7 @@ impl NowPage {
         Self::default()
     }
 
-    /// The conversations the user opened that go on, wherever they live.
+    /// Open conversations, including colleagues, wherever they live.
     fn talks(ctx: &Ctx) -> Vec<&ResidentNow> {
         let Some(world) = &ctx.world else { return Vec::new() };
         world
@@ -135,9 +135,8 @@ impl NowPage {
         let mut working: Vec<&ResidentNow> = talks
             .iter()
             .copied()
-            .filter(|resident| !waits(resident) && fastctx_client::town::busy(resident))
-            // A colleague at work is told of under the one that asked it.
-            .filter(|resident| matches!(resident.about.origin, Origin::User))
+            .filter(|resident| !waits(resident) && (resident.turn_queued || fastctx_client::town::busy(resident)))
+            .filter(|resident| !resident.about.side)
             .collect();
         waiting.sort_by_key(since);
         working.sort_by_key(since);
@@ -152,8 +151,7 @@ impl NowPage {
         }
         let mut recent = Self::talks(ctx);
         recent.retain(|r| {
-            matches!(r.about.origin, Origin::User)
-                && !r.about.side
+            !r.about.side
                 && r.moved.is_none()
                 && r.sealed.is_none()
                 && !fastctx_client::town::busy(r)
@@ -502,7 +500,13 @@ impl View for NowPage {
         let listed: Vec<&ResidentNow> = waiting.iter().chain(&working).copied().collect();
         let sinces: Vec<String> = listed
             .iter()
-            .map(|resident| resident.now.as_ref().map(|now| words.since(now.since, ctx.now)).unwrap_or_default())
+            .map(|resident| {
+                if resident.turn_queued {
+                    words.waiting_for_slot().to_string()
+                } else {
+                    resident.now.as_ref().map(|now| words.since(now.since, ctx.now)).unwrap_or_default()
+                }
+            })
             .collect();
         let since_cells = sinces.iter().map(|since| text::width(since)).max().unwrap_or(0);
         let abouts = who::agent_column(ctx, &listed, width.saturating_sub(3 + 2 + since_cells));

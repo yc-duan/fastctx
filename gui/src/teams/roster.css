@@ -1,0 +1,111 @@
+/* One fixed two-line pitch keeps the scrollbar proportional even when
+   only a handful of rows are mounted. Controls stay outside the scroller. */
+.roster {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  container: roster / inline-size;
+}
+.roster-controls {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-1);
+  margin: 0 var(--space-1) var(--space-2);
+}
+.roster-find {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-s);
+  background: var(--field);
+  color: var(--text-3);
+}
+.roster-find:focus-within { color: var(--text); }
+.roster-find input {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+  font-size: var(--size-text);
+  color: var(--text);
+  outline: 0;
+}
+.roster-filter,
+.roster-empty button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: var(--space-1);
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  height: 34px;
+  max-width: 48%;
+  border-radius: var(--radius-s);
+  padding: 0 var(--space-2);
+  font-size: var(--size-text);
+  transition: background-color var(--hover) var(--ease), color var(--hover) var(--ease);
+}
+.roster-filter span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.roster-filter .glyph, .roster-find .glyph { flex: none; }
+.roster-filter.selected { color: var(--text-strong); background: var(--accent-wash); }
+.roster-filter:hover,
+.roster-filter[aria-expanded="true"],
+.roster-empty button:hover { color: var(--text-strong); background: var(--hairline); }
+.roster button:focus-visible,
+.roster .talk-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.roster-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.roster-track {
+  position: relative;
+  min-width: 0;
+  isolation: isolate;
+}
+.roster-track > [role="listitem"] {
+  position: absolute;
+  inset-inline: 0;
+  height: var(--roster-step);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+.roster-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  color: var(--text-3);
+}
+.roster-empty button { color: var(--text); max-width: 100%; }
+@media (pointer: coarse), (hover: none) {
+  .roster-find input, .roster-filter, .roster-empty button { height: var(--touch-target); }
+}
+@container roster (max-width: 270px) {
+  .roster-find .glyph { display: none; }
+  .roster-filter { padding-inline: var(--space-1); }
+  .roster-controls { gap: 2px; }
+}

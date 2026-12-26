@@ -1,5 +1,6 @@
 //! The same permission checks, filters and optimistic writes on every client.
 
+mod choices;
 #[cfg(feature = "replica")]
 mod copies;
 mod dialogue;
@@ -15,7 +16,6 @@ use fastctx_types::{
     AccountName, HubName,
     account_records::{Request, Response},
     accounts::HubAccounts,
-    agents::Fact,
     logins::MachineLoginsHeard,
     memories::{
         Action, Answer, Book, Choice, Collection, KIND, Manual, Overview, PERSONAL, Project, Runner, SETTINGS, STATUS,
@@ -57,6 +57,7 @@ pub async fn request(world: &World, hub: &HubName, account: &AccountName, action
             }
             if let Change::Configure { runner, calendar } = &change {
                 runner.validate().map_err(Error::Other)?;
+                check_provider(hub, runner)?;
                 calendar.first(Timestamp::now()).map_err(Error::Other)?;
             }
             reader.write(KEY, expected, &Update::Manage { change }).await
@@ -136,6 +137,9 @@ pub async fn request(world: &World, hub: &HubName, account: &AccountName, action
 }
 
 pub(crate) fn check_provider(hub: &HubAccounts, runner: &Runner) -> Result<(), Error> {
+    if runner.via.is_some() && !hub.task_handoff {
+        return Err(Error::Other(UPGRADE.into()));
+    }
     if !runner.host.codex() && !hub.memory_dream {
         return Err(Error::Other(UPGRADE.into()));
     }
@@ -347,9 +351,9 @@ impl Reader<'_> {
             && settings.import.is_none()
         {
             let workers =
-                settings.workers().map(|r| (&r.device, &r.machine)).collect::<std::collections::BTreeMap<_, _>>();
+                settings.workers().map(|r| (r.worker(), r.worker_name())).collect::<std::collections::BTreeMap<_, _>>();
             for (device, machine) in workers {
-                if device == &settings.runner.device {
+                if device.is_empty() || device == settings.runner.worker() {
                     continue;
                 }
                 let (_, worker) = self.read::<Status>(&settings.status_key(device)).await?;
@@ -372,68 +376,5 @@ impl Reader<'_> {
             projects: self.projects().collect(),
             intake,
         })
-    }
-
-    async fn logins(&self) -> Result<Vec<Choice>, Error> {
-        let storage = crate::storage::settings(self.world, Some(self.hub.name.clone()), Some(self.account.clone()));
-        let (devices, logins) = tokio::try_join!(storage, self.world.agent_logins(None))?;
-        let mut choices = Vec::new();
-        for answer in logins.machines {
-            let MachineLoginsHeard::Answered { logins, .. } = answer else { continue };
-            if !logins.background_codex {
-                continue;
-            }
-            let Some(device) = devices.devices.iter().find(|d| d.computer && d.online && d.name == logins.machine)
-            else {
-                continue;
-            };
-            if self.hub.shares.iter().any(|s| s.machine == device.name && s.account != *self.account) {
-                continue;
-            }
-            use fastctx_types::memories::Host;
-            let supports_acp = self.hub.memory_dream && logins.memory_dream;
-            let codex = logins.codex.listed.iter().map(|l| (Host::Codex, l));
-            let gravity = logins
-                .of("antigravity")
-                .filter(|_| supports_acp)
-                .into_iter()
-                .flat_map(|a| a.listed.iter())
-                .map(|l| (Host::Antigravity, l));
-            for (host, login) in codex.chain(gravity).filter(|(_, l)| l.workbench) {
-                let name = match login.identity.as_ref().map(|id| &id.who) {
-                    Some(Fact::Known { value }) if !value.logged_in => continue,
-                    Some(Fact::Known { value }) => value.email.clone(),
-                    _ => None,
-                };
-                let runner = Runner {
-                    host,
-                    device: device.id.clone(),
-                    machine: device.name.clone(),
-                    dir: login.dir.clone(),
-                    model: None,
-                    effort: None,
-                };
-                let had_catalog = !login.models.is_empty();
-                let extended = self.hub.codex_providers && logins.codex_providers;
-                let mut models = Vec::new();
-                let mut efforts = std::collections::BTreeMap::new();
-                for model in &login.models {
-                    if !fastctx_types::memories::model_id(&model.model)
-                        || (!extended && !fastctx_types::memories::legacy_model(&model.model))
-                    {
-                        continue;
-                    }
-                    let levels = model.reasoning_efforts.iter().map(|n| n.effort.clone()).collect();
-                    if efforts.insert(model.model.clone(), levels).is_none() {
-                        models.push(model.model.clone());
-                    }
-                }
-                if models.is_empty() && !extended && had_catalog {
-                    continue;
-                }
-                choices.push(Choice { runner, name, models, efforts });
-            }
-        }
-        Ok(choices)
     }
 }

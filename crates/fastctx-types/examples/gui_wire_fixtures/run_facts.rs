@@ -99,7 +99,13 @@ pub fn example() -> RunFacts {
             OutputSpan { note: None, piece: DisplayPiece::Omitted { first_line: 4, last_line: 3998 } },
             OutputSpan {
                 note: None,
-                piece: DisplayPiece::Image { image: 0, mime: "image/png".into(), width: 8, height: 9 },
+                piece: DisplayPiece::Image {
+                    image: 0,
+                    mime: "image/png".into(),
+                    width: 8,
+                    height: 9,
+                    encoded_sha256: Some("5".repeat(64)),
+                },
             },
             OutputSpan { note: None, piece: DisplayPiece::Unreadable { line: 4000, reason: "broken graphic".into() } },
         ],

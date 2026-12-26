@@ -55,11 +55,24 @@ fn retain_sources(records: &storage::Account, dialogue: &mut fastctx_types::memo
 }
 
 pub(super) fn read(
+    hub: &Hub,
     records: &storage::Account,
     record: &mut Record,
     directory: &Directory,
     account: &AccountName,
 ) -> Result<(), String> {
+    if !record.metadata.deleted && record.metadata.key == SETTINGS {
+        let mut settings: Settings = serde_json::from_value(record.body.take()).map_err(|e| e.to_string())?;
+        super::assignment::resolve_all(hub, directory, account, &mut settings);
+        record.body = serde_json::to_value(settings).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if !record.metadata.deleted && record.metadata.key == dream::KEY {
+        let mut schedule: dream::Schedule = serde_json::from_value(record.body.take()).map_err(|e| e.to_string())?;
+        super::assignment::resolve(hub, directory, account, &mut schedule.runner);
+        record.body = serde_json::to_value(schedule).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     if !record.metadata.deleted && fastctx_types::memories::dialogue::scope(&record.metadata.key).is_some() {
         let mut dialogue = serde_json::from_value(record.body.take()).map_err(|e| e.to_string())?;
         retain_sources(records, &mut dialogue);
@@ -164,7 +177,8 @@ impl Access<'_> {
                 .filter(|entry| !entry.metadata.deleted)
                 .ok_or("automatic memory is not configured")?;
             let record = storage::read(&slot.path(KIND, SETTINGS))?;
-            let settings: Settings = serde_json::from_value(record.body).map_err(|e| e.to_string())?;
+            let mut settings: Settings = serde_json::from_value(record.body).map_err(|e| e.to_string())?;
+            super::assignment::resolve_all(hub, directory, account, &mut settings);
             Ok((entry.metadata.version, settings))
         };
         if key == SETTINGS {
@@ -181,11 +195,11 @@ impl Access<'_> {
             if !settings.on
                 || generation != version
                 || !settings.workers().any(|runner| {
-                    let asked = scope.is_none_or(|k| settings.for_scope(k).device == runner.device);
-                    let matching = !status_key(key) || settings.status_key(&runner.device) == key;
+                    let asked = scope.is_none_or(|k| settings.for_scope(k).worker() == runner.worker());
+                    let matching = !status_key(key) || settings.status_key(runner.worker()) == key;
                     asked
                         && matching
-                        && memories::runner(directory, account, &runner.device)
+                        && memories::runner(directory, account, runner.worker())
                             .is_some_and(|computer| computer.name == *from)
                 })
             {
@@ -232,7 +246,7 @@ impl Access<'_> {
                         return Err("the suggestion needs an active private conversation".into());
                     }
                     let scope = fastctx_types::memories::dialogue::scope(key).expect("dialogue key");
-                    let status_key = assignment.status_key(&assignment.for_scope(scope).device);
+                    let status_key = assignment.status_key(assignment.for_scope(scope).worker());
                     let status: Status = serde_json::from_value(storage::read(&slot.path(KIND, &status_key))?.body)
                         .map_err(|e| e.to_string())?;
                     if status.settings != version || !status.can_suggest {
@@ -247,7 +261,7 @@ impl Access<'_> {
                         return Err("the automatic memory assignment changed".into());
                     }
                     let scope = fastctx_types::memories::dialogue::scope(key).expect("dialogue key");
-                    let status_key = assignment.status_key(&assignment.for_scope(scope).device);
+                    let status_key = assignment.status_key(assignment.for_scope(scope).worker());
                     let status: Status = serde_json::from_value(storage::read(&slot.path(KIND, &status_key))?.body)
                         .map_err(|e| e.to_string())?;
                     if status.settings != version || !status.can_message {

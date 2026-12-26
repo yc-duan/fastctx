@@ -1,8 +1,8 @@
 //! The files a conversation changed, as the machine it lives on keeps them
 //! (`conversation.files`), read for the conversations this window watches.
 
-use std::collections::HashMap;
 use fastctx_platform::sync::Mutex;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use fastctx_client::World;
@@ -34,7 +34,7 @@ impl Watched {
         self.0.lock().clear();
     }
 
-    fn of(&self, id: u64) -> Option<Whom> {
+    pub(crate) fn of(&self, id: u64) -> Option<Whom> {
         self.0.lock().get(&id).cloned()
     }
 }
@@ -70,7 +70,9 @@ pub(crate) async fn conversation_files(
         }
         Ok(Ok(TimelineTold::Reread)) => Ok(FileChanges { known: true, reread: true, more: true, ..unknown }),
         // A node, machine or hub of an earlier release, never asked.
-        Ok(Err(fastctx_client::Error::Call(fastctx_client::CallError::Failed(failure)))) if failure.not_run => Ok(unknown),
+        Ok(Err(fastctx_client::Error::Call(fastctx_client::CallError::Failed(failure)))) if failure.not_run => {
+            Ok(unknown)
+        }
         Ok(Ok(_)) => Ok(unknown),
         // Not now: the page asks again a while on.
         Ok(Err(error)) => Err(error.to_string()),

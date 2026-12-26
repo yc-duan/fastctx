@@ -283,7 +283,7 @@ async fn live(world: World, resident: ResidentId, machine: Written, tape: Arc<Ta
                     Some(events) => events.push(serde_json::to_value(&event).unwrap_or_default()),
                     None => tape.put(json!({ "kind": "asked", "event": event })),
                 },
-                Watched::Now { busy, turn, kept, halted } => {
+                Watched::Now { busy, turn, kept, halted, .. } => {
                     tape.put(json!({ "kind": "now", "busy": busy, "turn": turn, "kept": kept, "halted": halted }))
                 }
                 Watched::Live { event, .. } if shows(&event) => tape.put(json!({ "kind": "live", "event": event })),

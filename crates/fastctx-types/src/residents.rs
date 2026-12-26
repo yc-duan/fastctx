@@ -54,7 +54,8 @@ pub struct Hints {
 pub struct About {
     /// Exclude the conversation from background memory intake and research.
     /// Its foreground agent retains normal read access to the archive.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Keep explicit false distinct from a legacy colleague's missing choice.
+    #[serde(default)]
     pub private_chat: bool,
     pub id: ResidentId,
     pub host: Host,
@@ -498,7 +499,7 @@ pub struct Now {
     /// that does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_heard_user: Option<bool>,
-    /// Identifies a newly delivered user input, including a mid-turn steer.
+    /// Identifies a user input or a direct assignment, including a mid-turn steer.
     /// The text itself remains in the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_input: Option<(crate::NoticeId, Timestamp)>,

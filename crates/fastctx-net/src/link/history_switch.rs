@@ -38,8 +38,6 @@ impl Link {
         }
         // Read the authoritative view, which this write just changed: another
         // writer's later choice wins.
-        self.refresh().await?;
-        self.inner.node.directory_changed();
-        Ok(())
+        self.refresh().await
     }
 }

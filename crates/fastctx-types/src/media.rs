@@ -5,6 +5,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
 pub const TOOL: &str = "read_media";
+pub const PREPARE: &str = "prepare_media";
+
+/// A file for an official Codex tool. Only the current thread's own
+/// generated pictures can be addressed without a machine or receipt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reference {
+    Source { source: Source },
+    Picture { turn: String, item: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prepared {
+    pub path: String,
+    pub size: u64,
+    pub sha256: String,
+    pub preview: Option<String>,
+}
 
 /// A path belongs to the specified machine. Only the conversation home
 /// turns an attachment id into a receipt for the machine holding the file.

@@ -86,7 +86,7 @@ const PACKAGE_LISTED: std::time::Duration = std::time::Duration::from_secs(30);
 /// Asks Windows where the package `name` is installed. A user who is not an
 /// administrator cannot list the folder of all packages, but can ask this.
 #[cfg(windows)]
-fn registered(name: &str) -> Option<Vec<PathBuf>> {
+pub(super) fn registered(name: &str) -> Option<Vec<PathBuf>> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if !name.chars().all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '-')) {

@@ -2279,7 +2279,7 @@ fn command(node: &Node, home: Option<&Path>) -> Result<Command, Failure> {
 }
 
 /// The `claude` command the World runs, for every Claude Code command it
-/// runs: the first on the node's search path, looked up each time.
+/// runs, including agents installed since the service started.
 pub(crate) fn program() -> Option<PathBuf> {
     background::find(std::env::var_os("PATH").as_ref())
 }
@@ -2287,6 +2287,7 @@ pub(crate) fn program() -> Option<PathBuf> {
 pub(crate) fn environment() -> Result<Vec<(OsString, OsString)>, Failure> {
     let mut env = fastctx_platform::world_process_environment()
         .map_err(|error| Failure::new(format!("reading the user's environment: {error}")))?;
+    fastctx_hosts::search_path::extend(&mut env);
     // A `claude --bg` may start Claude Code's daemon, whose environment every
     // later background session gets, the user's own included. Nothing of the
     // World goes into it: sessions are known by their ids, and the plugin

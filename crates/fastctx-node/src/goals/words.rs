@@ -18,8 +18,6 @@ pub(crate) const STANDING_NEVER_COMPLETE: &str = "This goal stands and is never 
 pub(crate) const CHANGED: &str = "The goal changed; this replaces the previous goal in your context.";
 pub(crate) const GOAL_IN_FORCE: &str =
     "This conversation already has a goal in force. Use `fastctx goal resume` to continue a paused or blocked goal.";
-pub(crate) const COLLEAGUE_NO_GOAL: &str =
-    "A colleague works toward no goal of its own; its turns end with its answer.";
 const EDITED_BY_USER: &str =
     "The user changed the goal's words. The goal below replaces the earlier one; work to it from now on.";
 const EDITED_BY_REQUESTER: &str = "The conversation that asked you changed the goal's words. The goal below replaces \

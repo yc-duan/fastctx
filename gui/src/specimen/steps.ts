@@ -1,5 +1,5 @@
 // A long specimen conversation for the steps of its context
-// (`conversation/context-steps.ts`): a Claude session of some fifty
+// (`conversation/usage/`): a Claude session of some fifty
 // requests, each answer naming the tools it called, each tool's result
 // growing the next prompt by as much as it returned, and one compaction on
 // the way, so what every step added can be read and drawn.

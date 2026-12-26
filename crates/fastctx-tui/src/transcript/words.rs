@@ -16,6 +16,18 @@ impl Words {
             Act::Write => (["写入", "写入中", "写入失败"], ["Wrote", "Writing", "Write failed"]),
             Act::Command => (["运行", "运行中", "命令失败"], ["Ran", "Running", "Command failed"]),
             Act::Search => (["搜索", "搜索中", "搜索失败"], ["Searched", "Searching", "Search failed"]),
+            Act::GenerateImage => (
+                ["生成图片", "正在生成图片", "图片生成失败"],
+                ["Generated an image", "Generating an image", "Image generation failed"],
+            ),
+            Act::GenerateSound => (
+                ["生成音频", "正在生成音频", "音频生成失败"],
+                ["Generated audio", "Generating audio", "Audio generation failed"],
+            ),
+            Act::FetchSound => (
+                ["取回音频", "正在取回音频", "音频取回失败"],
+                ["Retrieved audio", "Retrieving audio", "Audio retrieval failed"],
+            ),
             Act::Image => (["看图", "查看中", "查看失败"], ["Viewed", "Viewing image", "Image failed"]),
             Act::Ask => (["调用", "调用中", "调用失败"], ["Called", "Calling", "Call failed"]),
             Act::Message => (["发送", "发送中", "发送失败"], ["Sent", "Sending", "Message failed"]),

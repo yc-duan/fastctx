@@ -4,10 +4,10 @@
 
 import { effect } from "../app/signals";
 import { bareName, jobsOf, residentsOf } from "../app/store";
-import { agentName, titleOf } from "../world/names";
+import { titleOf } from "../world/names";
 import type { LiveFact } from "../plan/live";
 import type { Store } from "../app/store";
-import { modelName } from "../conversation/view";
+
 import type { PlanShown, PageSeams } from "../plan/panel";
 import type { PlanWords } from "../plan/words";
 import type { WorldNow } from "../world/bridge";
@@ -15,69 +15,17 @@ import { planWrite, type PlanAccount, type PlanPage } from "../world/plan";
 import { liveGoal } from "./goal-live";
 import { liveTasks, type SourceOf } from "./task-source";
 import { followPlan } from "./plan-live";
-import type { Branch, Tree } from "../world/collab-tree";
-import { collaborationKey, followCollaboration, type CollaborationState } from "./collaboration-follow";
+import { followCollaboration } from "./collaboration-follow";
 import type { Address } from "../world/wire";
-import type { GoalStatus } from "./types";
+
 import { goalSamples, pastSamples, teamSample } from "./samples";
 import type { SideSeams } from "./seams";
-import type { CollabNode, GoalShown, NodeState, PastGoal, WhereShown } from "./types";
+import type { GoalShown, PastGoal, WhereShown } from "./types";
 import { whereOf } from "./where-live";
 import type { SideWords } from "./words";
 import { featureAccount } from "../app/conversation-account";
 
-/** The colleagues the conversation asked, as the World reports them, each
- *  with its goal. The agents a colleague sent of its own come with the tree
- *  and are left there: they are read in the colleague's conversation
- *  (`types.ts`, `CollabNode`). The conversation's own agents come from its
- *  own events, which the panel already follows. */
-function treeNodes(tree: Tree, store: Store, now: number): CollabNode[] {
-  const agentOf = (resident: string, fallback: "claude" | "codex"): "claude" | "codex" => {
-    const found = residentsOf(store.world.peek()).find((r) => r.about.id === resident);
-    return found ? (/codex/i.test(found.about.host.agent) ? "codex" : "claude") : fallback;
-  };
-  return tree.colleagues.map((branch) => branchNode(branch, agentOf(branch.address.resident, "codex"), store, now));
-}
 
-function branchNode(branch: Branch, agent: "claude" | "codex", store: Store, now: number): CollabNode {
-  const found = residentsOf(store.world.peek()).find((r) => r.about.id === branch.address.resident);
-  const busy = branch.now?.activity === "busy";
-  const born = branch.born_at ? Date.parse(branch.born_at) : NaN;
-  const since = branch.now?.since ? Date.parse(branch.now.since) : born;
-  // A branch its machine could not tell about is not known to be done.
-  const why = [...branch.unavailable, ...("Err" in branch.goal ? [branch.goal.Err] : [])].join("; ");
-  const state: NodeState = branch.now?.trouble
-    ? "failed"
-    : !branch.now
-      ? "unknown"
-      : branch.now.waiting_for_user
-        ? "waiting"
-        : busy
-          ? "working"
-          : "done";
-  return {
-    id: branch.address.resident,
-    kind: "colleague",
-    agent,
-    name: found?.about.model ? modelName(found.about.model) : (branch.label ?? agent),
-    task: branch.label ?? branch.now?.title ?? "",
-    state,
-    why: why || null,
-    goal: treeGoal(branch.goal),
-    branchOf: "Ok" in branch.goal ? (branch.goal.Ok?.parent ?? null) : null,
-    took: Number.isFinite(born) ? Math.max(0, (busy ? now : Number.isFinite(since) ? since : now) - born) : 0,
-    began: Number.isFinite(born) ? born : null,
-    ended: busy || state === "waiting" || !Number.isFinite(since) ? null : since,
-    model: found?.about.model ?? null,
-    steps: null,
-    machine: branch.address.machine,
-  };
-}
-
-/** A colleague's goal state, or none where it could not be read (Rust Result). */
-function treeGoal(goal: Branch["goal"]): GoalStatus | null {
-  return "Ok" in goal && goal.Ok ? goal.Ok.state : null;
-}
 
 /** How a conversation or job a plan names stands now. */
 export function planFact(
@@ -89,13 +37,12 @@ export function planFact(
 ): LiveFact | null {
   const resident = residentsOf(world).find((r) => r.about.id === id);
   if (resident) {
-    const origin = resident.about.origin.kind === "colleague" ? resident.about.origin.label : null;
     const busy = resident.now?.activity === "busy";
     const since = Date.parse(resident.now?.since ?? resident.about.born_at);
     return {
       kind: "resident",
       agent: /codex/i.test(resident.about.host.agent) ? "codex" : "claude",
-      label: origin ?? titleOf(resident) ?? id,
+      label: titleOf(resident) ?? id,
       state: resident.now?.trouble ? words.live.failed : busy ? words.live.working(took(now - since)) : words.live.resting,
       lit: busy,
     };
@@ -128,68 +75,7 @@ export interface LiveSide {
   mcpOff?: (off: string[]) => Promise<void>;
 }
 
-/** The colleagues the conversation at `address` asked, as the World pushes
- *  them: who each is and how it stands, worked out as the tree does. Their
- *  goals come with the tree, while a page shows them. */
-function worldColleagues(store: Store, address: Address, now: number): CollabNode[] {
-  return residentsOf(store.world.peek()).flatMap((r): CollabNode[] => {
-    const origin = r.about.origin;
-    if (origin.kind !== "colleague" || origin.asked_by.resident !== address.resident || origin.asked_by.machine !== address.machine) return [];
-    const agent = /codex/i.test(r.about.host.agent) ? "codex" : "claude";
-    const busy = r.now?.activity === "busy";
-    const born = Date.parse(r.about.born_at);
-    const since = r.now?.since ? Date.parse(r.now.since) : born;
-    // As the tree tells it (`branchNode`), so the two order alike.
-    const state: NodeState = r.now?.trouble ? "failed" : !r.now ? "unknown" : r.now.waiting_for_user ? "waiting" : busy ? "working" : "done";
-    return [
-      {
-        id: r.about.id,
-        kind: "colleague",
-        agent,
-        name: r.about.model ? modelName(r.about.model) : (origin.label ?? agent),
-        task: origin.label ?? r.now?.title ?? "",
-        state,
-        why: null,
-        goal: null,
-        branchOf: null,
-        took: Number.isFinite(born) ? Math.max(0, (busy ? now : Number.isFinite(since) ? since : now) - born) : 0,
-        // As the tree tells them (`branchNode`): the page orders by them,
-        // and the two must order alike as one replaces the other.
-        began: Number.isFinite(born) ? born : null,
-        ended: busy || state === "waiting" || !Number.isFinite(since) ? null : since,
-        steps: null,
-        machine: r.about.machine,
-      },
-    ];
-  });
-}
 
-/** The side conversations branched off the one at `address`, from the
- *  World's list: each named by its model, with its title or what it is. */
-function sideNodes(store: Store, address: Address, words: SideWords, now: number): CollabNode[] {
-  return residentsOf(store.world.peek())
-    .filter((r) => r.about.side && r.about.forked_from?.resident === address.resident && r.about.forked_from.machine === address.machine)
-    .map((r) => {
-      const busy = r.now?.activity === "busy";
-      const born = Date.parse(r.about.born_at);
-      const since = Date.parse(r.now?.since ?? r.about.born_at);
-      const state: NodeState = r.now?.trouble ? "failed" : busy ? "working" : "idle";
-      return {
-        id: r.about.id,
-        kind: "side",
-        agent: /codex/i.test(r.about.host.agent) ? "codex" : "claude",
-        name: r.about.model ? modelName(r.about.model) : agentName(r.about.host.agent),
-        task: titleOf(r) ?? words.sideTalk,
-        state,
-        goal: null,
-        took: Number.isFinite(born) ? Math.max(0, (busy ? now : Number.isFinite(since) ? since : now) - born) : 0,
-        began: Number.isFinite(born) ? born : null,
-        ended: busy || !Number.isFinite(since) ? null : since,
-        steps: null,
-        machine: r.about.machine,
-      };
-    });
-}
 
 /** The account a conversation works for, where it is one, by its hub's name. */
 function accountOf(store: Store, address: Address): PlanAccount | null {
@@ -247,52 +133,7 @@ export function liveSide(options: LiveSide): SideSeams {
       machineName: options.address.machine,
       account: actor ? { hub: actor.hub, account: actor.account } : null,
     }),
-    colleagues: (show) => {
-      let detail = false;
-      let key: string | null = null;
-      let release: (() => void) | null = null;
-      let state: CollaborationState = { tree: null, broken: null };
-      const draw = () => {
-        const now = Date.now();
-        const told = state.tree ? treeNodes(state.tree, options.store, now) : null;
-        const colleagues = told
-          ? state.broken === null ? told : told.map((node) => ({ ...node, state: "unknown" as const, why: state.broken }))
-          : worldColleagues(options.store, options.address, now);
-        show([...colleagues, ...sideNodes(options.store, options.address, options.words, now)]);
-      };
-      const follow = (next: string | null) => {
-        release?.();
-        release = null;
-        key = next;
-        state = { tree: null, broken: null };
-        if (detail) release = followCollaboration(options.store, options.address, (told) => {
-          state = told;
-          draw();
-        });
-      };
-      const stop = effect(() => {
-        const world = options.store.whole.get();
-        options.store.world.get();
-        if (detail) {
-          const next = collaborationKey(world, options.address);
-          if (next !== key) follow(next);
-        }
-        draw();
-      });
-      return {
-        stop: () => {
-          stop();
-          release?.();
-          release = null;
-        },
-        detail: (shown) => {
-          if (shown === detail) return;
-          detail = shown;
-          follow(collaborationKey(options.store.whole.peek(), options.address));
-          draw();
-        },
-      };
-    },
+    colleagues: (show) => followCollaboration(options.store, options.address, options.words, show),
   };
 }
 
@@ -370,7 +211,7 @@ export function specimenSide(
     },
     colleagues: (show) => {
       show(side.solo ? [] : teamSample(english));
-      return { stop: () => {}, detail: () => {} };
+      return () => {};
     },
   };
 }

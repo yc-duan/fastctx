@@ -12,10 +12,23 @@ use fastctx_types::{
         source::{Cursor, Request as Ask, Target, Told},
     },
     remote::{RemoteCall, RemoteReply},
-    residents::{About, Now},
+    residents::{About, Now, Origin},
+    session::Speaker,
 };
 use jiff::Timestamp;
 use std::sync::Arc;
+
+/// The live receipt and the historical reader must agree on what starts
+/// a conversation turn. Reports and messages from unrelated agents do not.
+pub(crate) fn authored_input(node: &Node, origin: &Origin, from: &Speaker) -> bool {
+    match (origin, from) {
+        (_, Speaker::User { .. }) => true,
+        (Origin::Colleague { asked_by, .. }, Speaker::Resident { address }) => {
+            address == asked_by || node.names().same_address(address, asked_by)
+        }
+        _ => false,
+    }
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Source {
@@ -61,6 +74,10 @@ impl Source {
             running: now.and_then(|n| n.turn.clone()),
             title: now
                 .and_then(|n| n.title.as_ref())
+                .or(match &about.origin {
+                    Origin::Colleague { label, .. } => Some(label),
+                    Origin::User => None,
+                })
                 .filter(|t| !super::evidence::private(t) && !super::evidence::opted_out(t))
                 .map(|t| t.chars().take(180).collect()),
         })
@@ -182,7 +199,7 @@ fn authorize(node: &Node, library: &Library, from: &MachineName, target: &Target
     if !library.current(node)
         || target.settings != library.revision
         || !library.settings.workers().any(|runner| {
-            memories::runner(&view, &library.account().account, &runner.device).is_some_and(|m| m.name == *from)
+            memories::runner(&view, &library.account().account, runner.worker()).is_some_and(|m| m.name == *from)
         })
     {
         return Err(stale());

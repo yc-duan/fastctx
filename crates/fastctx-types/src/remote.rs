@@ -23,6 +23,14 @@ use crate::{AgentName, ResidentId, TownName};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "call")]
 pub enum RemoteCall {
+    Desktop {
+        resident: ResidentId,
+        request: crate::desktop::Control,
+    },
+    DesktopWork {
+        resident: ResidentId,
+        operation: crate::desktop::Operation,
+    },
     /// Activate a plan copy only for the current account-owned placement revision.
     WorkingCopy {
         owner: crate::Address,
@@ -573,6 +581,10 @@ pub enum RemoteCall {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         resumes: bool,
     },
+    /// An ephemeral, typed host session on a workbench the caller can use.
+    BackgroundTask {
+        execution: Box<crate::background::Execution>,
+    },
     /// An authenticated request for one already pending goal review.
     ReviewGoal {
         judgment: Box<crate::background::Judgment>,
@@ -795,6 +807,8 @@ impl RemoteCall {
                 ..
             } => Purpose::Look,
             Self::GoalCommand { request: crate::goals::AgentRequest::Read, .. } => Purpose::Look,
+            Self::Desktop { .. } => Purpose::Agents,
+            Self::DesktopWork { .. } => Purpose::Hands,
             Self::Goal { .. } | Self::GoalCommand { .. } => Purpose::Agents,
             Self::EnterProject { .. } | Self::Plan { .. } => Purpose::Echo,
             Self::SentinelSettings { .. } | Self::SentinelControl { .. } | Self::SentinelKeys => Purpose::Look,
@@ -873,6 +887,7 @@ impl RemoteCall {
             | RemoteCall::Ask { .. }
             | RemoteCall::Talk { .. }
             | RemoteCall::Watch { .. }
+            | RemoteCall::BackgroundTask { .. }
             | RemoteCall::ReviewGoal { .. }
             | RemoteCall::MemorySource { .. }
             | RemoteCall::Timeline { .. }
@@ -910,6 +925,7 @@ impl RemoteCall {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "reply")]
 pub enum RemoteReply {
+    Desktop(Box<crate::desktop::Answer>),
     WorkingCopy {
         location: crate::placement::Location,
     },
@@ -1085,11 +1101,12 @@ impl RemoteCall {
     pub fn transfer_purpose(&self) -> Option<crate::sync::transfer::Purpose> {
         use crate::sync::transfer::Purpose;
         match self {
+            Self::Desktop { .. } | Self::DesktopWork { .. } => Some(Purpose::ExecutionControl),
             Self::ReadMedia { .. } => Some(Purpose::Observation),
             Self::GivenAttachment { .. } => Some(Purpose::Observation),
             Self::CollectOutput { .. } => Some(Purpose::AssetSync),
             Self::TransferFile { .. } | Self::StoreUpload { .. } => Some(Purpose::AssetSync),
-            Self::ReviewGoal { .. } => Some(Purpose::ExecutionControl),
+            Self::ReviewGoal { .. } | Self::BackgroundTask { .. } => Some(Purpose::ExecutionControl),
             Self::MemorySource { .. } => Some(Purpose::Observation),
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             // What a machine's node holds its own work to.
@@ -1204,6 +1221,7 @@ impl RemoteReply {
     pub fn answer_purpose(&self) -> Option<crate::sync::transfer::Purpose> {
         use crate::sync::transfer::Purpose;
         match self {
+            Self::Desktop(_) => Some(Purpose::ExecutionControl),
             Self::Media { .. } => Some(Purpose::Observation),
             Self::Storage { .. } => Some(Purpose::AssetSync),
             Self::GoalReviewed { .. } => Some(Purpose::ExecutionControl),

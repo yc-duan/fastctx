@@ -29,6 +29,68 @@ impl Host {
     }
 }
 
+/// A location is named by membership, not by its mutable display name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Station {
+    pub device: String,
+    pub machine: crate::MachineName,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handoff {
+    /// Absent when a phone is configured before its first private computer.
+    pub keeper: Option<Station>,
+    pub owner: crate::AccountName,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<crate::access::GrantId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_login: bool,
+}
+
+impl Runner {
+    pub fn same_login(&self, other: &Runner) -> bool {
+        self.host == other.host
+            && self.device == other.device
+            && self.dir == other.dir
+            && self.via.as_ref().map(|h| (&h.owner, &h.grant)) == other.via.as_ref().map(|h| (&h.owner, &h.grant))
+    }
+
+    /// Presentation names are mutable; an assignment follows membership IDs.
+    pub fn same_assignment(&self, other: &Self) -> bool {
+        self.same_login(other)
+            && self.worker() == other.worker()
+            && self.model == other.model
+            && self.effort == other.effort
+            && self.via.as_ref().map(|v| v.default_login) == other.via.as_ref().map(|v| v.default_login)
+    }
+
+    /// A Windows path keeps its native spelling even on a Unix reader.
+    pub fn matches(&self, grant: Option<&std::path::Path>, default: bool) -> bool {
+        let Some(grant) = grant else { return default };
+        let normalized = |path: &std::path::Path| {
+            let text = path.to_string_lossy();
+            if text.as_bytes().get(1) == Some(&b':') || text.starts_with('\\') {
+                text.replace('\\', "/").to_lowercase().trim_end_matches('/').to_string()
+            } else {
+                text.trim_end_matches('/').to_string()
+            }
+        };
+        normalized(grant) == normalized(&self.dir)
+    }
+
+    /// Only this worker may publish results, accept a lease or keep an archive.
+    pub fn worker(&self) -> &str {
+        match &self.via {
+            None => &self.device,
+            Some(via) => via.keeper.as_ref().map_or("", |k| k.device.as_str()),
+        }
+    }
+
+    pub fn worker_name(&self) -> &crate::MachineName {
+        self.via.as_ref().and_then(|h| h.keeper.as_ref()).map_or(&self.machine, |k| &k.machine)
+    }
+}
+
 pub fn status_key(key: &str) -> bool {
     key == STATUS
         || key
@@ -47,7 +109,7 @@ impl Settings {
         std::iter::once(&self.runner).chain(self.by_project.values().filter(|_| self.import.is_none()))
     }
     pub fn status_key(&self, device: &str) -> String {
-        if self.runner.device == device { STATUS.to_owned() } else { format!("worker/{device}") }
+        if self.runner.worker() == device { STATUS.to_owned() } else { format!("worker/{device}") }
     }
 }
 

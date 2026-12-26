@@ -1,15 +1,48 @@
 {
-  "version": "1.0.1-beta.36",
+  "version": "1.0.1-beta.37",
   "pages": [
+    {
+      "art": "workspace",
+      "zh": {
+        "title": "侧栏布局",
+        "body": "侧栏卡片可调整高度和顺序，也可单独折叠。切换视图时保留阅读位置。"
+      },
+      "en": {
+        "title": "Side panel layout",
+        "body": "Cards can be resized, reordered, or collapsed. The panel keeps your place when you switch views."
+      }
+    },
+    {
+      "art": "colleagues",
+      "zh": {
+        "title": "派生代理",
+        "body": "派生代理按发起会话分组，可单独对话、设定目标，并使用所在项目的记忆。"
+      },
+      "en": {
+        "title": "Delegated agents",
+        "body": "Agents are grouped under the conversation that started them. Each has its own conversation and goals, and uses the memory of its current project."
+      }
+    },
+    {
+      "art": "computer",
+      "zh": {
+        "title": "Codex 电脑操作",
+        "body": "Codex 可按任务选择电脑并切换应用。符合条件的自有 Windows 电脑默认启用，可按设备关闭。"
+      },
+      "en": {
+        "title": "Computer Use for Codex",
+        "body": "Codex can choose among your eligible Windows PCs and switch between apps. Access is on by default and can be turned off for each PC."
+      }
+    },
     {
       "art": "reading",
       "zh": {
-        "title": "体验改进与问题修复",
-        "body": "优化了模型选择和协助额度管理。修复了发送消息时页面跳动、滚动到底部后对话未自动跟随新回复等问题。"
+        "title": "对话与输入",
+        "body": "移动端改进阅读位置恢复、文字选取和图片缩放，减少后台流量。桌面端可切换发送快捷键。"
       },
       "en": {
-        "title": "Improvements and bug fixes",
-        "body": "Improved model selection and shared allowance management. Fixed issues that caused the conversation to jump when sending a message or stop following new replies after scrolling to the bottom."
+        "title": "Reading and input",
+        "body": "Mobile restores your reading position, improves text selection and image zoom, and uses less background data. Desktop adds a choice of send shortcuts."
       }
     }
   ]

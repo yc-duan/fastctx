@@ -6,7 +6,9 @@ use crate::cache::LastPageKey;
 use fastctx_platform::task;
 use fastctx_types::ResidentId;
 use fastctx_types::access::Written;
-use fastctx_types::timeline_pages::{PAGE_BYTES, PAGE_EVENTS, TimelineAsk, TimelineFrom, TimelineTold};
+use fastctx_types::timeline_pages::{
+    PAGE_BYTES, PAGE_EVENTS, PHONE_TAIL_BYTES, PHONE_TAIL_EVENTS, TimelineAsk, TimelineFrom, TimelineTold,
+};
 use std::sync::Arc;
 
 pub(super) struct Capture {
@@ -41,11 +43,12 @@ impl Device {
     }
 
     pub(super) async fn capture(self: &Arc<Self>, machine: Option<&Written>, request: &TimelineAsk) -> Option<Capture> {
-        let TimelineAsk::Page { resident, from: TimelineFrom::Latest, max_events: PAGE_EVENTS, max_bytes: PAGE_BYTES } =
-            request
-        else {
+        let TimelineAsk::Page { resident, from: TimelineFrom::Latest, max_events, max_bytes } = request else {
             return None;
         };
+        if !matches!((*max_events, *max_bytes), (PAGE_EVENTS, PAGE_BYTES) | (PHONE_TAIL_EVENTS, PHONE_TAIL_BYTES)) {
+            return None;
+        }
         let (device, machine, resident) = (self.clone(), machine?.clone(), resident.clone());
         task::blocking(move || {
             let generation = device.cache.last_page_generation().ok()?;

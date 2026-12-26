@@ -14,6 +14,7 @@ pub(crate) mod holding;
 pub(crate) mod intents;
 pub(crate) mod local;
 mod projection;
+pub(crate) mod roster;
 pub(crate) use local::SCHEMA;
 pub(crate) mod lifecycle;
 pub(crate) mod operations;

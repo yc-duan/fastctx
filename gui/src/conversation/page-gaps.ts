@@ -20,25 +20,35 @@ const EXTRA_PAGES = 3;
 /** Missing parts share one scroll range. Only estimates are compressed;
  *  rendered rows continue to use their measured pixel heights. */
 export class PageGaps {
-  private sizes = new Map<string, number>();
+  private sizes = new Map<string, { start: number; end: number; density: number; height: number }>();
+  private mode = "";
   private epoch = "";
   private requested = new Set<string>();
 
-  measure(blocks: readonly Block[], each: number, minimum: number): void {
-    this.sizes.clear();
+  /** Estimate a missing span when it appears, not on every new message.
+   * A local fold or a pending send is not evidence that the entire unread
+   * history got taller. New page boundaries and real measurements still win. */
+  measure(blocks: readonly Block[], mode: string, minimum: number, sample: () => number): void {
+    const prior = this.sizes;
+    this.sizes = new Map();
     let total = 0;
+    let each: number | undefined;
     for (const block of blocks) {
       if (block.kind !== "gap" || !block.paged) continue;
-      const estimate = (block.measured ?? 0) + (block.unmeasured ?? 0) * each;
-      this.sizes.set(block.key, estimate);
-      total += estimate;
+      const { start, end } = block;
+      const old = this.mode === mode ? prior.get(block.key) : undefined;
+      const density = old && old.start === start && old.end === end ? old.density : (each ??= sample());
+      const height = (block.measured ?? 0) + (block.unmeasured ?? 0) * density;
+      this.sizes.set(block.key, { start, end, density, height });
+      total += height;
     }
+    this.mode = mode;
     const ratio = total > GAP_PIXELS ? GAP_PIXELS / total : 1;
-    for (const [key, raw] of this.sizes) this.sizes.set(key, Math.max(minimum, Math.round(raw * ratio)));
+    for (const span of this.sizes.values()) span.height = Math.max(minimum, Math.round(span.height * ratio));
   }
 
   height(gap: Gap, minimum: number): number {
-    return this.sizes.get(gap.key) ?? minimum;
+    return this.sizes.get(gap.key)?.height ?? minimum;
   }
 
   /** A page of tools can yield no messages in the chat view. Read back

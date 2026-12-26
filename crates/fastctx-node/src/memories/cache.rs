@@ -84,7 +84,7 @@ impl Libraries {
         let library = self.0.lock().get(&one.hub)?.clone();
         if !library.current(node)
             || !library.permits(&library.link.view().me, acting)
-            || memories::runner(&library.link.view(), &one.account, &library.settings.runner.device)
+            || memories::runner(&library.link.view(), &one.account, library.settings.runner.worker())
                 .is_none_or(|m| m.name != *from)
         {
             return None;
@@ -275,12 +275,14 @@ impl Books {
 pub(crate) fn follow(node: &Arc<Node>, link: &Arc<Link>) {
     let (notify, receive) = tokio::sync::watch::channel(None::<Arc<Library>>);
     let (copies, files) = tokio::sync::watch::channel(None::<Arc<Library>>);
-    let dreams = files.clone();
+    // A restricted file projection on another network must not disable
+    // the in-memory scheduler. It has its own account and lease checks.
+    let (schedule, dreams) = tokio::sync::watch::channel(None::<Arc<Library>>);
     let scheduler = node.clone();
     fastctx_platform::lasting::spawn(move || super::dream::serve(scheduler.clone(), dreams.clone()));
     let (reader, connection) = (node.clone(), link.clone());
     fastctx_platform::lasting::spawn(move || {
-        follow_link(reader.clone(), connection.clone(), notify.clone(), copies.clone())
+        follow_link(reader.clone(), connection.clone(), notify.clone(), copies.clone(), schedule.clone())
     });
     let worker = node.clone();
     let workers = receive;
@@ -358,6 +360,7 @@ async fn follow_link(
     link: Arc<Link>,
     selected: tokio::sync::watch::Sender<Option<Arc<Library>>>,
     copies: watch::Sender<Option<Arc<Library>>>,
+    schedule: watch::Sender<Option<Arc<Library>>>,
 ) {
     let mut changes = link.record_changes();
     let mut status = link.subscribe();
@@ -369,6 +372,7 @@ async fn follow_link(
     let mut retry = crate::again::Again::default();
     node.memories.close(&link);
     selected.send_replace(None);
+    schedule.send_replace(None);
     copies.send_replace(None);
     loop {
         if matches!(&*status.borrow_and_update(), Status::Stopped { .. })
@@ -383,6 +387,7 @@ async fn follow_link(
             copying = false;
             crate::replicas::cleanup::schedule(&node);
             selected.send_replace(None);
+            schedule.send_replace(None);
             copies.send_replace(None);
             inputs = None;
             let directory = link.view();
@@ -391,6 +396,7 @@ async fn follow_link(
                     Ok(Ok(started)) => {
                         retry = Default::default();
                         active = started;
+                        schedule.send_replace(active.clone());
                         crate::replicas::cleanup::schedule(&node);
                         inputs = active.as_ref().map(|library| Inputs::of(&directory, &library.account().account));
                         selected.send_replace(active.clone().filter(|l| l.runner()));
@@ -426,7 +432,7 @@ async fn follow_link(
                 Ok(None) => {
                     if let (Some(library), Some(prior)) = (&active, &inputs) {
                         let current = Inputs::of(&link.view(), &library.account().account);
-                        if !current.retains(prior) {
+                        if !current.retains(prior) || (&current != prior && library.settings.workers().any(|r| r.worker().is_empty())) {
                             observed = None;
                         } else if &current != prior {
                             // Rebuild the intake after recording the current
@@ -447,5 +453,6 @@ async fn follow_link(
     node.memories.close(&link);
     crate::replicas::cleanup::schedule(&node);
     selected.send_replace(None);
+    schedule.send_replace(None);
     copies.send_replace(None);
 }

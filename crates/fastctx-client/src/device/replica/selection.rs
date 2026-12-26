@@ -9,6 +9,7 @@ use std::{collections::BTreeSet, sync::Arc};
 #[derive(Default, PartialEq, Eq)]
 pub(super) struct Selected {
     legacy: bool,
+    pub(super) on_demand: bool,
     paused: BTreeSet<String>,
     full: BTreeSet<String>,
 }
@@ -26,7 +27,21 @@ impl Replica {
                 return Ok((Selected { legacy: true, ..Default::default() }, Vec::new()));
             }
             let selection = Selection::inspect(&library, &link)?;
-            let mut selected = Selected::default();
+            let on_demand = view.me().is_some_and(|me| {
+                !me.logins.is_empty()
+                    && me.logins.iter().all(|name| {
+                        let Some(account) = view.account(name).filter(|u| !u.locked) else { return false };
+                        let opened = account.opened.as_millisecond();
+                        if selection.waiting(name.as_str(), opened) {
+                            return false;
+                        }
+                        selection.preference(name.as_str(), opened).is_none_or(|pref| {
+                            pref.policy.history_on(&selection.device) == fastctx_types::storage::History::OnDemand
+                                && pref.policy.pinned.get(&selection.device).is_none_or(BTreeSet::is_empty)
+                        })
+                    })
+            });
+            let mut selected = Selected { on_demand, ..Default::default() };
             let logins: Vec<_> = view.me().into_iter().flat_map(|m| m.logins.iter().cloned()).collect();
             for scope in library.held_scopes().map_err(|e| e.to_string())? {
                 if scope.hub.as_deref() != Some(view.hub.as_str())

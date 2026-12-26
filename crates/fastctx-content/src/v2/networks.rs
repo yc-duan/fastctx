@@ -225,6 +225,21 @@ impl Library {
         })?)
     }
 
+    /// A complete local reading is still available while a fresh pull is due.
+    /// None denotes a partial or released holding, false an older complete one.
+    pub fn complete_copy(&self, scope: &str) -> Result<Option<bool>> {
+        let scope = scope.to_string();
+        Ok(self.database().read_now(move |db| {
+            Ok(db
+                .prepare_cached(
+                    "SELECT pulled = holding FROM scopes WHERE key = ?1 AND state = 'live'
+                 AND holding IS NOT NULL AND pulled IN (holding, -holding)",
+                )?
+                .query_row([&scope], |row| row.get(0))
+                .optional()?)
+        })?)
+    }
+
     /// Every stream of `scope` was pulled whole in its holding period
     /// `holding`; a later period is pulled whole again.
     pub fn pulled(&self, scope: &str, holding: i64) -> Result<()> {

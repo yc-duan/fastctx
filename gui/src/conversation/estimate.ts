@@ -3,6 +3,8 @@
 
 import type { Block } from "./model";
 import { agentWords } from "./told";
+import { generatedPicture } from "./generated/result";
+import { stripOf } from "./visual/evidence";
 
 /** How tall a block not yet drawn is taken to be, from what it holds and
  *  the column's width: near enough that the scroll bar does not lie, and
@@ -31,6 +33,11 @@ export function estimate(block: Block, line: number, chars: number, acts: number
     return height;
   };
   switch (block.kind) {
+    case "sound":
+      return 60 + block.result.files.length * 44;
+    case "tool":
+      if (generatedPicture(block.tool)) return 260;
+      return stripOf(block.tool)?.frames.length ? 210 : line + 8;
     case "brief":
       return Math.max(170, 90 + block.brief.steps.length * Math.max(30, line));
     case "activity-group":

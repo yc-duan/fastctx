@@ -761,6 +761,8 @@ pub fn facts(node: &Node) -> MachineFacts {
         collaboration_watch: true,
         timeline_reads: true,
         file_changes: true,
+        timeline_usage: true,
+        computer_use: true,
         topics: true,
         watch_live: true,
         shell: shell(),
@@ -978,6 +980,13 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::Mcp { mcp } => crate::mcp::answer(&node, &hub, &caller.account, mcp)
                         .await
                         .map(|result| RemoteReply::Mcp { result }),
+                    RemoteCall::BackgroundTask { execution } => {
+                        let stream =
+                            stream.ok_or_else(|| Failure::new("a background task requires a data connection"))?;
+                        crate::background::serve(&node, &link, &caller, *execution, stream)
+                            .await
+                            .map(|()| RemoteReply::Set)
+                    }
                     RemoteCall::McpServe { name } => {
                         let stream = stream.ok_or_else(|| Failure::new("MCP requires a data connection"))?;
                         crate::mcp::serve(&node, &hub, &caller.account, &name, stream).await.map(|()| RemoteReply::Set)
@@ -1432,6 +1441,20 @@ impl fastctx_net::link::Node for Handler {
                         crate::goals::commands::here(&node, actor, account, turn, request)
                             .await
                             .map(|updated| RemoteReply::Goal { updated: Box::new(updated) })
+                    }
+                    RemoteCall::Desktop { resident, request } => {
+                        let scope =
+                            fastctx_types::access::HubAccount { hub: hub.clone(), account: caller.account.clone() };
+                        crate::desktop::control(&node, resident, scope, from, request)
+                            .await
+                            .map(|reply| RemoteReply::Desktop(Box::new(reply)))
+                    }
+                    RemoteCall::DesktopWork { resident, operation } => {
+                        let scope =
+                            fastctx_types::access::HubAccount { hub: hub.clone(), account: caller.account.clone() };
+                        crate::desktop::execute(&node, resident, scope, from, operation)
+                            .await
+                            .map(|reply| RemoteReply::Desktop(Box::new(reply)))
                     }
                     RemoteCall::Goal { resident, request } => {
                         let account =
@@ -1944,6 +1967,7 @@ impl fastctx_net::link::Node for Handler {
             node.tools_changed(None);
             node.shown_changed();
             if let Some(link) = node.link_of(&self.hub) {
+                node.desktop.directory(&node, &self.hub, &link);
                 crate::elsewhere::view_changed(&node, &link);
             }
         }
@@ -1963,6 +1987,7 @@ impl fastctx_net::link::Node for Handler {
     fn directory_changed(&self) {
         let Some(node) = self.node.upgrade() else { return };
         let Some(link) = node.link_of(&self.hub) else { return };
+        node.desktop.directory(&node, &self.hub, &link);
         crate::elsewhere::directory_changed(&node, &link);
         // An account made again is seen so before anything is asked here
         // for it (`incarnations`).

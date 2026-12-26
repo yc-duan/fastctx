@@ -10,10 +10,11 @@ import type { WriteFact } from "../world/run-facts";
 import type { Act, Tally, TallyPart, Tense, Words } from "../words";
 import type { Use } from "./model";
 import { counts } from "./diff";
+import { imageGeneration } from "./generated/result";
 import { writeNote } from "./run-output";
 import type { Card } from "./cards/cards";
 
-export type Glyph = "read" | "edit" | "command" | "search" | "image" | "colleague" | "delegate" | "web" | "tasks" | "tool" | "wake";
+export type Glyph = "read" | "edit" | "command" | "search" | "image" | "colleague" | "delegate" | "web" | "tasks" | "tool" | "wake" | "sound";
 
 export interface Headline {
   glyph: Glyph;
@@ -126,7 +127,7 @@ export function headline(tool: Tool, ended: { use: Use } | null, words: Words, n
     case "image":
       return {
         glyph: "image",
-        action: say("image"),
+        action: say(imageGeneration(tool) ? "generateImage" : "image"),
         object: tool.does.path ? (named(tool.does.path) ?? basename(tool.does.path)) : null,
         ...plain,
       };
@@ -201,6 +202,11 @@ function edits(changes: Change[], say: (act: Act) => string): Headline {
 
 function call(tool: Tool, tense: Tense, say: (act: Act) => string, words: Words): Headline {
   const plain = { added: null, removed: null };
+  if (tool.server === "codex_apps") {
+    const act = tool.name === "sound.generate_audio" ? "generateSound" : tool.name === "sound.extend_audio"
+      ? (input(tool, "voice_id") ? "generateSound" : "extendSound") : tool.name === "sound.get_audio_result" ? "fetchSound" : null;
+    if (act) return { glyph: "sound", action: say(act), object: "Sound", ...plain };
+  }
   switch (tool.name) {
     case "Read": {
       const path = input(tool, "file_path");

@@ -2,7 +2,7 @@
 //! delivered to the goal's owner, or to the colleague's requester.
 
 use crate::Node;
-use fastctx_types::goals::Owner;
+use fastctx_types::goals::{Owner, Status};
 use fastctx_types::residents::{Delivery, Notice, Origin, Owing};
 use fastctx_types::session::Item;
 use fastctx_types::{Address, ResidentId};
@@ -16,26 +16,30 @@ pub(crate) fn key(turn: &str, item: &Item) -> Option<String> {
     crate::asked::asked_without_stopping(item).map(|_| format!("async-question:{turn}:{}", item.id))
 }
 
-/// Returns true when a requesting conversation owns this question instead of the user.
-/// Publication precedes delivery; the existing outbox recovers across restart and disconnection.
-pub(crate) async fn route(node: &Arc<Node>, id: &ResidentId, item: &Item, at: Timestamp) -> io::Result<bool> {
+/// Only forward questions from an assigned turn. Direct conversations with
+/// the user and locally owned goals keep their questions in the same chat.
+pub(crate) async fn route(node: &Arc<Node>, id: &ResidentId, turn: &str, item: &Item, at: Timestamp) -> io::Result<()> {
     let owner = node
         .goals
         .views
         .lock()
         .get(id)
         .and_then(|view| view.goal.as_ref())
-        .filter(|goal| goal.retired.is_none())
+        .filter(|goal| goal.retired.is_none() && goal.status != Status::Complete)
         .map(|goal| (goal.owner.clone(), goal.account.clone()));
     let destination = match owner {
         Some((Owner::Conversation { address }, account)) => Some((address, Some(account))),
         Some((Owner::User, _)) => None,
         None => node.residents.about(id).and_then(|(about, _)| match about.origin {
-            Origin::Colleague { asked_by, .. } => Some((asked_by, None)),
-            Origin::User => None,
+            Origin::Colleague { asked_by, .. }
+                if node.residents.readers(id, turn).iter().any(|reader| super::same(node, reader, &asked_by)) =>
+            {
+                Some((asked_by, None))
+            }
+            _ => None,
         }),
     };
-    let Some((requester, account)) = destination else { return Ok(false) };
+    let Some((requester, account)) = destination else { return Ok(()) };
     let colleague = Address { machine: node.machine(), resident: id.clone() };
     let delivery = crate::speech::fixed_id("goal-question", &[&colleague.key(), &item.id, &requester.key()]);
     let text = super::words::question(&colleague, item);
@@ -83,5 +87,5 @@ pub(crate) async fn route(node: &Arc<Node>, id: &ResidentId, item: &Item, at: Ti
     })
     .await
     .map_err(io::Error::other)??;
-    Ok(true)
+    Ok(())
 }

@@ -264,6 +264,11 @@ pub(crate) async fn recheck(node: &Arc<Node>, agent: &fastctx_types::AgentName, 
 /// All conversations are checked, including idle roots with busy background
 /// agents: heavy work, done on a thread that may block.
 pub(crate) async fn after_reading(node: &Arc<Node>, agent: &str, dir: &std::path::Path) {
+    if agent == "codex"
+        && let Some(watching) = node.usage.watching.get(&crate::homes::key(dir))
+    {
+        watching.send_replace(());
+    }
     // What the login's row in the list of logins says of its usage is read
     // anew behind this.
     crate::logins::usage_read(node, agent, dir);

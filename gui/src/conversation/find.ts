@@ -4,6 +4,7 @@
 // Highlight API, so the conversation's own elements are never touched and
 // a stream of words keeps flowing while it is open.
 
+import { layoutScroll } from "../layout-scroll";
 import { layerOpened } from "../app/back";
 import { glyph } from "./glyphs";
 import { escape } from "./prose";
@@ -332,7 +333,7 @@ export class Finder {
     const box = range.getBoundingClientRect();
     const view = this.scroller.getBoundingClientRect();
     if (box.top < view.top + 48 || box.bottom > view.bottom - 48) {
-      this.scroller.scrollTop += box.top - view.top - view.height / 3;
+      layoutScroll(this.scroller, this.scroller.scrollTop + box.top - view.top - view.height / 3);
     }
     // A command can be wider than its line box on a phone.
     for (let node = range.startContainer.parentElement; node && node !== this.scroller; node = node.parentElement) {

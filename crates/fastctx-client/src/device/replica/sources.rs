@@ -17,7 +17,7 @@ use fastctx_types::{
     remote::{RemoteCall, RemoteReply},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -31,6 +31,7 @@ type Known = HashMap<Peer, ([u8; 32], Option<jiff::Timestamp>, bool)>;
 pub(super) struct Sources {
     lines: Mutex<HashMap<Peer, Line>>,
     known: Mutex<Known>,
+    missing: Mutex<HashMap<HubId, HashSet<PublicKey>>>,
     heads: Mutex<Revisions>,
     permits: Mutex<HashMap<(HubId, String), (Instant, Permit)>>,
 }
@@ -42,7 +43,21 @@ impl Sources {
         self.lines.lock().retain(|_, line| !line.closed());
     }
 
+    // A fresh scan will rediscover any writers that are still offline.
+    pub(super) fn scanning(&self, hub: &HubId) {
+        self.missing.lock().remove(hub);
+    }
+
+    pub(super) fn returned(&self, link: &Link) -> bool {
+        let view = link.view();
+        self.missing
+            .lock()
+            .get(link.hub())
+            .is_some_and(|keys| view.machines().any(|member| member.online && keys.contains(&member.key)))
+    }
+
     pub(super) fn left(&self, hub: &HubId) {
+        self.scanning(hub);
         self.known.lock().retain(|(id, _), _| id != hub);
         self.permits.lock().retain(|(id, _), _| id != hub);
         self.lines.lock().retain(|(id, _), _| id != hub);
@@ -102,6 +117,10 @@ impl Source {
         let Some(machine) = link.view().by_key(&key).map(|m| m.name.clone()) else { return Ok(None) };
         let sources = &replica.sources;
         if !sources.available(link, &machine).await? {
+            // Only keep identities, not one pending transfer per conversation.
+            if replica.on_demand(link.hub()) && !link.view().by_key(&key).is_some_and(|m| m.online) {
+                sources.missing.lock().entry(link.hub().clone()).or_default().insert(key);
+            }
             return Ok(None);
         }
         let id = (link.hub().clone(), scope.to_owned());

@@ -102,6 +102,7 @@ pub fn fixtures() -> Fixtures {
             reason: "the fastctx block differs from the recorded bytes".into(),
         }),
         workbench: true,
+        program_ready: None,
         ledger: Some(LedgerWeek {
             codex_base: Some(fastctx_types::usage::Usd(2_200_000_000)),
             total: Some(fastctx_types::logins::WeekEstimate {
@@ -179,6 +180,7 @@ pub fn fixtures() -> Fixtures {
         }),
         drift: None,
         workbench: false,
+        program_ready: None,
         // Past the whole login's line: held there.
         ledger: Some(LedgerWeek {
             codex_base: None,
@@ -244,6 +246,7 @@ pub fn fixtures() -> Fixtures {
             limit: OutputLimit { location: "config.toml".into(), current: 1000, requested: 26000 },
         }),
         workbench: false,
+        program_ready: None,
         ledger: None,
         mine: None,
         pauses: Vec::new(),
@@ -254,6 +257,7 @@ pub fn fixtures() -> Fixtures {
         background_codex: false,
         codex_providers: false,
         memory_dream: false,
+        task_handoff: false,
         machine: machine.clone(),
         by_login: true,
         scan: Some(Scan {
@@ -354,6 +358,7 @@ pub fn fixtures() -> Fixtures {
                     change: None,
                     drift: None,
                     workbench: false,
+                    program_ready: None,
                     ledger: None,
                     mine: None,
                     pauses: Vec::new(),
@@ -402,6 +407,7 @@ pub fn fixtures() -> Fixtures {
         background_codex: false,
         codex_providers: false,
         memory_dream: false,
+        task_handoff: false,
         machine: "laptop".parse().unwrap(),
         scan: Some(Scan {
             started_at: at,

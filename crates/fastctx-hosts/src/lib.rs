@@ -16,5 +16,6 @@ pub mod history_identity;
 pub mod image_digest;
 pub mod image_record;
 pub mod inventory;
+pub mod search_path;
 pub mod stdio_rpc;
 pub mod world_tools;

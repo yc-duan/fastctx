@@ -75,6 +75,7 @@ import { Steady } from "./steady";
 import type { Store } from "./store";
 import type { FocusWords, NewTalkWords } from "./words";
 import { composing } from "../typing";
+import { sends } from "../send-key";
 import { limitComposerInput } from "../conversation/composer/limit";
 import { attachText, showTextNotice } from "../conversation/text-attachment";
 import { enText, zhText } from "../conversation/text-words";
@@ -233,7 +234,7 @@ export class NewTalk {
           <div class="composer-menus"><div class="talk-pop" role="dialog" hidden></div></div>
           <div class="talk-context"></div>
           <div class="composer-tray"></div>
-          <textarea rows="1" enterkeyhint="send"></textarea>
+          <textarea rows="1" enterkeyhint="enter"></textarea>
           <p class="composer-text-note" role="status" hidden></p>
           <div class="composer-row">
             <div class="composer-tools"><button class="icon-button composer-attach" type="button" hidden></button><input class="composer-pick" type="file" multiple hidden><input class="composer-shot" type="file" accept="image/*" capture="environment" hidden><button class="composer-chip" type="button" hidden></button></div>
@@ -307,9 +308,9 @@ export class NewTalk {
       this.drawStart();
     });
     this.input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.shiftKey && !composing(event) && !coarse()) {
+      if (sends(event)) {
         event.preventDefault();
-        void this.submit();
+        if (!event.repeat) void this.submit();
       }
     });
     if (options.attach) this.attaching(options.attach);

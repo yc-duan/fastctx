@@ -81,6 +81,9 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         collaboration_watch: true,
         timer_pages: true,
         file_changes: true,
+        timeline_usage: true,
+        computer_use: true,
+        prepare_media: true,
         machine: node.machine(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         node_lifetime: Some(Box::new(node.lifetime.clone())),
@@ -1410,6 +1413,16 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
     match call {
         call if crate::record_changes::handles(&call) => crate::record_changes::local(node, peer, call).await,
         call if crate::record_writes::handles(&call) => crate::record_writes::local(node, peer, call).await,
+        Call::Desktop { resident, machine, request } => {
+            users_voice(node, peer)?;
+            crate::desktop::user(node, resident, machine, request).await.map(|answer| Reply::Desktop(Box::new(answer)))
+        }
+        Call::UseDesktop { resident, turn, machine, action } => {
+            present(node, &resident)?;
+            crate::desktop::perform(node, peer, resident, turn, machine, action)
+                .await
+                .map(|answer| Reply::Desktop(Box::new(answer)))
+        }
         Call::Goal { resident, machine, account, request } => {
             use crate::town::voice::{Of, may};
             // A goal is read where its conversation may be acted on, and set
@@ -1514,9 +1527,18 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             }
             Ok(Reply::Arrived(whereabouts))
         }
-        Call::ReadMedia { resident, source, selection } => {
+        Call::PrepareMedia { resident, turn, reference } => {
             present(node, &resident)?;
-            crate::media::read(node, peer, resident, source, *selection).await.map(Reply::Media)
+            crate::media::prepare::file(node, peer, resident, turn, reference).await.map(Reply::MediaPrepared)
+        }
+        Call::ReadMedia { resident, item, source, selection } => {
+            present(node, &resident)?;
+            let page = crate::media::read(node, peer, resident.clone(), source, *selection).await?;
+            let page = match item {
+                Some(item) => crate::attachments::frames::retain(node, &resident, &item, page).await,
+                None => page,
+            };
+            Ok(Reply::Media(page))
         }
         Call::Run { resident, request, node: target, call_id, .. } => {
             let town = town_of(node, &resident)?;
@@ -1526,6 +1548,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 None => crate::antigravity::calls::run_call(node, &resident, &request).await?,
             };
             let reply = run(node, resident.clone(), town, request, target, call_id.as_deref()).await?;
+            crate::attachment_files::job_picture::remember(&resident, &reply);
             Ok(Reply::Run(reply))
         }
         Call::StoreRunFacts { resident, call_id, facts } => {
@@ -1953,6 +1976,11 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                     };
                     crate::town::voice::may(node, peer, of)?;
                     choices.account = crate::town::voice::opening(node, &caller, choices.account.take())?;
+                    let (source, _) = node
+                        .residents
+                        .about(&address.resident)
+                        .ok_or_else(|| crate::forget::gone(node, &address.resident))?;
+                    choices.private_chat |= source.private_chat;
                     format!(
                         "These words are from the conversation {} on {}, which opened this one; the user did not type them.\n\n{text}",
                         address.resident, address.machine
@@ -2154,6 +2182,12 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
         Call::Collect { .. } | Call::Taken { .. } => Err(Failure::new("this is asked on a session's own connection")),
         Call::Wait { .. } => Err(Failure::new("a wait is asked on a command's own connection")),
         Call::Ask { resident, label, prompt, callee, login } => {
+            if matches!(peer, Peer::Command { .. })
+                && let Caller::Resident(caller) = caller::of(node, peer)?
+                && (!node.is_me(&caller.machine) || caller.resident != resident)
+            {
+                return Err(Failure::refused("a conversation cannot request work on behalf of another conversation"));
+            }
             present(node, &resident)?;
             crate::talk::submission::ask(node, resident, label, prompt, callee, login)
                 .await
@@ -2975,7 +3009,14 @@ pub async fn who_here(
         crate::who::who(&world, &machine, reading.residents.everyone(), former, all, place.as_ref())
     })
     .await?;
+    crate::goals::roster::attach(node, &mut reply.residents);
+    let queued = crate::turn_slots::queued(node);
     for resident in &mut reply.residents {
+        resident.turn_queued = resident.now.as_ref().is_some_and(|now| now.turn.is_none() && !now.waiting_for_user)
+            && resident.removed.is_none()
+            && resident.sealed.is_none()
+            && resident.stopped.is_none()
+            && queued.contains(&resident.about.id);
         resident.benched = resident.about.world_managed()
             && !resident.in_progress()
             && !crate::logins::workbench::drives(node, &resident.about);

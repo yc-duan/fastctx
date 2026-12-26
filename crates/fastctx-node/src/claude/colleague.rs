@@ -79,7 +79,7 @@ pub(crate) async fn born(
         }
     };
     let options = fastctx_types::agents::SessionOptions {
-        private_chat: false,
+        private_chat: started.private_chat.unwrap_or(true),
         mcp_off: Default::default(),
         reasoning_effort: offering.effort_for(&model, started.callee.effort.clone()),
         model: Some(model),
@@ -96,7 +96,8 @@ pub(crate) async fn born(
         node.log.line(format_args!("starting {id} where its requester works: {}", error.message));
     }
     let origin = Origin::Colleague { asked_by: asker.clone(), label };
-    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone(), agent.as_str(), home.as_deref());
+    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone(), agent.as_str(), home.as_deref())
+        .private_chat(options.private_chat);
     crate::profile::session::ready(node, &acting).await?;
     // A login assisting another account starts without the browser of this
     // machine, as kept now.
@@ -109,7 +110,7 @@ pub(crate) async fn born(
     let about = About {
         side: false,
         forked_from: None,
-        private_chat: false,
+        private_chat: options.private_chat,
         mcp_off: Default::default(),
         idle_compaction: Default::default(),
         id: id.clone(),

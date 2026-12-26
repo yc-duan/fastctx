@@ -355,6 +355,8 @@ async fn greet(inner: &Arc<Inner>, upstream: &Upstream, dialed: dial::Dialed) ->
             versions: true,
             version_parts: true,
             codex_budgets: computer,
+            desktop_target: computer.then_some(cfg!(windows)),
+            task_handoff: computer,
             due: true,
             project_deletes: true,
             project_entry: true,
@@ -598,7 +600,6 @@ async fn connected(
             if inner.connection.lock().as_ref().is_none_or(|current| current.generation != generation) {
                 return;
             }
-            inner.node.directory_changed();
             let _ = view_ready.send(true);
             // Records may have changed while disconnected even when the directory
             // itself is identical. Readers reconcile once this view is current.

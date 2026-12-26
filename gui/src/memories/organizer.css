@@ -81,8 +81,20 @@
   align-items: start;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
 }
+.mem-fields .choice-field[name="login"] > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
 .mem-login-info { grid-column: 1/-1; }
 .mem-login-info:empty { display: none; }
+.mem-login-info .mem-handoff {
+  margin: 0;
+  padding-inline-start: 0.8em;
+  border-inline-start: 2px solid var(--accent);
+  line-height: 1.55;
+  color: var(--text);
+}
 .mem-path summary {
   display: flex;
   align-items: center;

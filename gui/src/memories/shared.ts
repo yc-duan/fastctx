@@ -49,6 +49,8 @@ export function reason(error: unknown, t: Words): string {
   if (/directory changed|Collection changed/i.test(msg)) return t("目录已变化，请刷新后重试。", "The directory changed. Refresh and try again.");
   if (/assignment changed/i.test(msg)) return t("配置已在别处更新，请重新打开后核对。", "These settings changed elsewhere. Reopen to check them.");
   if (/changed elsewhere/i.test(msg)) return t("记忆已在别处更新。请保留草稿，重新打开后核对。", "Memories changed elsewhere. Keep your draft and reopen to compare.");
+  if (/no free turn slots/i.test(msg)) return t("登录正在忙，空出名额后会重试。", "This login is busy. The task will retry when a slot is free.");
+  if (/selected workbench login or its permission/i.test(msg)) return t("登录或授权已变更。请重新选择。", "The login or its permission has changed. Select it again.");
   if (/private device|private computer/.test(msg)) return t("请使用登录此账号且没有整机共享的自有设备。", "Choose your own signed-in device without whole-machine sharing.");
   if (/update the hub|unknown variant|not supported/i.test(msg)) return t("请更新中枢和运行智能体的电脑。", "Update the hub and the computer running the agent.");
   if (/project is no longer|project has changed/i.test(msg)) return t("此项目已不可用。", "This project is no longer available.");

@@ -150,8 +150,13 @@ fn state(content: &Content, encoded: Vec<u8>) -> Result<State, Failure> {
     let object = content.objects().put(&encoded).map_err(failure)?;
     let mut body = vec![OVERSIZED];
     body.extend_from_slice(
-        &serde_json::to_vec(&serde_json::json!({ "bytes": encoded.len(), "slim": super::preview::preview(&event), "likeness": identity::likeness(&event, &encoded) }))
-            .map_err(failure)?,
+        &serde_json::to_vec(&serde_json::json!({
+            "bytes": encoded.len(),
+            "slim": super::preview::preview(&event),
+            "text_bytes": fastctx_client::timeline_usage::text_bytes(&event),
+            "likeness": identity::likeness(&event, &encoded)
+        }))
+        .map_err(failure)?,
     );
     Ok(State::Is { body, objects: vec![object] })
 }

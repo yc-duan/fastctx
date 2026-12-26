@@ -14,6 +14,7 @@ import type { Forgetting, Managed, Management } from "../world/management";
 import type { ResidentNow } from "../world/world";
 import { titleOf } from "../world/names";
 import { signal } from "./signals";
+import { TalkPins } from "./talk-pins";
 import type { TalkMenuWords } from "./talk-menu-words";
 import { addressOf, letGo } from "./store";
 
@@ -56,6 +57,12 @@ function sameChoice(one: IdleChoice, other: IdleChoice): boolean {
 export class TalkActs {
   /** Moves whenever what is shown of a conversation changed here. */
   readonly changed = signal(0);
+  readonly pins = new TalkPins(() => this.changed.update((n) => n + 1));
+
+  pin(r: ResidentNow, on: boolean): void {
+    this.pins.change(r, on);
+    this.options.say(on ? this.options.words.didPin : this.options.words.didUnpin, { undo: this.pins.action(r, !on) });
+  }
   private readonly shown = new Map<string, Shown>();
   /** Each conversation's acts, one after another. */
   private readonly chains = new Map<string, Promise<void>>();
@@ -117,8 +124,18 @@ export class TalkActs {
   archive(r: ResidentNow): void {
     const name = this.nameOf(r);
     this.show(r, { archived: true });
-    this.options.say(this.options.words.archivedSaid(name), { undo: () => this.restore(r, true) });
-    this.manageAs(r, { do: "remove" }, "archived", this.options.words.notArchived);
+    const pinned = this.pins.has(r);
+    const release = this.pins.action(r, false);
+    const bringBack = this.pins.action(r, true);
+    let cancelled = false;
+    this.options.say(this.options.words.archivedSaid(name), { undo: () => {
+      cancelled = true;
+      this.restore(r, true);
+      if (pinned) bringBack();
+    } });
+    this.manageAs(r, { do: "remove" }, "archived", this.options.words.notArchived, () => {
+      if (!cancelled) release();
+    });
   }
 
   /** `quiet` when undoing an archiving just said. */
@@ -161,11 +178,13 @@ export class TalkActs {
 
   /** Resolves only when the World has acknowledged or durably queued the request. */
   deleteConfirmed(r:ResidentNow,announced=false):Promise<Forgetting>{
+    const releasePin = this.pins.action(r, false);
     this.show(r, { deleting: true });
     const address=addressOf(r);
     return this.chain(address,async()=>{
       try{
         const outcome=await within(this.options.forget(address));
+        releasePin();
         letGo(address);
         if(outcome==="queued"&&!announced)this.options.say(this.options.words.deleteAway(address.machine));
         return outcome;
@@ -194,13 +213,14 @@ export class TalkActs {
 
   /** A management act, its part let go of with why when any stage of it
    *  was not done. */
-  private manageAs(r: ResidentNow, action: Management, part: keyof Shown, refused: string): void {
+  private manageAs(r: ResidentNow, action: Management, part: keyof Shown, refused: string, confirmed?: () => void): void {
     const address = addressOf(r);
     this.chain(address, async () => {
       try {
         const managed = await within(this.options.manage(address, action));
         const undone = managed.steps.filter((step) => step.outcome === "failed");
         if (undone.length) this.undo(address, part, refused, undone.map((step) => step.detail).join("\n"));
+        else confirmed?.();
       } catch (error) {
         this.undo(address, part, this.notDone(error, refused), String(error instanceof Error ? error.message : error));
       }

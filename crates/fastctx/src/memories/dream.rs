@@ -3,27 +3,21 @@
 use anyhow::{Result, bail};
 use fastctx_client::{World, memories::request};
 use fastctx_types::{
-    AccountName, HubName, MachineName,
+    AccountName, HubName,
     memories::{
         Action, Answer, Overview,
         dream::{Calendar, Change},
     },
 };
-use std::path::PathBuf;
 
 #[derive(clap::Subcommand)]
 pub(super) enum Command {
     /// Show the schedule, running consolidation and last result.
     Status,
-    /// Enable Dream using one of the private workbench logins.
+    /// Enable Dream using an available workbench login.
     Configure {
-        machine: MachineName,
-        #[arg(long)]
-        home: PathBuf,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        effort: Option<String>,
+        #[command(flatten)]
+        login: crate::task_login::Login,
         /// Day interval in the selected time zone.
         #[arg(long, default_value_t = 7)]
         every: u16,
@@ -61,7 +55,7 @@ pub(super) async fn manage(
         Command::Off => Change::Enable { on: false },
         Command::Run => Change::Request,
         Command::Cancel => Change::Cancel,
-        Command::Configure { machine, home, model, effort, every, at, zone } => {
+        Command::Configure { login, every, at, zone } => {
             let (h, m) = at.split_once(':').ok_or_else(|| anyhow::anyhow!("use HH:MM"))?;
             let (hour, minute) = (h.parse::<u16>()?, m.parse::<u16>()?);
             anyhow::ensure!(hour < 24 && minute < 60, "use a time between 00:00 and 23:59");
@@ -72,11 +66,7 @@ pub(super) async fn manage(
             let Answer::Logins { choices } = request(world, hub, user, Action::Logins).await? else {
                 bail!("missing logins")
             };
-            let choice = choices
-                .into_iter()
-                .find(|c| c.runner.machine == machine && c.runner.dir == home)
-                .ok_or_else(|| anyhow::anyhow!("choose an online private workbench login"))?;
-            let runner = choice.select(model, effort).map_err(anyhow::Error::msg)?;
+            let runner = login.select(choices)?;
             Change::Configure { runner, calendar }
         }
     };

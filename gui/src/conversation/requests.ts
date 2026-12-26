@@ -74,7 +74,9 @@ export class Requests {
     const last = field(usage, "last");
     const input = count(last, "inputTokens");
     const cached = count(last, "cachedInputTokens");
-    if (total === null || input === null || cached === null) return;
+    if (!total || input === null || cached === null) return;
+    // Compaction may send only a context estimate in last.totalTokens.
+    if (!input && !count(last, "outputTokens")) return;
     const key = `codex:${total}`;
     if (this.byKey.has(key)) return;
     // Codex counts what the cache served, and any it wrote, within its input.

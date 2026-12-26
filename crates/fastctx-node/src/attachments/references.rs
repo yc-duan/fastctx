@@ -111,9 +111,16 @@ pub(crate) fn listed(node: &Node, resident: &ResidentId) -> Result<Vec<Attachmen
 }
 
 #[derive(Default)]
-pub(crate) struct Inherited(Vec<(fastctx_types::NoticeId, Vec<Attachment>)>);
+pub(crate) struct Inherited {
+    deliveries: Vec<(fastctx_types::NoticeId, Vec<Attachment>)>,
+}
 
 impl Inherited {
+    /// Generated files were received under their own delivery identities.
+    pub(crate) fn generated(&mut self, file: Attachment) {
+        self.deliveries.push((file.id.clone(), vec![file]));
+    }
+
     pub(crate) fn observe(&mut self, node: &Node, parent: &ResidentId, event: fastctx_types::session::SessionEvent) {
         use fastctx_types::session::{Happened, attachments::restore};
         let receipts = super::delivered::of(node, parent);
@@ -121,13 +128,13 @@ impl Inherited {
             if let Happened::Heard { delivery: Some(id), message: Some(message), .. } = restored.happened
                 && !message.attachments.is_empty()
             {
-                self.0.push((id, message.attachments));
+                self.deliveries.push((id, message.attachments));
             }
         }
     }
 
     pub(crate) fn keep(self, node: &Node, parent: &ResidentId, child: &ResidentId) -> Result<(), Failure> {
-        keep_deliveries(node, parent, child, self.0)
+        keep_deliveries(node, parent, child, self.deliveries)
     }
 }
 
@@ -161,7 +168,7 @@ fn keep_deliveries(
     super::delivered::inherit(&node.world.conversation(child), deliveries).map_err(failure)
 }
 
-fn keep_inherited(
+pub(super) fn keep_inherited(
     node: &Node,
     parent: &ResidentId,
     child: &ResidentId,

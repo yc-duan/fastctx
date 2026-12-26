@@ -69,6 +69,7 @@ fn hub_streams_go_on_after_a_key_rotation() {
         paths: None,
         strain: None,
         workbench: None,
+        desktop_target: None,
         settled: None,
         numbers: None,
     });

@@ -18,8 +18,16 @@
   .side-begin:is(:hover, :focus-visible) kbd { display: block; }
 }
 .sidebar .sidebar-places {
-  padding-block-end: var(--space-5);
   scroll-padding: var(--space-3);
+}
+
+/* Keep the last row clear of the fixed footer even when a scroll view
+   doesn't include its trailing padding in the scrollable extent. */
+.sidebar-places::after {
+  content: "";
+  display: block;
+  height: var(--space-5);
+  pointer-events: none;
 }
 .sidebar .sidebar-group {
   margin-top: var(--space-4);

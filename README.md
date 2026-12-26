@@ -166,7 +166,9 @@ Long commands can run in the background. The agent can continue when they finish
 
 - **Projects** group conversations, instructions and folders across machines. Code stays in its original directories. Keep using Git to merge changes.
 - **Plans and goals** let you review progress and change direction. Use the flag by the input or type `/goal` to set a goal. Pause or resume it when needed. Plan summaries and goal reviews are separate options in conversation settings.
-- **Model collaboration** lets one conversation ask another agent to investigate a question or check a result. Follow each agent’s work, see where it ran and check usage by login.
+- **Model collaboration** groups delegated agents under the conversation that started them. Find an agent by task, open its conversation or review its plan and goal. Delegated agents follow the same memory rules as regular conversations, inherit the original privacy setting and cannot delegate further.
+- **Computer Use** lets Codex choose among your eligible Windows PCs and operate apps in the foreground. This requires the ChatGPT desktop app running and signed in with Any App enabled and Windows unlocked. Eligible PCs are enabled by default; app names, window titles and screen contents may reach the model. Open **Computer Use** in a Codex conversation to turn a PC off for all your conversations, or press `Ctrl+Alt+F9` on that PC during use.
+- **Send shortcuts** in Settings let you choose between `Enter` and `Ctrl+Enter` (`⌘+Enter` on macOS). In the second mode, `Enter` inserts a new line. The terminal UI also accepts `Ctrl+S` in this mode.
 - **Activity** groups changes by machine or conversation. Fastctx records writes and copies through its file tools. Changes by other programs appear when Fastctx can compare them in a relevant Git repository.
 - **Memory** is off by default. When enabled, it keeps personal and project topics in Markdown. Locate them with `fastctx memory files`, search with `rg` or edit them directly. Choose an organizer per project. Optional Dream sessions periodically review existing entries.
 

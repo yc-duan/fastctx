@@ -7,7 +7,6 @@ use crate::memories::{
     bridge::Inbox,
     organize::{Archive, Directory},
 };
-use fastctx_hosts::codex::background::ArchiveTools;
 use fastctx_types::memories::dream::{LEASE_SECONDS, RENEW_SECONDS, Run, Schedule, Update};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
@@ -59,7 +58,7 @@ pub(super) async fn run(node: &Arc<Node>, library: &Arc<Library>, schedule: &Sch
                 if let Some(v)=view.version{version=v;}
             }
             _=pulse.tick()=>{
-                if !crate::background::available(node,&schedule.runner) {break Err("Dream's workbench login closed".into());}
+                if !crate::background::available(node,library.account(),&schedule.runner) {break Err("Dream's workbench login closed".into());}
                 let action=Update::Renew{id:id.clone(),revised:counts.revised.load(Ordering::Relaxed),removed:counts.removed.load(Ordering::Relaxed)};
                 let Ok(next)=write(library,Some(version),action).await else{return;};
                 version=next;
@@ -89,19 +88,12 @@ async fn work(
     counts: &Counts,
 ) -> Result<(), String> {
     let runner = &schedule.runner;
-    if !crate::background::available(node, runner) {
+    if !crate::background::available(node, library.account(), runner) {
         return Err("Dream's workbench login is not available".into());
     }
-    let mut session = Background::open(
-        node,
-        library.account(),
-        runner,
-        "dream",
-        include_str!("instructions.txt"),
-        Some(ArchiveTools { binary: &node.fastctx, root: &node.root, grant: key, dream: true }),
-        None,
-    )
-    .await?;
+    let mut session =
+        Background::open(node, library.account(), runner, fastctx_types::background::Job::Dream, Some(key), None)
+            .await?;
     let mut tools = Inbox::bind(library, key);
     let mut archive = Archive::load(library, None).await?;
     archive.dream = Some(run.id.clone());
@@ -112,7 +104,7 @@ async fn work(
     initial["task"] = json!("Review and consolidate all memory archives. Use read({archives:true}) for the projects.");
     initial["event"] = json!("dream");
     input = initial.to_string();
-    let mut turn = session.start(&input, None).await?;
+    let mut turn = session.start(&input).await?;
     let answer = loop {
         tokio::select! {
             result=turn.finish()=>break result?,
@@ -124,7 +116,7 @@ async fn work(
             received=tools.receive.recv()=>{
                 let Some(call)=received else{return Err("Dream's tools closed".into())};
                 if !library.current(node) || !library.dream.authorized(&run.id) || !here(library,schedule)
-                    || !crate::background::available(node,runner) {
+                    || !crate::background::available(node,library.account(),runner) {
                     return Err("Dream's permission changed".into());
                 }
                 let answer=if call.name=="select_archive" {

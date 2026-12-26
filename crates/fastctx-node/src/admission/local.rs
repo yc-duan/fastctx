@@ -118,7 +118,8 @@ fn askers(node: &Node, acting: &Acting) -> Vec<(Arc<Link>, Asker)> {
 fn reached<'a>(node: &Node, call: &'a Call) -> Option<&'a ResidentId> {
     let here = |machine: Option<&fastctx_types::access::Written>| machine.is_none_or(|machine| node.is_here(machine));
     match call {
-        Call::Collaboration { resident, machine }
+        Call::Desktop { resident, machine, .. }
+        | Call::Collaboration { resident, machine }
         | Call::Talk { to: resident, machine, .. }
         | Call::Message { to: resident, machine, .. }
         | Call::Watch { resident, machine, .. }
@@ -136,7 +137,9 @@ fn reached<'a>(node: &Node, call: &'a Call) -> Option<&'a ResidentId> {
         }
         Call::Timeline { machine, request } if here(machine.as_ref()) => Some(request.resident()),
         Call::Forget { resident, machine } if node.is_here(machine) => Some(resident),
-        Call::Attach { resident }
+        Call::UseDesktop { resident, .. }
+        | Call::PrepareMedia { resident, .. }
+        | Call::Attach { resident }
         | Call::HoldHost { resident }
         | Call::TurnEvidence { resident, .. }
         | Call::CompactBetweenTurns { resident } => Some(resident),

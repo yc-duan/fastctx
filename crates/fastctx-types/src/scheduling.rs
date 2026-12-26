@@ -15,7 +15,8 @@ impl RemoteCall {
             Self::CollectOutput { capture } => Some(format!("{}@{from}", capture.resident)),
             Self::MemorySource { request } => Some(request.resident().to_string()),
             Self::Timeline { request } => Some(request.resident().to_string()),
-            Self::Composer { resident, .. }
+            Self::Desktop { resident, .. }
+            | Self::Composer { resident, .. }
             | Self::Plan { resident, .. }
             | Self::Collaboration { resident, .. }
             | Self::Goal { resident, .. }
@@ -30,7 +31,8 @@ impl RemoteCall {
             | Self::ItemDetail { resident, .. }
             | Self::AgentActivity { resident, .. }
             | Self::Talk { to: resident, .. } => Some(resident.to_string()),
-            Self::Run { resident, .. }
+            Self::DesktopWork { resident, .. }
+            | Self::Run { resident, .. }
             | Self::WordsCame { resident }
             | Self::TurnInterrupted { resident, .. }
             | Self::Forget { resident, .. }

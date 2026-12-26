@@ -18,7 +18,7 @@ import { give, glides, settle } from "../app/room";
 import { makeGrip } from "../app/grip";
 import { glyph } from "../conversation/glyphs";
 import type { Address } from "../world/wire";
-import { ALONE, PULLS, firstFiles, onBack, pullOut, putBack, standAs } from "./board";
+import { ALONE, PULLS, firstFiles, pullOut, putBack, standAs } from "./board";
 import { SidePane, type Dock, type Tab } from "./pane";
 import type { PartsFrame, SideParts } from "./parts";
 import { followSide } from "./pull";
@@ -145,15 +145,6 @@ export class SideFrame implements PartsFrame {
       out: PULLS ? () => this.pullOut() : undefined,
       back: ALONE ? () => this.putBack() : undefined,
     });
-    // A board put back into the desk: the side opens beside its
-    // conversation, where that is the one in focus, with the files it had.
-    if (PULLS)
-      onBack((of, files) => {
-        const parts = this.parts;
-        if (!parts || !of(parts.self)) return;
-        if (!this.pane.open) this.pane.show(parts.firstPart());
-        parts.reopen(files);
-      });
     this.split = document.createElement("div");
     this.split.className = "sp-split";
     this.split.append(main, this.pane.element);
@@ -238,6 +229,7 @@ export class SideFrame implements PartsFrame {
     this.historyMark.title = mark ?? "";
     this.historyMark.setAttribute("aria-label", mark ?? "");
     this.pane.use(parts);
+    parts?.resumeFiles();
     this.drawSwitch();
     parts?.seen(this.pane.visible);
     if (parts && !this.reopened) {
@@ -252,7 +244,7 @@ export class SideFrame implements PartsFrame {
           standAs(
             parts.self,
             (file) => parts.reopen([file]),
-            () => this.putBack(),
+            () => parts.returning(),
           );
           parts.reopen(firstFiles());
         } else if (!kept(OPEN_KEPT) || this.placed === "over") return;
@@ -291,7 +283,7 @@ export class SideFrame implements PartsFrame {
   private putBack(): void {
     const parts = this.parts;
     if (!parts) return;
-    putBack(parts.self, parts.filesOpen());
+    putBack(parts.self, parts.returning());
   }
 
   restate(): void {
@@ -303,7 +295,12 @@ export class SideFrame implements PartsFrame {
     return this.placed === "over";
   }
 
+  uncover(): void {
+    if (this.lying && !ALONE) this.pane.close();
+  }
+
   beside(address: Address): void {
+    this.uncover();
     this.seams.beside(address);
   }
 

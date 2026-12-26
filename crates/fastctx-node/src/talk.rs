@@ -317,7 +317,11 @@ async fn opening(
         return Ok((Some(lease), Opening { pieces, events, slim: None }));
     }
     if live_only {
+        let was_viewed = node.watchers.viewed(resident);
         let (events, pending) = subscribe(node, resident)?;
+        if !was_viewed {
+            crate::timeline::first_viewer(node, resident);
+        }
         let mut pieces: Vec<_> = pending
             .into_iter()
             .filter_map(|event| likeness::watched(event, None, None, true))
@@ -993,8 +997,8 @@ struct Told {
 }
 
 /// What a `Watched::Now` told: whether it works, its turn, the words kept,
-/// the turn stopped.
-type NowTold = (bool, Option<String>, Vec<fastctx_types::session::KeptWords>, Option<String>);
+/// the turn stopped, and the revision of any temporary desktop grant.
+type NowTold = (bool, Option<String>, Vec<fastctx_types::session::KeptWords>, Option<String>, Option<u32>);
 
 impl Told {
     fn new(node: &Node, resident: &ResidentId, asked: bool) -> Self {
@@ -1026,7 +1030,7 @@ impl Told {
             let unsettled = self
                 .last
                 .as_ref()
-                .is_some_and(|(busy, _, kept, _)| *busy || kept.iter().any(|input| input.undelivered.is_none()));
+                .is_some_and(|(busy, _, kept, _, _)| *busy || kept.iter().any(|input| input.undelivered.is_none()));
             let again =
                 async { if unsettled { tokio::time::sleep(LOOK_AGAIN).await } else { std::future::pending().await } };
             let others = self.others;
@@ -1080,14 +1084,14 @@ impl Told {
             }
         };
         let halted = crate::composer::stopped_turn(node, &self.resident).filter(|halted| turn.as_ref() == Some(halted));
-        let state = (busy, turn, kept, halted);
+        let state = (busy, turn, kept, halted, node.desktop.revision(&self.resident));
         self.due = false;
         if self.last.as_ref() == Some(&state) {
             return None;
         }
         self.last = Some(state.clone());
-        let (busy, turn, kept, halted) = state;
-        Some(Watched::Now { busy, turn, kept, halted })
+        let (busy, turn, kept, halted, computer_revision) = state;
+        Some(Watched::Now { busy, turn, kept, halted, computer_use: computer_revision.is_some(), computer_revision })
     }
 }
 
@@ -1668,6 +1672,7 @@ async fn stop_turn_as(
                 .await
                 .map_err(|error| Failure::new(format!("recording why the turn is stopped: {error}")))?;
         }
+        crate::desktop::retire(node, resident);
         // What its run calls wait for stops at once, here and on the machines
         // it works on, not once its host has ended the turn.
         node.raise_for(&node.interrupts, &node.machine(), resident);

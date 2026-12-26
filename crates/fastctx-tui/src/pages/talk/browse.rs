@@ -114,6 +114,16 @@ impl TalkPage {
                 (!said.trim().is_empty()).then_some(said)
             }
             Seen::Command { row, .. } => commands::said(row).map(str::to_string),
+            Seen::Generated { files } => {
+                let ids = files
+                    .iter()
+                    .filter_map(|f| match &f.source {
+                        fastctx_types::attachments::AttachmentSource::Upload(a) => Some(a.id.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                (!ids.is_empty()).then(|| ids.join("\n"))
+            }
             Seen::Ended { .. } | Seen::Other => None,
         }
     }
@@ -121,7 +131,7 @@ impl TalkPage {
     /// Whether the item at `index` has files or pictures to look at.
     fn has_things(&self, index: usize) -> bool {
         match self.transcript.seen(index) {
-            Seen::Heard { files, .. } => !files.is_empty(),
+            Seen::Heard { files, .. } | Seen::Generated { files } => !files.is_empty(),
             Seen::Tool { tool, .. } => {
                 tool.output.iter().any(|part| matches!(part, Content::Image { .. } | Content::ImageRef { .. }))
             }
@@ -133,7 +143,7 @@ impl TalkPage {
     /// with words, or the pictures a tool gave back.
     fn things(&self, index: usize) -> Vec<Thing> {
         match self.transcript.seen(index) {
-            Seen::Heard { files, .. } => files
+            Seen::Heard { files, .. } | Seen::Generated { files } => files
                 .iter()
                 .map(|file| Thing {
                     held: Held::Attachment(file.source.clone()),

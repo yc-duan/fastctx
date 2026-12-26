@@ -73,8 +73,8 @@ pub(crate) fn matches_home(
     })
 }
 
-/// Listing before a session has called a tool uses only its login, without
-/// creating a resident. A World-started resident's recorded identity wins.
+/// Tool listing uses a managed conversation's own account and login, even
+/// when its host lists tools once, before the first turn is published.
 pub(crate) async fn choices(
     node: &Arc<Node>,
     resident: Option<&ResidentId>,
@@ -94,31 +94,38 @@ fn choices_now(
     if !OFFERED {
         return Ok(None);
     }
-    let about = resident.and_then(|id| node.residents.about(id).map(|(about, _)| about));
-    // Only a conversation the World holds asks colleagues: a session the
-    // user opened outside Fastctx is given `run` and nothing more
-    // (`world-layers.md`).
-    if !about.as_ref().is_some_and(|about| about.world_managed()) {
-        return Ok(None);
-    }
-    let was_started = resident.map(|id| started(node, id)).transpose()?.flatten().is_some();
-    if about.as_ref().is_some_and(|about| matches!(about.origin, Origin::Colleague { .. })) || was_started {
-        return Ok(None);
-    }
-    let recorded = about.as_ref().map(|about| Caller { agent: about.host.agent.clone(), home: about.home.clone() });
-    let login = match &about {
-        Some(about) if about.world_started => recorded.as_ref(),
-        _ => login,
+    let Some(id) = resident else { return Ok(None) };
+    let (login, acting, messaging_only, private_chat) = match node.residents.about(id) {
+        Some((about, _)) if about.world_managed() => {
+            let caller = if about.world_started {
+                Caller { agent: about.host.agent, home: about.home }
+            } else {
+                let Some(hint) = login else { return Ok(None) };
+                if about.host.agent != hint.agent {
+                    return Err(Failure::not_run("the calling login does not match this session's agent"));
+                }
+                hint.clone()
+            };
+            let colleague = matches!(about.origin, Origin::Colleague { .. }) || about.callee.is_some();
+            (caller, about.acting, colleague, Some(about.private_chat))
+        }
+        Some(_) => return Ok(None),
+        None => {
+            // A listing may precede the resident record. Never infer identity
+            // from a tool adapter alone; the node must be starting this id.
+            let Some((acting, agent, home)) = crate::here::born_in(node, id) else { return Ok(None) };
+            let Some(origin) = crate::here::birth_origin(node, id) else { return Ok(None) };
+            if !crate::logins::workbench::is_open(node, &acting, &agent, home.as_deref()) {
+                return Ok(None);
+            }
+            let agent = AgentName::try_from(agent.as_str()).map_err(|error| Failure::not_run(error.to_string()))?;
+            (Caller { agent, home }, acting, matches!(origin, Origin::Colleague { .. }), None)
+        }
     };
-    let Some(login) = login else { return Ok(None) };
-    if about.as_ref().is_some_and(|about| about.host.agent != login.agent) {
-        return Err(Failure::not_run("the calling login does not match this session's agent"));
-    }
+    let messaging_only = messaging_only || started(node, id)?.is_some();
     if !node.connected_anywhere() {
-        return own(node, login);
+        return if messaging_only { Ok(None) } else { own(node, &login) };
     }
-    // A session whose account is unknown is offered no account's colleagues.
-    let Some(acting) = resident.and_then(|id| crate::here::acting(node, id)) else { return Ok(None) };
     let mut applies = Vec::new();
     for link in node.links() {
         let view = link.view();
@@ -148,6 +155,19 @@ fn choices_now(
     }
     if applies.is_empty() {
         return Ok(None);
+    }
+    // Caller settings also authorize messages to existing conversations.
+    // An agent that was itself requested never gets a set of callees.
+    if messaging_only {
+        let accounts = applies
+            .into_iter()
+            .map(|item| HubAccount { hub: item.link.membership().id.clone(), account: item.account })
+            .collect();
+        return Ok(Some(Choices {
+            offered: Offered { callees: Vec::new(), prompt: String::new(), at_once: None },
+            candidates: Vec::new(),
+            acting: Acting::Accounts { accounts },
+        }));
     }
     applies.sort_by_key(|item| (item.link.hub_name(), item.account.clone()));
     for i in 0..applies.len() {
@@ -180,7 +200,7 @@ fn choices_now(
             candidates.push(Candidate {
                 shown,
                 whose: Whose::Account { link: item.link.clone(), account: item.account.clone() },
-                started: Started { callee: callee.clone(), rules: item.collab.rules.clone() },
+                started: Started { callee: callee.clone(), rules: item.collab.rules.clone(), private_chat },
             });
         }
     }
@@ -232,7 +252,7 @@ fn own(node: &Node, login: &Caller) -> Result<Option<Choices>, Failure> {
         candidates.push(Candidate {
             shown: callee.name.clone(),
             whose: Whose::Computer,
-            started: Started { callee, rules: collab.rules.clone() },
+            started: Started { callee, rules: collab.rules.clone(), private_chat: None },
         });
     }
     let at_once = fastctx_types::collab::AtOnce::most_in_all(collab.at_once);
@@ -244,19 +264,7 @@ pub(crate) async fn require(
     resident: &ResidentId,
     login: Option<&Caller>,
 ) -> Result<Choices, Failure> {
-    let (node, resident, login) = (node.clone(), resident.clone(), login.cloned());
-    fastctx_platform::task::spawn_blocking(move || require_now(&node, &resident, login.as_ref()))
-        .await
-        .map_err(|error| Failure::new(error.to_string()))?
-}
-
-fn require_now(node: &Arc<Node>, resident: &ResidentId, login: Option<&Caller>) -> Result<Choices, Failure> {
-    if let Some((about, _)) = node.residents.about(resident)
-        && matches!(about.origin, Origin::Colleague { .. })
-    {
-        return Err(Failure::not_run(fastctx_types::collab_prompt::NO_NESTING));
-    }
-    choices_now(node, Some(resident), login)?.ok_or_else(|| {
+    choices(node, Some(resident), login).await?.ok_or_else(|| {
         Failure::not_run(if !node.residents.about(resident).is_some_and(|(about, _)| about.world_managed()) {
             crate::speech::OWN_SESSION
         } else if OFFERED {

@@ -91,7 +91,7 @@ fn tools(dream: bool) -> Vec<Value> {
         "inputSchema":{"type":"object","required":["kind"],"additionalProperties":false,"properties":{
           "kind":{"type":"string","enum":["archives","chats","messages","notes","note","plan","originals","original"]},"chat":words,"note":words,"project":words,
           "start":{"type":"integer","minimum":0},"cursor":number,"limit":number,"version":words,
-          "speaker":{"type":"string","enum":["user","assistant"]},"from":words,"until":words,"pattern":words
+          "speaker":{"type":"string","enum":["user","requester","assistant"],"description":"A requester is the agent assigning work, not the user."},"from":words,"until":words,"pattern":words
         }}}),
         json!({"name":select,"description":"Select the archive to read or edit. Use personal or a project id from the catalogue. Does not change or consume sources.",
             "inputSchema":{"type":"object","required":["key"],"additionalProperties":false,"properties":{"key":words}}}),

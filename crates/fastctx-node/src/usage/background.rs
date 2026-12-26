@@ -2,8 +2,8 @@
 //! estimate. Each request uses only the deltas the login actually reported.
 
 use super::{calls::Detail, ledger::Entry};
-use crate::Node;
-use fastctx_hosts::codex::background::{Answer, Charge, Usage};
+use crate::{Node, background::Answer};
+use fastctx_hosts::codex::background::{Charge, Usage};
 use fastctx_types::{
     access::{Acting, HubAccount},
     usage_calls::CallSource,
@@ -19,13 +19,16 @@ pub(crate) fn live_usage(node: &Arc<Node>, account: &HubAccount, dir: &Path, pur
     fastctx_platform::task::spawn(async move {
         while let Some(charge) = receive.recv().await {
             let Some(owner) = node.upgrade() else { break };
-            let source = source.clone();
+            let current = source.clone();
             let result = fastctx_platform::task::spawn_blocking(move || {
-                record(&owner, &source.0, "codex", &source.1, &[charge], purpose)
+                record(&owner, &current.0, "codex", &current.1, &[charge], purpose)
             })
             .await;
             if !matches!(result, Ok(Ok(()))) {
                 fastctx_platform::readings::counter("usage.background.live_write_failed").add(1);
+            }
+            if let Some(owner) = node.upgrade() {
+                super::after_reading(&owner, "codex", &source.1).await;
             }
         }
     });

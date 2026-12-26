@@ -135,6 +135,8 @@ export class FileView {
     this.show();
   }
 
+  get showing(): ViewTab { return this.tab; }
+
   get reusable(): boolean {
     return !this.request.signal.aborted && !this.interrupted && !!this.text;
   }

@@ -29,6 +29,8 @@ pub struct Callee {
     pub login: AgentLogin,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// Kept on the wire for older workbenches. Desktop permission is
+    /// granted by the user in the individual conversation.
     #[serde(default = "screen_default")]
     pub screen: bool,
     /// How many of its colleagues may be at work at once; none says the
@@ -281,6 +283,10 @@ pub enum GoalState {
 pub struct Started {
     pub callee: Callee,
     pub rules: String,
+    /// The requester's memory choice, not a setting of the preset.
+    /// An older sender cannot vouch for the privacy of the request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_chat: Option<bool>,
 }
 
 #[cfg(test)]

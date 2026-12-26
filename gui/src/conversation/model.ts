@@ -15,7 +15,9 @@
 // item without an id) is named by its place in its fold, under the fold's
 // scope, so two folds never name two things alike.
 
-import { restoreInFlight } from "./in-flight";
+import { soundResult, type Sound } from "./generated/result";
+import { standalone } from "./visual/evidence";
+import { restoreInFlight, sameSend, stillSending } from "./in-flight";
 import { LAST_WORDS, lastWordsKey, sameWords } from "./last-words";
 import type { Health, HostAgentEnd, MachineName, Notice, SessionChange, SessionEvent, Speaker, Step, Tool, TurnEnd } from "../world/events";
 import type { Attachment, AttachmentSource } from "../world/attachments";
@@ -186,6 +188,7 @@ export type Entry = {
   | { kind: "compaction"; key: string; item: string; turn: string; count?: number }
   | { kind: "other"; key: string; item: string; turn: string; hostKind: string }
   | { kind: "activity"; key: string; item: string; turn: string; text: string }
+  | { kind: "sound"; key: string; turn: string | null; result: Sound }
   | { kind: "ended"; key: string; turn: string; end: TurnEnd }
   | { kind: "health"; key: string; health: Health }
   | { kind: "uncertain"; key: string; why: string; opening?: import("./opening").Opening }
@@ -533,15 +536,14 @@ export class Fold {
     })) : null;
     const waiting = keepWaiting ? this.entries.filter((entry) => entry.kind === "ask" && entry.state.state === "waiting") : [];
     const previous = this.entries;
-    const pending = previous.filter((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined);
-    const known = new Set(this.entries.filter((entry) => entry.kind === "heard").map((entry) => entry.key));
     const halted = this.halted;
     this.entries = [];
     this.byCall.clear();
+    // A replacement window must not keep the requests of the previous one.
+    this.requests.clear();
     if (places) {
       this.attachments.clear();
       this.controlStates.clear();
-      this.requests.clear();
     }
     this.placedEntries.clear();
     this.eventBases.clear();
@@ -608,27 +610,8 @@ export class Fold {
     for (const ask of waiting) {
       if (ask.kind === "ask" && !this.entries.some((entry) => entry.kind === "ask" && askKey(entry.id) === askKey(ask.id))) this.add(ask);
     }
-    // Words sent from here are the reading's own once it holds them: the
-    // record under the delivery the World answered for them with, which may
-    // have been given these words' own key (`add`); without one on either
-    // side, words the conversation had not shown before, the same as these.
-    const claimed = new Set<string>();
-    const same = (text: string) => text.replace(/\r\n/g, "\n").trim();
-    for (const sent of pending) {
-      const said = same(sent.text);
-      const free = (entry: Entry): entry is Heard => entry.kind === "heard" && !claimed.has(entry.key) && entry.sending === undefined;
-      const heard = (sent.delivery ? this.entries.find((entry): entry is Heard => free(entry) && entry.delivery === sent.delivery) : undefined)
-        ?? this.entries.find(
-          (entry): entry is Heard =>
-            free(entry) &&
-            !known.has(entry.key) &&
-            !(sent.delivery && entry.delivery) &&
-            (!entry.from || entry.from.kind === "user") &&
-            same(entry.text) === said,
-        );
-      if (heard) claimed.add(heard.key);
-      else this.add(sent);
-    }
+    const pending = stillSending(previous, this.entries);
+    for (const sent of pending) this.add(sent);
     if (!places && pending.length) this.entries = restoreInFlight(previous, this.entries);
   }
 
@@ -762,18 +745,7 @@ export class Fold {
     // it is shown again) is drawn where it was before, under the same key.
     next.stale = false;
     next.endings = this.endings; next.lastEnding = this.lastEnding;
-    // Words on their way stay until the record of them is there: the one
-    // with their own delivery, or, while neither names one, words alike
-    // that the records gained just now. Words said before in the same words
-    // are not theirs.
-    for (const sent of this.entries.filter((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined)) {
-      const arrived = next.entries.some((entry) => {
-        if (entry.kind !== "heard" || entry.sending !== undefined) return false;
-        if (typeof sent.delivery === "string" && typeof entry.delivery === "string") return entry.delivery === sent.delivery;
-        return (!entry.from || entry.from.kind === "user") && entry.text.trim() === sent.text.trim() && !this.byKey.has(entry.key);
-      });
-      if (!arrived) next.add(sent);
-    }
+    for (const sent of stillSending(this.entries, next.entries)) next.add(sent);
     next.entries = next.entries.map((entry) => {
       const prior = this.byKey.get(entry.key);
       if (prior && sameProjection(prior, entry)) { prior.at = entry.at; return prior; }
@@ -951,13 +923,13 @@ export class Fold {
           this.reindex(); this.touch(identified);
           return;
         }
+        const attached = this.attachedOf(heard);
         if (heard.from?.kind === "user") {
-          const said = heard.text.trim();
           // Known by the id the World gave them where it did, else by what
           // they say.
           const sent =
             this.entries.find((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined && !!heard.delivery && entry.delivery === heard.delivery) ??
-            this.entries.find((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined && !(entry.delivery && heard.delivery) && entry.text.trim() === said);
+            this.entries.find((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined && !(entry.delivery && heard.delivery) && sameSend(entry, heard.text, attached));
           if (sent) {
             delete sent.sending;
             delete sent.intoTurn;
@@ -969,7 +941,6 @@ export class Fold {
             if (heard.message?.id) sent.messageId = heard.message.id;
             // Its files as the World kept them, which its pictures are drawn
             // from: sent, they were known only by name.
-            const attached = this.attachedOf(heard);
             if (attached.length) {
               sent.attached = attached;
               sent.kept = heard.message?.attachments ?? [];
@@ -986,7 +957,6 @@ export class Fold {
           !this.placed && heard.turn !== null &&
           (this.byTurn.get(heard.turn) ?? []).some((entry) => entry.kind === "heard" && entry.text.trim() === heard.text.trim());
         if (!known) {
-          const attached = this.attachedOf(heard);
           const ordinal = this.heardIn.get(turnKey) ?? 0;
           this.heardIn.set(turnKey, ordinal + 1);
           // Words in a turn are told apart by their place in it; words in no
@@ -1162,6 +1132,12 @@ export class Fold {
         }
         // A control the node took to do later moved on: its latest word.
         if (change.kind === "metadata") {
+          const result = soundResult(change.metadata);
+          if (result) {
+            const key = `sound:${result.id}`;
+            if (!this.byKey.has(key)) this.add({ kind: "sound", turn: event.turn, key, at: 0, stamp: 0, result });
+            return;
+          }
           const row = (change.metadata as { fastctx_control?: PendingControl } | null)?.fastctx_control;
           if (row && typeof row.id === "string") {
             this.controlStates.set(row.id, row);
@@ -1856,7 +1832,12 @@ export class Fold {
    *  are no longer on their way to it, only to the session. */
   named(key: string, delivery: string | null): void {
     const entry = this.byKey.get(key);
-    if (entry?.kind === "heard" && entry.sending) entry.delivery = delivery;
+    // An echo can beat the reply for a pair of identical sends. Do not
+    // assign an already displayed delivery to the other pending bubble.
+    if (entry?.kind === "heard" && entry.sending && (!delivery ||
+      !this.entries.some((other) => other !== entry && other.kind === "heard" && other.delivery === delivery))) {
+      entry.delivery = delivery;
+    }
     // A stop asked before the World answered waits for them by it now.
     for (const word of this.haltedWords) if (word.key === key) word.delivery = delivery;
   }
@@ -2185,6 +2166,7 @@ export class Fold {
         case "compaction":
         case "other":
         case "activity":
+        case "sound":
         case "question":
         case "uncertain":
         case "agent-told":
@@ -2246,7 +2228,8 @@ export class Fold {
         blocks.push(said);
         continue;
       }
-      const activity = entry.kind === "tool" || entry.kind === "activity" || (entry.kind === "prose" && entry.prose === "thinking");
+      const activity = (entry.kind === "tool" && !standalone(entry.tool))
+        || entry.kind === "activity" || (entry.kind === "prose" && entry.prose === "thinking");
       if (activity && "turn" in entry) {
         if (!group || group.turn !== entry.turn) {
           group = { kind: "activity-group", key: keyFor(entry.turn, entry.key), turn: entry.turn, members: [], stamp: 0, agents: false };

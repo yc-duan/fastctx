@@ -11,6 +11,7 @@ import type { ChecksDeed, CommitDeed, CopyDeed, Deed, FanDeed, FileDeed, JobDeed
 import { troubled } from "../deeds/fan";
 import type { Entry } from "../model";
 import { viewing } from "../tool";
+import { imageGeneration } from "../generated/result";
 import type { ChangeHow, Tool } from "../../world/events";
 
 /** Where a card's thing came from: a deed read from a run, a file a run
@@ -67,7 +68,7 @@ export type Card =
         | { kind: "change"; path: string; how: FileHow; added: number | null; removed: number | null }
         | { kind: "web"; fetched: boolean; label: string }
         | { kind: "tool"; name: string }
-        | { kind: "image"; path: string | null }
+        | { kind: "image"; path: string | null; generated: boolean }
         | { kind: "tasks" }
       ));
 
@@ -121,7 +122,7 @@ export function cardsOf(entry: ToolEntry, deedsOf: (entry: Entry) => Deed[] | nu
       cards.push({ ...next(whole), kind: "web", fetched: false, label: tool.does.query, failed });
       break;
     case "image":
-      cards.push({ ...next(whole), kind: "image", path: tool.does.path, failed });
+      cards.push({ ...next(whole), kind: "image", path: tool.does.path, generated: imageGeneration(tool), failed });
       break;
     case "call": {
       const card = callCard(tool, next(whole));

@@ -114,7 +114,7 @@ export type Piece =
   | { kind: "refused"; error: string }
   /** Whether it works now, on which turn, and which words its machine
    *  keeps on their way in. */
-  | { kind: "now"; busy: boolean; turn: string | null; kept?: import("../conversation/model").KeptWords[]; halted?: string | null }
+  | { kind: "now"; busy: boolean; turn: string | null; kept?: import("../conversation/model").KeptWords[]; halted?: string | null; computer_use?: boolean; computer_revision?: number }
   /** The part the page holds is now this, in place of all it held. */
   | { kind: "window"; window: Window }
   /** What came before arrived: what the page holds stays, moved along. */
@@ -214,6 +214,14 @@ export interface FileChangesTold {
   changes: FileChangeTold[];
   through: string;
   more: boolean;
+}
+
+export function conversationDesktop(id: number, request: import("./computer-use").DesktopControl): Promise<import("./computer-use").DesktopReport> {
+  return invoke("conversation_desktop", { id, request });
+}
+
+export function conversationUsage(id: number, query: import("./conversation-usage").UsageQuery): Promise<import("./conversation-usage").UsageReading> {
+  return invoke("conversation_usage", { id, query });
 }
 
 export function conversationFiles(id: number, after: string): Promise<FileChangesTold> {

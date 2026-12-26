@@ -55,6 +55,8 @@ fn resident(
     here_for: i64,
 ) -> ResidentNow {
     ResidentNow {
+        turn_queued: false,
+        team_goal: None,
         entered_at: None,
         opened_by: None,
         source: None,
@@ -352,6 +354,8 @@ fn nodes(now: Timestamp) -> NodesReply {
         collaboration_tree: false,
         timeline_reads: false,
         file_changes: false,
+        timeline_usage: false,
+        computer_use: false,
         watch_live: false,
         completion_receipts: false,
         control_letters: false,

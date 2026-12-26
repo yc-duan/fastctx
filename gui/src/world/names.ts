@@ -8,11 +8,9 @@ export const osName = (os: string): string => ({ windows: "Windows", linux: "Lin
 /** An agent's own name, as its makers write it. */
 export const agentName = (agent: string): string => (agent === "claude" ? "Claude" : agent === "codex" ? "Codex" : agent === "antigravity" ? "Antigravity" : agent);
 
-/** What a conversation calls itself, when anything: a colleague by the
- *  task it was asked to do, any other by the name its host gave it, or else
- *  by the start of the user's first words. */
+/** Renaming a colleague changes its title, not its original assignment. */
 const ownTitle = (r: ResidentNow): string | null =>
-  (r.about.origin.kind === "colleague" ? r.about.origin.label : r.now?.title || r.now?.first_words) || null;
+  r.now?.title || (r.about.origin.kind === "colleague" && r.about.origin.label) || r.now?.first_words || null;
 
 /** The titles forks with none of their own go by, by `id@machine`: the
  *  conversation each was forked from's (`lendTitles`). */

@@ -3,7 +3,7 @@
 // On a computer it opens by the "⋯" a row or the conversation's head shows,
 // or where a row is pressed with the right button; on a narrow screen it
 // rises from below, headed by the conversation it is about. With its machine
-// away only deleting goes ahead, the rest grey until the machine is back.
+// away, only deletion and local sidebar choices remain available.
 // Moving lists in place of the acts the projects spanning its machine.
 
 import { leave, leaving, stay } from "./leave";
@@ -249,6 +249,7 @@ export class TalkMenu {
                 rule,
               ]
             : []),
+          acts.pins.has(r) ? item("unpin", "unpin", words.unpin, false) : item("pin", "pin", words.pin, false),
           item("move", "move", words.move, away, `<span class="talk-menu-more">${glyph("chevron", 14)}</span>`),
           item("rename", "edit", words.rename, away),
           ...(compacts(r)
@@ -300,6 +301,11 @@ export class TalkMenu {
     if (!button || button.disabled) return;
     const r = opened.r;
     switch (button.dataset.act) {
+      case "pin":
+      case "unpin":
+        this.close();
+        this.options.acts.pin(r, button.dataset.act === "pin");
+        return;
       case "move":
         this.towns = true;
         this.draw();

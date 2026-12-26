@@ -53,6 +53,7 @@ fn resident_of(call: &RemoteCall) -> Option<&ResidentId> {
             decoding.output()?.1.map(|archive| &archive.owner.resident)
         }
         RemoteCall::Plan { resident: who, .. }
+        | RemoteCall::Desktop { resident: who, .. }
         | RemoteCall::Goal { resident: who, .. }
         | RemoteCall::ConversationDebt { resident: who, .. }
         | RemoteCall::Collaboration { resident: who, .. }
@@ -334,6 +335,20 @@ fn admit_inner(
         Err(refuse(format!("the {agent} login {login} on {here} does not assist the account {}", caller.account)))
     };
     match call {
+        RemoteCall::BackgroundTask { execution } => {
+            let runner = &execution.runner;
+            runner.validate().map_err(Failure::refused)?;
+            if runner.via.is_none()
+                || view.account(&caller.account).is_none_or(|a| a.opened != execution.opened)
+                || !fastctx_net::memories::private(&view, &caller.account, &caller.machine)
+                || runner.worker() != caller.key.to_string()
+                || fastctx_net::memories::routing::execution(&view, &caller.account, runner)
+                    .is_none_or(|m| m.name != view.me)
+            {
+                return Err(Failure::refused("the background assignment is no longer authorized"));
+            }
+            login(&runner.host.name().parse().expect("agent"), Some(&runner.dir))?;
+        }
         RemoteCall::Open { agent, home, .. } => login(agent, home.as_deref())?,
         RemoteCall::Ask { started, .. } => login(&started.callee.login.agent, started.callee.login.home.as_deref())?,
         _ => {}

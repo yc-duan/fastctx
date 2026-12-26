@@ -133,6 +133,7 @@ pub(crate) fn tells_of_a_run(event: &SessionEvent) -> bool {
 }
 
 pub(crate) fn attach(directory: &ConversationDir, event: &mut SessionEvent) -> io::Result<()> {
+    crate::attachments::frames::restore(directory, event);
     let item = match &mut event.happened {
         Happened::Began { item, .. } | Happened::Updated { item, .. } | Happened::Finished { item, .. } => item,
         _ => return Ok(()),

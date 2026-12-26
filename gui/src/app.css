@@ -985,10 +985,6 @@ button.composer-context[hidden] {
   display: none;
 }
 
-.usage-pop {
-  left: auto;
-}
-
 .usage-title {
   margin-bottom: var(--space-2);
   font-size: var(--size-text);

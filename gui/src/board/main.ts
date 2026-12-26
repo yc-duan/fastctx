@@ -34,7 +34,7 @@ import { installRules } from "../pen/rules";
 import type { LiveFact } from "../plan/live";
 import type { PlanSaved, PlanShown } from "../plan/panel";
 import { enPlan, zhPlan } from "../plan/words";
-import { ONLY, Remote, RemoteFailure } from "../side/board";
+import { ONLY, Remote, RemoteFailure, type EditorHandoff } from "../side/board";
 import { FileTabs } from "../side/file-tabs";
 import { SideFrame } from "../side/frame";
 import { SideParts, type ChangedTold } from "../side/parts";
@@ -45,6 +45,7 @@ import { applyTheme } from "../theme";
 
 /** What the desk's window says of itself as a board first asks. */
 interface Hello {
+  editor?: EditorHandoff;
   host: "claude" | "codex";
   /** Whether a machine's folders can be listed, a folder shown in the
    *  system's own window, a picture made small, a file opened outside. */
@@ -135,6 +136,7 @@ async function open(): Promise<void> {
 
   const parts: SideParts = new SideParts(document.createElement("div"), {
     host: hello.host,
+    editor: hello.editor,
     seams: {
       words,
       self: address,
@@ -163,7 +165,7 @@ async function open(): Promise<void> {
       },
       // Everyone who works with it, as the desk's side has them: the
       // colleagues and the host's agents already as one.
-      colleagues: (show) => ({ stop: remote.watch("team", (nodes: CollabNode[]) => show(nodes)), detail: () => {} }),
+      colleagues: (show) => remote.watch("team", (nodes: CollabNode[]) => show(nodes)),
       where: (show) => remote.watch("where", (where: WhereShown | null) => show(where)),
       ...(hello.reveal ? { reveal: (path: string) => void remote.call("reveal", path) } : {}),
       files: {
@@ -182,7 +184,7 @@ async function open(): Promise<void> {
       if (!tabs.turn(machine, path, tab)) tabs.open(machine, path, tab);
     },
     detail,
-    away: { node: (node) => void remote.call("node", node.id) },
+    away: { node: (node) => void remote.call("node", node.id, node.machine ?? "") },
   });
   const tabs = new FileTabs({
     side: () => parts,

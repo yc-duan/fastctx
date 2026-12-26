@@ -1,0 +1,386 @@
+/* The switcher stays within reach while either an individual page or
+   the whole stack scrolls. Nothing in this column sizes the conversation. */
+.sh-page.sp-page {
+  container: overview / size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.sh-switch {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  margin: 0 var(--sp-end) var(--space-1) var(--sp-start);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.sh-switch > button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  min-width: 38px;
+  padding: 0 var(--space-2);
+  color: var(--text-2);
+  border-radius: var(--radius-s);
+  font: inherit;
+  white-space: nowrap;
+  transition: color var(--hover) var(--ease), background var(--hover) var(--ease);
+}
+.sh-switch > button:hover { background: var(--fill); }
+.sh-switch > button[aria-pressed="true"] {
+  color: var(--text-strong);
+  background: var(--accent-wash);
+}
+.sh-switch > button:focus-visible { outline-offset: -2px; }
+.sh-switch > button .glyph { display: none; }
+.sh-switch > button[data-section="home"] .glyph { display: block; }
+@container overview (max-width: 420px) {
+  .sh-switch > button { flex: 1 0 auto; max-width: 112px; padding-inline: 6px; }
+  .sh-switch > button[data-section="home"] .glyph { display: none; }
+}
+@container overview (max-width: 344px) {
+  .sh-switch > button { padding-inline: var(--space-1); }
+}
+@container overview (max-width: 525px) {
+  :lang(en).sh-switch > button[aria-pressed="false"] span { display: none; }
+  :lang(en).sh-switch > button .glyph { display: block; }
+}
+@container overview (max-width: 388px) {
+  :lang(en).sh-switch.sh-many > button span { display: none; }
+  .sh-switch { gap: 0; }
+}
+@container overview (max-width: 345px) {
+  .sh-switch.sh-many { margin-inline: var(--space-2); }
+  .sh-switch.sh-many > button { padding-inline: 3px; }
+}
+.sh-stack {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: var(--space-1) var(--sp-end) calc(var(--space-3) + var(--sh-room, 0px)) var(--sp-start);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+}
+.sh-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--fill);
+  border-radius: var(--radius-m);
+}
+.sh-card.lifted { opacity: 0.35; }
+.sh-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  padding-inline-end: var(--space-1);
+}
+.sh-head {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-m);
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  transition: color var(--hover) var(--ease);
+}
+.sh-head:hover { color: var(--text); }
+.sh-head:focus-visible { outline-offset: -2px; }
+.sh-name { color: var(--text-strong); font-family: var(--font-emphasis); white-space: nowrap; }
+.sh-state {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--size-fine);
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.sh-state.waiting, .sh-waits { color: var(--accent); }
+.sh-waits, .sh-state > .cf-figures { margin-left: var(--space-2); }
+.sh-state > .cf-figures { gap: 6px; vertical-align: bottom; }
+.sh-top .sh-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--text-3);
+}
+.sh-top .sh-mark:hover { color: var(--text); }
+.sh-top .sh-back { margin-inline-end: var(--space-1); }
+.sp-over .sh-pull { display: none; }
+.sh-away { outline: 1px dashed var(--hairline); outline-offset: -1px; background: transparent; }
+.sh-away :is(.sh-turn, .sh-fold) { display: none; }
+.sh-away .sh-name { margin-left: var(--space-1); color: var(--text-2); }
+.sh-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: var(--reading, 224px);
+  overflow: hidden;
+}
+.sh-frame, .sh-plan, .sh-goal, .sh-body > .gp-page,
+.sh-frame > .sf-page, .sh-frame > .roster, .sh-plan > .pb-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+.sh-frame, .sh-plan, .sh-frame > .sf-page {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sh-frame > .sf-page { padding-inline: var(--space-3); }
+.sh-frame .sf-sum, .sh-frame .sf-head::after { display: none; }
+.sh-stack:not(.sh-focused) .cf-files { background: transparent; border-radius: 0; }
+.sh-stack:not(.sh-focused) .cf-file + .cf-file { border-top-color: transparent; }
+.sh-stack:not(.sh-focused) .cf-row { padding-inline: var(--space-1); border-radius: var(--radius-s); }
+.sh-stack:not(.sh-focused) .cf-row:hover { background: var(--fill-strong); }
+.sh-frame .sf-head { margin-bottom: var(--space-1); }
+.sh-plan > .pb-page, .sh-body > .gp-page {
+  overflow: auto;
+  padding: 0 var(--space-3) var(--space-3);
+}
+.sh-goal { overflow: auto; }
+.sh-open {
+  display: block;
+  width: calc(100% - 2 * var(--space-1));
+  margin-inline: var(--space-1);
+  border-radius: var(--radius-s);
+  padding: var(--space-1) var(--space-2);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sh-open:hover { background: var(--fill-strong); }
+.sh-sync {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  flex: none;
+  max-height: 66%;
+  overflow: auto;
+  padding-inline: var(--space-3);
+  color: var(--caution);
+  font-size: var(--size-text);
+}
+.sh-sync details { flex: 1; min-width: 0; }
+.sh-sync summary { cursor: pointer; }
+.sh-sync p { margin: var(--space-2) 0; color: var(--text-2); overflow-wrap: anywhere; }
+.sh-sync .text-button { min-height: 40px; }
+
+/* Let the wheel or a finger reach the next card at the end of a page;
+   only the outer stack contains the gesture. */
+.sh-stack :is(.sh-goal, .pb-page, .roster-scroll, .sf-changes, .sf-folders) {
+  overscroll-behavior-y: auto;
+  scrollbar-width: thin;
+}
+
+/* A reader gets the entire height, even when that card is folded in
+   overview. The same rule is used by a detached single-card window. */
+.sh-focused { overflow: hidden auto; }
+.sh-focused > .sh-card,
+.sh-focused > .sh-card > .sh-fold,
+.sh-focused > .sh-card > .sh-fold > .sh-fold-inner,
+.sh-focused > .sh-card > .sh-fold > .sh-fold-inner > .sh-body {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: auto;
+}
+.sh-focused .sh-card { min-height: 168px; background: transparent; }
+.sh-focused .sh-body { padding-bottom: var(--space-1); }
+@container overview (max-height: 228px) {
+  .sh-focused:not(.sh-board) .sh-top { display: none; }
+  .sh-focused .sh-card { min-height: 122px; }
+  .sh-stack.sh-focused { padding-block: 0; }
+}
+.sh-focused .sh-head { padding-left: 0; }
+.sh-focused .sh-card[data-of="goal"] > .sh-top { display: none; }
+.sh-focused .sh-card[data-of="goal"] > .sh-fold { padding-top: var(--space-1); }
+.sh-focused .sh-head .sh-turn { --turn: 90deg; }
+.sh-focused .sh-frame .roster-controls { margin-inline: var(--space-1); }
+.sh-focused .sh-frame > .sf-page, .sh-focused .sh-plan > .pb-page, .sh-body > .gp-page {
+  padding-inline: var(--space-1);
+}
+.sh-focused .sh-edge, .sh-board .sh-turn { display: none; }
+.sh-board .sh-head { cursor: default; }
+.sh-none {
+  display: grid;
+  justify-items: center;
+  padding: var(--space-5) var(--space-2);
+  color: var(--text-2);
+  text-align: center;
+}
+.sh-none > p { margin: 0 0 var(--space-2); }
+.sh-none .text-button { display: inline-flex; gap: var(--space-1); align-items: center; }
+
+/* A small pair of ink strokes marks a much larger hit area. Only the
+   handle owns touch gestures, never the whole row or the card body. */
+.sh-edge {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+}
+.sh-grip {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  width: 100%;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  color: var(--text-3);
+  -webkit-touch-callout: none;
+  border-radius: var(--radius-s);
+}
+.sh-ink {
+  pointer-events: none;
+  width: 38px;
+  height: 8px;
+  opacity: 0.56;
+  transition: width var(--hover) var(--ease), opacity var(--hover) var(--ease);
+}
+.sh-grip:hover, .sh-grip:focus-visible, .sh-sizing .sh-grip { color: var(--accent); }
+.sh-grip:hover .sh-ink, .sh-grip:focus-visible .sh-ink, .sh-sizing .sh-ink {
+  width: 46px;
+  opacity: 1;
+}
+.sh-grip:focus-visible { outline-offset: -2px; }
+.sh-measure {
+  position: absolute;
+  bottom: 100%;
+  right: var(--space-2);
+  padding: 2px var(--space-2);
+  font-size: var(--size-fine);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  border-radius: var(--radius-s);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--hover) var(--ease);
+}
+.sh-sizing .sh-measure, .sh-grip:focus-visible .sh-measure { opacity: 1; }
+@media (pointer: coarse), (max-width: 760px) {
+  .sh-switch > button, .sh-head, .sh-top .sh-mark, .sh-open { min-height: var(--touch-target); }
+  .sh-switch > button { min-width: var(--touch-target); }
+  .sh-top .sh-mark { width: var(--touch-target); }
+  .sh-frame .roster input, .sh-frame .roster-filter { min-height: var(--touch-target); }
+  .sh-frame :is(.cf-row, .segment) { min-height: var(--touch-target); }
+  .sh-edge { height: 32px; }
+  .sh-grip { width: 108px; height: var(--touch-target); }
+  .sh-measure { right: 0; bottom: calc(100% + var(--space-1)); }
+}
+
+.sh-ghost {
+  position: fixed;
+  z-index: 9500;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--text);
+  font-family: var(--font-reading);
+  font-size: var(--size-text);
+  pointer-events: none;
+}
+
+.sh-ghost.leaving {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.sh-drop {
+  position: fixed;
+  z-index: 9400;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.sh-drop[hidden] {
+  display: none;
+}
+
+html.sh-carrying,
+html.sh-carrying * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+/* Reveal clipped content without fading the final line at rest. */
+@property --sh-fade-head {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --sh-fade-foot {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes sh-fade-head {
+  from {
+    --sh-fade-head: 0px;
+  }
+
+  to {
+    --sh-fade-head: var(--space-3);
+  }
+}
+
+@keyframes sh-fade-foot {
+  from {
+    --sh-fade-foot: var(--space-4);
+  }
+
+  to {
+    --sh-fade-foot: 0px;
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .sh-stack :is(.sh-goal, .pb-page, .roster-scroll, .sf-changes, .sf-folders) {
+    mask-image: linear-gradient(to bottom, transparent, black var(--sh-fade-head), black calc(100% - var(--sh-fade-foot)), transparent);
+    animation: sh-fade-head linear both, sh-fade-foot linear both;
+    animation-timeline: scroll(self), scroll(self);
+    animation-range: 0 var(--space-5), calc(100% - var(--space-5)) 100%;
+  }
+}

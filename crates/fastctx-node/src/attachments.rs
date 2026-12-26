@@ -6,6 +6,8 @@ pub(crate) mod delivered;
 pub(crate) mod destinations;
 pub(crate) mod follow;
 pub(crate) mod forwarded;
+pub(crate) mod frames;
+pub(crate) mod generated;
 pub(crate) mod index;
 pub(crate) mod kept_here;
 pub(crate) mod lifetime;
@@ -776,6 +778,7 @@ fn arriving_in(directory: &Path, mut attachment: Attachment, resume: bool) -> Re
                         | "mp4"
                         | "m4a"
                         | "wav"
+                        | "dat"
                         | "mp3"
                         | "webm"
                         | "ogg"

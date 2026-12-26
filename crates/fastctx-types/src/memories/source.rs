@@ -34,6 +34,9 @@ pub struct Target {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passage {
+    /// A requesting agent's words, never a statement by the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requester: bool,
     pub evidence: Evidence,
     pub text: String,
 }

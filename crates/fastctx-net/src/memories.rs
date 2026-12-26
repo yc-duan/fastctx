@@ -1,6 +1,8 @@
 //! Memory uses the account's existing record transport, including phone
 //! clients. A grant to use someone else's login never opens this collection.
 
+pub mod routing;
+
 use crate::{
     directory::{Directory, Member},
     link::Link,

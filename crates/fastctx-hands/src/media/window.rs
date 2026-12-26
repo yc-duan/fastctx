@@ -7,7 +7,21 @@ use fastctx_types::media::{Modality, Quality, Resolution, Selection};
 use serde_json::Number;
 use sha2::{Digest as _, Sha256};
 
-const PER_PAGE: u64 = 8;
+pub(super) const PER_PAGE: u64 = 8;
+
+pub(super) enum Scale {
+    Fit(u32, u32),
+    Exact(u32, u32),
+}
+
+impl Scale {
+    pub fn filter(&self) -> String {
+        match self {
+            Self::Fit(w, h) => format!("scale=w='min({w},iw)':h='min({h},ih)':force_original_aspect_ratio=decrease"),
+            Self::Exact(w, h) => format!("scale={w}:{h},setsar=1"),
+        }
+    }
+}
 
 pub(super) struct Window {
     pub at: u64,
@@ -16,7 +30,7 @@ pub(super) struct Window {
     pub samples: Vec<u64>,
     pub video: Option<u32>,
     pub audio: Option<u32>,
-    pub scale: String,
+    pub scale: Scale,
     pub rate: u32,
     key: String,
 }
@@ -44,10 +58,13 @@ impl Window {
                 movie.duration as f64 / 1e6
             ));
         }
+        if options.modalities.as_ref().is_some_and(|m| m.len() > 2 || (m.len() == 2 && m[0] == m[1])) {
+            return Err("select each modality at most once".into());
+        }
         let frames = options.modalities.as_ref().map_or(movie.video.is_some(), |m| m.contains(&Modality::Frames));
         let sound = options.modalities.as_ref().map_or(movie.video.is_none(), |m| m.contains(&Modality::Audio));
         let video = movie.video.filter(|_| frames);
-        if sound && accepts_audio == Some(false) && video.is_none() {
+        if sound && movie.audio.is_some() && accepts_audio == Some(false) && video.is_none() {
             return Err("the current Codex model does not accept audio; select one with audio input".into());
         }
         let audio = movie.audio.filter(|_| sound && accepts_audio != Some(false));
@@ -66,15 +83,14 @@ impl Window {
                     Quality::Medium => 800,
                     Quality::High => 1600,
                 };
-                let scale = format!("scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease");
-                (scale, if quality == Quality::High { 48_000 } else { 24_000 })
+                (Scale::Fit(edge, edge), if quality == Quality::High { 48_000 } else { 24_000 })
             }
             Resolution::Pixels(short @ 64..=2048) => {
                 let (w, h) = if movie.width < movie.height { (short, 3072) } else { (3072, short) };
-                (format!("scale=w='min({w},iw)':h='min({h},ih)':force_original_aspect_ratio=decrease"), 24_000)
+                (Scale::Fit(w.into(), h.into()), 24_000)
             }
             Resolution::Exact { width: width @ 1..=2048, height: height @ 1..=2048 } => {
-                (format!("scale={width}:{height},setsar=1"), 24_000)
+                (Scale::Exact(width.into(), height.into()), 24_000)
             }
             _ => return Err("choose a short side between 64 and 2048 pixels or width and height up to 2048".into()),
         };

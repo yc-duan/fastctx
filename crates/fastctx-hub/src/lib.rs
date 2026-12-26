@@ -331,7 +331,7 @@ pub(crate) struct Hub {
     troubles: troubles::Troubles,
     /// Whether one of each machine's logins has the workbench open, as it
     /// last told (`workbench`).
-    workbench: Mutex<HashMap<MachineName, bool>>,
+    workbench: Mutex<HashMap<MachineName, workbench::Report>>,
 }
 
 /// Full views built at once when many sessions are told of a change.
@@ -382,6 +382,7 @@ pub(crate) struct Session {
     versions: bool,
     version_parts: bool,
     codex_budgets: bool,
+    task_handoff: bool,
     /// Whether it reads that a call it answers is over for its caller.
     cancels: bool,
     /// Whether it reads who is online as it changes (`Down::Presence`).
@@ -1281,6 +1282,8 @@ async fn intended(
                 versions,
                 version_parts,
                 codex_budgets,
+                task_handoff,
+                desktop_target,
                 due,
                 project_deletes,
                 project_entry,
@@ -1306,6 +1309,7 @@ async fn intended(
             },
         ) => {
             let said = control::Said {
+                desktop_target,
                 replicated_records,
                 replica_births,
                 through,
@@ -1322,6 +1326,7 @@ async fn intended(
                 versions,
                 version_parts,
                 codex_budgets,
+                task_handoff,
                 due,
                 project_deletes,
                 project_entry,

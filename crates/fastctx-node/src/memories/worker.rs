@@ -49,7 +49,7 @@ pub(super) fn enabled(node: &Node, library: &Library, key: &str) -> bool {
     library.current(node)
         && library.runner()
         && library.assigned(key)
-        && crate::background::available(node, library.settings.for_scope(key))
+        && crate::background::available(node, library.account(), library.settings.for_scope(key))
 }
 
 async fn run(node: &Arc<Node>, library: &Arc<Library>, selected: &mut Assignment) -> Result<(), String> {

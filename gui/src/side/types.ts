@@ -55,7 +55,7 @@ export interface PastGoal {
 
 /** How one stands; `waiting` where it waits on the user, `unknown` where
  *  only its start is known, and it may have ended long ago or work still. */
-export type NodeState = "working" | "waiting" | "done" | "failed" | "stopped" | "idle" | "unknown";
+export type NodeState = "working" | "waiting" | "queued" | "done" | "failed" | "stopped" | "idle" | "unknown";
 
 /** One that works with a conversation: a colleague it asked, a side
  *  conversation branched off it, or one of the host's own agents. They are
@@ -64,9 +64,13 @@ export type NodeState = "working" | "waiting" | "done" | "failed" | "stopped" | 
 export interface CollabNode {
   id: string;
   kind: "colleague" | "subagent" | "side";
-  agent: "claude" | "codex";
+  agent: "claude" | "codex" | "antigravity";
   name: string;
   task: string;
+  /** Renaming the conversation does not remove the original search term. */
+  assignment?: string;
+  /** A display name, not the routing address of an assisting login. */
+  location?: string;
   state: NodeState;
   /** A colleague's own goal, which it works at until it hands back. */
   goal?: GoalStatus | null;

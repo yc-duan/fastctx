@@ -133,6 +133,7 @@ fn same_member(a: &Member, b: &Member) -> bool {
         paths: _,
         strain: _,
         workbench: _,
+        desktop_target: _,
         numbers: _,
     } = a;
     *name == b.name

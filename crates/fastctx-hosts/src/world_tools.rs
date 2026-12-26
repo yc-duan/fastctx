@@ -116,15 +116,29 @@ pub fn mcp_content(blocks: &[Value]) -> Vec<Content> {
             let text = |key: &str| block.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
             match block.get("type").and_then(Value::as_str) {
                 Some("text") if block.as_object().is_some_and(|o| o.len() == 2) => Content::Text { text: text("text") },
-                Some("image") if block.as_object().is_some_and(|o| o.len() == 3) => {
+                Some("image")
+                    if block["data"].is_string()
+                        && block["mimeType"].as_str().is_some_and(|m| m.starts_with("image/")) =>
+                {
                     Content::Image { mime: text("mimeType"), base64: text("data") }
                 }
                 Some("audio")
-                    if block.as_object().is_some_and(|o| o.len() == 3)
-                        && block["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/"))
+                    if block["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/"))
                         && block["data"].is_string() =>
                 {
                     Content::AudioUrl { url: format!("data:{};base64,{}", text("mimeType"), text("data")) }
+                }
+                Some("resource") if block["resource"]["blob"].is_string() => {
+                    let resource = &block["resource"];
+                    let mime = resource["mimeType"].as_str().unwrap_or_default();
+                    let data = resource["blob"].as_str().unwrap_or_default();
+                    if mime.starts_with("image/") {
+                        Content::Image { mime: mime.into(), base64: data.into() }
+                    } else if mime.starts_with("audio/") {
+                        Content::AudioUrl { url: format!("data:{mime};base64,{data}") }
+                    } else {
+                        Content::Other { block: block.clone() }
+                    }
                 }
                 _ => Content::Other { block: block.clone() },
             }

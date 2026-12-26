@@ -173,23 +173,19 @@
 
 /* The form can be taller than the area above it. A large picker may cover
    the top of the draft, but its first row must stay below the title bar. */
-.composer-menus > .composer-menu:not(.usage-pop) {
+.composer-menus > .composer-menu {
   --menu-limit: min(42dvh, 340px);
   --menu-space: calc(100dvh - 5rem - var(--safe-top) - var(--safe-bottom));
   bottom: min(100% + var(--space-2), var(--menu-space) - var(--menu-limit));
 }
 
 @media (min-width: 761px) {
-  .composer-menus > :is(.model-panel, .talk-pop, .usage-pop, .jobs-pop) {
+  .composer-menus > :is(.model-panel, .talk-pop, .jobs-pop) {
     --menu-space: calc(100dvh - 5rem - var(--safe-top) - var(--safe-bottom));
     --menu-limit: min(58dvh, 460px);
     --menu-foot: min(100% + var(--space-2), var(--menu-space) - var(--menu-limit));
     bottom: var(--menu-foot);
     max-height: min(var(--menu-limit), var(--menu-space) - var(--menu-foot));
-  }
-
-  .composer-menus > .usage-pop {
-    --menu-limit: min(68dvh, 680px);
   }
 }
 

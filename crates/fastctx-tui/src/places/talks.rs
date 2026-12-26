@@ -1,14 +1,18 @@
-//! Every conversation the user opened, on any machine: those that go on,
+//! Conversations and colleagues on any machine: those that go on,
 //! the latest first, or those archived. `/` narrows them by their names,
-//! ids, agents, machines and projects. One is opened, archived or brought
+//! ids, agents, machines and projects. `c` cycles through all, main chats
+//! and colleagues. One is opened, archived or brought
 //! back, deleted after being asked; the archived ones are deleted all at
 //! once after being asked.
 
+mod directory;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use directory::{Directory, Scope};
 use fastctx_types::access::Written;
 use fastctx_types::management::Management;
 use fastctx_types::residents::{Activity, Origin};
-use fastctx_types::town::{MachineWho, ResidentNow};
+use fastctx_types::town::ResidentNow;
 use fastctx_types::{Address, TownName};
 use jiff::Timestamp;
 use ratatui::Frame;
@@ -18,7 +22,6 @@ use ratatui::text::{Line, Span};
 use super::Place;
 use crate::app::{Act, Ctx};
 use crate::design::Role;
-use crate::kit::find;
 use crate::kit::narrow::Narrow;
 use crate::kit::panel::{Answer, Confirm};
 use crate::pages::{List, Page, Sheet, quiet, talk, wrong};
@@ -36,13 +39,17 @@ enum Came {
 
 enum Over {
     Delete(Confirm, Address),
-    DeleteAll(Confirm, Vec<Address>),
+    DeleteAll(Confirm, Vec<Address>, usize),
 }
 
 #[derive(Default)]
 pub struct TalksPage {
     /// Whether the archived ones are listed, in place of those that go on.
     archived: bool,
+    scope: Scope,
+    directory: Directory,
+    first: usize,
+    selected: Option<Address>,
     narrow: Narrow,
     list: List,
     over: Option<Over>,
@@ -94,6 +101,7 @@ fn side(ctx: &Ctx, resident: &ResidentNow, project: Option<String>, width: usize
     if let Some(now) = &resident.now {
         let since = words.since(now.since, ctx.now);
         let state = match now.activity {
+            _ if resident.turn_queued => words.waiting_for_slot().to_string(),
             Activity::Busy if now.waiting_for_user => words.waiting_for_user().to_string(),
             Activity::Busy => format!("{} {since}", words.busy()),
             Activity::Idle => format!("{} {since}", words.idle()),
@@ -121,45 +129,30 @@ impl TalksPage {
         world.towns.iter().find(|one| one.town == *town).map(|one| one.record.name.clone())
     }
 
-    /// The conversations listed, the latest first: those the user opened,
-    /// archived or not as the page shows, that answer what narrows them.
-    fn talks<'a>(&self, ctx: &'a Ctx) -> Vec<&'a ResidentNow> {
-        let Some(world) = &ctx.world else { return Vec::new() };
-        let query = self.narrow.query();
-        let mut talks: Vec<&ResidentNow> = world
-            .who
-            .machines
-            .iter()
-            .filter_map(|machine| match machine {
-                MachineWho::Answered { reply, .. } => Some(&reply.residents),
-                _ => None,
+    fn refresh(&mut self, ctx: &Ctx) {
+        let changed = self.directory.refresh(ctx, self.scope, self.archived, self.narrow.query());
+        // At the top follow recent activity. Below it, a newly announced
+        // batch should not put the keys on another conversation.
+        if changed
+            && self.list.selected != 0
+            && let Some(was) = &self.selected
+            && let Some(index) = (0..self.directory.len()).find(|&index| {
+                self.directory
+                    .get(ctx, index)
+                    .is_some_and(|row| row.about.id == was.resident && row.about.machine == was.machine)
             })
-            .flatten()
-            .filter(|resident| resident.removed.is_some() == self.archived)
-            // One a colleague of another, or beside another, is reached
-            // from that one; one put away with its login's workbench is not
-            // listed.
-            .filter(|resident| {
-                matches!(resident.about.origin, Origin::User) && !resident.about.side && !resident.benched
-            })
-            .filter(|resident| {
-                let said = format!(
-                    "{} {} {} {} {}",
-                    who::talk_name(resident),
-                    resident.about.id,
-                    resident.about.host.agent,
-                    resident.about.machine,
-                    Self::project(ctx, resident.town.as_ref()).unwrap_or_default()
-                );
-                find::score(query, &said).is_some()
-            })
-            .collect();
-        talks.sort_by_key(|resident| std::cmp::Reverse(latest(resident)));
-        talks
+        {
+            self.list.selected = index;
+        }
+        self.list.clamp(self.directory.len());
     }
 
     fn under<'a>(&self, ctx: &'a Ctx) -> Option<&'a ResidentNow> {
-        self.talks(ctx).get(self.list.selected).copied()
+        self.directory.get(ctx, self.list.selected)
+    }
+
+    fn all_archived(&self) -> bool {
+        self.archived && self.scope == Scope::All && self.narrow.query().trim().is_empty()
     }
 
     fn manage(&mut self, ctx: &Ctx, resident: &ResidentNow, action: Management) -> Act {
@@ -173,10 +166,9 @@ impl TalksPage {
         }))
     }
 
-    fn forget(addresses: Vec<Address>) -> Act {
+    fn forget(addresses: Vec<Address>, asked: usize) -> Act {
         Act::Ask(Ask::new(move |world| async move {
             let mut failed = None;
-            let asked = addresses.len();
             for address in addresses {
                 let machine = Written::from(&address.machine);
                 if let Err(error) = world.forget_conversation(address.resident, machine).await {
@@ -199,7 +191,7 @@ impl View for TalksPage {
 
     fn paste(&mut self, _ctx: &Ctx, pasted: String) -> Act {
         match &mut self.over {
-            Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, _)) => confirm.paste(&pasted),
+            Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, ..)) => confirm.paste(&pasted),
             None => {
                 if self.narrow.paste(&pasted) {
                     self.list.selected = 0;
@@ -216,7 +208,7 @@ impl View for TalksPage {
             Came::Managed(Ok(())) => self.said = None,
             Came::Managed(Err(why)) => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
             Came::Forgotten(_, Some(why)) => match &mut self.over {
-                Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, _)) => {
+                Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, ..)) => {
                     confirm.failed(crate::problem::said(&ctx.words, &why))
                 }
                 None => self.said = Some((crate::problem::said(&ctx.words, &why), true)),
@@ -238,18 +230,18 @@ impl View for TalksPage {
                     Answer::Left => self.over = None,
                     Answer::Go => {
                         confirm.working();
-                        return Self::forget(vec![address.clone()]);
+                        return Self::forget(vec![address.clone()], 1);
                     }
                 }
                 return Act::Stay;
             }
-            Some(Over::DeleteAll(confirm, addresses)) => {
+            Some(Over::DeleteAll(confirm, addresses, asked)) => {
                 match confirm.key(&key) {
                     Answer::Nothing => {}
                     Answer::Left => self.over = None,
                     Answer::Go => {
                         confirm.working();
-                        return Self::forget(addresses.clone());
+                        return Self::forget(addresses.clone(), *asked);
                     }
                 }
                 return Act::Stay;
@@ -260,8 +252,8 @@ impl View for TalksPage {
             self.list.selected = 0;
             return Act::Stay;
         }
-        let count = self.talks(ctx).len();
-        if self.list.key(&key, count) {
+        self.refresh(ctx);
+        if self.list.key(&key, self.directory.len()) {
             return Act::Stay;
         }
         if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
@@ -279,6 +271,11 @@ impl View for TalksPage {
             },
             KeyCode::Char('q') => Act::Quit,
             KeyCode::Char('n') => Act::Push(Page::View(Box::new(super::new_talk::NewTalkPage::new(None)))),
+            KeyCode::Char('c') => {
+                self.scope = self.scope.next();
+                self.list.selected = 0;
+                Act::Stay
+            }
             KeyCode::Char('a') => {
                 self.archived = !self.archived;
                 self.list.selected = 0;
@@ -291,30 +288,34 @@ impl View for TalksPage {
             },
             KeyCode::Char('d') => {
                 if let Some(resident) = self.under(ctx) {
-                    let mut what = words.talk_delete_what(resident.about.host.agent.as_str(), 0);
+                    let address = fastctx_client::town::address(resident);
+                    let mut what =
+                        words.talk_delete_what(resident.about.host.agent.as_str(), who::asked(ctx, &address));
                     if resident.now.as_ref().is_some_and(|now| now.activity == Activity::Busy) {
                         what = format!("{what}\n{}", words.talk_delete_working());
                     }
                     let confirm =
                         Confirm::new(words.talk_delete_title(&who::talk_name(resident)), what, words.talk_delete())
                             .grave();
-                    self.over = Some(Over::Delete(confirm, fastctx_client::town::address(resident)));
+                    self.over = Some(Over::Delete(confirm, address));
                 }
                 Act::Stay
             }
             // Every archived conversation listed, at once: the word typed
             // says it is meant.
-            KeyCode::Char('D') if self.archived => {
-                let addresses: Vec<Address> = self.talks(ctx).into_iter().map(fastctx_client::town::address).collect();
-                if !addresses.is_empty() {
+            KeyCode::Char('D') if self.all_archived() => {
+                let selected: Vec<_> = (0..self.directory.len()).filter_map(|i| self.directory.get(ctx, i)).collect();
+                if !selected.is_empty() {
+                    let asked = selected.len();
+                    let addresses = who::deletion_roots(&selected);
                     let confirm = Confirm::new(
-                        words.talks_delete_all_title(addresses.len()),
+                        words.talks_delete_all_title(asked),
                         words.talks_delete_all_what(),
                         words.talk_delete(),
                     )
                     .grave()
                     .typing(words.talk_delete());
-                    self.over = Some(Over::DeleteAll(confirm, addresses));
+                    self.over = Some(Over::DeleteAll(confirm, addresses, asked));
                 }
                 Act::Stay
             }
@@ -325,12 +326,20 @@ impl View for TalksPage {
     fn draw(&mut self, ctx: &Ctx, frame: &mut Frame, area: Rect) {
         let look = &ctx.look;
         let words = &ctx.words;
-        let talks = self.talks(ctx);
+        self.refresh(ctx);
+        self.selected = self.under(ctx).map(fastctx_client::town::address);
+        let total = self.directory.len();
+        let margin = usize::from(area.height).max(1);
+        let first = self.list.selected.saturating_sub(margin);
+        let end = self.list.selected.saturating_add(margin + 1).min(total);
+        self.list.shift_window(self.first, first);
+        self.first = first;
+        let talks: Vec<_> = (first..end).filter_map(|i| self.directory.get(ctx, i)).collect();
         let mut rows = self.narrow.rows(ctx);
         if ctx.world.is_none() {
             rows.push(Row::new(quiet(ctx, words.talks_reading())));
         } else if talks.is_empty() {
-            let said = match (self.narrow.is_on(), self.archived) {
+            let said = match (self.narrow.is_on() || self.scope != Scope::All, self.archived) {
                 (true, _) => words.kit_none_found(),
                 (false, true) => words.talks_none_archived(),
                 (false, false) => words.talks_none(),
@@ -363,13 +372,15 @@ impl View for TalksPage {
                 Span::styled(abouts[item].clone(), look.text(Role::Muted)),
                 Span::styled(text::flush(&agos[item], ago_cells), look.text(Role::Faint)),
             ]);
-            rows.push(Row::new(Line::from(left)).right(right).item(item));
+            rows.push(Row::new(Line::from(left)).right(right).item(first + item));
         }
-        self.list.clamp(talks.len());
-        let count = Line::from(Span::styled(
-            if self.archived { words.talks_archived(talks.len()) } else { words.talks_count(talks.len()) },
-            look.text(Role::Muted),
-        ));
+        let size = if self.archived { words.talks_archived(total) } else { words.talks_count(total) };
+        let label = match self.scope {
+            Scope::All => size,
+            Scope::Main => format!("{} · {size}", words.pick("主会话", "Main")),
+            Scope::Colleagues => format!("{} · {size}", words.key_colleagues()),
+        };
+        let count = Line::from(Span::styled(label, look.text(Role::Muted)));
         let mut keys = Vec::new();
         if self.narrow.typing() {
             keys.push(("Enter", words.kit_confirm()));
@@ -378,10 +389,11 @@ impl View for TalksPage {
             keys.push(("Enter", words.key_talk()));
             keys.push(("n", words.new_title()));
             keys.push(("/", words.key_narrow()));
+            keys.push(("c", words.pick("切换来源", "filter origin")));
             keys.push(("a", if self.archived { words.talks_key_going() } else { words.talks_key_archived() }));
             keys.push(("x", if self.archived { words.talk_restore() } else { words.talk_archive() }));
             keys.push(("d", words.talk_delete()));
-            if self.archived {
+            if self.all_archived() {
                 keys.push(("D", words.talks_key_delete_all()));
             }
         }
@@ -390,7 +402,7 @@ impl View for TalksPage {
             .as_ref()
             .map(|(said, bad)| if *bad { wrong(ctx, said.clone()) } else { quiet(ctx, said.clone()) });
         // The one the keys are on, beside the list where there is room.
-        let beside = match (talks.get(self.list.selected), room) {
+        let beside = match (self.under(ctx), room) {
             (Some(resident), Some(room)) => side(ctx, resident, Self::project(ctx, resident.town.as_ref()), room),
             _ => Vec::new(),
         };
@@ -398,7 +410,7 @@ impl View for TalksPage {
         crate::pages::sheet_beside(ctx, frame, area, &page, &mut self.list, &beside);
         self.narrow.caret(ctx, frame, area);
         match &mut self.over {
-            Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, _)) => confirm.draw(ctx, frame, area),
+            Some(Over::Delete(confirm, _) | Over::DeleteAll(confirm, ..)) => confirm.draw(ctx, frame, area),
             None => {}
         }
     }

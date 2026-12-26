@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::{Arc, Weak};
 
-fn instructions(cause: ReviewCause) -> Option<String> {
+pub(crate) fn instructions(cause: ReviewCause) -> Option<String> {
     let question = match cause {
         ReviewCause::Paused => return None,
         ReviewCause::Blocked => {
@@ -181,18 +181,21 @@ pub(crate) async fn serve(
     }) {
         return Ok(saved);
     }
-    let Some(instructions) = instructions(materials.cause) else {
+    if materials.cause == ReviewCause::Paused {
         return Ok(Receipt {
             owner: materials.conversation,
             request: judgment.request,
             settings: assignment.version,
             verdict: fastctx_types::goals::runtime::Verdict::Sound { reason: "The pause stands.".into() },
         });
-    };
+    }
     let input = prompt(&materials);
-    let mut session = Session::open(node, link, &assignment, Role::Goal, &instructions).await.map_err(Failure::new)?;
+    let mut session =
+        Session::open(node, link, &assignment, fastctx_types::background::Job::Review { cause: materials.cause })
+            .await
+            .map_err(Failure::new)?;
     pending(node, link, &assignment, &materials, &judgment.request).await?;
-    let response = session.ask(&input, schema()).await.map_err(Failure::new)?;
+    let response = session.ask(&input).await.map_err(Failure::new)?;
     let verdict = interpret(&response)?;
     pending(node, link, &assignment, &materials, &judgment.request).await?;
     let receipt = Receipt {
@@ -225,7 +228,7 @@ fn prompt(materials: &Materials) -> String {
     input.to_string()
 }
 
-fn schema() -> serde_json::Value {
+pub(crate) fn schema() -> serde_json::Value {
     json!({
         "type":"object","additionalProperties":false,"required":["result","looked","saw","reason"],
         "properties":{"result":{"type":"string","enum":["stand","advise"]},

@@ -16,8 +16,15 @@ import type { CollabNode, GoalStatus, PastGoal } from "./types";
 import type { GoalWords } from "./words";
 
 /** The section's markup, none where the conversation had no goal before. */
-export function pastHtml(past: PastGoal[], team: CollabNode[], words: GoalWords, now: number): string {
+export function pastHtml(past: PastGoal[], team: CollabNode[], words: GoalWords, now: number, expanded: ReadonlySet<string>): string {
   if (!past.length) return "";
+  const byGoal = new Map<string, CollabNode[]>();
+  for (const node of team) {
+    if (node.kind !== "colleague" || !node.branchOf) continue;
+    const group = byGoal.get(node.branchOf) ?? [];
+    group.push(node);
+    byGoal.set(node.branchOf, group);
+  }
   const rows = [...past]
     .sort((a, b) => b.closed - a.closed)
     .map((goal) => {
@@ -25,14 +32,14 @@ export function pastHtml(past: PastGoal[], team: CollabNode[], words: GoalWords,
       const facts = [goal.standing ? words.standing : "", goal.done ? words.outcome.done : words.outcome.dropped, when];
       const title = escape(`${goal.objective}\n${facts.filter(Boolean).join(words.separator)}`);
       const inner = `<span class="gh-dot" aria-hidden="true"></span><span class="gh-words">${escape(goal.objective)}</span>`;
+      const open = expanded.has(goal.id);
       const head = goal.statement
-        ? `<button class="gh-goal" type="button" aria-expanded="false" title="${title}">${inner}</button><div class="gh-said prose" hidden>${render(goal.statement)}</div>`
+        ? `<button class="gh-goal" type="button" data-earlier="${escape(goal.id)}" aria-expanded="${open}" title="${title}">${inner}</button><div class="gh-said prose"${open ? "" : " hidden"}>${open ? render(goal.statement) : ""}</div>`
         : `<div class="gh-goal" title="${title}">${inner}</div>`;
-      const branches = team
-        .filter((node) => node.kind === "colleague" && node.branchOf === goal.id)
+      const branches = (byGoal.get(goal.id) ?? [])
         .map((node) => {
           const said = escape([node.name, node.goal ? words.states[node.goal] : "", node.task].filter(Boolean).join("\n"));
-          return `<button class="gh-branch" type="button" data-node="${escape(node.id)}" data-goal="${node.goal ?? ""}" title="${said}"><span class="gh-dot" aria-hidden="true"></span><span class="cp-seal">${glyph(node.agent, 14)}</span><span class="gh-words">${escape(node.task || node.name)}</span></button>`;
+          return `<button class="gh-branch" type="button" data-node="${escape(node.id)}" data-home="${escape(node.machine ?? "")}" data-goal="${node.goal ?? ""}" title="${said}"><span class="gh-dot" aria-hidden="true"></span><span class="cp-seal">${glyph(node.agent, 14)}</span><span class="gh-words">${escape(node.task || node.name)}</span></button>`;
         })
         .join("");
       return `<div class="gh-row" data-done="${goal.done}">${head}</div>${branches}`;

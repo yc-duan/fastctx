@@ -11,9 +11,10 @@
 // while the page is open, its bar saying how it comes.
 
 import { SentImages } from "./sent-images";
+import { album, unavailable } from "./visual/strip";
 import { onShade, watchShade } from "../app/shade-press";
 import { layerOpened } from "../app/back";
-import { CanvasCamera } from "../map-canvas";
+import { PictureStage } from "./picture-stage";
 import type { MachineName } from "../world/events";
 import type { AttachmentSource } from "../world/files";
 import { HeldReads, LetGo, shareOf, type HeldRead, type ReadProgress } from "../world/reads";
@@ -37,6 +38,7 @@ export interface PictureWords {
   saved: string;
   /** The original is nowhere to be had. */
   gone: string;
+  retry: string;
   failed(why: string): string;
   /** Which of how many, over the picture. */
   counter(at: number, of: number): string;
@@ -94,8 +96,9 @@ export interface PicturesOptions {
 }
 
 /** One picture as the viewer knows it. */
-interface Picture extends PictureSource {
-  element: HTMLImageElement;
+export interface Picture extends PictureSource {
+  source: string;
+  generatedWidth?: number | undefined;
 }
 
 /** Pixels on the longer side of a picture in the conversation: twice what
@@ -123,6 +126,9 @@ export class Pictures {
   private readonly ready = new Map<string, string>();
   private readonly watching: IntersectionObserver;
   private readonly arriving: MutationObserver;
+  private readonly pending = new Set<HTMLImageElement>();
+  private readonly drawing = new WeakSet<HTMLImageElement>();
+  private active = 0;
   private viewer: PictureViewer | null = null;
   /** Pictures being saved, which outlive the viewer they were saved from. */
   readonly saves = new HeldReads();
@@ -134,10 +140,11 @@ export class Pictures {
     this.watching = new IntersectionObserver(
       (seen) => {
         for (const one of seen) {
-          if (!one.isIntersecting) continue;
-          this.watching.unobserve(one.target);
-          void this.draw(one.target as HTMLImageElement);
+          const image = one.target as HTMLImageElement;
+          if (one.isIntersecting) this.pending.add(image);
+          else this.pending.delete(image);
         }
+        this.startPreviews();
       },
       // Asked for a little before they scroll in, so they are there when
       // they arrive.
@@ -146,6 +153,7 @@ export class Pictures {
     const look = (within: ParentNode) => {
       for (const frame of within.querySelectorAll<HTMLElement>(".bubble-picture.waiting:not([data-since])")) frameCame(frame);
       for (const image of within.querySelectorAll<HTMLImageElement>("img[data-picture]:not([src])")) {
+        if (this.drawing.has(image) || image.closest(".visual-missed")) continue;
         const picture = this.pictureOf(image);
         const key = this.keyOf(picture, SMALL);
         const ready = this.sent.get(picture.attachment) ?? (key ? this.ready.get(key) : undefined);
@@ -156,7 +164,17 @@ export class Pictures {
       for (const image of within.querySelectorAll<HTMLImageElement>(".bubble-picture.waiting > img[src]")) if (image.complete) pictureCame(image);
     };
     this.arriving = new MutationObserver((changes) => {
-      for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element) look(node.parentElement ?? node);
+      const added = new Set<ParentNode>();
+      for (const change of changes) {
+        for (const node of change.removedNodes) if (node instanceof Element && !this.root.contains(node)) {
+          if (node instanceof HTMLImageElement) this.forget(node);
+          for (const image of node.querySelectorAll<HTMLImageElement>("img[data-picture]")) this.forget(image);
+        }
+        for (const node of change.addedNodes) if (node instanceof Element && this.root.contains(node)) {
+          added.add(node.matches("img[data-picture], .bubble-picture") ? node.parentElement ?? node : node);
+        }
+      }
+      for (const within of added) look(within);
     });
     this.arriving.observe(root, { childList: true, subtree: true });
     // A picture's coming is heard on the way down: it does not rise.
@@ -168,8 +186,42 @@ export class Pictures {
       true,
     );
     look(root);
+    root.addEventListener("error", (event) => {
+      const image = event.target;
+      if (image instanceof HTMLImageElement && image.matches("img[data-picture]")) unavailable(image, this.options.words.failed(""));
+    }, true);
+    root.addEventListener("keydown", (event) => {
+      if ((event.key === "Enter" || event.key === " ") && event.target instanceof HTMLImageElement && event.target.hasAttribute("data-generated")) {
+        event.preventDefault();
+        event.target.click();
+      }
+    });
     root.addEventListener("click", (event) => {
-      const image = (event.target as Element).closest<HTMLImageElement>("img[data-picture]");
+      const target = event.target as Element;
+      const selected = album(target);
+      if (selected) {
+        event.preventDefault();
+        const opener = target.closest<HTMLElement>("button[data-frame]");
+        const pictures = selected.pictures();
+        for (const picture of pictures) {
+          const key = this.keyOf(picture, SMALL);
+          if (!picture.source && key) picture.source = this.ready.get(key) ?? "";
+        }
+        this.viewer?.close();
+        this.viewer = new PictureViewer(pictures, selected.index, this, this.options, () => {
+          this.viewer = null;
+          opener?.focus({ preventScroll: true });
+          // A late or retried full-screen read can succeed after the small
+          // preview missed. Let the strip recover when it is visible again.
+          const image = opener?.querySelector<HTMLImageElement>("img[data-picture]");
+          if (opener?.isConnected && image && !image.src && opener.classList.contains("visual-missed")) {
+            opener.classList.remove("visual-missed");
+            this.watching.observe(image);
+          }
+        });
+        return;
+      }
+      const image = target.closest<HTMLImageElement>("img[data-picture]");
       if (!image || !image.src) return;
       event.preventDefault();
       this.open(image);
@@ -180,7 +232,8 @@ export class Pictures {
     const attachment = element.dataset.attachment ? (JSON.parse(element.dataset.attachment) as AttachmentSource) : null;
     const kept = attachment && "path" in attachment ? attachment : null;
     return {
-      element,
+      source: element.src,
+      generatedWidth: element.hasAttribute("data-generated") ? element.naturalWidth : undefined,
       name: element.alt || kept?.name || element.dataset.path?.split(/[\\/]/).pop() || "",
       machine: attachment?.owner.machine ?? element.dataset.machine ?? (element.dataset.path ? this.options.machineFor?.(element, element.dataset.path) : null) ?? this.options.machine,
       path: kept?.path ?? element.dataset.path ?? null,
@@ -226,6 +279,28 @@ export class Pictures {
     return made;
   }
 
+  private forget(image: HTMLImageElement): void {
+    this.watching.unobserve(image);
+    this.pending.delete(image);
+  }
+
+  /** A burst of results must not compete with the picture the user opens.
+   *  Drop queued reads that scroll out or leave the virtual list. */
+  private startPreviews(): void {
+    for (const image of this.pending) {
+      if (this.active >= 4) break;
+      this.forget(image);
+      if (this.drawing.has(image) || image.src || !this.root.contains(image)) continue;
+      this.active++;
+      this.drawing.add(image);
+      void this.draw(image).finally(() => {
+        this.drawing.delete(image);
+        this.active--;
+        this.startPreviews();
+      });
+    }
+  }
+
   private async draw(image: HTMLImageElement): Promise<void> {
     const picture = this.pictureOf(image);
     const local = this.sent.get(picture.attachment);
@@ -233,9 +308,11 @@ export class Pictures {
     const made = this.sized(picture, SMALL);
     if (!made) return;
     try {
-      image.src = await made;
+      const source = await made;
+      if (this.root.contains(image)) image.src = source;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (unavailable(image, isGone(error, message) ? this.options.words.gone : this.options.words.failed(message))) return;
       // Said where the picture would be: in its own frame, or in a note
       // put where the picture was.
       let place = image.closest<HTMLElement>(".bubble-picture, .prose-picture, .dd-picture");
@@ -250,12 +327,12 @@ export class Pictures {
     }
   }
 
-  /** The page went: what is still coming is not wanted. */
   /** The page is gone for good: what it watched and the pictures it made
    *  are let go. */
   release(): void {
     this.viewer?.close();
     this.saves.release();
+    this.pending.clear();
     this.watching.disconnect();
     this.arriving.disconnect();
     this.sent.close();
@@ -282,11 +359,12 @@ export class Pictures {
   }
 
   private open(image: HTMLImageElement): void {
-    const all = [...this.root.querySelectorAll<HTMLImageElement>("img[data-picture][src]")];
+    const all = [...this.root.querySelectorAll<HTMLImageElement>("img[data-picture][src]")].filter((element) => !element.closest(".visual-result"));
+    const index = all.indexOf(image);
     this.viewer?.close();
     this.viewer = new PictureViewer(
-      all.map((element) => this.pictureOf(element)),
-      Math.max(0, all.indexOf(image)),
+      (index === -1 ? [image] : all).map((element) => this.pictureOf(element)),
+      Math.max(0, index),
       this,
       this.options,
       () => {
@@ -310,18 +388,19 @@ export function viewPictures(images: HTMLImageElement[], index: number, words: P
     say: () => {},
     broken: () => "",
   };
-  const pictures = images.map((element) => ({ element, name: element.alt, machine: "", path: null, attachment: null }));
+  const pictures = images.map((element) => ({ source: element.src, name: element.alt, machine: "", path: null, attachment: null }));
   const opener = images[index];
   new PictureViewer(pictures, index, null, options, () => opener?.focus({ preventScroll: true }));
 }
 
+const quality = { preview: 0, screen: 1, original: 2 } as const;
+
 /** A card over the page given to one picture at a time. */
 class PictureViewer {
-  private readonly stage: HTMLElement;
+  private readonly stage: PictureStage;
   private readonly image: HTMLImageElement;
-  private camera: CanvasCamera | null = null;
-  private size: [number, number] = [1, 1];
-  private fitted = 1;
+  private readonly copy: HTMLButtonElement | null;
+  private resolution = -1;
   private index: number;
   /** Which picture the loads under way are for: one that comes back after
    *  the user moved on is let go. */
@@ -332,9 +411,6 @@ class PictureViewer {
   /** How the save under way comes, said in the bar. */
   private readonly note: HTMLElement;
   private broken: { since: number; why: string } | null = null;
-  private readonly pointers = new Map<number, [number, number]>();
-  private swipe: { start: [number, number]; fitted: boolean } | null = null;
-  private readonly resize: ResizeObserver;
   private readonly keys: (event: KeyboardEvent) => void;
   private readonly element: HTMLDialogElement;
 
@@ -362,11 +438,13 @@ class PictureViewer {
         options.seams.reveal ? button("reveal", "folder", words.reveal) : ""
       }${button("close", "close", words.close)}</span></div>
       <div class="pv-stage"><img class="pv-image" alt="" draggable="false">
+      <div class="pv-message" role="status" hidden><span></span><button type="button" data-pv="retry" hidden>${escape(words.retry)}</button></div>
       <button class="pv-side pv-previous" type="button" data-pv="previous" aria-label="${escape(words.previous)}" title="${escape(words.previous)}">${glyph("back", 22)}</button>
       <button class="pv-side pv-next" type="button" data-pv="next" aria-label="${escape(words.next)}" title="${escape(words.next)}">${glyph("back", 22)}</button></div>
     </div>`;
-    this.stage = this.element.querySelector(".pv-stage")!;
     this.image = this.element.querySelector(".pv-image")!;
+    this.copy = this.element.querySelector("[data-pv=copy-image]");
+    this.stage = new PictureStage(this.element, this.image, (step) => this.go(step), () => this.closer());
     this.note = this.element.querySelector(".pv-note")!;
     // How long it has been broken is as of when the pointer comes to it.
     this.note.addEventListener("pointerover", () => {
@@ -391,33 +469,14 @@ class PictureViewer {
       if (event.key === "Escape") this.close();
       else if (event.key === "ArrowLeft") this.go(-1);
       else if (event.key === "ArrowRight") this.go(1);
-      else if (event.key === "+" || event.key === "=") this.zoom(1.25);
-      else if (event.key === "-") this.zoom(0.8);
-      else if (event.key === "0") this.fit();
+      else if (event.key === "+" || event.key === "=") this.stage.zoom(1.25);
+      else if (event.key === "-") this.stage.zoom(0.8);
+      else if (event.key === "0") this.stage.fit();
       else return;
       event.preventDefault();
       event.stopPropagation();
     };
     document.addEventListener("keydown", this.keys, true);
-    this.stage.addEventListener("pointerdown", (event) => this.down(event));
-    this.stage.addEventListener("pointermove", (event) => this.move(event));
-    this.stage.addEventListener("pointerup", (event) => this.up(event));
-    this.stage.addEventListener("pointercancel", (event) => this.up(event));
-    this.stage.addEventListener("wheel", (event) => this.wheel(event), { passive: false });
-    this.stage.addEventListener("dblclick", (event) => {
-      const at = this.local(event);
-      if (this.camera && this.camera.view.scale > this.fitted * 1.01) this.fit();
-      else this.zoom(2.5, at);
-    });
-    this.resize = new ResizeObserver(() => {
-      if (!this.camera) return;
-      const wasFitted = Math.abs(this.camera.view.scale - this.fitted) < this.fitted * 0.01;
-      this.camera.resize(this.stage.clientWidth, this.stage.clientHeight);
-      this.fitted = this.fitScale();
-      if (wasFitted) this.fit();
-      else this.paint();
-    });
-    this.resize.observe(this.stage);
     this.element.showModal();
     // The system back closes it, as Esc does.
     layerOpened({ isOpen: () => this.element.isConnected, close: () => this.close() });
@@ -429,7 +488,8 @@ class PictureViewer {
     if (!this.element.isConnected) return;
     this.looks.release();
     document.removeEventListener("keydown", this.keys, true);
-    this.resize.disconnect();
+    this.shown++;
+    this.stage.dispose();
     if (this.original && this.original !== "asked") URL.revokeObjectURL(this.original);
     this.element.close();
     this.element.remove();
@@ -453,9 +513,12 @@ class PictureViewer {
     const picture = this.picture;
     const shown = ++this.shown;
     this.looks.release();
-    if (this.original) URL.revokeObjectURL(this.original);
+    if (this.original && this.original !== "asked") URL.revokeObjectURL(this.original);
     this.original = null;
-    this.camera = null;
+    this.stage.clear();
+    this.resolution = -1;
+    this.waiting(shown);
+    if (this.copy) this.copy.disabled = true;
     this.element.querySelector(".pv-name")!.textContent = picture.name;
     this.element.querySelector(".pv-counter")!.textContent = this.pictures.length > 1 ? this.options.words.counter(this.index + 1, this.pictures.length) : "";
     this.element.querySelector<HTMLElement>(".pv-previous")!.hidden = this.index === 0;
@@ -466,77 +529,60 @@ class PictureViewer {
       // holds it; its path and folder are the World's copy's.
       if (button) button.hidden = act === "save" ? !picture.path && !picture.attachment : !picture.path || (act === "reveal" && picture.machine !== this.options.here);
     }
-    this.place(picture.element.src, shown);
+    if (!picture.source && !picture.attachment && !picture.path) {
+      this.waiting(shown, { gone: true });
+      return;
+    }
+    this.place(picture.source, shown, "preview");
+    // Thumbnails do not play animations. Fetch the actual result on opening.
+    if (picture.generatedWidth !== undefined && picture.attachment) {
+      this.whole(picture.generatedWidth);
+      return;
+    }
     const screen = Math.round(Math.max(screen_.width, screen_.height) * devicePixelRatio);
     // Without the larger one the picture stays as the page had it.
     void this.maker?.sized(picture, screen)?.then(
-      (larger) => {
-        this.place(larger, shown);
-        // Made no larger than the small copy a conversation keeps of what
-        // was sent from another machine, whose sender alone keeps it whole:
-        // the whole one is asked for now, not once the user zooms in.
-        const probe = new Image();
-        probe.onload = () => {
-          if (shown === this.shown && screen > PREVIEW && Math.max(probe.naturalWidth, probe.naturalHeight) <= PREVIEW) this.whole(Math.max(probe.naturalWidth, probe.naturalHeight));
-        };
-        probe.src = larger;
-      },
-      (error: unknown) => console.warn("a larger picture could not be had", error),
+      (larger) => this.place(larger, shown, "screen", screen),
+      (error: unknown) => this.waiting(shown, error),
     );
   }
 
-  /** Puts `source` in, keeping where the user looks: the first picture of
-   *  a page sets its size on the drawing, a finer one fills the same. */
-  private place(source: string, shown: number): void {
-    if (shown !== this.shown) return;
+  private waiting(shown: number, failure?: unknown): void {
+    if (shown !== this.shown || this.resolution >= 0) return;
+    const message = this.element.querySelector<HTMLElement>(".pv-message")!;
+    const why = failure instanceof Error ? failure.message : String(failure ?? "");
+    const { words } = this.options;
+    message.querySelector("span")!.textContent = failure === undefined ? words.fetching(null)
+      : isGone(failure, why) ? words.gone : words.failed(why);
+    message.querySelector("button")!.hidden = failure === undefined || !this.picture.attachment && !this.picture.path;
+    message.hidden = false;
+  }
+
+  // Arrival and decode order can differ. Never paint a previous page or
+  // replace the original with a late preview of the same picture.
+  private place(source: string, shown: number, tier: keyof typeof quality, screen = 0): void {
+    const stale = () => shown !== this.shown || quality[tier] <= this.resolution;
+    if (!source || stale()) return;
     const probe = new Image();
     probe.onload = () => {
-      if (shown !== this.shown) return;
-      if (!this.camera) {
-        this.size = [probe.naturalWidth || 1, probe.naturalHeight || 1];
-        this.image.style.width = `${this.size[0]}px`;
-        this.image.style.height = `${this.size[1]}px`;
-        this.camera = new CanvasCamera({ minScale: 0.01, maxScale: 64, levels: [1] });
-        this.camera.resize(this.stage.clientWidth, this.stage.clientHeight);
-        this.fitted = this.fitScale();
-        this.fit();
-      }
+      if (stale()) return;
+      this.resolution = quality[tier];
+      this.element.querySelector<HTMLElement>(".pv-message")!.hidden = true;
+      this.stage.place(probe.naturalWidth, probe.naturalHeight);
       this.image.src = source;
       this.image.dataset.natural = String(probe.naturalWidth);
+      if (this.copy) this.copy.disabled = false;
+      // A remote sender may have left only a small preview here.
+      const longer = Math.max(probe.naturalWidth, probe.naturalHeight);
+      if (screen > PREVIEW && longer <= PREVIEW) this.whole(longer);
     };
+    probe.onerror = () => this.waiting(shown, new Error("The returned image could not be displayed"));
     probe.src = source;
   }
 
-  private fitScale(): number {
-    const padding = Math.max(12, Math.min(40, Math.min(this.stage.clientWidth, this.stage.clientHeight) * 0.04));
-    return Math.min((this.stage.clientWidth - padding * 2) / this.size[0], (this.stage.clientHeight - padding * 2) / this.size[1], 4);
-  }
-
-  private fit(): void {
-    if (!this.camera) return;
-    this.fitted = this.fitScale();
-    const view = this.camera.view;
-    const scale = this.fitted;
-    this.camera.set({ ...view, scale, x: (view.width - this.size[0] * scale) / 2, y: (view.height - this.size[1] * scale) / 2 });
-    this.paint();
-  }
-
-  private zoom(factor: number, at?: [number, number]): void {
-    if (!this.camera) return;
-    const scale = this.camera.view.scale * factor;
-    if (scale < this.fitted * 0.5 || scale > Math.max(this.fitted * 16, 8)) return;
-    this.camera.zoom(factor, at);
-    this.paint();
-    this.closer();
-  }
-
-  /** Closer than the screen-sized picture holds: the whole one is asked
-   *  for, once. */
   private closer(): void {
-    if (!this.camera) return;
-    const natural = Number(this.image.dataset.natural || this.size[0]);
-    if ((this.camera.view.scale * this.size[0] * devicePixelRatio) / natural <= 1.05) return;
-    this.whole(natural);
+    const natural = Number(this.image.dataset.natural);
+    if (this.stage.drawnWidth * devicePixelRatio > natural * 1.05) this.whole(natural);
   }
 
   /** The whole picture, asked for once; `natural` pixels being what the
@@ -552,90 +598,15 @@ class PictureViewer {
         // no URL that none would let go.
         if (shown !== this.shown || !this.element.isConnected) return;
         this.original = URL.createObjectURL(blob);
-        this.place(this.original, shown);
+        this.place(this.original, shown, "original");
       },
       // An account an agent assists may not read the original itself;
       // the screen-sized one stays.
-      () => {
+      (error: unknown) => {
         if (shown === this.shown) this.original = null;
+        this.waiting(shown, error);
       },
     );
-  }
-
-  private paint(): void {
-    if (!this.camera) return;
-    const { x, y, scale } = this.camera.view;
-    this.image.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
-    // The hand shows only where there is something to drag.
-    this.stage.classList.toggle("pv-closer", scale > this.fitted * 1.01);
-  }
-
-  private local(event: MouseEvent): [number, number] {
-    const box = this.stage.getBoundingClientRect();
-    return [event.clientX - box.left, event.clientY - box.top];
-  }
-
-  private down(event: PointerEvent): void {
-    if (event.button !== 0 && event.pointerType === "mouse") return;
-    // A press on one of the stage's own buttons is that button's: capturing
-    // it here would send its click to the stage, and the button would never
-    // hear it.
-    if ((event.target as Element).closest("button")) return;
-    this.stage.setPointerCapture(event.pointerId);
-    if (event.pointerType === "mouse") this.stage.classList.add("pv-dragging");
-    this.pointers.set(event.pointerId, this.local(event));
-    this.swipe =
-      this.pointers.size === 1 && this.camera ? { start: this.local(event), fitted: this.camera.view.scale <= this.fitted * 1.01 } : null;
-  }
-
-  private move(event: PointerEvent): void {
-    const before = this.pointers.get(event.pointerId);
-    if (!before || !this.camera) return;
-    const now = this.local(event);
-    if (this.pointers.size === 1) {
-      // At its fitted size a touch turns the picture over and a mouse holds
-      // it still; brought closer, either drags it, as Windows' Photos does.
-      if (!this.swipe?.fitted) this.camera.pan(now[0] - before[0], now[1] - before[1]);
-    } else if (this.pointers.size === 2) {
-      const other = [...this.pointers].find(([id]) => id !== event.pointerId)![1];
-      const apart = Math.hypot(before[0] - other[0], before[1] - other[1]) || 1;
-      const factor = Math.hypot(now[0] - other[0], now[1] - other[1]) / apart;
-      const middle: [number, number] = [(now[0] + other[0]) / 2, (now[1] + other[1]) / 2];
-      this.camera.pan((now[0] - before[0]) / 2, (now[1] - before[1]) / 2);
-      const scale = this.camera.view.scale * factor;
-      if (scale >= this.fitted * 0.5 && scale <= Math.max(this.fitted * 16, 8)) this.camera.zoom(factor, middle);
-      this.swipe = null;
-    }
-    this.pointers.set(event.pointerId, now);
-    this.paint();
-  }
-
-  private up(event: PointerEvent): void {
-    const at = this.pointers.get(event.pointerId);
-    this.pointers.delete(event.pointerId);
-    if (this.pointers.size === 0) this.stage.classList.remove("pv-dragging");
-    if (this.swipe?.fitted && at && this.pointers.size === 0 && event.pointerType !== "mouse") {
-      const dx = at[0] - this.swipe.start[0];
-      const dy = at[1] - this.swipe.start[1];
-      if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) this.go(dx < 0 ? 1 : -1);
-    }
-    if (this.pointers.size === 0) {
-      this.swipe = null;
-      this.closer();
-    }
-  }
-
-  private wheel(event: WheelEvent): void {
-    if (!this.camera) return;
-    event.preventDefault();
-    // The wheel brings the picture closer or takes it away around the
-    // pointer, as Windows' Photos does; a trackpad's pinch comes as the wheel
-    // with Ctrl and does the same. A sideways swipe moves it.
-    if (event.deltaY !== 0 || event.ctrlKey) this.zoom(Math.exp(-event.deltaY / 240), this.local(event));
-    else {
-      this.camera.pan(-event.deltaX, 0);
-      this.paint();
-    }
   }
 
   private async act(act: string): Promise<void> {
@@ -643,6 +614,7 @@ class PictureViewer {
     const picture = this.picture;
     try {
       if (act === "close") this.close();
+      else if (act === "retry") this.show();
       else if (act === "previous") this.go(-1);
       else if (act === "next") this.go(1);
       else if (act === "copy-path" && picture.path) {

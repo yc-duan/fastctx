@@ -134,7 +134,7 @@ pub const SCOUT_DOES: &str = "It searches and checks facts without changing the 
 
 pub const SCOUT_PROMPT: &str = r#"A scout is an agent run by Codex, sent to look up facts across files, logs and machines. Give it a specific question and the scope to check. It returns findings with sources and gaps in coverage. Its task is read-only."#;
 
-const ROUTING: &str = r#"Your final message goes to the requesting conversation. `message_colleague` reaches the original requester during the turn. When the user speaks to you directly, answer them with `message_user` (status `reply`)."#;
+const ROUTING: &str = r#"Your final message answers whoever sent the request for this turn. To reach the original requester during work, use `message_colleague` without a destination. When the user speaks to you directly, answer them here. Use `message_user` for updates that cannot wait. Do not delegate to another colleague."#;
 
 const REVIEW_SCOPE: &str = "Review, research and drafts leave shared files unchanged. Use your own scratch directory for experiments or deliverables. Run full builds or long tests only on request. Report evidence, impact and gaps, with locations or reproduction steps where relevant.";
 

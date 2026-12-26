@@ -1,3 +1,4 @@
+import { onLine, sourceName } from "./runner-place";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { picture } from "../film/picture";
@@ -47,7 +48,7 @@ export function agentCards(view: Overview, online: string[], t: Words): string {
   for (const a of s.recent ?? []) touch(a.source.project ?? "personal",a.at);
   const scopes = ["personal",...view.projects.map(p => p.id)].map(key => {
     const runner = route(view, key);
-    const offline = !!runner && !online.includes(runner.machine);
+    const offline = !!runner && !onLine(runner, online);
     return { key, name:nameOf(view,key,t), active:working(view,key,offline), at:last.get(key), runner, offline };
   });
   const groups = [true,false].map(busy => {
@@ -58,7 +59,7 @@ export function agentCards(view: Overview, online: string[], t: Words): string {
     const buttons = agents.map(({key,name,active,at,runner,offline}) => {
       const line = !view.settings?.on ? t("已暂停", "Paused") : offline ? t("正在等待电脑", "Waiting for computer")
         : view.dream?.schedule?.active ? t("等待 Dream 完成", "Waiting for Dream") : active ? t("正在工作", "Active") : at ? date(at,t) : t("开始对话", "Start a chat");
-      return `<button type="button" class="mc-card${busy ? " mem-running" : ""}" title="${escape([hostName(runner), runner?.machine, runner?.model].filter(Boolean).join('　'))}" data-mem="organizer" data-go="${escape(key)}">
+      return `<button type="button" class="mc-card${busy ? " mem-running" : ""}" title="${escape([hostName(runner), runner && sourceName(runner, t), runner?.model].filter(Boolean).join('　'))}" data-mem="organizer" data-go="${escape(key)}">
         <span aria-hidden="true">${pictures[(key==="personal"?1:0)+(active?2:0)+(runner?.host==="antigravity"?4:0)]}</span>
         <span class="mc-card-words"><span>${escape(name)}</span><span>${line}</span></span>${glyph("launch",16)}</button>`;
     });

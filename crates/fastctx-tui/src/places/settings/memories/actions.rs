@@ -191,22 +191,17 @@ impl Memories {
     pub(super) fn choose_login(&mut self, ctx: &Ctx, logins: Vec<Choice>) {
         if logins.is_empty() {
             self.said = Some((
-                ctx.words.pick("请在自有电脑为登录开启工作台", "Enable a workbench login on your own computer").into(),
+                ctx.words
+                    .pick(
+                        "请选择可开启对话的 Codex 或 Antigravity 登录，包括协助登录",
+                        "Choose a Codex or Antigravity workbench, including assisted logins",
+                    )
+                    .into(),
                 true,
             ));
             return;
         }
-        let items = logins
-            .into_iter()
-            .map(|c| {
-                let dir = c.runner.dir.display().to_string();
-                Item::new(
-                    format!("{}   {}   {}", c.runner.host.label(), c.runner.machine, c.name.as_deref().unwrap_or(&dir)),
-                    c,
-                )
-                .about(dir)
-            })
-            .collect();
+        let items = crate::places::task_login::options(&ctx.words, logins);
         self.form =
             Some(Over::Login(Menu::new(ctx.words.pick("选择工作台登录", "Choose a workbench login"), items).finding()));
     }
@@ -240,24 +235,12 @@ impl Memories {
                         reading.view.settings.as_ref().map(|s| s.for_scope(&self.scope))
                     };
                     let migrate = reading.view.intake.as_ref().is_some_and(|i| i.notes > 0);
-                    let model = prior
-                        .filter(|s| {
-                            s.device == choice.runner.device
-                                && s.dir == choice.runner.dir
-                                && s.host == choice.runner.host
-                        })
-                        .and_then(|s| s.model.as_deref())
-                        .unwrap_or("");
+                    let model =
+                        prior.filter(|s| s.same_login(&choice.runner)).and_then(|s| s.model.as_deref()).unwrap_or("");
                     let mut choices = vec![(w.pick("自动", "Automatic").to_string(), String::new())];
                     choices.extend(choice.models.iter().map(|id| (id.clone(), id.clone())));
-                    let effort = prior
-                        .filter(|s| {
-                            s.device == choice.runner.device
-                                && s.dir == choice.runner.dir
-                                && s.host == choice.runner.host
-                        })
-                        .and_then(|s| s.effort.as_deref())
-                        .unwrap_or("");
+                    let effort =
+                        prior.filter(|s| s.same_login(&choice.runner)).and_then(|s| s.effort.as_deref()).unwrap_or("");
                     let mut efforts = vec![(w.pick("自动", "Auto").to_string(), String::new())];
                     for value in choice.efforts.values().flatten() {
                         if !efforts.iter().any(|(_, v)| v == value) {
@@ -273,7 +256,8 @@ impl Memories {
                         )
                     };
                     let mut fields = vec![
-                        Field::choice("model", w.pick("型号", "Model"), choices, model).hint(explanation),
+                        Field::choice("model", w.pick("型号", "Model"), choices, model)
+                            .hint(format!("{explanation} {}", crate::places::task_login::hint(w, &choice.runner))),
                         Field::choice("effort", w.pick("推理强度", "Reasoning effort"), efforts, effort),
                     ];
                     if dream {
@@ -282,7 +266,7 @@ impl Memories {
                     let expected =
                         if dream { reading.view.dream.as_ref().and_then(|d| d.version) } else { reading.view.version };
                     self.form = Some(Over::Form(
-                        Edit::Configure(choice, expected, migrate),
+                        Edit::Configure(Box::new(choice), expected, migrate),
                         Form::new(
                             if dream {
                                 "Dream"

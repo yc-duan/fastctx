@@ -68,7 +68,7 @@ function sessionRow(session: HubSession, options: HubViewOptions): string {
     : words.way(route.map((station) => station.label))) : "";
   const hint = [failed ? t("暂时读不到最新计划", "Latest plan unavailable") : "", summary].filter(Boolean).join("\n");
   const way = `<span class="ph-way${failed ? " ph-stale" : ""}"${hint ? ` title="${escape(hint)}"` : ""}>${route ? wayDrawing(route,session.key,session.asked !== null) : ""}${failed ? glyph("warning",15) : ""}</span>`;
-  const watch = r.about.origin.kind === "user" && !r.moved ? ` data-resident="${escape(r.about.id)}" data-home="${escape(r.about.machine)}"` : "";
+  const watch = !r.moved ? ` data-resident="${escape(r.about.id)}" data-home="${escape(r.about.machine)}"` : "";
   return `<li data-key="${escape(session.key)}" class="ph-row" data-machines="${escape(session.machines.join(" "))}"${watch}>
     <a class="ph-conversation" href="${escape(options.link(addressOf(r)))}" title="${escape(title)}">
     <span class="ph-mark ${stateOf(r)}">${glyph(markOf(r), 20)}</span>
@@ -90,7 +90,7 @@ function needMarks(session: HubSession, options: HubViewOptions): string {
 function company(session: HubSession, options: HubViewOptions): string {
   const { words } = options;
   const colleagues = session.colleagues.slice(0, BESIDE).map((one) => {
-    const label = one.about.origin.kind === "colleague" ? one.about.origin.label : "";
+    const label = titleOf(one) ?? one.about.id;
     return `<span class="ph-colleague ${stateOf(one)}" title="${escape(words.colleague(label, options.someone(one), lasted(one, options)))}">${glyph(markOf(one), 16)}</span>`;
   });
   const more = session.colleagues.length - BESIDE;
@@ -112,11 +112,11 @@ function groundStrip(hub: Hub, seed: string, options: HubViewOptions): string {
 const ABOVE = 4;
 
 function placeCell(place: HubPlace, options: HubViewOptions): string {
-  const all = [
-    ...place.agents.map((r) => `<span class="ph-place-agent ${stateOf(r)}">${glyph(markOf(r), 14)}</span>`),
-    ...place.jobs.map(() => `<span class="ph-place-job"></span>`),
-  ];
-  const marks = all.slice(0, ABOVE).join("") + (all.length > ABOVE ? `<span class="ph-more">+${all.length - ABOVE}</span>` : "");
+  const first = place.agents.slice(0, ABOVE);
+  const left = place.agents.length + place.jobs.length - ABOVE;
+  const marks = first.map((r) => `<span class="ph-place-agent ${stateOf(r)}">${glyph(markOf(r), 14)}</span>`).join("")
+    + '<span class="ph-place-job"></span>'.repeat(Math.min(ABOVE - first.length, place.jobs.length))
+    + (left > 0 ? `<span class="ph-more">+${left}</span>` : "");
   const device = options.devices(place.machine);
   const description = options.words.ground(place.agents.length, place.jobs.length);
   const title = [place.machine, device.online === false ? t("离线", "Offline") : "", description].filter(Boolean).join("\n");

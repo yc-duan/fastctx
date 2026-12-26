@@ -1506,6 +1506,7 @@ pub(super) fn body(event: &SessionEvent, encoded: Vec<u8>) -> Result<Body, Failu
             "bytes": kept.len(),
             "reading": !media && super::stored::reading(event),
             "slim": preview::preview(shown),
+            "text_bytes": fastctx_client::timeline_usage::text_bytes(event),
             "likeness": super::identity::likeness_of(event, &told),
         }))
         .map_err(failure)?,

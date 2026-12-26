@@ -1111,7 +1111,7 @@ impl View for NewTalkPage {
             }
             _ => {}
         }
-        match self.editor.key(&key) {
+        match self.editor.message_key(&key) {
             Edit::Enter => self.begin(ctx),
             Edit::Changed => {
                 self.said = None;
@@ -1189,8 +1189,8 @@ impl View for NewTalkPage {
             vec![("Enter", words.kit_change()), ("↑↓", words.key_choose()), ("Tab", words.key_back_to_typing())]
         } else {
             vec![
-                ("Enter", words.new_key_begin()),
-                ("Ctrl+J", words.key_newline()),
+                (crate::chosen::message_keys().0, words.new_key_begin()),
+                (crate::chosen::message_keys().1, words.key_newline()),
                 ("Tab", words.new_key_settings()),
                 ("Esc", words.key_back()),
             ]

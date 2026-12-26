@@ -36,6 +36,9 @@ export class GoalPage implements SidePage {
   private revoked = false;
   private past: PastGoal[] = [];
   private team: CollabNode[] = [];
+  private readonly expanded = new Set<string>();
+  private pendingTeam: CollabNode[] | null = null;
+  private updatePast = false;
   /** The goal the earlier ones were last asked after, to ask again once
    *  it is replaced or cleared. */
   private pastAfter: string | null | undefined;
@@ -58,13 +61,19 @@ export class GoalPage implements SidePage {
       const opened = target.closest<HTMLButtonElement>("button.gh-goal");
       if (opened) {
         const said = opened.nextElementSibling as HTMLElement | null;
-        const open = opened.getAttribute("aria-expanded") !== "true";
+        const id = opened.dataset.earlier!;
+        const open = !this.expanded.has(id);
+        if (open) this.expanded.add(id);
+        else this.expanded.delete(id);
         opened.setAttribute("aria-expanded", String(open));
-        if (said) said.hidden = !open;
+        if (said) {
+          if (open && !said.hasChildNodes()) said.innerHTML = render(this.past.find((goal) => goal.id === id)?.statement ?? "");
+          said.hidden = !open;
+        }
         this.drawInk();
       }
-      const branch = target.closest<HTMLElement>(".gh-branch")?.dataset.node;
-      const node = branch ? this.team.find((one) => one.id === branch) : undefined;
+      const branch = target.closest<HTMLElement>(".gh-branch")?.dataset;
+      const node = branch && this.team.find((one) => one.id === branch.node && (one.machine ?? "") === branch.home);
       if (node) this.acts.open(node);
     });
     new ResizeObserver(() => {
@@ -80,29 +89,45 @@ export class GoalPage implements SidePage {
       this.historyRequest++;
       this.past = [];
       this.pastAfter = undefined;
-      this.drawPast();
-    } else if ((goal?.id ?? null) !== this.pastAfter) this.askPast();
+      this.expanded.clear();
+      this.team = [];
+      this.pendingTeam = null;
+      this.updatePast = false;
+      this.element.querySelector(".gp-past-slot")!.replaceChildren();
+    } else if (this.visible()) this.askPast();
     this.editor.show(goal, revoked);
     this.draw();
   }
 
   shown(): void {
+    if (!this.visible()) return;
     this.editor.fit();
     this.drawMark();
+    this.tick();
     this.askPast();
-  }
-
-  /** The colleagues the conversation asked, some under its earlier goals. */
-  showTeam(nodes: CollabNode[]): void {
-    const team = nodes.filter((node) => node.kind === "colleague" && node.branchOf);
-    const key = (list: CollabNode[]) => JSON.stringify(list.map((node) => [node.id, node.branchOf, node.goal, node.task]));
-    if (key(team) === key(this.team)) return;
-    this.team = team;
     this.drawPast();
   }
 
-  private askPast(): void {
+  tick(): void {
+    if (this.goal?.status !== "active" || !this.visible()) return;
+    const when = this.element.querySelector(".gp-when");
+    if (when) when.textContent = this.words.worked(workedNow(this.goal, Date.now()));
+  }
+
+  private visible(): boolean {
+    return this.element.isConnected && !this.element.closest("[hidden]");
+  }
+
+  // A very large team must not create a second, invisible list on a
+  // page the user has never visited.
+  showTeam(nodes: CollabNode[]): void {
     if (this.revoked) return;
+    this.pendingTeam = nodes;
+    if (this.visible()) this.drawPast();
+  }
+
+  private askPast(): void {
+    if (this.revoked || (this.goal?.id ?? null) === this.pastAfter) return;
     const request = ++this.historyRequest;
     const after = this.goal?.id ?? null;
     this.pastAfter = after;
@@ -110,17 +135,34 @@ export class GoalPage implements SidePage {
       (past) => {
         if (request !== this.historyRequest) return;
         this.past = past.filter((one) => one.id !== after);
-        this.drawPast();
+        this.updatePast = true;
+        if (this.visible()) this.drawPast();
       },
-      (error: unknown) => console.error("the earlier goals could not be read", error),
+      (error: unknown) => {
+        if (request !== this.historyRequest) return;
+        this.pastAfter = undefined;
+        console.error("the earlier goals could not be read", error);
+      },
     );
   }
 
   /** The earlier goals, in their place at the foot of the page. */
   private drawPast(): void {
-    const slot = this.element.querySelector<HTMLElement>(".gp-past-slot");
-    if (!slot) return;
-    slot.innerHTML = pastHtml(this.past, this.team, this.words, Date.now());
+    if (this.revoked) return;
+    if (this.pendingTeam) {
+      const team = this.pendingTeam.filter((node) => node.kind === "colleague" && node.branchOf);
+      this.pendingTeam = null;
+      this.updatePast ||= team.length !== this.team.length || team.some((node, index) => {
+        const old = this.team[index]!;
+        return old.id !== node.id || old.machine !== node.machine || old.task !== node.task ||
+          old.name !== node.name || old.goal !== node.goal || old.branchOf !== node.branchOf;
+      });
+      this.team = team;
+    }
+    if (!this.updatePast) return;
+    this.updatePast = false;
+    const slot = this.element.querySelector<HTMLElement>(".gp-past-slot")!;
+    slot.innerHTML = pastHtml(this.past, this.team, this.words, Date.now(), this.expanded);
     requestAnimationFrame(() => this.drawInk());
   }
 

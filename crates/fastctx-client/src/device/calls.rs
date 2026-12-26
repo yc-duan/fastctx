@@ -333,6 +333,10 @@ impl Device {
         // chose one.
         let mut chosen = None;
         let (machine, remote, resident) = match call {
+            Call::Desktop { resident, machine, request } => {
+                let machine = self.find(&resident, machine).await?;
+                (machine, RemoteCall::Desktop { resident: resident.clone(), request }, Some(resident))
+            }
             Call::Goal { resident, machine, account, request } => {
                 chosen = account;
                 let machine = self.find(&resident, machine).await?;
@@ -631,7 +635,7 @@ impl Device {
             // Only a machine's owner manages its copies: asked as the owner
             // where this device is logged in to that account, not as the
             // first account that may use the machine.
-            None if matches!(&remote, RemoteCall::Copies { .. }) => {
+            None if matches!(&remote, RemoteCall::Copies { .. } | RemoteCall::Desktop { .. }) => {
                 let view = session.link.view();
                 let owner = view.directory.member(&machine).and_then(|member| member.home.clone());
                 match owner.filter(|owner| view.me().is_some_and(|me| me.logins.contains(owner))) {
@@ -664,6 +668,17 @@ impl Device {
                 ))
                 .into());
             }
+            if matches!(
+                &remote,
+                RemoteCall::Timeline { request: fastctx_types::timeline_pages::TimelineAsk::Usage { .. } }
+            ) && !(session.link.view().timeline_usage
+                && matches!(&facts, RemoteReply::Facts(facts) if facts.timeline_usage))
+            {
+                return Err(crate::CallError::Failed(fastctx_types::ipc::Failure::unsupported(
+                    "this machine or its hub does not support conversation usage; update it",
+                ))
+                .into());
+            }
             // The files a conversation changed: never asked of a hub or a
             // machine that does not know the question.
             if matches!(
@@ -676,6 +691,21 @@ impl Device {
                     "this machine or its hub does not keep the files conversations changed; update it",
                 ))
                 .into());
+            }
+        }
+        if matches!(&remote, RemoteCall::Desktop { .. }) {
+            let old = || Ok((Reply::Desktop(Box::new(fastctx_types::desktop::Issue::Older.answer())), machine.clone()));
+            if !session.link.view().computer_use {
+                return old();
+            }
+            let facts = session
+                .link
+                .call(&machine, &account, fastctx_types::access::Purpose::Look, RemoteCall::Facts)
+                .await
+                .map_err(failed)?
+                .map_err(failed)?;
+            if !matches!(facts, RemoteReply::Facts(facts) if facts.computer_use) {
+                return old();
             }
         }
         if matches!(&remote, RemoteCall::Goal { .. }) {
@@ -789,6 +819,7 @@ impl Device {
         }
         let address = resident.map(|resident| Address { machine: machine.clone(), resident });
         let reply = match (remote, answer) {
+            (RemoteCall::Desktop { .. }, RemoteReply::Desktop(answer)) => Reply::Desktop(answer),
             (RemoteCall::Timeline { .. }, RemoteReply::Timeline(told)) => Reply::Timeline(told),
             (RemoteCall::Goal { .. }, RemoteReply::Goal { updated }) => Reply::Goal { updated },
             (RemoteCall::Collaboration { .. }, RemoteReply::Collaboration(tree)) => Reply::Collaboration(tree),

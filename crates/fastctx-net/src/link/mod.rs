@@ -1375,11 +1375,15 @@ impl Inner {
         let began = self.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
         let found = self.refresh_now().await;
         one.generation = generation;
-        one.last = Some((began, found.clone()));
-        found
+        one.last = Some((began, found.as_ref().map(|_| ()).map_err(Clone::clone)));
+        // A requested snapshot can win the race with its pushed delta.
+        // Notify at publication, not just in callers waiting for a push.
+        drop(one);
+        self.announce_view(found?);
+        Ok(())
     }
 
-    async fn refresh_now(&self) -> Result<(), String> {
+    async fn refresh_now(&self) -> Result<view_changes::Notice, String> {
         let (generation, answer) = self.read_on_hub(Question::Directory).await?;
         let Told::Directory { mut view } = answer else {
             return Err("the hub answered something else".to_string());

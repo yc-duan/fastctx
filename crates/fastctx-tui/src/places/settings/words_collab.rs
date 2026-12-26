@@ -36,7 +36,7 @@ impl Words {
     }
 
     pub(crate) fn collab_line(&self) -> &'static str {
-        self.pick("智能体将需求交给同事完成", "an agent hands what it needs to a colleague")
+        self.pick("智能体向派生代理分配任务", "an agent distributes work to delegated agents")
     }
 
     pub(crate) fn collab_callers(&self) -> &'static str {
@@ -55,8 +55,8 @@ impl Words {
 
     pub(crate) fn collab_callers_said(&self) -> &'static str {
         self.pick(
-            "这些智能体的对话中将提供请同事的工具",
-            "the conversations of these logins are given the tool that asks a colleague",
+            "这些智能体的对话中将提供派生代理工具",
+            "the conversations of these logins are given the tool for delegating tasks",
         )
     }
 
@@ -140,8 +140,8 @@ impl Words {
 
     pub(crate) fn collab_off_what(&self) -> &'static str {
         self.pick(
-            "智能体的对话中不再提供请同事的工具；此处设置保留，重新开启后恢复。",
-            "Conversations are no longer given the tool that asks a colleague. What is set here is kept, and holds again once it is turned on.",
+            "智能体的对话中不再提供派生代理工具；此处设置保留，重新开启后恢复。",
+            "Conversations are no longer given the tool for delegating tasks. What is set here is kept, and holds again once it is turned on.",
         )
     }
 
@@ -155,7 +155,7 @@ impl Words {
     pub(crate) fn collab_remove_what(&self) -> &'static str {
         self.pick(
             "其设置与文字一并删除；进行中的协作不受影响。",
-            "Its settings and its texts go with it; colleagues at work are not changed.",
+            "Its settings and its texts go with it; active delegated agents are not changed.",
         )
     }
 
@@ -189,7 +189,6 @@ impl Words {
             Part::Login => self.pick("登录", "Login"),
             Part::Model => self.pick("模型", "Model"),
             Part::Effort => self.pick("推理强度", "Reasoning"),
-            Part::Screen => self.pick("操作屏幕", "Works the screen"),
             Part::AtOnce => self.pick("同时最多", "At once"),
             Part::Prompt => self.pick("给调用方的说明", "Told to its callers"),
             Part::Rules if kind == Kind::Own => self.pick("给它的规则", "Its rules"),
@@ -199,7 +198,6 @@ impl Words {
 
     pub(crate) fn preset_line_about(&self, part: Part) -> &'static str {
         match part {
-            Part::Screen => self.pick("可操作该电脑的屏幕与浏览器", "it may work that computer's screen and browser"),
             Part::AtOnce => self.pick(
                 "同一会话超过此数时，新的请求等待其中一项完成后开始",
                 "past it in one conversation, a new one waits for one to end",
@@ -235,7 +233,7 @@ impl Words {
 
     pub(crate) fn preset_prompt_about(&self) -> &'static str {
         self.pick(
-            "随请同事的工具交给调用它的模型：何时用、怎样用；留空保存即恢复为 Fastctx 自带的说明",
+            "随派生代理工具交给调用它的模型：何时用、怎样用；留空保存即恢复为 Fastctx 自带的说明",
             "given with the tool to the model that asks: when and how. Saved empty, it is the text Fastctx carries again.",
         )
     }

@@ -20,7 +20,7 @@ const VERSION = SPECIMEN_VERSION;
 const RELEASES: { version: string; day: string; size: number | null }[] = [
   { version: "1.1.0-beta.1", day: "2026-11-05T09:00:00Z", size: 15_100_000 },
   { version: "1.0.1", day: "2026-10-30T09:00:00Z", size: 14_600_000 },
-  { version: "1.0.1-beta.37", day: "2026-10-22T09:00:00Z", size: null },
+  { version: "1.0.1-beta.38", day: "2026-10-22T09:00:00Z", size: null },
   { version: VERSION, day: "2026-10-17T09:00:00Z", size: 14_200_000 },
   { version: "1.0.1-beta.32", day: "2026-10-16T06:33:00Z", size: 14_100_000 },
   { version: "1.0.1-beta.31", day: "2026-10-15T13:26:00Z", size: 14_000_000 },

@@ -21,8 +21,8 @@ use fastctx_types::ResidentId;
 use fastctx_types::access::Written;
 use fastctx_types::session::{Happened, Item, SessionChange, SessionEvent, Watched, What};
 use fastctx_types::timeline_pages::{
-    PAGE_BYTES, PAGE_EVENTS, TimelineAsk, TimelineChange, TimelineEvent, TimelineFrom, TimelinePlace, TimelineShown,
-    TimelineTold,
+    PAGE_BYTES, PAGE_EVENTS, PHONE_TAIL_BYTES, PHONE_TAIL_EVENTS, TimelineAsk, TimelineChange, TimelineEvent,
+    TimelineFrom, TimelinePlace, TimelineShown, TimelineTold,
 };
 use serde::Serialize;
 use serde_json::value::RawValue;
@@ -285,14 +285,15 @@ impl Reader {
             From::Before { place } => (TimelineFrom::Before { place: place.clone() }, true, false),
             From::After { place } => (TimelineFrom::After { place: place.clone() }, false, true),
         };
-        let told = self
-            .ask(TimelineAsk::Page {
-                resident: self.resident.clone(),
-                from: asked,
-                max_events: PAGE_EVENTS,
-                max_bytes: PAGE_BYTES,
-            })
-            .await?;
+        // A gap reaching the viewport will ask for another page. Do not
+        // transfer a full history page on each phone open or resume.
+        let (max_events, max_bytes) = if cfg!(target_os = "android") && matches!(from, From::Latest) {
+            (PHONE_TAIL_EVENTS, PHONE_TAIL_BYTES)
+        } else {
+            (PAGE_EVENTS, PAGE_BYTES)
+        };
+        let told =
+            self.ask(TimelineAsk::Page { resident: self.resident.clone(), from: asked, max_events, max_bytes }).await?;
         Self::decode_page(self.generation(), told, cut_left, cut_right, matches!(from, From::Latest))
     }
 
@@ -662,7 +663,9 @@ async fn told(mut watching: Watching, pieces: &Sender<Piece>) -> Option<Error> {
                 (None, Some(event)) => pieces.send(Piece::Asked { event }),
                 (_, None) => Ok(()),
             },
-            Watched::Now { busy, turn, kept, halted } => pieces.send(Piece::Now { busy, turn, kept, halted }),
+            Watched::Now { busy, turn, kept, halted, computer_use, computer_revision } => {
+                pieces.send(Piece::Now { busy, turn, kept, halted, computer_use, computer_revision })
+            }
             // Shown as it happens, ahead of the timeline, which a host's
             // record and the source's ingestion bring seconds later.
             Watched::Live { event, .. } if shows(&event) => match raw(&event) {

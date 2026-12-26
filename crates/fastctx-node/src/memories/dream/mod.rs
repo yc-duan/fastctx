@@ -54,7 +54,7 @@ async fn write(library: &Library, version: Option<u64>, update: Update) -> Resul
 
 fn here(library: &Library, schedule: &Schedule) -> bool {
     let view = library.link.view();
-    memories::runner(&view, &library.account().account, &schedule.runner.device).is_some_and(|m| m.name == view.me)
+    memories::runner(&view, &library.account().account, schedule.runner.worker()).is_some_and(|m| m.name == view.me)
 }
 
 async fn follow(node: &Arc<Node>, library: &Arc<Library>) -> Result<(), String> {

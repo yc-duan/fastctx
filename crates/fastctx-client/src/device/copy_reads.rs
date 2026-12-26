@@ -124,6 +124,14 @@ impl Device {
         Ok(copies)
     }
 
+    fn live_source(&self, hub: &HubId, machine: Option<&Written>) -> bool {
+        let Some(target) = machine else { return false };
+        let Some(session) = self.session(hub) else { return false };
+        session.link.view_current()
+            && matches!(session.link.status(), Status::Online { .. })
+            && session.link.view().member(&target.name).is_some_and(|m| m.online)
+    }
+
     /// The copy of the conversation `resident` — the one on `machine`,
     /// where named — the replica holds whole for one logged in here, its
     /// timeline made: none when none is, or two are (ids are unique on their
@@ -199,12 +207,35 @@ where
         let (reader, target) = (device.clone(), machine.clone());
         let held = fastctx_platform::task::blocking(move || reader.conversation_copy(&resident, target.as_ref())).await;
         match held.map_err(failed)? {
+            // A visible remote reading must not rewind just because a
+            // newly usable local copy has begun catching up. Keep changes
+            // on the same source while it is reachable. A lost connection
+            // still falls back to the ordinary local reread.
+            Held::Copy(found)
+                if marked
+                    && found.direct
+                    && matches!(request, TimelineAsk::Moved { .. } | TimelineAsk::Changes { .. })
+                    && device.live_source(&found.hub, machine.as_ref()) => {}
             Held::Copy(found) if marked => {
                 drop(found);
                 return Ok(timeline_copy::anew(&request));
             }
             Held::Copy(found) => {
-                let told = if found.direct {
+                let told = if let TimelineAsk::Usage { query, .. } = &request {
+                    let source = crate::timeline_usage::Source::assets(&found.copy, true);
+                    let reading = device.timeline_usage.read(source, query.clone()).await.map_err(failed)?;
+                    // A scan can outlive a connection or its grant.
+                    let resident = request.resident().clone();
+                    let (reader, target, scope) = (device.clone(), machine.clone(), found.copy.scope().to_string());
+                    let still =
+                        fastctx_platform::task::blocking(move || reader.conversation_copy(&resident, target.as_ref()))
+                            .await
+                            .map_err(failed)?;
+                    if !matches!(still, Held::Copy(ref old) if old.copy.scope() == scope) {
+                        return Err(failed(Failure::refused("this conversation is no longer held")));
+                    }
+                    reading.map(|reading| TimelineTold::Usage { reading })
+                } else if found.direct {
                     crate::history_window::local(&found.copy, &request).await.map_err(failed)?
                 } else {
                     Some(from_copy(&found, request.clone()).await.map_err(failed)?)

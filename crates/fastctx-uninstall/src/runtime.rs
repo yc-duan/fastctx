@@ -130,6 +130,7 @@ fn stop_claude_without_node(installation: &Installation, world: &WorldDir) -> an
         .context("Claude Code is unavailable; World-started Claude sessions cannot be checked or stopped")?;
     for (home, session) in sessions {
         let mut environment = fastctx_platform::world_process_environment()?;
+        fastctx_hosts::search_path::extend(&mut environment);
         environment.retain(|(name, _)| !name.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR"));
         environment.push(("CLAUDE_CONFIG_DIR".into(), home.into_os_string()));
         let list = || -> anyhow::Result<Vec<serde_json::Value>> {

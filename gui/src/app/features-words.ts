@@ -48,8 +48,6 @@ export interface FeaturesWords {
   model: string;
   modelDefault: string;
   effort: string;
-  screen: string;
-  screenSaid: string;
   atOnce: string;
   /** Under the pointer on the limit's name. */
   atOnceSaid: string;
@@ -117,9 +115,6 @@ export interface PresetWords {
   /** The rules of one of the account's own. */
   ownRules: string;
   ownRulesHint: string;
-  more: string;
-  allowed: string;
-  refused: string;
   close: string;
   removeTitle(name: string): string;
   removeWhat: string;
@@ -159,13 +154,13 @@ export const zhFeatures: FeaturesWords = {
   collaboration: {
     name: "模型协作",
     line: "请另一位智能体一起工作",
-    film: { captions: ["与智能体共同完成一件作品", "交给同事其中一部分", "同事在自己的机器上完成", "交回后并入整体"] },
+    film: { captions: ["与智能体共同完成一件作品", "分配部分任务给派生代理", "派生代理独立执行", "交回后并入整体"] },
     gives: [
       ["page", "附带现成的协作说明，指导智能体如何向\u00a0GPT\u00a0提出需求，可编辑"],
       ["colleague", "委派、过程中的消息与结果都在对话中，无需手动操作"],
     ],
-    after: "所选调用方的对话中已加入请同事的工具",
-    offWhat: "智能体的对话中不再提供请同事的工具；此处设置保留，重新开启后恢复。",
+    after: "所选调用方的对话中已加入派生代理工具",
+    offWhat: "智能体的对话中不再提供派生代理工具；此处设置保留，重新开启后恢复。",
   },
   history: {
     name: "笔记",
@@ -183,7 +178,7 @@ export const zhFeatures: FeaturesWords = {
   reading: "正在读取设置",
   retry: "重试",
   callers: "调用方",
-  callersSaid: "这些智能体的对话中将提供请同事的工具",
+  callersSaid: "这些智能体的对话中将提供派生代理工具",
   presets: {
     title: "预设",
     add: "添加",
@@ -208,15 +203,12 @@ export const zhFeatures: FeaturesWords = {
     useNeeded: "请填写使用时机",
     loginNeeded: "请选择登录",
     prompt: "给调用方的说明",
-    promptSaid: "随请同事的工具交给调用它的模型：何时用、怎样用",
+    promptSaid: "随派生代理工具交给调用它的模型：何时用、怎样用",
     promptHint: "何时请它、怎样交代、交回的内容如何使用",
     addedRules: "附加规则",
     addedRulesHint: "附在此预设自带的规则之后",
     ownRules: "给它的规则",
     ownRulesHint: "它做什么、怎样做、交回什么",
-    more: "更多",
-    allowed: "允许",
-    refused: "不允许",
     close: "关闭",
     removeTitle: (name) => `移除预设 ${name}？`,
     removeWhat: "其设置与文字一并删除；进行中的协作不受影响。",
@@ -229,8 +221,6 @@ export const zhFeatures: FeaturesWords = {
   model: "模型",
   modelDefault: "默认",
   effort: "推理强度",
-  screen: "操作屏幕",
-  screenSaid: "可操作该电脑的屏幕与浏览器",
   atOnce: "同时最多",
   atOnceSaid: "同一会话超过此数时，新的请求等待其中一项完成后开始",
   noLimit: "不限",
@@ -286,13 +276,13 @@ export const enFeatures: FeaturesWords = {
   collaboration: {
     name: "Model collaboration",
     line: "Ask another agent to help with the work",
-    film: { captions: ["You and an agent build something together", "A colleague takes part of the work", "The colleague works on its own machine", "It comes back and joins the whole"] },
+    film: { captions: ["You and an agent build something together", "Part of the work is delegated", "The delegated agent works independently", "It comes back and joins the whole"] },
     gives: [
       ["page", "A ready collaboration text teaches the agent how to wish for what it wants; you can edit it"],
       ["colleague", "Asking, what it says on the way and what comes back all happen in the conversation, with no steps for you"],
     ],
-    after: "The callers you choose get the tools to ask a colleague in their conversations",
-    offWhat: "Conversations no longer get the tools to ask a colleague; these settings stay for when you turn it on again.",
+    after: "The callers you choose get the tools to delegate tasks in their conversations",
+    offWhat: "Conversations no longer get the tools to delegate tasks; these settings stay for when you turn it on again.",
   },
   history: {
     name: "Notes",
@@ -317,7 +307,7 @@ export const enFeatures: FeaturesWords = {
   reading: "Reading the settings",
   retry: "Retry",
   callers: "Callers",
-  callersSaid: "Conversations with these agents get the tools to ask a colleague",
+  callersSaid: "Conversations with these agents get the tools to delegate tasks",
   presets: {
     title: "Presets",
     add: "Add",
@@ -333,7 +323,7 @@ export const enFeatures: FeaturesWords = {
     hubOld: "Update the hub to switch presets, and to use the scout and presets of your own",
     rulesAll: "Rules for every preset",
     inAll: "At once per conversation, in all",
-    inAllSaid: "Every preset one conversation asks, together; past this, a new colleague waits until one at work is done",
+    inAllSaid: "Every preset one conversation asks, together; past this, new tasks wait for an available agent",
     newTitle: "New preset",
     editTitle: (kind) => `${kind} preset`,
     startFrom: "Start from",
@@ -342,18 +332,15 @@ export const enFeatures: FeaturesWords = {
     useNeeded: "Say when to use it",
     loginNeeded: "Choose a login",
     prompt: "Text for callers",
-    promptSaid: "Given to the calling model with the tools to ask a colleague: when to use it and how",
+    promptSaid: "Given to the calling model with the tools to delegate tasks: when to use it and how",
     promptHint: "When to ask it, what to tell it, how to use what comes back",
     addedRules: "Added rules",
     addedRulesHint: "Follow the rules this preset comes with",
     ownRules: "Its rules",
     ownRulesHint: "What it does, how it works, what it hands back",
-    more: "More",
-    allowed: "Allowed",
-    refused: "Not allowed",
     close: "Close",
     removeTitle: (name) => `Remove the preset ${name}?`,
-    removeWhat: "Its settings and texts are deleted; colleagues at work carry on.",
+    removeWhat: "Its settings and texts are deleted; active delegated agents carry on.",
   },
   callersSheet: { close: "Close", seek: "Search machines or accounts", all: "All", none: "None", noMatch: "No matches", away: "Not connected", count: (chosen) => `${chosen} chosen` },
   name: "Name",
@@ -363,10 +350,8 @@ export const enFeatures: FeaturesWords = {
   model: "Model",
   modelDefault: "Default",
   effort: "Reasoning",
-  screen: "Use the screen",
-  screenSaid: "May operate that computer's screen and browser",
   atOnce: "At once",
-  atOnceSaid: "Past this in one conversation, a new colleague waits until one at work is done",
+  atOnceSaid: "Past this in one conversation, new tasks wait for an available agent",
   noLimit: "No limit",
   removeCallee: "Remove",
   promptReset: "Restore default",

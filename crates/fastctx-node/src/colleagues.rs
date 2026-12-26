@@ -61,6 +61,10 @@ pub async fn ask(
     let asker = address.resident;
     let (about, _) =
         node.residents.about(&asker).ok_or_else(|| Failure::not_run(format!("no resident {asker} lives here")))?;
+    // Enforce the depth limit here even for stale hosts or direct IPC.
+    if matches!(about.origin, Origin::Colleague { .. }) || about.callee.is_some() {
+        return Err(Failure::not_run(fastctx_types::collab_prompt::NO_NESTING));
+    }
     let choices = crate::collab::require(node, &asker, login).await?;
     let mut matching: Vec<_> = choices
         .candidates
@@ -91,9 +95,7 @@ pub async fn ask(
         // This computer's own settings, in no network: no account would keep
         // the colleague, so none is asked here yet (`world-colleagues.md`).
         Whose::Computer => {
-            return Err(Failure::not_run(fastctx_types::collab_prompt::needs_network(
-                crate::goals::colleagues::offered(),
-            )));
+            return Err(Failure::not_run(fastctx_types::collab_prompt::NEEDS_NETWORK));
         }
     };
     let colleague = &born.colleague;
@@ -167,8 +169,7 @@ async fn ask_for_account(
         return Ok(Born { colleague: Address { machine: here, resident: id }, waiting });
     }
     let lives_on = node.written(link, &machine);
-    // A machine before the colleague goals answers Ask with a colleague of
-    // one turn and no goal.
+    // Earlier hosts cannot retain independent colleague conversations.
     match link.call(&lives_on.name, account, Purpose::Look, RemoteCall::Facts).await {
         // A machine before presets gives every colleague the reviewer's
         // rules, and would start a scout as one.
@@ -264,10 +265,6 @@ pub async fn ask_here(
     started: fastctx_types::collab::Started,
     admitted: Option<Vec<fastctx_types::residents::BornAs>>,
 ) -> Result<(ResidentId, Option<u32>), Failure> {
-    let goal = crate::goals::colleagues::offered();
-    if goal {
-        crate::goals::colleagues::ready(node)?;
-    }
     let Requester { address: asker, turn: requester_turn } = requester;
     // One whose work stopped for good asks no colleague here.
     if node.risk.stopped_source(node, &asker) {
@@ -335,7 +332,7 @@ pub async fn ask_here(
     }
     crate::collab::keep(node, &id, &started).await?;
     let options = fastctx_types::agents::SessionOptions {
-        private_chat: false,
+        private_chat: started.private_chat.unwrap_or(true),
         mcp_off: Default::default(),
         model: started.callee.model.clone(),
         reasoning_effort: started.callee.effort.clone(),
@@ -347,7 +344,8 @@ pub async fn ask_here(
         node.log.line(format_args!("starting {id} where its requester works: {}", error.message));
     }
     let origin = Origin::Colleague { asked_by: asker.clone(), label };
-    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone(), agent.as_str(), home.as_deref());
+    let _birth = crate::here::born(node, &id, acting.clone(), origin.clone(), agent.as_str(), home.as_deref())
+        .private_chat(options.private_chat);
     // Until it is claimed below, reports of threads nobody claims are kept;
     // an Antigravity colleague is held still until its process is.
     let _starting = (!antigravity).then(|| crate::codex::starting(node));
@@ -399,7 +397,7 @@ pub async fn ask_here(
     let about = About {
         side: false,
         forked_from: None,
-        private_chat: false,
+        private_chat: options.private_chat,
         mcp_off: Default::default(),
         idle_compaction: Default::default(),
         id: id.clone(),
@@ -470,10 +468,6 @@ pub async fn ask_here(
     // Its asker's work stopped for good as it was being born: it stops too.
     crate::risk::born_for(node, &id, &asker).await?;
     crate::context::instructed(node, &id, &heard).await.map_err(|error| Failure::new(error.to_string()))?;
-    if goal && let Err(failure) = crate::goals::colleagues::open(node, &id, &asker, &prompt).await {
-        troubled(node, &id, failure.message.clone()).await?;
-        return Err(Failure::new(fastctx_types::collab_prompt::goal_failed(&id, failure)));
-    }
     node.residents.set_instructed(&id, heard);
     if let Some(thread) = &thread {
         crate::codex::claim(node, thread, &id).await;
@@ -497,10 +491,8 @@ pub async fn ask_here(
                 told: None,
             },
         },
-        // Working toward a goal, the colleague hands back its conclusion,
-        // and the turns it goes on with on its own wake no one; without
-        // one, the end of the turn these words start is its answer.
-        readers: if goal { Vec::new() } else { vec![asker.clone()] },
+        // The requester is owed this turn, not unrelated autonomous turns.
+        readers: vec![asker.clone()],
         state: PendingState::Waiting,
         working: false,
         session: None,
@@ -594,14 +586,15 @@ pub(crate) async fn thread_spec_settled(
     let here = node.machine();
     let (preparing, resident, scope, login, project) =
         (node.clone(), id.clone(), acting.clone(), home.map(std::path::Path::to_path_buf), town.cloned());
-    let (assisting, cwd) = fastctx_platform::task::spawn_blocking(move || {
+    let (assisting, cwd, started) = fastctx_platform::task::spawn_blocking(move || {
         let assisting = crate::assists::host::starting(&preparing, &resident, &scope)?;
         let host = preparing.codex.session(login.as_deref(), assisting)?;
         let cwd = match host.assisted_cwd() {
             Some(cwd) => cwd.to_path_buf(),
             None => standing(&preparing, project.as_ref())?,
         };
-        Ok::<_, Failure>((assisting, cwd))
+        let started = crate::collab::started(&preparing, &resident)?;
+        Ok::<_, Failure>((assisting, cwd, started))
     })
     .await
     .map_err(|error| Failure::new(error.to_string()))??;
@@ -612,10 +605,10 @@ pub(crate) async fn thread_spec_settled(
         ("FASTCTX_RESIDENT".to_string(), address.tag()),
         ("FASTCTX_AGENT_HOME".to_string(), home.map(|home| home.to_string_lossy().into_owned()).unwrap_or_default()),
     ];
-    // A colleague's last words go to the agent that asked it, so it answers
-    // the user with message_user; a session the user opened answers in its
-    // own last words, and only it asks colleagues.
-    let mut tools = vec!["run", fastctx_types::media::TOOL, "message_colleague"];
+    let mut tools = vec!["run", fastctx_types::media::TOOL, fastctx_types::media::PREPARE, "message_colleague"];
+    if !assisting {
+        tools.push(fastctx_types::desktop::TOOL);
+    }
     // A colleague's thread is listed under its task; a session the user
     // opens is named by whichever client shows it first, as Codex does.
     let name = match origin {
@@ -633,11 +626,9 @@ pub(crate) async fn thread_spec_settled(
         (node.clone(), id.clone(), acting.clone(), home.map(std::path::Path::to_path_buf));
     let (config, user_mcp, started) = fastctx_platform::task::spawn_blocking(move || {
         let mut config = config;
-        let started = crate::collab::started(&preparing, &resident)?;
-        if !assisting && started.as_ref().is_some_and(|started| !started.callee.screen) {
-            let config_home = login.as_deref().unwrap_or_else(|| preparing.codex.default().config_home());
-            let (servers, plugins) = codex::desktop_hands(config_home).map_err(Failure::new)?;
-            codex::without_desktop(&mut config, &servers, &plugins);
+        if cfg!(windows) && !assisting {
+            let home = login.as_deref().unwrap_or_else(|| preparing.codex.default().config_home());
+            codex::gated_desktop(home, &mut config).map_err(Failure::new)?;
         }
         let user_mcp = crate::profile::session::codex(&preparing, &resident, &scope, &mut config)?;
         crate::session_options::configure(&mut config, crate::session_options::read(&preparing, &resident)?);
@@ -787,13 +778,12 @@ pub(crate) fn words(
     record: bool,
     kind: fastctx_types::collab_presets::Kind,
 ) -> String {
-    let place = match (town, origin) {
-        (Some(town), _) => {
+    let place = match town {
+        Some(town) => {
             let at = if record { "below" } else { "in the current context" };
             format!(" Project {town} can span machines. Its record {at} lists locations and project instructions.")
         }
-        (None, Origin::User) => " `fastctx project list` lists projects. Use `fastctx project enter NAME` only when the user specifies a project.".to_owned(),
-        (None, Origin::Colleague { .. }) => String::new(),
+        None => " `fastctx project list` lists projects. Use `fastctx project enter NAME` only when the user specifies a project.".to_owned(),
     };
     let route = match origin {
         Origin::Colleague { asked_by, .. } => format!("{} requested this work. {}", asked_by.resident, kind.rules()),
@@ -805,8 +795,8 @@ pub(crate) fn words(
 }
 
 /// Words from `from`, a resident of this machine, to `to`, on any machine.
-/// A colleague's go to the agent that asked it alone, and owe nothing back
-/// (`crate::voice::tell_asker`).
+/// An update to the original requester owes no reply. Other destinations
+/// require an enabled caller and use the ordinary account checks.
 pub async fn message(
     node: &Arc<Node>,
     from: ResidentId,
@@ -815,13 +805,13 @@ pub async fn message(
     text: String,
     login: Option<&fastctx_types::collab::Caller>,
 ) -> Result<(Address, Landed), Failure> {
-    if let Some((asker, _)) = crate::voice::asker_of(node, &from) {
-        // Its asker's machine under any name it had or has: renamed since the
-        // colleague was asked for, it is named as it is now.
-        let elsewhere = |machine: &Written| !node.every_name(&asker.machine).contains(&machine.name);
-        if to != asker.resident || to_machine.as_ref().is_some_and(elsewhere) {
-            return Err(Failure::not_run(fastctx_types::collab_prompt::only_asker(&asker.resident)));
-        }
+    if from == to && to_machine.as_ref().is_none_or(|m| node.is_here(m)) {
+        return Err(Failure::not_run("a conversation does not speak to itself"));
+    }
+    if let Some((asker, _)) = crate::voice::asker_of(node, &from)
+        && to == asker.resident
+        && to_machine.as_ref().is_none_or(|m| node.every_name(&asker.machine).contains(&m.name))
+    {
         let at = Timestamp::now();
         let turn = node.residents.now(&from).and_then(|now| now.turn);
         let asker = crate::voice::tell_asker(node, &from, &text, &[]).await?;
@@ -878,9 +868,8 @@ pub async fn message(
     deliver(node, from, to, machine, text, acting, turn, at, "message_colleague").await
 }
 
-/// `fastctx talk` from `from`, a conversation of this machine that is no
-/// colleague: its words to another it may act on (`town::voice`), owed the
-/// end of the turn they go into.
+/// `fastctx talk` is an explicit request for a reply, even between
+/// conversations that also exchange one-way progress reports.
 pub async fn talk_from(
     node: &Arc<Node>,
     from: ResidentId,

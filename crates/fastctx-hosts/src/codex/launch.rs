@@ -89,10 +89,7 @@ pub fn discover(codex_home: &Path, path: Option<&OsString>) -> Result<Option<Lau
         return Ok(Some(app_launch(binary, computer_use, overrides, provider)));
     }
     let names: &[&str] = if cfg!(windows) { &["codex.exe", "codex.cmd"] } else { &["codex"] };
-    let binary = path.and_then(|path| {
-        std::env::split_paths(path)
-            .find_map(|directory| names.iter().map(|name| directory.join(name)).find(|found| found.is_file()))
-    });
+    let binary = crate::search_path::find(path, names);
     Ok(binary.map(|binary| Launch {
         binary,
         source: ProgramSource::Path,

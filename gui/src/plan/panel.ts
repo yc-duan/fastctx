@@ -24,6 +24,15 @@ export interface PlanShown {
 
 /** How a save ended: up as a new version, or met a newer one written
  *  elsewhere, whose version comes back so the next save can begin from it. */
+/** Transient editor state passed between this conversation's windows.
+ *  It is never a plan revision or a request to save one. */
+export interface PlanDraft {
+  text: string;
+  version: number;
+  start: number;
+  end: number;
+}
+
 export type PlanSaved = { ok: true } | { ok: false; current: number | null };
 
 export interface PageSeams extends Omit<PlanSeams, "words"> {
@@ -97,31 +106,51 @@ export class PlanPage implements SidePage {
     this.redraw();
   }
 
-  /** The plan's own text on the same sheet, to change and save. */
-  private edit(): void {
+  draft(): PlanDraft | null {
+    const text = this.editing;
+    if (!text) return null;
+    return { text: text.value, version: this.editingVersion, start: text.selectionStart, end: text.selectionEnd };
+  }
+
+  restore(draft: PlanDraft | null): void {
+    if (this.editing?.readOnly) return;
+    if (draft) this.edit(draft);
+    else if (this.editing) this.drawn();
+  }
+
+  /** Returning a draft must not take focus from the current conversation. */
+  private edit(draft?: PlanDraft): void {
     if (this.shownPlan?.source == null) return;
-    this.editingVersion = this.shownPlan.version;
+    this.editingVersion = draft?.version ?? this.shownPlan.version;
     this.plan = null;
     this.sheet.innerHTML = "";
     const text = document.createElement("textarea");
     text.className = "pb-source";
     text.spellcheck = false;
-    text.value = this.shownPlan.source;
+    text.value = draft?.text ?? this.shownPlan.source;
     text.addEventListener("input", () => this.fit(text));
     text.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") this.drawn();
-      else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) this.save();
+      if (event.isComposing) return;
+      if (event.key === "Escape" && text.value === this.shownPlan?.source) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.drawn();
+      } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        this.save();
+      }
     });
     this.sheet.append(text);
     this.editing = text;
     this.acts.innerHTML = `${this.act("cancel", this.words.cancel)}${this.act("save", this.words.save, true)}`;
     this.fit(text);
-    text.focus();
+    if (draft) text.setSelectionRange(draft.start, draft.end);
+    else text.focus();
   }
 
   private save(): void {
     const text = this.editing;
-    if (!text || !this.shownPlan) return;
+    if (!text || text.readOnly || !this.shownPlan) return;
     const source = text.value;
     const expected = this.editingVersion;
     if (source === this.shownPlan.source) {

@@ -23,6 +23,8 @@ pub enum Read {
 }
 
 pub fn read(item: &Value, completed: bool) -> Read {
+    let sanitized = super::generated::public_item(item);
+    let item = sanitized.as_ref().unwrap_or(item);
     let id = text(item, "id").unwrap_or_default();
     let kind = text(item, "type").unwrap_or_default();
     let mut what = match kind.as_str() {
@@ -156,6 +158,11 @@ pub fn read(item: &Value, completed: bool) -> Read {
                     // The descriptor and original result remain available for
                     // the official non-approved review's native MCP view.
                     projected.detail = Some(item.clone());
+                    if let What::Tool(tool) = &mut projected.what
+                        && let Some(blocks) = item.pointer("/result/content").and_then(Value::as_array)
+                    {
+                        tool.output = world_tools::mcp_content(blocks);
+                    }
                 }
                 return projected;
             }
@@ -172,6 +179,9 @@ pub fn read(item: &Value, completed: bool) -> Read {
             };
             let mut used = tool(item, &name, Some(server), does).input(input).output(output);
             used.tool.machine = machine;
+            if item["result"]["isError"] == true || !item["error"].is_null() {
+                used.tool.status = ToolStatus::Failed;
+            }
             used.done()
         }
         "dynamicToolCall" => {
@@ -220,35 +230,25 @@ pub fn read(item: &Value, completed: bool) -> Read {
             .done(),
         "imageView" => tool(item, "view_image", None, Does::Image { path: text(item, "path") }).done(),
         "imageGeneration" => {
-            let source = ["savedPath", "result"]
-                .iter()
-                .any(|key| item.get(key).and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()));
-            let running = matches!(item.get("status").and_then(Value::as_str), Some("inProgress" | "in_progress"));
-            let limit = item.pointer("/failure/type").and_then(Value::as_str) == Some("usageLimitExceeded")
-                && item.pointer("/failure/limitId").and_then(Value::as_str) == Some("image_gen");
-            if !source && !running && !limit {
-                return unshown(item);
+            // Ordinary failures also finish the call. Only quota errors
+            // carry a structured failure; an empty result is not a reason
+            // to hide the attempt.
+            let mut used = tool(item, "image_generation", None, Does::Image { path: text(item, "savedPath") });
+            if let Some(image) = item["result"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                used.tool.output.push(super::generated::picture(image));
+            } else if let Some(file) = item["fileId"].as_str().filter(|s| !s.is_empty()) {
+                used.tool.output.push(Content::Text { text: file.into() });
             }
-            let mut output = Vec::new();
-            if let Some(result) = text(item, "result").filter(|result| !result.trim().is_empty()) {
-                let image = result.trim();
-                let lower = image.to_ascii_lowercase();
-                let uri = ["data:image/", "http://", "https://", "file://", "app://"]
-                    .iter()
-                    .any(|prefix| lower.starts_with(prefix));
-                let drive = image.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-                    && image.as_bytes().get(1) == Some(&b':')
-                    && image.as_bytes().get(2).is_some_and(|byte| matches!(byte, b'/' | b'\\'));
-                output.push(if uri || image.starts_with('/') || image.starts_with(r"\\") || drive {
-                    image_content(image)
-                } else {
-                    Content::Image { mime: "image/png".into(), base64: image.into() }
-                });
-            }
-            let mut used =
-                tool(item, "image_generation", None, Does::Image { path: text(item, "savedPath") }).output(output);
-            if item.get("failure").is_some_and(|failure| !failure.is_null()) {
+            if !item["failure"].is_null() || !item["error"].is_null() {
                 used.tool.status = ToolStatus::Failed;
+                let why = [&item["failure"], &item["error"]].into_iter().find(|v| !v.is_null()).unwrap();
+                used.tool.output.push(Content::Text {
+                    text: why["message"]
+                        .as_str()
+                        .or_else(|| why.as_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| why.to_string()),
+                });
             }
             used.done()
         }
@@ -393,7 +393,11 @@ fn tool(item: &Value, name: &str, server: Option<String>, does: Does) -> Used {
             input: Value::Null,
             output: Vec::new(),
             status,
-            duration_ms: item.get("durationMs").and_then(Value::as_u64),
+            duration_ms: item["durationMs"].as_u64().or_else(|| {
+                let duration = &item["duration"];
+                let secs = duration["secs"].as_u64()?;
+                Some(secs.saturating_mul(1000).saturating_add(duration["nanos"].as_u64().unwrap_or(0) / 1_000_000))
+            }),
         },
     }
 }
@@ -416,7 +420,7 @@ fn dynamic_content(blocks: &[Value]) -> Vec<Content> {
         .collect()
 }
 
-fn image_content(url: &str) -> Content {
+pub(super) fn image_content(url: &str) -> Content {
     match data_url(url) {
         Some((mime, base64)) => Content::Image { mime, base64 },
         None => Content::ImageUrl { url: url.to_string() },

@@ -158,15 +158,8 @@ impl<'a> Window<'a> {
 
     fn add(&mut self, event: SessionEvent, place: Place) -> bool {
         let cursor = &mut self.batch.cursor;
-        let (turn, user, text) = match event.happened {
-            Happened::Heard {
-                delivery,
-                from: Some(Speaker::User { .. }),
-                turn: Some(turn),
-                text,
-                notice: None,
-                ..
-            } => {
+        let (turn, speaker, text) = match event.happened {
+            Happened::Heard { delivery, from: Some(from), turn: Some(turn), text, notice: None, .. } => {
                 if event.at < self.since {
                     return true;
                 }
@@ -196,11 +189,11 @@ impl<'a> Window<'a> {
                     self.blocked.insert(turn);
                     return true;
                 }
-                (turn, true, text)
+                (turn, Some(from), text)
             }
             Happened::Finished { turn, item } if matches!(item.what, What::Message { .. }) => {
                 let What::Message { text } = item.what else { unreachable!() };
-                (turn, false, text)
+                (turn, None, text)
             }
             Happened::TurnEnded { turn, end } => {
                 cursor.ended = Some(turn.clone());
@@ -212,7 +205,7 @@ impl<'a> Window<'a> {
                 if cursor.last_text.as_ref() == Some(&digest) && cursor.offset == 0 {
                     return true;
                 }
-                (turn, false, text)
+                (turn, None, text)
             }
             _ => return true,
         };
@@ -224,7 +217,7 @@ impl<'a> Window<'a> {
             cursor.offset = 0;
             return true;
         }
-        if !user {
+        if speaker.is_none() {
             cursor.last_text = Some(format!("{:x}", Sha256::digest(text.trim().as_bytes())));
         }
         let start = if text.is_char_boundary(cursor.offset) { cursor.offset } else { 0 };
@@ -234,13 +227,14 @@ impl<'a> Window<'a> {
         }
         if end > start {
             self.batch.passages.push(Passage {
+                requester: matches!(speaker, Some(Speaker::Resident { .. })),
                 evidence: Evidence {
                     place: Some(encode_place(place)),
                     address: Some(self.address.clone()),
                     origin: Origin::Conversation,
                     turn: Some(turn),
                     at: event.at,
-                    user,
+                    user: matches!(speaker, Some(Speaker::User { .. })),
                     quote: String::new(),
                 },
                 text: text[start..end].to_string(),
@@ -261,6 +255,7 @@ impl<'a> Window<'a> {
 
 pub(super) fn read(node: &Node, target: &Target, cursor: Cursor, since: Timestamp) -> Result<Batch, Failure> {
     counter("memories.source.batches").add(1);
+    let (about, _) = node.residents.about(&target.resident).ok_or_else(|| Failure::not_run("the source is gone"))?;
     let mut anchor = start(node, target, &cursor, since)?;
     let mut window = Window::new(node, target, cursor, since);
     for _ in 0..SCAN_PAGES {
@@ -274,8 +269,10 @@ pub(super) fn read(node: &Node, target: &Target, cursor: Cursor, since: Timestam
             // history and move past the next turn when it is committed.
             // Only the conversation itself is a reliable resume point.
             if let Some(event) = authored(node, &target.resident, entry.shown)? {
-                if matches!(&event.happened, Happened::Heard { from, notice, turn, .. }
-                    if !matches!(from, Some(Speaker::User { .. })) || notice.is_some() || turn.is_none())
+                if let Happened::Heard { from, notice, turn, .. } = &event.happened
+                    && (notice.is_some()
+                        || turn.is_none()
+                        || from.as_ref().is_none_or(|s| !super::authored_input(node, &about.origin, s)))
                 {
                     continue;
                 }

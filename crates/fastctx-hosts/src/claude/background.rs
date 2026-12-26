@@ -23,12 +23,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The `claude` command on `path` (the `PATH` the World runs programs with).
+/// Prefer the first executable on PATH, then the standard install locations.
 pub fn find(path: Option<&OsString>) -> Option<PathBuf> {
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
-    let path = path?;
-    std::env::split_paths(path)
-        .find_map(|directory| names.iter().map(|name| directory.join(name)).find(|candidate| candidate.is_file()))
+    crate::search_path::find(path, names)
 }
 
 /// How a background session is started.

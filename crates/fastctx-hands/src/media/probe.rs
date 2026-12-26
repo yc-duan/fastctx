@@ -5,7 +5,15 @@ use super::codec;
 use serde_json::Value;
 use std::path::Path;
 
+#[derive(Clone, Copy)]
+pub(super) enum Seek {
+    Indexed,
+    Transport,
+    Sequential,
+}
+
 pub(super) struct Movie {
+    pub seek: Seek,
     pub duration: u64,
     pub origin: i64,
     pub video: Option<u32>,
@@ -32,22 +40,32 @@ fn index(item: &Value) -> Option<u32> {
 
 /// Some recorders finalize a WebM without a duration. Count timestamps
 /// locally without decoding pictures or retaining the packet list.
-async fn last_packet(path: &Path) -> Result<u64, String> {
+async fn last_packet(path: &Path, seek: Seek) -> Result<(u64, Option<f64>), String> {
     let mut cmd = codec::seek(path, 0, false);
-    cmd.args(["-map", "0:V?", "-map", "0:a?", "-c", "copy", "-progress", "pipe:1", "-nostats", "-f", "null", "-"]);
+    cmd.args(["-map", "0:V?", "-map", "0:a?"]);
+    // Raw bitstreams have no packet timestamps. Only the decoder can
+    // reconstruct their display order and clock.
+    if !matches!(seek, Seek::Sequential) {
+        cmd.args(["-c", "copy"]);
+    }
+    cmd.args(["-progress", "pipe:1", "-nostats", "-f", "null", "-"]);
     let (result, _) = codec::run(cmd, 64 * 1024).await?;
-    String::from_utf8_lossy(&result)
+    let log = String::from_utf8_lossy(&result);
+    let duration = log
         .lines()
         .filter_map(|row| row.strip_prefix("out_time_us=")?.parse::<u64>().ok())
         .max()
         .filter(|&us| us > 0)
-        .ok_or_else(|| "the duration of this recording is unknown".into())
+        .ok_or("the duration of this recording is unknown")?;
+    let frames = log.lines().filter_map(|line| line.strip_prefix("frame=")?.trim().parse::<u64>().ok()).max();
+    let rate = frames.filter(|&n| n > 0).map(|n| n as f64 * 1e6 / duration as f64);
+    Ok((duration, rate))
 }
 
 pub(super) async fn probe(path: &Path) -> Result<Movie, String> {
     let mut cmd = codec::command("ffprobe");
     cmd.args(["-loglevel","error","-show_entries",
-        "format=start_time,duration:stream=codec_type,width,height,avg_frame_rate,index,duration:stream_disposition=attached_pic:stream_side_data=rotation",
+        "format=format_name,start_time,duration:stream=codec_type,width,height,avg_frame_rate,index,duration:stream_disposition=attached_pic:stream_side_data=rotation",
         "-print_format","json"]).arg(path);
     let (result, _) = codec::run(cmd, 256 * 1024).await?;
     let info: Value = serde_json::from_slice(&result).map_err(|e| format!("reading ffprobe output: {e}"))?;
@@ -58,9 +76,14 @@ pub(super) async fn probe(path: &Path) -> Result<Movie, String> {
     if video.is_none() && audio.is_none() {
         return Err("the file has no video or audio stream".into());
     }
-    let length = match duration(&info["format"]).or_else(|| streams.iter().filter_map(duration).max()) {
-        Some(d) => d,
-        None => last_packet(path).await?,
+    let seek = match info["format"]["format_name"].as_str() {
+        Some("h264" | "hevc" | "mpegvideo" | "m4v") => Seek::Sequential,
+        Some("mpegts" | "mpeg") => Seek::Transport,
+        _ => Seek::Indexed,
+    };
+    let (length, measured) = match duration(&info["format"]).or_else(|| streams.iter().filter_map(duration).max()) {
+        Some(d) => (d, None),
+        None => last_packet(path, seek).await?,
     };
     let mut width = picture.and_then(|p| p["width"].as_u64()?.try_into().ok());
     let mut height = picture.and_then(|p| p["height"].as_u64()?.try_into().ok());
@@ -71,6 +94,7 @@ pub(super) async fn probe(path: &Path) -> Result<Movie, String> {
         std::mem::swap(&mut width, &mut height);
     }
     Ok(Movie {
+        seek,
         duration: length,
         origin: info["format"]["start_time"]
             .as_str()
@@ -80,7 +104,10 @@ pub(super) async fn probe(path: &Path) -> Result<Movie, String> {
         video,
         width,
         height,
-        fps: picture.and_then(|v| fps(v["avg_frame_rate"].as_str()?)),
+        fps: picture.and_then(|v| match seek {
+            Seek::Sequential => measured,
+            _ => fps(v["avg_frame_rate"].as_str()?).or(measured),
+        }),
         audio,
     })
 }

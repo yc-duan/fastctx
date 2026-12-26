@@ -154,7 +154,7 @@ function cardSaid(card: Card, words: Words): Said {
     case "tool":
       return plainSaid("tool", card.name, "", { outcome: failed });
     case "image":
-      return plainSaid("image", words.act("image", "done"), card.path ? leaf(card.path) : "", { outcome: failed, ...(card.path ? { objectHtml: fileName(card.path, card.machine) } : {}) });
+      return plainSaid("image", words.act(card.generated ? "generateImage" : "image", card.running ? "running" : card.failed ? "failed" : "done"), card.path ? leaf(card.path) : "", { outcome: failed, ...(card.path ? { objectHtml: fileName(card.path, card.machine) } : {}) });
     case "tasks":
       return plainSaid("tasks", words.act("tasks", "done"), "");
   }

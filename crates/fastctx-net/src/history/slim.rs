@@ -102,7 +102,12 @@ fn slim_item(turn: &str, item: &mut Item, pictures: &Pictures) {
             content: print,
             source: Box::new(AttachmentSource::ToolImage {
                 owner: (*owner).clone(),
-                tool_image: ToolImage { turn: (!turn.is_empty()).then(|| turn.to_string()), item: id.clone(), image },
+                tool_image: ToolImage {
+                    turn: (!turn.is_empty()).then(|| turn.to_string()),
+                    item: id.clone(),
+                    image,
+                    record: None,
+                },
             }),
         };
     }

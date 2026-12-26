@@ -194,7 +194,6 @@ export class Desk implements Page {
   /** Shows `address`: in focus where it is on the desk, else in the place
    *  of the one in focus. */
   show(address: Address): void {
-    const entering = this.away || !this.find(keyOf(address)) || this.focusKey !== keyOf(address);
     this.wake();
     if (this.noteAsked && this.noteAsked.key !== keyOf(address)) this.noteAsked = null;
     let pane = this.find(keyOf(address));
@@ -205,7 +204,6 @@ export class Desk implements Page {
         pane = focused;
       } else pane = this.insert(address, focused ? this.panes.indexOf(focused) + 1 : this.panes.length, false);
     }
-    if (entering) pane.talk?.page.enterLatest();
     this.focus(pane, false);
   }
 
@@ -494,8 +492,8 @@ export class Desk implements Page {
     this.panes.splice(index, 1);
     this.used = this.used.filter((key) => key !== pane.key);
     const gone = () => {
-      pane.element.remove();
       if (pane.address && pane.talk) this.seams.release(pane.address);
+      pane.element.remove();
     };
     if (this.focusKey === pane.key) {
       const back = [...this.used].reverse().map((key) => this.find(key)).find((one): one is Pane => !!one && !one.fork) ?? this.panes[Math.min(index, this.panes.length - 1)] ?? null;
@@ -516,6 +514,7 @@ export class Desk implements Page {
     this.used = [...this.used.filter((key) => key !== pane.key), pane.key];
     for (const one of this.panes) {
       const focused = one === pane;
+      one.talk?.page.covered(this.single && !focused);
       one.element.classList.toggle("focused", focused);
       one.talk?.page.setActive(focused);
     }
@@ -560,6 +559,7 @@ export class Desk implements Page {
     if (shape !== this.shape) this.morph.finish();
     this.shape = shape;
     const two = !single && top < n;
+    for (const pane of this.panes) pane.talk?.page.covered(single && pane.key !== this.focusKey);
     this.single = single;
     this.top = top;
     this.element.classList.toggle("desk-single", single);

@@ -7,14 +7,13 @@ use super::{
     Library, Node,
     bridge::Inbox,
     feed::Feed,
-    organize::{self, Archive, Directory},
+    organize::{Archive, Directory},
     progress::Tracker,
     report::Report,
     work::{self, Wake},
     worker::enabled,
 };
 use crate::background::host::Background;
-use fastctx_hosts::codex::background::ArchiveTools;
 use fastctx_types::memories::Project;
 use std::{
     collections::BTreeMap,
@@ -44,9 +43,11 @@ impl Thread {
             node,
             library.account(),
             runner,
-            "organize_memories",
-            &organize::instructions(project.is_some(), library.settings.import.is_some()),
-            Some(ArchiveTools { binary: &node.fastctx, root: &node.root, grant: &grant, dream: false }),
+            fastctx_types::background::Job::Organize {
+                project: project.is_some(),
+                migrating: library.settings.import.is_some(),
+            },
+            Some(&grant),
             None,
         )
         .await?;
@@ -144,7 +145,7 @@ impl Pool {
         if !enabled(node, library, &key) || !archive.valid(node, library) {
             return Ok(false);
         }
-        let mut turn = thread.host.start(&input, None).await.map_err(|_| "the host could not start the memory turn")?;
+        let mut turn = thread.host.start(&input).await?;
         if let Some(id) = &direct {
             super::mail::receipt(library, &key, id, None).await?;
         }
@@ -255,7 +256,7 @@ impl Pool {
                 return Ok(false);
             }
             let input = archive.refresh(&mut thread.directory);
-            turn = thread.host.start(&input, None).await.map_err(|_| "the host could not resume the memory turn")?;
+            turn = thread.host.start(&input).await?;
             recovered = true;
         };
         drop(tools);
@@ -297,7 +298,7 @@ impl Pool {
             }
         }
         thread.accessed = Instant::now();
-        if reusable && archive.key() == key {
+        if reusable && thread.host.loaded() && archive.key() == key {
             thread.directory.committed(archive.stamps());
             self.0.insert(key, thread);
         }

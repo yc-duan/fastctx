@@ -4,10 +4,9 @@ use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use fastctx_client::{World, background::request};
 use fastctx_types::{
-    AccountName, Address, HubName, MachineName,
+    AccountName, Address, HubName,
     background::{Action, Answer, Role},
 };
-use std::path::PathBuf;
 
 #[derive(Args)]
 pub(crate) struct Options {
@@ -17,20 +16,15 @@ pub(crate) struct Options {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Show the selected private computer and workbench login.
+    /// Show the selected computer and workbench login.
     Status,
     /// List eligible workbench logins and models.
     Logins,
     /// Enable this task for this account on the network. The provider receives the plan or goal
     /// evidence and uses the allowance of the selected login.
     Configure {
-        machine: MachineName,
-        #[arg(long)]
-        home: PathBuf,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        effort: Option<String>,
+        #[command(flatten)]
+        login: crate::task_login::Login,
     },
     /// Resume on the previously selected computer.
     On,
@@ -87,13 +81,9 @@ fn execute(
                 return Ok(());
             }
             Command::Logins => Action::Logins,
-            Command::Configure { machine, home, model, effort } => {
+            Command::Configure { login } => {
                 let Answer::Logins { choices } = ask(Action::Logins).await? else { bail!("missing workbench logins") };
-                let Some(choice) = choices.into_iter().find(|c| c.runner.machine == machine && c.runner.dir == home)
-                else {
-                    bail!("choose an online workbench login listed by this command's logins option")
-                };
-                let runner = choice.select(model, effort).map_err(anyhow::Error::msg)?;
+                let runner = login.select(choices)?;
                 Action::Configure { role, expected: view.version, runner, illustrate }
             }
             c @ (Command::On | Command::Off) => {

@@ -92,6 +92,9 @@ pub enum Seen<'a> {
         sending: bool,
         files: &'a [SentFile],
     },
+    Generated {
+        files: &'a [SentFile],
+    },
     /// What the agent wrote in answer.
     Message {
         text: &'a str,
@@ -153,6 +156,10 @@ impl SentFile {
 }
 
 enum Item {
+    Sound {
+        files: Vec<SentFile>,
+        missing: Vec<String>,
+    },
     Heard {
         from: Option<Speaker>,
         text: String,
@@ -415,6 +422,7 @@ impl Transcript {
     /// What the item at `index` is.
     pub fn seen(&self, index: usize) -> Seen<'_> {
         match self.items.get(index) {
+            Some(Item::Sound { files, .. }) => Seen::Generated { files },
             Some(Item::Heard { text, turn, sending, attached, .. }) => {
                 Seen::Heard { text, turn: turn.as_deref(), sending: sending.is_some(), files: attached }
             }
@@ -628,6 +636,18 @@ impl Transcript {
             Happened::Changed { change: SessionChange::Metadata { metadata }, .. } => {
                 if let Some(row) = commands::told(&metadata) {
                     self.command(row);
+                } else if let Some(sound) = fastctx_types::session::generated::Sound::read(&metadata) {
+                    let files = sound
+                        .files
+                        .into_iter()
+                        .map(|file| SentFile {
+                            name: file.file.name.clone(),
+                            size: Some(file.file.size),
+                            mime: Some(file.file.media_type.clone()),
+                            source: file.into(),
+                        })
+                        .collect();
+                    self.push(Item::Sound { files, missing: sound.missing });
                 }
             }
             Happened::Changed { change, .. } => {
@@ -1011,10 +1031,30 @@ impl Transcript {
                 | Item::Other { .. }
                 | Item::Activity { .. }
         );
-        if self.said_only && step {
+        let generated =
+            matches!(item, Item::Tool { tool, .. } if tool.name == "image_generation" && tool.server.is_none());
+        if self.said_only && step && !generated {
             return out;
         }
         match item {
+            Item::Sound { files, missing } => {
+                for file in files {
+                    let size = file.size.map(text::size).unwrap_or_default();
+                    out.extend(text::wrap_plain(
+                        &format!("Sound  {}  {size}", file.name),
+                        look.text(Role::Link),
+                        inner,
+                    ));
+                }
+                if !missing.is_empty() {
+                    let label = ctx.words.pick("没有保存", "Not saved");
+                    out.extend(text::wrap_plain(
+                        &format!("Sound  {label}: {}", missing.join(", ")),
+                        look.text(Role::Caution),
+                        inner,
+                    ));
+                }
+            }
             Item::Heard { from, text, sending, attached, at, .. } => {
                 // What the World or another agent told it in a form known
                 // is said in the interface's words, not as the user's are.

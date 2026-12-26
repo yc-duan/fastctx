@@ -9,7 +9,9 @@ use std::io::{self, BufReader, Read as _};
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::AtomicBool};
 
+pub(crate) mod job_picture;
 mod record_read;
+mod tool_record;
 
 static READING: std::sync::LazyLock<crate::ranked::Pictures> = std::sync::LazyLock::new(Default::default);
 
@@ -88,6 +90,13 @@ pub(crate) async fn resolve(
         if about.host.agent.as_str() != host {
             return Err(Failure::new("the image selector names a different host"));
         }
+    }
+    // An archived tool result is a snapshot. Do not silently substitute
+    // a different version from the host or the current working file.
+    if let AttachmentSource::ToolImage { owner, tool_image } = &source
+        && tool_image.record.is_some()
+    {
+        return tool_record::resolve(node.clone(), owner.resident.clone(), tool_image.clone(), cancel).await;
     }
     // Codex lists a turn's items: the tool's own is read from there.
     if let AttachmentSource::ToolImage { tool_image, .. } = &source

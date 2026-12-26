@@ -200,7 +200,9 @@ impl Transcript {
                 Piece::Event { generation: None, at, event: self.events.get(at) }
             }
             Update::History(history) => return self.history(&history),
-            Update::Now { busy, turn, kept } => Piece::Now { busy, turn, kept, halted: None },
+            Update::Now { busy, turn, kept } => {
+                Piece::Now { busy, turn, kept, halted: None, computer_use: false, computer_revision: None }
+            }
             Update::Extended(history) => {
                 let start = self.events.len();
                 for event in &history {

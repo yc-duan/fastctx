@@ -23,8 +23,8 @@ pub(super) fn spans(window: &OutputWindow) -> Vec<OutputSpan> {
             OutputPiece::Omitted { first_line, last_line } => {
                 DisplayPiece::Omitted { first_line: *first_line, last_line: *last_line }
             }
-            OutputPiece::Image { mime, width, height, .. } => {
-                let piece = DisplayPiece::Image { image, mime: mime.clone(), width: *width, height: *height };
+            OutputPiece::Image { mime, width, height, base64, .. } => {
+                let piece = super::shown_image(image, mime, *width, *height, base64);
                 image += 1;
                 piece
             }

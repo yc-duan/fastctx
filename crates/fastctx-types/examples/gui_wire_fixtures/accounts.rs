@@ -39,6 +39,8 @@ fn hub() -> HubAccounts {
         background_codex: true,
         codex_providers: true,
         memory_dream: true,
+        task_handoff: false,
+        here_key: None,
         plan_card_history: true,
         history_switch: false,
         history: Vec::new(),

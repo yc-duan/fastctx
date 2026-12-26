@@ -102,7 +102,7 @@ impl Research {
                 // before matching so patterns can straddle a page seam.
                 if let Some(mut previous) = scan.tail.take() {
                     let fragment = scan.pending.pop_front().ok_or("message continuation is unavailable")?;
-                    if previous.evidence != fragment.evidence {
+                    if previous.evidence != fragment.evidence || previous.requester != fragment.requester {
                         return Err("the source changed while reading a long message".into());
                     }
                     previous.text.push_str(&fragment.text);
@@ -118,7 +118,13 @@ impl Research {
             }
             let passage = scan.pending.front_mut().expect("the scan has a message");
             let e = &passage.evidence;
-            let speaker = if e.user { "user" } else { "assistant" };
+            let speaker = if passage.requester {
+                "requester"
+            } else if e.user {
+                "user"
+            } else {
+                "assistant"
+            };
             if !scan.selected
                 && (scan.position < q.start
                     || q.speaker.as_ref().is_some_and(|v| v != speaker)

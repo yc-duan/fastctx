@@ -9,7 +9,6 @@ use fastctx_net::watch_queue::TryRecvError;
 use fastctx_types::{
     Address, ResidentId,
     access::Acting,
-    collab::GoalSummary,
     collaboration::{Branch, Tree},
     ipc::Failure,
     residents::Origin,
@@ -44,17 +43,8 @@ pub(super) async fn keep(node: &Arc<Node>, id: &ResidentId, acting: &Acting, tol
         if let Err(failure) = crate::colleagues::tree::visible(node, acting, id) {
             return failure;
         }
-        // Read the goal before opening a history, and whenever a live event
-        // says it changed. Child histories never delay the first goal.
-        let goals = match next {
-            Next::Folded { goal } => goal,
-            Next::Read => native.read.events.is_none(),
-        };
-        if goals {
-            goal = self::goal(node, id, label.is_some()).await;
-            if let Err(failure) = crate::colleagues::tree::visible(node, acting, id) {
-                return failure;
-            }
+        if label.is_some() && matches!(next, Next::Read | Next::Folded { goal: true }) {
+            goal = Ok(crate::goals::colleagues::summary(node, &about));
         }
         let mut conversation = Branch {
             address: Address { machine: node.machine(), resident: id.clone() },
@@ -78,7 +68,9 @@ pub(super) async fn keep(node: &Arc<Node>, id: &ResidentId, acting: &Acting, tol
                 }
             })
             .await;
-            next = Next::Folded { goal: std::mem::take(&mut native.read.goal_changed) };
+            // Recheck after subscribing in case the accepted view moved during open.
+            native.read.goal_changed = false;
+            next = Next::Folded { goal: true };
             continue;
         }
         next = tokio::select! {
@@ -95,17 +87,6 @@ pub(super) async fn keep(node: &Arc<Node>, id: &ResidentId, acting: &Acting, tol
         }
         views.borrow_and_update();
         residents.borrow_and_update();
-    }
-}
-
-/// The goal a colleague reports, where goals are offered.
-async fn goal(node: &Arc<Node>, id: &ResidentId, colleague: bool) -> Result<Option<GoalSummary>, String> {
-    if !colleague || !crate::goals::colleagues::offered() {
-        return Ok(None);
-    }
-    match tokio::time::timeout(READING, crate::goals::colleagues::summary(node, id)).await {
-        Ok(result) => result.map_err(|error| error.message),
-        Err(_) => Err(fastctx_types::collab_prompt::GOAL_DEADLINE.into()),
     }
 }
 

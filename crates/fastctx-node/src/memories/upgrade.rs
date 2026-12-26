@@ -184,7 +184,7 @@ struct Answer {
     about_owner: bool,
 }
 
-fn schema() -> Value {
+pub(crate) fn schema() -> Value {
     json!({"type":"object","additionalProperties":false,"required":["articles"],"properties":{
         "articles":{"type":"array","items":{"type":"object","additionalProperties":false,
             "required":["id","name","description","about_owner"],
@@ -201,8 +201,7 @@ async fn describe(
 ) -> Result<BTreeMap<u64, Answer>, String> {
     let runner = lib.settings.for_scope(book.key());
     let mut session =
-        Background::open(node, lib.account(), runner, "organize_memories", include_str!("headings.txt"), None, None)
-            .await?;
+        Background::open(node, lib.account(), runner, fastctx_types::background::Job::Headings, None, None).await?;
     let excerpt = (session.window.unwrap_or(128_000).min(256_000) as usize / 2 / book.entries.len()).clamp(1024, 24000);
     let rows = book
         .entries
@@ -214,7 +213,7 @@ async fn describe(
         })
         .collect::<Vec<_>>();
     let input = json!({"event":"format_archive","personal":book.project.is_none(),"articles":rows}).to_string();
-    let mut work = session.start(&input, Some(schema())).await?;
+    let mut work = session.start(&input).await?;
     let answer = loop {
         tokio::select! {
             result=work.finish()=>break result?,

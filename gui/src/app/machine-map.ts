@@ -830,7 +830,7 @@ export class MachineMap {
       if (!more || far) return [];
       const { x, y, width } = group.box;
       const corners = cornersOf(group);
-      return [{ key: more.key, kind: "group", point: [x + width - MORE / 2, y + group.strip / 2], radius: group.strip / 2, box: { x: x + width - MORE, y, width: MORE, height: group.strip, corners: [0, corners[1], corners[2], 0] }, label: more.label }];
+      return [{ key: more.key, kind: "group", menu: true, point: [x + width - MORE / 2, y + group.strip / 2], radius: group.strip / 2, box: { x: x + width - MORE, y, width: MORE, height: group.strip, corners: [0, corners[1], corners[2], 0] }, label: more.label }];
     });
     const label = (group: Placement["groups"][number]) => (group.kind === "adding" ? (this.options.people?.addPerson ?? "") : group.label);
     const target = (point: Point, named: boolean) => ({

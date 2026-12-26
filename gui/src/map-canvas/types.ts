@@ -12,6 +12,8 @@ export interface CanvasItem {
   radius: number;
   /** Extent of pen marks around the ring, for keeping names clear of details. */
   labelRadius?: number;
+  /** An explicit menu affordance: one tap or hold, never both. */
+  menu?: boolean;
   label: string;
   sub?: string;
   priority?: number;

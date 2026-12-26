@@ -84,6 +84,8 @@ pub fn who(
             continue;
         }
         residents.push(ResidentNow {
+            turn_queued: false,
+            team_goal: None,
             opened_by: None,
             source: None,
             about: resident.about,
@@ -138,6 +140,8 @@ pub fn who(
                 continue;
             }
             residents.push(ResidentNow {
+                turn_queued: false,
+                team_goal: None,
                 opened_by: None,
                 source: None,
                 about,

@@ -434,6 +434,12 @@ pub struct HubAccounts {
     /// Can coordinate a scheduled, exclusive archive consolidation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub memory_dream: bool,
+    /// Can run a background assignment without becoming its data holder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub task_handoff: bool,
+    /// Only this member's full registered ID. Other rows retain their short display key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here_key: Option<String>,
     /// Can page previously published plan cards from the conversation's plan stream.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plan_card_history: bool,

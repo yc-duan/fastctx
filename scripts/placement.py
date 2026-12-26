@@ -122,7 +122,7 @@ def verify(requests, expectations):
         colleague = released["colleague"]
         asked = [body for body in serialized if "RELEASE_COLLEAGUE" in body]
         check(bool(asked) and all("THE GOAL" not in body for body in asked),
-              "in a release, the colleague's model input carries no goal")
+              "a normal delegation does not force a goal into the colleague's model input")
         check(any(f"=== from colleague {colleague} ===" in body and "RELEASE_TOLD" in body for body in serialized),
               "what the colleague told with message_colleague reached the model of the conversation that asked it")
         check(any(f"=== colleague {colleague} (turn completed" in body for body in serialized),

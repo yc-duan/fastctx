@@ -55,6 +55,15 @@ async fn run(node: Arc<Node>, link: Arc<Link>) {
         .map(|choice| choice.filter(|a| a.here(&link)));
         let result = {
             let revision = selected.as_ref().ok().and_then(Option::as_ref).map(|a| a.version);
+            let remote = selected
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .filter(|a| a.settings.runner.via.is_some())
+                .map(|a| a.settings.runner.clone());
+            let endpoint =
+                || remote.as_ref().and_then(|r| who.as_ref().and_then(|o| super::remote::destination(&link, &o.0, r)));
+            let connected = endpoint();
             let changed_assignment = async {
                 loop {
                     tokio::select! {
@@ -62,7 +71,7 @@ async fn run(node: Arc<Node>, link: Arc<Link>) {
                         update=changes.recv()=>match update {
                             // An unrelated project change also refreshes the
                             // directory. The reader reconciles pending work.
-                            Ok(None) if owner(&link)==who=>{},
+                            Ok(None) if owner(&link)==who && endpoint()==connected=>{},
                             other if changed(&other,&who,revision)=>break,
                             _=>{},
                         },
@@ -75,12 +84,17 @@ async fn run(node: Arc<Node>, link: Arc<Link>) {
                     // A dropped subscription need not mean a new assignment.
                     // Only the same account, connection and configuration
                     // can resume these timers.
-                    let scope = (who.clone(), duty.version);
+                    let scope = (who.clone(), duty.version, connected.clone());
                     if previous.as_ref() != Some(&scope) {
                         pending = Pending::default();
                         previous = Some(scope);
                     }
-                    serve(&node, &link, &duty, &mut pending, changed_assignment).await
+                    if remote.is_some() && connected.is_none() {
+                        changed_assignment.await;
+                        Ok(())
+                    } else {
+                        serve(&node, &link, &duty, &mut pending, changed_assignment).await
+                    }
                 }
                 Ok(None) => {
                     previous = None;

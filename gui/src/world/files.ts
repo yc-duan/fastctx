@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AttachmentSource } from "./attachments";
 import type { MachineName } from "./events";
 import type { HeldRead } from "./reads";
+import { binary } from "./binary";
 
 export type { AttachmentSource } from "./attachments";
 
@@ -63,6 +64,14 @@ export interface FetchedAttachment {
 
 export function fetchAttachment(attachment: AttachmentSource, held?: HeldRead): Promise<FetchedAttachment> {
   return invoke<FetchedAttachment>("fetch_attachment", { attachment, ...held?.args }).catch(typed);
+}
+
+/** Original audio or picture, opened on demand with the receipt, not a host path. */
+export async function attachmentMedia(attachment: AttachmentSource, held: HeldRead): Promise<Blob> {
+  const { info, bytes } = binary(await invoke<ArrayBuffer>("read_attachment_media", { attachment, ...held.args }));
+  const type = info.attachment?.media_type;
+  if (!type || !/^(audio|image)\//.test(type)) throw new Error("Not a media attachment");
+  return new Blob([bytes], { type });
 }
 
 /** Saves a copy of a file on this device where the user picks, through the

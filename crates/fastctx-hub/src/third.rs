@@ -136,6 +136,7 @@ pub fn migrate(from: &Path, to: &Path, new: Migrated) -> anyhow::Result<Report> 
             paths: None,
             strain: None,
             workbench: None,
+            desktop_target: None,
             numbers: None,
             settled: None,
         }));

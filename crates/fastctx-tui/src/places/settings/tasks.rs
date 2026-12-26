@@ -113,7 +113,7 @@ impl View for Tasks {
                         ctx,
                         format!(
                             "{} · {}",
-                            s.runner.machine,
+                            crate::places::task_login::place(w, &s.runner),
                             s.runner.model.as_deref().unwrap_or(w.pick("自动选择", "Automatic"))
                         ),
                     ))

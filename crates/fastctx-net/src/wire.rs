@@ -224,6 +224,13 @@ pub enum Intent {
         version_parts: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         codex_budgets: bool,
+        /// Can host an interactive desktop. This says nothing about the
+        /// foreground user, app installation or any current authorization.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        desktop_target: Option<bool>,
+        /// Accepts split background assignments without hosting another account's records.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        task_handoff: bool,
         /// The member reads the records of updates kept for machines away
         /// and of updates made as another asked. Earlier releases do not say
         /// so, and could read nothing of a machine log page with one.

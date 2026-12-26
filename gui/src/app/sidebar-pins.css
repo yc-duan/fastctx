@@ -1,0 +1,43 @@
+.sidebar .side-pins .side-group-title {
+  justify-content: flex-start;
+  gap: var(--space-2);
+  color: var(--text-2);
+}
+.side-pins .side-group-title > .glyph {
+  color: var(--accent);
+  flex: none;
+}
+.side-pins .pins-page {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+.pins-page button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 30px;
+  border-radius: var(--radius-s);
+  color: var(--text-2);
+}
+.pins-page button:disabled { opacity: .38; }
+.pins-page button:last-child > .glyph { rotate: 180deg; }
+.pins-page button:focus-visible { outline: 1px solid var(--accent); }
+@media (hover: hover) {
+  .pins-page button:enabled:hover { background: var(--fill); color: var(--text-strong); }
+}
+@media (pointer: coarse) {
+  .pins-page button { width: 44px; height: 44px; }
+  .sidebar-places .talk-item:not(:has(.talk-rename)) .talk-quick {
+    display: flex;
+    right: 0;
+    pointer-events: auto;
+    --shown: 1;
+  }
+  .sidebar-places .talk-item .talk-quick-act { display: none; }
+  .sidebar-places .talk-more { width: 44px; height: 44px; }
+  .sidebar-places .talk-item:has(.talk-more) .talk-device { --shown: 1; }
+  .sidebar-places .talk-item:has(.talk-more) .talk-row { padding-right: 46px; }
+}

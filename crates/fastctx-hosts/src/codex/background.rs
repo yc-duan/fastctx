@@ -18,6 +18,8 @@ mod usage;
 use usage::Batch;
 pub use usage::{Charge, Usage};
 
+pub const CONGESTED: &str = "Codex exhausted its retries for too many requests.";
+
 pub struct Answer {
     pub model: String,
     pub charges: Vec<Arc<Charge>>,
@@ -114,6 +116,14 @@ impl Pending {
                     let kind =
                         info.and_then(|v| v.as_str().or_else(|| v.as_object()?.keys().next().map(String::as_str)));
                     Err(match kind {
+                        Some("responseTooManyFailedAttempts")
+                            if info
+                                .and_then(|v| v.pointer("/responseTooManyFailedAttempts/httpStatusCode"))
+                                .and_then(Value::as_u64)
+                                == Some(429) =>
+                        {
+                            CONGESTED
+                        }
                         Some("usageLimitExceeded") => problems::LIMIT,
                         Some("unauthorized") => problems::LOGIN,
                         _ => "Codex could not complete the background task",
@@ -152,9 +162,8 @@ pub struct Background {
 
 impl CodexHost {
     pub async fn open_background(self: &Arc<Self>, assignment: Assignment<'_>) -> Result<Background, String> {
-        if self.assisted.is_some() {
-            return Err("choose a private workbench Codex login".into());
-        }
+        // An assisting login already has its own isolated app-server.
+        // Apply the same restricted task policy inside that server.
         let server = self.server().await?;
         let list = self.models(&server).await?;
         let provider = self.provider();
@@ -225,6 +234,10 @@ impl Background {
         Arc::ptr_eq(&self.host, login) && self.loaded()
     }
 
+    pub fn selected_model(&self) -> Option<String> {
+        self.host.lock().background.get(&self.thread).map(|p| p.model.clone())
+    }
+
     pub fn loaded(&self) -> bool {
         let state = self.host.lock();
         state.background.contains_key(&self.thread)
@@ -237,11 +250,11 @@ impl Background {
         self.refresh.notified().await
     }
 
-    pub fn take_compaction(&mut self) -> bool {
+    pub fn take_compaction(&self) -> bool {
         self.host.lock().background.get_mut(&self.thread).is_some_and(|pending| std::mem::take(&mut pending.compacted))
     }
 
-    pub async fn start(&mut self, input: &str, schema: Option<Value>) -> Result<Work, String> {
+    pub async fn start(&self, input: &str, schema: Option<Value>) -> Result<Work, String> {
         let (send, receive) = oneshot::channel();
         let charges = Batch::default();
         let server = {
@@ -296,6 +309,10 @@ pub struct Work {
 }
 
 impl Work {
+    pub fn ended(&self) -> bool {
+        self.done
+    }
+
     pub async fn steer(&self, input: &str) -> Result<(), String> {
         let params = json!({"threadId":self.thread, "expectedTurnId":self.turn,
             "input":[{"type":"text","text":input,"textElements":[]}]});

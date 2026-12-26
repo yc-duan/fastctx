@@ -1,7 +1,12 @@
 //! Bounded local playback for a Codex media request. Only a regular file
 //! can be opened. There is no URL, shell, or intermediate recording.
 
+mod animation;
 mod codec;
+mod frame_clock;
+mod native;
+mod wav;
+pub use wav::layout as pcm_layout;
 mod probe;
 mod sample;
 mod window;
@@ -12,14 +17,15 @@ use fastctx_types::media::{Frame, Page, Selection};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-async fn inspect(path: PathBuf) -> Result<Snapshot, String> {
+async fn inspect(path: PathBuf) -> Result<(Snapshot, std::fs::File), String> {
     fastctx_platform::task::blocking(move || {
         let file = file_read::open(&path).map_err(|e| format!("opening the recording: {e}"))?;
         let meta = file.metadata().map_err(|e| e.to_string())?;
         if !meta.is_file() {
             return Err("the media must be an ordinary file".into());
         }
-        file_read::snapshot(&file, &meta).map_err(|e| e.to_string())
+        let stamp = file_read::snapshot(&file, &meta).map_err(|e| e.to_string())?;
+        Ok((stamp, file))
     })
     .await
 }
@@ -35,14 +41,23 @@ pub async fn read(
     if !path.is_absolute() {
         return Err("give the absolute path on the named computer".into());
     }
-    let before = inspect(path.clone()).await?;
+    let (before, file) = inspect(path.clone()).await?;
     if expected.is_some_and(|s| s != before) {
         return Err("the uploaded original changed".into());
     }
-    let result = tokio::time::timeout(Duration::from_secs(85), page(&path, &before, selection, accepts_audio))
+    let decode = async {
+        let stamp = before.clone();
+        let options = selection.clone();
+        let picture = native::read(file, stamp, options, accepts_audio).await?;
+        match picture {
+            Some(value) => Ok(value),
+            None => page(&path, &before, selection, accepts_audio).await,
+        }
+    };
+    let result = tokio::time::timeout(Duration::from_secs(85), decode)
         .await
         .map_err(|_| "decoding this selection took too long; try a shorter interval")??;
-    if inspect(path).await? != before {
+    if inspect(path).await?.0 != before {
         return Err("the recording changed during the read; start again".into());
     }
     Ok(result)
@@ -62,7 +77,7 @@ async fn page(
         let mut bytes = 0;
         let mut last = None;
         for &at in &window.samples {
-            let Some((time, jpeg)) = sample::frame(path, track, at, &window.scale, movie.origin).await? else { break };
+            let Some((time, jpeg)) = sample::frame(path, track, at, &window.scale, &movie).await? else { break };
             if time >= until {
                 break;
             }

@@ -61,7 +61,7 @@ export function workOf(world: WorldNow) {
   const waiting = requestsOf(world);
   const asked = new Set(waiting);
   const busy = residentsOf(world)
-    .filter((r) => !asked.has(r) && !r.benched && !r.sealed && !r.stopped && r.now?.activity === "busy")
+    .filter((r) => !asked.has(r) && !r.benched && !r.sealed && !r.stopped && r.now && (r.turn_queued || r.now.activity === "busy"))
     .sort((a, b) => Date.parse(a.now!.since) - Date.parse(b.now!.since));
   return {
     waiting,

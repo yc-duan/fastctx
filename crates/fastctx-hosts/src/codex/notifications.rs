@@ -8,7 +8,7 @@ pub fn read(method: &str, params: &Value) -> Option<Happened> {
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let change = match method {
         "thread/reverted" => SessionChange::HistoryChanged,
-        "thread/started" => SessionChange::Metadata { metadata: value("thread") },
+        "thread/started" => SessionChange::Metadata { metadata: super::history::header(&params["thread"]) },
         "thread/status/changed" => {
             let status = value("status");
             let waiting_for_user = match status.get("type").and_then(Value::as_str) {

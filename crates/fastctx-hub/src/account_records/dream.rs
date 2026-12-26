@@ -12,7 +12,10 @@ use serde_json::Value;
 
 impl Access<'_> {
     fn schedule(&self) -> Result<Option<Schedule>, String> {
-        self.held(KIND, KEY)?.map(|r| serde_json::from_value(r.body)).transpose().map_err(|e| e.to_string())
+        let Some(record) = self.held(KIND, KEY)? else { return Ok(None) };
+        let mut schedule: Schedule = serde_json::from_value(record.body).map_err(|e| e.to_string())?;
+        super::assignment::resolve(self.hub, &self.hub.store().book.directory, self.account, &mut schedule.runner);
+        Ok(Some(schedule))
     }
 
     pub(super) fn dream_live(&self, settings: u64) -> Result<bool, String> {
@@ -33,7 +36,7 @@ impl Access<'_> {
             || settings.import.is_some()
             || delta.settings != revision
             || schedule.live(revision, Timestamp::now()).is_none_or(|r| r.id != id || !r.accepted)
-            || memories::runner(&store.book.directory, self.account, &schedule.runner.device)
+            || memories::runner(&store.book.directory, self.account, schedule.runner.worker())
                 .is_none_or(|m| &m.name != self.from)
         {
             return Err("the Dream assignment ended or changed".into());
@@ -57,7 +60,7 @@ impl Access<'_> {
             memories::runner(directory, self.account, device).ok_or("choose a private computer for Dream")
         };
         let ordinary = || -> Result<(), String> {
-            if runner(&settings.runner.device)?.name != *self.from {
+            if runner(settings.runner.worker())?.name != *self.from {
                 return Err("only the daily organizer can yield its assignment".into());
             }
             Ok(())
@@ -71,7 +74,7 @@ impl Access<'_> {
                 if prior.as_ref().is_some_and(|s| s.live(revision, now).is_some()) {
                     return Err("stop Dream before changing its assignment".into());
                 }
-                target.machine = runner(&target.device)?.name.clone();
+                super::assignment::assign(self.hub, directory, self.account, &mut target)?;
                 let mut state = Schedule::new(target, calendar, now)?;
                 if let Some(old) = prior {
                     state.last = old.last;
@@ -92,7 +95,7 @@ impl Access<'_> {
                                 if !enabled {
                                     return Err("enable memory before Dream".into());
                                 }
-                                state.runner.machine = runner(&state.runner.device)?.name.clone();
+                                super::assignment::assign(self.hub, directory, self.account, &mut state.runner)?;
                                 if !state.on {
                                     state.next = state.calendar.first(now)?;
                                 }
@@ -118,16 +121,19 @@ impl Access<'_> {
                     },
                     Update::Start { settings: expected } => {
                         ordinary()?;
-                        let target = runner(&state.runner.device)?;
+                        let target = runner(state.runner.worker())?;
+                        let login = memories::routing::execution(directory, self.account, &state.runner)
+                            .ok_or(memories::routing::UNAVAILABLE)?;
                         // Stored membership is independent of the currently connected session.
-                        if !enabled
-                            || expected != revision
-                            || self.hub.sessions().get(&target.name).is_none_or(|s| s.key != target.key)
-                        {
+                        let ready = {
+                            let sessions = self.hub.sessions();
+                            sessions.get(&login.name).is_some_and(|s| s.key == login.key)
+                                && sessions.get(&target.name).is_some_and(|s| s.key == target.key)
+                        };
+                        if !enabled || expected != revision || !ready {
                             return Err("the Dream computer or memory assignment is unavailable".into());
                         }
-                        let devices =
-                            settings.workers().map(|r| r.device.as_str()).collect::<std::collections::BTreeSet<_>>();
+                        let devices = settings.workers().map(|r| r.worker()).collect::<std::collections::BTreeSet<_>>();
                         for device in devices {
                             let Some(m) = memories::runner(directory, self.account, device) else { continue };
                             if self.hub.sessions().get(&m.name).is_none_or(|s| s.key != m.key) {
@@ -155,7 +161,7 @@ impl Access<'_> {
                         }
                     }
                     Update::Accept { .. } | Update::Renew { .. } | Update::Finish { .. } => {
-                        if !enabled || &runner(&state.runner.device)?.name != self.from {
+                        if !enabled || &runner(state.runner.worker())?.name != self.from {
                             return Err("only the assigned Dream computer can report work".into());
                         }
                         let run = state.active.as_mut().ok_or("the Dream assignment expired")?;

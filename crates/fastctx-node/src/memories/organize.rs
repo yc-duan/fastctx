@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
-pub(super) fn instructions(project: bool, migrating: bool) -> String {
+pub(crate) fn instructions(project: bool, migrating: bool) -> String {
     let scope = if migrating {
         "Keep the archives of different projects separate."
     } else if project {

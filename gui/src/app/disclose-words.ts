@@ -171,8 +171,8 @@ export const enDisclose: DiscloseWords = {
   benchTools: (agent, open) =>
     agent === "codex"
       ? open
-        ? { title: "Raise the colleague tools' output limits", line: "Agents can read longer replies from colleagues." }
-        : { title: "Restore the colleague tools' output limits", line: "The limits written for the colleague tools are taken out." }
+        ? { title: "Raise the delegation tools' output limits", line: "Agents can read longer replies from delegated agents." }
+        : { title: "Restore the delegation tools' output limits", line: "The limits written for the delegation tools are taken out." }
       : open
         ? { title: "run comes from the plugin", line: "The entry in .claude.json is taken out, so that it is not there twice." }
         : { title: "run comes from an entry", line: "Fastctx's tools are entered in .claude.json." },

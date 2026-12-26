@@ -138,6 +138,14 @@ pub enum Welcome {
         /// (`TimelineAsk::Files`); an older node is never asked.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         file_changes: bool,
+        /// Supports bounded whole-conversation usage readings.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline_usage: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        computer_use: bool,
+        /// Supports read-only reference files for a Codex turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        prepare_media: bool,
         machine: MachineName,
         version: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3,10 +3,7 @@
 
 use super::{Library, Node};
 use fastctx_net::memories;
-use fastctx_types::{
-    memories::{Stage, Status, problems},
-    session::TurnTokens,
-};
+use fastctx_types::memories::{Stage, Status, problems};
 use jiff::{SignedDuration, Timestamp};
 use std::sync::Arc;
 
@@ -169,19 +166,16 @@ impl Report {
         node: &Arc<Node>,
         library: &Library,
         runner: &fastctx_types::memories::Runner,
-        answer: fastctx_hosts::codex::background::Answer,
+        answer: crate::background::Answer,
     ) -> Result<(), String> {
         self.renew();
         self.status.model = Some(answer.model.clone());
-        for charge in &answer.charges {
-            self.status.requests = self.status.requests.saturating_add(1);
-            if let Some(TurnTokens::Codex { input_tokens, output_tokens, cached_input_tokens, .. }) =
-                charge.tokens.as_ref()
-            {
-                self.status.input = self.status.input.saturating_add(*input_tokens);
-                self.status.cached = self.status.cached.saturating_add(*cached_input_tokens);
-                self.status.output = self.status.output.saturating_add(*output_tokens);
-            }
+        self.status.requests = self.status.requests.saturating_add(answer.requests);
+        self.status.input = self.status.input.saturating_add(answer.input);
+        self.status.cached = self.status.cached.saturating_add(answer.cached);
+        self.status.output = self.status.output.saturating_add(answer.output);
+        if answer.charges.is_empty() {
+            return Ok(());
         }
         let (writing, who, runner) = (node.clone(), library.account().clone(), runner.clone());
         fastctx_platform::task::blocking(move || {

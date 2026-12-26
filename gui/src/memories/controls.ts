@@ -1,3 +1,4 @@
+import { location, loginHint } from "./runner-place";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import type { Overview, Status } from "../world/memories";
@@ -45,7 +46,6 @@ export function controls(t: Words, view: Overview | null, offline: boolean, savi
   const model = config?.runner.model || (current && status.model) || t("自动选择", "Automatic");
   const issue = current && status.problem;
   const paused = current && status.stage === "failed" && !status.retry;
-  const folder = config?.runner.dir.split(/[\\/]/).filter(Boolean).at(-1);
   const action = config ? t("设置记忆智能体", "Set up the memory agent") : t("选择电脑与模型", "Choose computer and model");
   const disabled = !view || saving ? "disabled" : "";
   return `<div class="mem-organizer${running ? " mem-running" : ""}">
@@ -55,7 +55,7 @@ export function controls(t: Words, view: Overview | null, offline: boolean, savi
     <button class="mem-route" type="button" data-mem="setup" aria-label="${action}" ${disabled}>
       <span class="mem-scene" aria-hidden="true">${gathered}</span>
       <span class="mem-engine">
-        ${config ? `<small title="${escape(config.runner.dir)}">${hostName(config.runner)}　${escape(config.runner.machine)}${folder ? `　${escape(folder)}` : ""}</small>
+        ${config ? `<small title="${escape(loginHint(config.runner, t))}">${hostName(config.runner)}　${escape(location(config.runner, t))}</small>
           <span>${escape(model)}</span><small>${t("推理强度", "Effort")} ${escape(effortName(config.runner.effort, t))}</small>` :
           `<small>${t("工作台登录","Workbench login")}</small><span>${view ? action : t("正在读取设置…", "Loading settings…")}</span>`}
       </span>

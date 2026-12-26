@@ -37,6 +37,9 @@ import type { Place } from "./places";
 import { link } from "./places";
 import { assistantsOf, isComputer, loginLabel, machinesOf } from "./reach";
 import { Folders, sections, type Folder } from "./sidebar-groups";
+import { SidebarTeams } from "./sidebar-teams";
+import { PinnedShelf, splitPins } from "./sidebar-pins";
+import { TeamShelf } from "./team-shelf";
 import "./sidebar-layout.css";
 import { effect, type Signal } from "./signals";
 import type { Store } from "./store";
@@ -104,12 +107,17 @@ export class Sidebar {
   private readonly popover: Popover;
   private drawn = "";
   private readonly folders = new Folders();
+  private readonly pinned = new PinnedShelf();
+  private readonly teams: SidebarTeams;
+  private readonly shelf: TeamShelf;
+  private beforeTeam = 0;
   private selection = "";
   private frame = 0;
   private collection: {
     world: WorldNow | null;
     revision: number;
     rows: ResidentNow[];
+    pinned: ResidentNow[][];
     sections: ReturnType<typeof sections>;
   } | null = null;
   /** The local service being started anew: `""` while asked, why it failed
@@ -125,6 +133,7 @@ export class Sidebar {
 
   constructor(private readonly options: SidebarOptions) {
     const { words } = options;
+    this.teams = new SidebarTeams(words);
     this.element = document.createElement("nav");
     this.element.className = "sidebar";
     this.element.setAttribute("aria-label", words.app);
@@ -140,6 +149,8 @@ export class Sidebar {
       ${dropZones(options.menuWords)}
       <div class="sidebar-foot"></div>`;
     this.list = this.element.querySelector<HTMLElement>(".sidebar-places")!;
+    this.shelf = new TeamShelf(options, () => this.backFromTeam());
+    this.list.after(this.shelf.element);
     this.foot = this.element.querySelector<HTMLElement>(".sidebar-foot")!;
     this.switcher = this.element.querySelector<HTMLButtonElement>(".network-switch")!;
     this.networks = this.element.querySelector<HTMLElement>(".network-pop")!;
@@ -202,6 +213,11 @@ export class Sidebar {
       },
     });
     this.list.addEventListener("click", (event) => {
+      if (this.pinned.press(event.target as HTMLElement) || this.teams.press(event.target as HTMLElement)) {
+        event.preventDefault();
+        this.draw();
+        return;
+      }
       const add = (event.target as HTMLElement).closest<HTMLElement>("[data-new-project]");
       if (add) {
         const group = add.dataset.newProject;
@@ -246,7 +262,7 @@ export class Sidebar {
   /** Draws again, as when the place shown changed. */
   draw(): void {
     // A name being typed is kept until it is done.
-    if (this.talkList.held) return;
+    if (this.talkList.held || this.shelf.held) return;
     // A folder opening or closing is not cut short; the list is drawn as
     // it stands once it has.
     const wait = this.folding - performance.now();
@@ -256,8 +272,9 @@ export class Sidebar {
       return;
     }
     const html = this.compose();
-    if (html === this.drawn) return;
+    if (this.shelf.open || html === this.drawn) return;
     this.drawn = html;
+    const atEnd = this.list.scrollTop > 0 && this.list.scrollHeight - this.list.clientHeight - this.list.scrollTop < 1;
     redrawKeepingFocus(this.list, () => {
       morph(this.list, html);
     });
@@ -267,6 +284,8 @@ export class Sidebar {
     if (key !== this.selection) {
       this.selection = key;
       if (selected) this.reveal();
+    } else if (atEnd) {
+      this.list.scrollTop = this.list.scrollHeight;
     }
   }
 
@@ -274,6 +293,7 @@ export class Sidebar {
    *  a status tick. Only the sidebar is allowed to move. */
   reveal(): void {
     cancelAnimationFrame(this.frame);
+    if (this.shelf.open) return this.shelf.reveal();
     this.frame = requestAnimationFrame(() => {
       const selected = this.list.querySelector<HTMLElement>('[aria-current="page"],.project-link.current,.talk-all.current');
       if (!selected || this.element.closest("[inert]")) return;
@@ -285,6 +305,18 @@ export class Sidebar {
         this.list.scrollTop += row.top < list.top ? row.top - list.top - gap : row.bottom - list.bottom + gap;
       }
     });
+  }
+
+  private backFromTeam(): void {
+    const id = this.teams.close();
+    this.draw();
+    const button = id && this.list.querySelector<HTMLButtonElement>(`.team-toggle[data-team="${CSS.escape(id)}"]`);
+    if (button) {
+      button.focus({ preventScroll: true });
+      const box = button.getBoundingClientRect();
+      const port = this.list.getBoundingClientRect();
+      if (box.bottom <= port.top || box.top >= port.bottom) this.list.scrollTop += box.top - port.top - port.height / 3;
+    }
   }
 
   /** What the sidebar says while the local service cannot be followed, with
@@ -343,7 +375,10 @@ export class Sidebar {
     // workbench's, among its others.
     const talking = workbenchShown.on.peek();
     this.drawSwitcher();
-    this.folders.select(shownNetwork(store.whole.peek()) ?? "local");
+    const network = shownNetwork(store.whole.peek()) ?? "local";
+    this.folders.select(network);
+    const pins = this.options.acts.pins;
+    if (pins.select(network, loginsOf(world?.accounts).map((login) => login.account))) this.collection = null;
     const beginning = place.kind === "new" && place.town === null;
     // The clock changes busy labels, not membership, sorting or grouping.
     const revision = this.options.acts.changed.peek();
@@ -353,7 +388,8 @@ export class Sidebar {
     } else if (!this.collection || this.collection.world !== world || this.collection.revision !== revision) {
       const rows = talksOf(world, this.options.acts).listed;
       this.talkList.drawing(rows);
-      this.collection = { world, revision, rows, sections: sections(world, rows) };
+      const { pinned, ordinary } = splitPins(world, rows, pins);
+      this.collection = { world, revision, rows, pinned, sections: sections(world, ordinary) };
     }
     const facts = talking ? factsByMachine(world) : new Map<string, MachineFacts>();
     const waiting = talking ? requestsOf(world).length : 0;
@@ -395,13 +431,14 @@ export class Sidebar {
     // A project's document read from one of its conversations keeps that
     // conversation marked, as the way back leads there.
     const marked: Place = place.kind === "history" && place.from ? { kind: "talk", address: place.from } : place;
+    this.teams.select(network, marked);
     // Logged in to more than one account, the sidebar is the World as each
     // of them sees it, one after another; with one, it is that account's.
     const body = (this.collection?.sections ?? []).map(({ group, folders, outside, asking }) => {
       const login = group?.login;
       const key = login ? `${login.hub}/${login.account}` : null;
       const shut = !!key && this.folders.has(`group:${key}`);
-      const rows = shut ? "" : this.projects(folders, marked, now, facts, key) + this.loose(outside, marked, now, facts);
+      const rows = shut ? "" : this.projects(folders, marked, now, facts, key) + this.loose(outside, marked, now, facts, key);
       if (!login || !key) return rows;
       return `<section class="sidebar-account${shut ? " shut" : ""}">
         <h2 class="side-account-title"><button class="side-account-fold${shut && asking ? " asking" : ""}" type="button" data-fold="group:${escape(key)}" aria-expanded="${!shut}" aria-label="${escape(words.groupOf(loginLabel(login)))}">${glyph("chevron", 14)}<span class="side-account-name">${escape(login.hubName)}<span class="side-account-sep"></span>${escape(login.account)}</span></button></h2>
@@ -409,8 +446,25 @@ export class Sidebar {
       </section>`;
     }).join("");
 
+    const pinned = this.pinned.show(this.collection?.pinned ?? [], marked, this.options.menuWords, (group) =>
+      this.teams.rows(world, group, "pins", 1, (row) =>
+        talkRow(world, row, marked, now, facts, words, this.talkList.rowActs(row), assistedBy(world, row))).html);
     this.drawFoot(world, place);
-    return places + body;
+    const browsing = this.teams.directory;
+    if (browsing && this.shelf.show(browsing, this.teams.member, marked, facts)) {
+      if (!this.list.hidden) {
+        this.beforeTeam = this.list.scrollTop;
+        this.list.hidden = true;
+      }
+    } else {
+      this.teams.close();
+      if (this.list.hidden) {
+        this.shelf.hide();
+        this.list.hidden = false;
+        this.list.scrollTop = this.beforeTeam;
+      }
+    }
+    return places + pinned + body;
   }
 
   /** The network shown, by name: its server's, or this computer's own while
@@ -512,7 +566,7 @@ export class Sidebar {
             ${this.options.projects ? `<button class="side-project-more" type="button" data-project-more="${escape(town)}" aria-haspopup="menu" aria-expanded="false" aria-label="${escape(words.projectMore)}" title="${escape(words.projectMore)}">${glyph("more", 18)}</button>` : ""}
           </div>
           <div class="project-talks${shut ? " shut" : ""}"${shut ? " inert" : ""}><div class="project-talks-inner">${
-            inside.length ? this.talks(inside, place, now, facts, town, "talks in-project") : `<p class="project-empty">${escape(words.noTalks)}</p>`
+            inside.length ? this.talks(inside, place, now, facts, town, "talks in-project", group) : `<p class="project-empty">${escape(words.noTalks)}</p>`
           }</div></div>
         </li>`;
       })
@@ -575,23 +629,24 @@ export class Sidebar {
 
   /** The conversations in no project, and those kept from before in a
    *  project that has no folder. */
-  private loose(outside: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>): string {
+  private loose(outside: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>, group: string | null): string {
     // With none outside a project, the group is still a place to drop one
     // into while a conversation is dragged (`sidebar-drag.ts`).
     return outside.length
-      ? `<section class="sidebar-group" data-drop="loose"><h2 class="side-group-title">${escape(this.options.words.outside)}</h2>${this.talks(outside, place, now, facts, null, "talks")}</section>`
+      ? `<section class="sidebar-group" data-drop="loose"><h2 class="side-group-title">${escape(this.options.words.outside)}</h2>${this.talks(outside, place, now, facts, null, "talks", group)}</section>`
       : `<section class="sidebar-group sb-loose-empty" data-drop="loose"><h2 class="side-group-title">${escape(this.options.words.outside)}</h2></section>`;
   }
 
   /** The most recent conversations of a list, and a way to all of them.
    *  One waiting on the reader is never left behind "all". */
-  private talks(talks: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>, town: string | null, kind: string): string {
-    const { words } = this.options;
-    const shown = talks.filter((r, i) => i < SHOWN || r.now?.waiting_for_user || (place.kind === "talk" && place.address.resident === r.about.id && place.address.machine === r.about.machine));
-    const rest = talks.length - shown.length;
+  private talks(talks: ResidentNow[], place: Place, now: Date, facts: Map<string, MachineFacts>, town: string | null, kind: string, group: string | null): string {
+    const { words, store } = this.options;
+    const world = store.world.peek();
+    const { html, more } = this.teams.rows(world, talks, group, SHOWN, (row) =>
+      talkRow(world, row, place, now, facts, words, this.talkList.rowActs(row), assistedBy(world, row)));
     const all = place.kind === "talks" && place.town === town;
-    return `<ul class="${kind}">${shown.map((r) => talkRow(this.options.store.world.peek(), r, place, now, facts, words, this.talkList.rowActs(r), assistedBy(this.options.store.world.peek(), r))).join("")}${
-      rest > 0
+    return `<ul class="${kind}">${html}${
+      more
         ? `<li><a class="talk-all${all ? " current" : ""}" href="${link({ kind: "talks", town })}"><span class="talk-host"></span><span class="talk-name">${escape(words.all)}</span><span class="count">${talks.length}</span></a></li>`
         : ""
     }</ul>`;

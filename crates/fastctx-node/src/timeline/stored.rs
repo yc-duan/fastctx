@@ -166,6 +166,21 @@ fn inline_payload(text: &str) -> Option<&str> {
     rest.split_once(";base64,").map(|(_, payload)| payload)
 }
 
+/// The image blocks present in a delivered answer, including ones that
+/// only the job retained because the host clipped its transcript.
+pub(super) fn pictures(tool: &fastctx_types::session::Tool) -> usize {
+    let count = tool.output.iter().filter(|part| matches!(part, fastctx_types::session::Content::Image { .. })).count();
+    if count != 0 {
+        return count;
+    }
+    tool.run.as_ref().map_or(0, |run| {
+        run.spans
+            .iter()
+            .filter(|part| matches!(part.piece, fastctx_types::run_facts::DisplayPiece::Image { .. }))
+            .count()
+    })
+}
+
 /// Detect native media even when the host supplies no duplicate raw detail.
 /// Plain text containing a filename or a MIME type is still text.
 pub(super) fn media(event: &SessionEvent) -> bool {
@@ -184,7 +199,7 @@ pub(super) fn media(event: &SessionEvent) -> bool {
         }
         Happened::Began { item, .. } | Happened::Updated { item, .. } | Happened::Finished { item, .. } => {
             item.detail.as_ref().is_some_and(carries)
-                || matches!(&item.what, What::Tool(tool) if tool.output.iter().any(content) || carries(&tool.input))
+                || matches!(&item.what, What::Tool(tool) if tool.output.iter().any(content) || carries(&tool.input) || pictures(tool)>0)
         }
         _ => false,
     }

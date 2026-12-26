@@ -2468,6 +2468,17 @@ pub(super) fn wanted(node: &Node, resident: &ResidentId) {
     wanted_history(node, resident);
 }
 
+/// A newly viewed timeline may still have the longer unviewed delay.
+/// Advance only pending growth or the startup pass, using the same
+/// coalescing job and its regular viewed CPU budget.
+pub(super) fn viewed(node: &Node, resident: &ResidentId, starting: bool) {
+    let cold = starting && !BROUGHT.lock().contains_key(resident);
+    let pending = GREW.lock().get(resident).is_some_and(|at| at.elapsed() < ACTIVE_FOR);
+    if cold || pending {
+        wanted_history(node, resident);
+    }
+}
+
 /// As `wanted`, asked by a change of the conversation's draft alone: the
 /// look writes the draft and makes nothing else beside the timeline again.
 pub(super) fn wanted_draft(node: &Node, resident: &ResidentId) {

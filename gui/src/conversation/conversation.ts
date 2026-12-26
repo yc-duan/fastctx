@@ -1,4 +1,6 @@
 import { sameEvent } from "./event-identity";
+import { imageGeneration } from "./generated/result";
+import { recorded } from "./visual/evidence";
 // A conversation as its page holds it (`world-gui.md`, 对话: 很长的对话). The
 // page holds its latest part, kept current, and whatever earlier parts its
 // reader came to, each folded on its own (`model.ts`). What is not held
@@ -100,6 +102,8 @@ export interface PartSource {
   /** An event kept whole as an object. */
   object?(object: string, bytes: number): Promise<ExpandedEvent>;
   /** The files it changed as the machine it lives on keeps them. */
+  desktop?(request: import("../world/computer-use").DesktopControl): Promise<import("../world/computer-use").DesktopReport>;
+  usage?(query: import("../world/conversation-usage").UsageQuery): Promise<import("../world/conversation-usage").UsageReading>;
   files?(after: string): Promise<import("../world/bridge").FileChangesTold>;
   /** Where a turn first appears. */
   locate(generation: number, turn: string): Promise<number | null>;
@@ -184,6 +188,12 @@ export class Conversation {
   search(request: import("./timeline-find").SearchRequest): Promise<import("./timeline-find").SearchReply> {
     if (!this.source?.search) return Promise.reject(new Error("this source cannot search the complete history"));
     return this.source.search(request);
+  }
+  desktop(request: import("../world/computer-use").DesktopControl): Promise<import("../world/computer-use").DesktopReport> | null {
+    return this.source?.desktop?.(request) ?? null;
+  }
+  usage(query: import("../world/conversation-usage").UsageQuery): Promise<import("../world/conversation-usage").UsageReading> | null {
+    return this.source?.usage?.(query) ?? null;
   }
   /** The files it changed as the machine it lives on keeps them, after a
    *  place an earlier reading gave; none where its source keeps none. */
@@ -294,7 +304,7 @@ export class Conversation {
   /** Every model request of the parts held, in order; put together again
    *  only when a part's requests change or parts come and go. */
   get requests(): ModelRequest[] {
-    const key = this.parts.map((part) => `${part.start}:${part.fold.requests.version}`).join(",");
+    const key = `${this.structure}|` + this.parts.map((part) => `${part.start}:${part.fold.requests.version}`).join(",");
     if (this.requestsHeld?.key !== key) this.requestsHeld = { key, list: inOrder(this.parts.map((part) => part.fold.requests)) };
     return this.requestsHeld.list;
   }
@@ -885,7 +895,7 @@ export class Conversation {
       if (part === found.part || [...its.deferred.values()].some((one) => this.expanded.has(one.object))) drawn.set(part, { events: this.shown(its), keys: [...its.keys] });
     }
     const kept = new Set(this.expanded.keys());
-    this.remember(deferred.object, expanded.event);
+    this.remember(deferred.object, recorded(expanded.event, deferred.object));
     const gone = new Set([...kept].filter((object) => !this.expanded.has(object)));
     for (const [part, previous] of drawn) {
       const its = this.spans.get(part)!;
@@ -1503,6 +1513,9 @@ export class Conversation {
     if (this.chatCache?.version === version) return this.chatCache.blocks;
     const shown = blocks.filter((block) => {
       switch (block.kind) {
+        case "tool":
+          return imageGeneration(block.tool);
+        case "sound":
         case "say":
         case "gap":
         case "ask":

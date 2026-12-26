@@ -229,10 +229,10 @@ impl Words {
     pub(crate) fn assist_end_what(&self, who: &str) -> String {
         match self.lang {
             Lang::Zh => format!(
-                "结束后 {who} 不能再用这个登录。{who} 借这个登录开过的会话，会从这台机器和中枢上删除，无法撤销。同事会话、和别人共用的会话会保留。"
+                "结束后 {who} 不能再用这个登录。{who} 借这个登录开过的会话，会从这台机器和中枢上删除，无法撤销。派生代理会话和共享会话会保留。"
             ),
             Lang::En => format!(
-                "Once ended, {who} can no longer use this login. The conversations {who} opened with it are deleted from its machine and from the hub, and that is not undone. Colleagues' conversations and those shared with others are kept."
+                "{who} will no longer be able to use this login. Their conversations on it will be permanently deleted from the host and the hub. Delegated agent conversations and shared conversations will be kept."
             ),
         }
     }

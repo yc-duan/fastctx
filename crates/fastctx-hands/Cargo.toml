@@ -22,6 +22,7 @@ fastctx-platform = { path = "../fastctx-platform" }
 fastctx-pdf = { path = "../fastctx-pdf" }
 fastctx-types = { path = "../fastctx-types" }
 getrandom = { version = "0.3", features = ["std"] }
+gif = "0.14"
 globset = "0.4"
 ignore = "0.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }

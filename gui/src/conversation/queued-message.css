@@ -12,6 +12,17 @@
   cursor: default;
 }
 
+/* A local row keeps the same space when the delivery controls arrive. */
+.queue-message.going .queue-acts {
+  min-height: 26px;
+}
+
+@media (pointer: coarse) {
+  .queue-message.going .queue-acts {
+    min-height: 44px;
+  }
+}
+
 /* Keep the message readable next to touch targets, including narrow split panes. */
 @container queued (max-width: 520px) {
   .send-queue .queue-message {
@@ -26,7 +37,8 @@
     border-top: 1px solid var(--rule);
   }
 
-  .queue-message .queue-grip {
+  .queue-message .queue-grip,
+  .queue-message .queue-spot {
     grid-row: 1;
   }
 

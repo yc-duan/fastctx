@@ -12,6 +12,7 @@ import type { Address } from "../world/events";
 import type { WorldNow } from "../world/bridge";
 import { agentName, osName, titleOf } from "../world/names";
 import type { MachineFacts, ResidentNow } from "../world/world";
+import type { TeamWords } from "../teams/words";
 import { link, type Place } from "./places";
 import { machinesOf } from "./reach";
 import { isUnreached, residentsOf, unreachedOf } from "./store";
@@ -31,6 +32,8 @@ export interface TalkRowWords {
   device(form: "desktop" | "laptop" | "server"): string;
   /** It was forked from another conversation. */
   forked: string;
+  colleagueFor(asker: string): string;
+  team: TeamWords;
   /** Another account opened it, on a machine shared with the user. */
   openedBy(account: string): string;
   /** It was sealed for good, as Claude's safety classifier stopped it. */
@@ -49,19 +52,17 @@ export interface RowActs {
   isDeleting: boolean;
   /** Its name is a field now, holding this. */
   renaming: string | null;
+  /** A line of context in the focused team directory. */
+  detail?: string;
 }
 
 /** The conversations of the World a list shows, as the user's acts on them
- *  show them: those on a machine away as it last answered, the ones asked in
- *  to help another left out, since they hang under the one that asked them,
- *  the sessions the user opened on their own and never brought in, which
- *  are theirs and show in the activity, and those resting in a login the
- *  workbench is closed in (`world-layers.md`). Those listed apart from those
- *  archived, most recently stirred first. */
+ *  show them. Colleagues remain searchable even while folded under their
+ *  requester in the sidebar. Native sessions and side forks stay separate. */
 export function talksOf(world: WorldNow | null, acts: TalkActs): { listed: ResidentNow[]; archived: ResidentNow[] } {
   const every = byRecent(
     [...residentsOf(world, true), ...unreachedOf(world, true)]
-      .filter((r) => r.about.origin.kind !== "colleague" && !r.about.side && (r.about.world_started || r.about.native_resumed) && !r.benched)
+      .filter((r) => !r.about.side && (r.about.world_started || r.about.native_resumed) && !r.benched)
       .map((r) => acts.view(r)),
   );
   return { listed: every.filter((r) => !r.removed), archived: every.filter((r) => r.removed) };
@@ -95,11 +96,16 @@ export function talkRow(world: WorldNow | null, r: ResidentNow, place: Place, no
   // warning's mark in its agent's place and its name gone quiet: nothing
   // else of how it stands is said.
   const sealed = !!r.sealed;
-  const waiting = !away && !archived && !sealed && !!r.now?.waiting_for_user;
-  const busy = !away && !archived && !sealed && r.now?.activity === "busy";
-  const state = deleting ? acts.deleting : sealed ? words.sealed : away ? words.offline : waiting ? words.waiting : busy ? words.busy(words.span(now.getTime() - Date.parse(r.now!.since))) : "";
+  const live = !away && !archived && !sealed && !r.stopped && !r.benched;
+  const waiting = live && !!(r.now?.waiting_for_user || r.now?.asked);
+  const queued = live && !waiting && !!r.turn_queued;
+  const busy = live && !queued && r.now?.activity === "busy";
+  const state = deleting ? acts.deleting : sealed ? words.sealed : away ? words.offline : waiting ? words.waiting
+    : queued ? words.team.states.queued : busy ? words.busy(words.span(now.getTime() - Date.parse(r.now!.since))) : "";
   const kind = deleting ? "deleting" : sealed ? "mark-sealed" : away ? "mark-away" : waiting ? "mark-ask" : busy ? "mark-busy" : "";
-  const host = sealed ? glyph("warning", 16) : r.about.host.agent === "claude" || r.about.host.agent === "codex" ? glyph(r.about.host.agent, 16) : glyph("agents", 16);
+  const agentKey = r.about.host.agent;
+  const host = sealed ? glyph("warning", 16)
+    : glyph(agentKey === "claude" || agentKey === "codex" || agentKey === "antigravity" ? agentKey : "agents", 16);
   const known = facts.get(r.about.machine);
   // A node too old to say what it is runs on a computer more often than not.
   const form = known?.form ?? "desktop";
@@ -110,9 +116,11 @@ export function talkRow(world: WorldNow | null, r: ResidentNow, place: Place, no
       : `<span class="talk-name" title="${escape([name, name === someone ? "" : someone].filter(Boolean).join("\n"))}">${escape(name)}</span>`;
   // A fork, or one another account opened on a shared machine, says so
   // beside its name, quietly; who opened it is said where the pointer rests.
+  const parent = r.about.origin.kind === "colleague" ? words.colleagueFor(r.about.origin.asked_by.resident) : "";
   const marks = acts?.renaming
     ? ""
     : [
+        parent ? `<span class="talk-forked talk-parent-mark" title="${escape(parent)}" aria-label="${escape(parent)}">${glyph("colleague", 14)}</span>` : "",
         r.about.forked_from ? `<span class="talk-forked" title="${escape(words.forked)}" aria-label="${escape(words.forked)}">${glyph("fork", 13)}</span>` : "",
         r.openedBy ? `<span class="talk-forked talk-shared" title="${escape(words.openedBy(r.openedBy.account))}" aria-label="${escape(words.openedBy(r.openedBy.account))}">${glyph("person", 13)}</span>` : "",
       ].join("");
@@ -121,16 +129,20 @@ export function talkRow(world: WorldNow | null, r: ResidentNow, place: Place, no
   // and in clay while it waits on the user; said in words to a screen reader
   // and on a pointer's rest over the mark. Being deleted says so in its place.
   const stateCell = deleting ? `<span class="talk-state">${escape(state)}</span>` : state ? `<span class="spoken">${escape(state)}</span>` : "";
-  return `<li class="talk-item"${acts ? ` data-own-press data-machine="${escape(address.machine)}" data-resident="${escape(address.resident)}"` : ""}><a class="talk-row${kind ? ` ${kind}` : ""}${archived ? " archived" : ""}${current ? " current" : ""}" href="${link({ kind: "talk", address })}"${current ? ' aria-current="page"' : ""}>
+  const tag = acts?.detail ? "div" : "li";
+  return `<${tag} class="talk-item"${acts ? ` data-own-press data-machine="${escape(address.machine)}" data-resident="${escape(address.resident)}" data-key="${escape(address.machine)}:${escape(address.resident)}"` : ""}><a class="talk-row${kind ? ` ${kind}` : ""}${archived ? " archived" : ""}${current ? " current" : ""}" href="${link({ kind: "talk", address })}"${current ? ' aria-current="page"' : ""}>
     <span class="talk-host" title="${escape([agent, state].filter(Boolean).join("\n"))}">${host}</span>
     ${titled}
     ${stateCell}
     ${
       when !== null
         ? `<span class="talk-when">${escape(when)}</span>`
-        : `<span class="talk-device" title="${escape(device)}" aria-label="${escape(assisting !== null ? device : `${words.device(form)} ${r.about.machine}`)}">${glyph(assisting !== null ? "colleague" : form, 16)}</span>`
+        : queued
+          ? `<span class="talk-device" title="${escape(state + "\n" + device)}">${glyph("clock", 16)}</span>`
+          : `<span class="talk-device" title="${escape(device)}" aria-label="${escape(assisting !== null ? device : `${words.device(form)} ${r.about.machine}`)}">${glyph(assisting !== null ? "colleague" : form, 16)}</span>`
     }
-  </a>${acts && !deleting ? quick(acts, archived, name, sealed) : ""}</li>`;
+    ${acts?.detail ? `<span class="team-detail" title="${escape(acts.detail)}">${escape(acts.detail)}</span>` : ""}
+  </a>${acts && !deleting ? quick(acts, archived, name, sealed) : ""}</${tag}>`;
 }
 
 /** Puts each mark at work under `root` on the page's own clock, once its

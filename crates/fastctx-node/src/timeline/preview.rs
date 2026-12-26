@@ -70,6 +70,12 @@ fn pictures(event: &mut SessionEvent) {
         return;
     };
     if let What::Tool(tool) = &mut item.what {
+        // Count actual image blocks before clipping lists. The event object
+        // names their bytes; a view step alone only says what was requested.
+        let images = super::stored::pictures(tool);
+        if images != 0 {
+            item.detail = Some(serde_json::json!({"fastctx_images": images}));
+        }
         tool.output.retain(|content| match content {
             Content::Image { .. } | Content::Other { .. } => false,
             Content::ImageUrl { url } | Content::AudioUrl { url } => !url.starts_with("data:"),

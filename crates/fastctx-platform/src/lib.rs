@@ -121,6 +121,10 @@ pub use atomic::{
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub use child::Child;
 pub use detach::{DetachedProcess, spawn_detached};
+#[cfg(windows)]
+pub mod desktop;
+#[cfg(windows)]
+pub mod packages;
 pub use environment::{in_job, user_environment, world_process_environment};
 pub use home::{
     RELEASED, fastctx_root, fastctx_root_in, follows_releases, history, preview, temp_dir, user_home, user_id,

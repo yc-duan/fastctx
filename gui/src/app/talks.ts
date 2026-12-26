@@ -9,9 +9,12 @@
 
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
-import { agentName, titleOf } from "../world/names";
+import { ActsMenu } from "./acts-menu";
+import { TalkDirectory, origins, type OriginFilter, type Selection } from "./talk-directory";
+import "./talks-filter.css";
 import type { ResidentNow } from "../world/world";
 import { redrawKeepingFocus } from "./focus";
+import { deletionRoots } from "./forget-colleagues";
 import { link, type Place } from "./places";
 import { readOn, whenNear } from "./read-on";
 import type { Page } from "./shell";
@@ -29,6 +32,8 @@ export interface TalksWords {
   title: string;
   archived: string;
   search: string;
+  filter: string;
+  origins: Record<OriginFilter, string>;
   outside: string;
   none: string;
   noneArchived: string;
@@ -46,6 +51,8 @@ export const zhTalks: TalksWords = {
   title: "全部对话",
   archived: "已归档",
   search: "搜索对话",
+  filter: "按会话来源筛选",
+  origins: { all: "全部", user: "主会话", colleague: "派生代理" },
   outside: "不属于项目",
   none: "暂无对话",
   noneArchived: "暂无已归档的对话",
@@ -53,12 +60,14 @@ export const zhTalks: TalksWords = {
     sameDay(at, now) ? clock(at) : `${at.getFullYear() === now.getFullYear() ? "" : `${at.getFullYear()}年`}${at.getMonth() + 1}月${at.getDate()}日`,
   deleteAll: "全部删除",
   deleteAllTitle: (count) => `删除全部 ${count} 段已归档的对话？`,
-  deleteAllWhat: "将从所有机器与设备中删除，无法恢复。",
+  deleteAllWhat: "这些对话及关联的派生代理会话（包括未归档的会话）将从所有设备中删除，无法恢复。",
 };
 export const enTalks: TalksWords = {
   title: "All conversations",
   archived: "Archived",
   search: "Search conversations",
+  filter: "Filter by conversation origin",
+  origins: { all: "All", user: "Main", colleague: "Delegated agents" },
   outside: "In no project",
   none: "No conversations",
   noneArchived: "No archived conversations",
@@ -66,7 +75,7 @@ export const enTalks: TalksWords = {
     sameDay(at, now) ? clock(at) : at.toLocaleDateString("en", at.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { year: "numeric", month: "short", day: "numeric" }),
   deleteAll: "Delete all",
   deleteAllTitle: (count) => `Delete all ${count} archived conversations?`,
-  deleteAllWhat: "They go from every machine and device, for good.",
+  deleteAllWhat: "This permanently deletes these conversations and their delegated agents from all devices, including agents that aren’t archived.",
 };
 
 export interface TalksOptions {
@@ -86,14 +95,6 @@ export interface TalksOptions {
   confirm?: Confirm;
 }
 
-/** The archived, the one archived last first. */
-function byArchived(archived: ResidentNow[]): ResidentNow[] {
-  return archived
-    .map((r) => ({ r, at: Date.parse(r.removed ?? "") || 0 }))
-    .sort((a, b) => b.at - a.at)
-    .map(({ r }) => r);
-}
-
 /** How many rows are drawn at first, and how many more each time the end of
  *  those comes near: a list of thousands is drawn as far as it is read. */
 const ROWS = 120;
@@ -106,6 +107,11 @@ export class TalksPage implements Page {
   /** The rows' menus, presses and renaming. */
   private readonly talkList: TalkList;
   private query = "";
+  private origin: OriginFilter = "all";
+  private readonly filter: HTMLButtonElement;
+  private readonly menu = new ActsMenu();
+  private directory: TalkDirectory | null = null;
+  private selection: Selection | null = null;
   private drawn = "";
   /** How many rows are drawn now, and what stops watching the end of those
    *  coming near. */
@@ -120,11 +126,14 @@ export class TalksPage implements Page {
     this.element.className = "talks-page";
     const clear = options.archived && options.confirm ? `<button class="text-button danger-text talks-clear" type="button" hidden>${escape(words.deleteAll)}</button>` : "";
     this.element.innerHTML = `${options.head(`<h1 class="page-title">${escape(this.title)}</h1>`, clear)}
-      <div class="talks-find"><label class="directory-search">${glyph("search", 17)}<input class="talks-search" type="search" placeholder="${escape(words.search)}" aria-label="${escape(words.search)}" autocomplete="off" spellcheck="false"></label></div>
+      <div class="talks-find"><label class="directory-search">${glyph("search", 17)}<input class="talks-search" type="search" placeholder="${escape(words.search)}" aria-label="${escape(words.search)}" autocomplete="off" spellcheck="false"></label>
+        <button type="button" class="text-button talks-filter" aria-haspopup="menu" aria-expanded="false" hidden><span></span>${glyph("chevron", 14)}</button></div>
       <div class="talks-body scroller">
         <div class="talks-list"></div>
       </div>`;
     this.element.querySelector(".talks-clear")?.addEventListener("click", () => this.deleteAll());
+    this.filter = this.element.querySelector<HTMLButtonElement>(".talks-filter")!;
+    this.filter.onclick = () => this.choose();
     this.list = this.element.querySelector<HTMLElement>(".talks-list")!;
     this.talkList = new TalkList(this.list, {
       acts: options.acts,
@@ -138,8 +147,7 @@ export class TalksPage implements Page {
     });
     this.element.querySelector<HTMLInputElement>(".talks-search")!.addEventListener("input", (event) => {
       this.query = (event.target as HTMLInputElement).value.trim().toLowerCase();
-      this.reach = ROWS;
-      this.draw();
+      this.restart();
     });
     this.stop = effect(() => {
       options.store.world.get();
@@ -152,30 +160,49 @@ export class TalksPage implements Page {
   leave(): void {
     this.stop();
     this.unwatch();
+    this.menu.close();
+  }
+
+  private restart(): void {
+    this.reach = ROWS;
+    if (this.list.parentElement) this.list.parentElement.scrollTop = 0;
+    this.draw();
+  }
+
+  private label(kind: OriginFilter): string {
+    return this.options.words.origins[kind] + "  " + (this.selection?.counts[kind] ?? 0);
+  }
+
+  private choose(): void {
+    const entries = origins.map((kind) => ({ act: kind, label: this.label(kind), checked: this.origin === kind }));
+    this.menu.open(this.filter, this.options.words.filter, entries, (kind) => {
+      this.origin = kind as OriginFilter;
+      this.restart();
+    });
+  }
+
+  private narrowed(): boolean {
+    return this.origin !== "all" || !!this.query;
   }
 
   /** Deletes every archived conversation, once asked: each as its "⋯" would. */
   private deleteAll(): void {
     const { words, store, acts, confirm } = this.options;
-    if (!confirm) return;
-    const { archived } = talksOf(store.world.peek(), acts);
+    if (!confirm || this.narrowed() || !this.options.archived || this.options.town !== null) return;
+    const world = store.world.peek();
+    const { archived } = talksOf(world, acts);
     const deletable = archived.filter((r) => !acts.deleting({ resident: r.about.id, machine: r.about.machine }));
     if (!deletable.length) return;
+    const roots = deletionRoots(world, deletable);
     confirm.ask({
       title: words.deleteAllTitle(deletable.length),
       what: words.deleteAllWhat,
       go: words.deleteAll,
       act: async () => {
-        for (const r of deletable) acts.delete(r);
+        for (const r of roots) acts.delete(r);
       },
       done: () => {},
     });
-  }
-
-  private matches(r: ResidentNow): boolean {
-    if (!this.query) return true;
-    const said = [titleOf(r) ?? "", agentName(r.about.host.agent), assistedBy(this.options.store.world.peek(), r) ?? r.about.machine, r.town ?? ""].join(" ").toLowerCase();
-    return this.query.split(/\s+/).every((word) => said.includes(word));
   }
 
   private draw(): void {
@@ -186,31 +213,30 @@ export class TalksPage implements Page {
     const now = store.clock.peek();
     const place = this.options.place();
     const facts = factsByMachine(world);
-    const { listed, archived } = talksOf(world, acts);
-    const talks = (archivedOnly ? byArchived(archived) : listed).filter((r) => (town === null || r.town === town) && this.matches(r));
-    this.talkList.drawing(talks);
+    const revision = acts.changed.peek();
+    if (!this.directory || this.directory.world !== world || this.directory.revision !== revision) {
+      this.directory = new TalkDirectory(world, revision, acts, archivedOnly, town, words.outside);
+    }
+    const selected = this.directory.select(this.query, this.origin);
+    const { rows: talks, groups: sections } = selected;
+    if (selected !== this.selection) {
+      this.selection = selected;
+      this.talkList.drawing(talks);
+      this.filter.hidden = !this.directory.hasTeam && this.origin === "all";
+      this.filter.classList.toggle("selected", this.origin !== "all");
+      const label = this.label(this.origin);
+      this.filter.querySelector("span")!.textContent = label;
+      this.filter.title = words.filter + ": " + label;
+      this.filter.setAttribute("aria-label", this.filter.title);
+    }
     // An archived one says when it was archived, where another says where it lives.
     const row = (r: ResidentNow) =>
       talkRow(world, r, place, now, facts, shell, this.talkList.rowActs(r), assistedBy(this.options.store.world.peek(), r), archivedOnly && r.removed ? words.archivedAt(new Date(r.removed), now) : null);
     let html = "";
-    if (!talks.length) html = `<p class="talks-none">${escape(archivedOnly ? words.noneArchived : words.none)}</p>`;
-    else {
-      // A project's conversations together, the project most recently
-      // stirred first; those in none last. One project's are one list.
-      const sections: { name: string | null; rows: ResidentNow[] }[] = [];
-      if (town !== null) sections.push({ name: null, rows: talks });
-      else {
-        const known = world?.towns ?? [];
-        const groups = new Map<string, ResidentNow[]>();
-        for (const r of talks) {
-          const group = groups.get(r.town ?? "");
-          if (group) group.push(r);
-          else groups.set(r.town ?? "", [r]);
-        }
-        for (const key of [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : 0))) {
-          sections.push({ name: key ? (known.find((t) => t.town === key)?.record.name ?? key) : words.outside, rows: groups.get(key)! });
-        }
-      }
+    if (!talks.length) {
+      const none = this.narrowed() ? shell.team.none : archivedOnly ? words.noneArchived : words.none;
+      html = `<p class="talks-none">${escape(none)}</p>`;
+    } else {
       // Drawn as far as it is read.
       let left = this.reach;
       for (const section of sections) {
@@ -222,11 +248,11 @@ export class TalksPage implements Page {
       }
     }
     const clear = this.element.querySelector<HTMLElement>(".talks-clear");
-    if (clear) clear.hidden = !archived.length;
+    if (clear) clear.hidden = !this.directory.archived || this.narrowed() || town !== null;
     const more = talks.length > this.reach;
     if (more) html += readOn;
     // Every conversation leads on to the archived ones, where there are any.
-    const shelved = archivedOnly || town !== null ? 0 : archived.length;
+    const shelved = archivedOnly || town !== null ? 0 : this.directory.archived;
     if (shelved && !more)
       html += `<a class="talks-archived" href="${link({ kind: "archived" })}">${glyph("archive", 16)}<span>${escape(words.archived)}</span><span class="count">${shelved}</span>${glyph("chevron", 14)}</a>`;
     if (html === this.drawn) return;

@@ -231,33 +231,15 @@ async fn change(
             match requested {
                 UserChange::Clear => proposed = None,
                 UserChange::Open { objective, standing } if proposed.is_none() => {
-                    let owner = node
-                        .residents
-                        .about(&resident.resident)
-                        .map(|(about, _)| about.origin)
-                        .and_then(|origin| match origin {
-                            fastctx_types::residents::Origin::Colleague { asked_by, .. } => {
-                                Some(Owner::Conversation { address: asked_by })
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or(Owner::User);
-                    // The goal it serves. A read that failed is not taken for
-                    // no goal: the opening fails and is asked again, since a
-                    // goal opened without its parent would stay without it.
-                    let parent = match &owner {
-                        Owner::Conversation { address } => {
-                            read(node, address, &account).await?.goal.map(|goal| goal.id)
-                        }
-                        Owner::User => None,
-                    };
+                    // A request starts a turn, not an ownership relationship
+                    // between goals. Author records who chose these words.
                     proposed = Some(state::open(
                         resident.clone(),
                         account.clone(),
-                        owner,
+                        Owner::User,
                         objective.clone(),
                         *standing,
-                        parent,
+                        None,
                         change,
                     )?);
                 }
@@ -435,7 +417,11 @@ pub(super) async fn apply(node: &Arc<Node>, resident: &ResidentId, view: &View) 
 }
 
 pub(crate) fn publish(node: &Node, resident: &ResidentId, view: &View) {
-    node.goals.views.lock().insert(resident.clone(), view.clone());
+    let prior = node.goals.views.lock().insert(resident.clone(), view.clone());
+    if prior.as_ref().and_then(super::roster::state) != super::roster::state(view) {
+        node.residents.pending_changed(resident);
+    }
+    drop(prior);
     node.watchers.publish(
         resident,
         &fastctx_types::session::SessionEvent {

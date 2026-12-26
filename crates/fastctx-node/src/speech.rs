@@ -1251,13 +1251,12 @@ pub fn heard(node: &Arc<Node>, id: &ResidentId, delivery: &Delivery, turn: &str)
     if arrived {
         node.watchers.publish(id, &event);
     }
-    // The user's first words name the conversation where its host does not,
-    // and a Codex conversation's login may make its title from them now,
-    // beside its first turn (`codex_title`).
-    if matches!(from, Speaker::User { .. }) {
-        let words = crate::turns::opening(&text, FIRST_WORDS_CHARS);
-        let eligible = matches!(event.happened, Happened::Heard { notice: None, .. })
-            && node.residents.about(id).is_some_and(|(about, _)| !about.side && matches!(about.origin, Origin::User));
+    let Some((about, _)) = node.residents.about(id) else { return Ok(()) };
+    let user = matches!(from, Speaker::User { .. });
+    if crate::memories::authored_input(node, &about.origin, &from) {
+        // A request starts work, but only the user's own words can name a chat.
+        let words = if user { crate::turns::opening(&text, FIRST_WORDS_CHARS) } else { String::new() };
+        let eligible = !about.side && matches!(event.happened, Happened::Heard { notice: None, .. });
         let input = if !eligible {
             None
         } else if arrived {
@@ -1280,12 +1279,11 @@ pub fn heard(node: &Arc<Node>, id: &ResidentId, delivery: &Delivery, turn: &str)
                 }
             })?;
         }
-        if let Some((about, _)) = node.residents.about(id) {
+        if user {
             crate::codex_title::maybe(node, id, &about);
         }
     }
-    if let Some((about, _)) = node.residents.about(id)
-        && matches!(about.origin, Origin::Colleague { .. })
+    if matches!(about.origin, Origin::Colleague { .. })
         && matches!(delivery.notice, Notice::Words { .. })
         && !delivery.notice.is_question()
     {

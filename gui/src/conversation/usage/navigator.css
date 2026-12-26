@@ -1,0 +1,88 @@
+/* The track is the whole conversation, even with one request in view. */
+.cu-navigator {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  color: var(--text-3);
+  font-size: var(--size-fine);
+}
+.cu-nav-caption { align-self: center; }
+.cu-brush {
+  position: relative;
+  height: 38px;
+  min-width: 0;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+.cu-brush[data-motion="pan"] { cursor: grab; }
+.cu-brush[data-motion="pan"]:active { cursor: grabbing; }
+.cu-brush:is([data-motion="from"],[data-motion="to"]) { cursor: ew-resize; }
+.cu-brush-track {
+  position: absolute;
+  inset: 5px 0;
+  border-radius: var(--radius-s);
+  background: var(--fill);
+  overflow: hidden;
+  pointer-events: none;
+}
+.cu-brush-track svg {
+  display: block;
+  height: 100%;
+  width: 100%;
+  color: var(--text-2);
+}
+.cu-brush-track path, .cu-ghost path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.cu-window {
+  position: absolute;
+  inset: 0 calc(100% - var(--to)) 0 var(--from);
+  background: var(--accent-wash);
+  box-shadow: 0 0 0 900px color-mix(in srgb, var(--bg-elevated) 64%, transparent);
+}
+.cu-whole .cu-window { background: var(--fill); }
+.cu-grip {
+  position: absolute;
+  top: 50%;
+  left: var(--from);
+  width: 9px;
+  height: 24px;
+  background: var(--accent);
+  border-radius: 4px;
+  transform: translate(-75%, -50%);
+}
+.cu-grip:last-child { left: var(--to); transform: translate(-25%, -50%); }
+.cu-grip::after {
+  content: "";
+  position: absolute;
+  inset: 5px 4px;
+  background: var(--bg-elevated);
+  border-radius: 1px;
+}
+.cu-whole:not(:hover):not(:focus-within) .cu-grip { background: var(--text-2); }
+.cu-brushing .cu-axis b, .cu-brushing .cu-plot > :not(.cu-ghost), .cu-brushing .cu-xaxis { visibility: hidden; }
+.cu-plot .cu-ghost { display: none; pointer-events: none; }
+.cu-brushing .cu-plot .cu-ghost {
+  display: block;
+  height: 54%;
+  color: var(--text-2);
+}
+.cu-brushing .cu-plot .cu-ghost:last-child {
+  top: auto;
+  bottom: 0;
+  height: calc(46% - 21px);
+  color: var(--accent);
+}
+@media (pointer:coarse) {
+  .cu-brush { height: 44px; }
+  .cu-brush-track { inset-block: 7px; }
+  .cu-grip { width: 11px; height: 27px; }
+}

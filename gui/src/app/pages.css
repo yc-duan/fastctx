@@ -544,6 +544,26 @@
   color: var(--text-3);
 }
 
+.st-send-key {
+  margin-bottom: var(--space-6);
+}
+
+.st-send-key legend {
+  color: var(--text-strong);
+  font-family: var(--font-emphasis);
+}
+
+@container settings (max-width: 32em) {
+  .st-send-key legend {
+    float: none;
+    width: auto;
+  }
+
+  .st-send-key .st-explain {
+    margin-left: 0;
+  }
+}
+
 /* Keys, as written on them. */
 .keys kbd {
   display: inline-block;

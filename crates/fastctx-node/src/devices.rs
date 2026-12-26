@@ -39,6 +39,7 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
             | RemoteCall::SentinelTry
             | RemoteCall::Mcp { .. }
             | RemoteCall::Talk { .. }
+            | RemoteCall::Desktop { .. }
             | RemoteCall::Goal { .. }
             | RemoteCall::Composer { .. }
             | RemoteCall::Open { .. }

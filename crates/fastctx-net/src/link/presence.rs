@@ -96,7 +96,10 @@ impl Inner {
             return;
         }
         let route = before.online != after.online || (after.online && before.since != after.since);
-        let tools = route || before.workbench != after.workbench || before.through != after.through;
+        let tools = route
+            || before.workbench != after.workbench
+            || before.desktop_target != after.desktop_target
+            || before.through != after.through;
         let previous = Arc::downgrade(&view);
         Arc::make_mut(&mut view).directory.members[at] = after;
         self.history_catalogs.index.inherit(&previous, &view);

@@ -213,7 +213,7 @@
 @media (hover: none) {
   .transcript > .block-say > .say + .turn-acts,
   .transcript > .block-prose > .prose + .message-acts > .turn-acts {
-    margin-top: calc(var(--hang-y) - 6px);
+    margin-top: var(--hang-y);
   }
 }
 

@@ -1,0 +1,74 @@
+.team-shelf {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--space-2);
+  animation: team-slide var(--settle) var(--ease) both;
+}
+@keyframes team-slide {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+:root[data-reduced] .team-shelf { animation: none; }
+.team-shelf-head,
+.team-context {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  padding-inline: var(--space-1);
+  flex: none;
+}
+.team-context { margin-top: calc(-1 * var(--space-2)); }
+.team-parent, .team-total {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.team-shelf .team-return { color: var(--text-2); flex: none; gap: var(--space-1); }
+.team-total {
+  margin-inline-start: auto;
+  padding-inline-end: var(--space-2);
+  font-size: var(--size-fine);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.team-parent {
+  flex: 1;
+  color: var(--text-strong);
+  font-family: var(--font-emphasis);
+  text-decoration: none;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-s);
+}
+.team-parent[href]:hover { background: var(--hairline); }
+.team-shelf .roster-scroll:has(.talk-rename:focus) { overflow-y: hidden; }
+.team-shelf .roster { flex: 1 1 auto; }
+.team-shelf .talk-row {
+  height: calc(var(--roster-step) - 2px);
+  grid-template-rows: 24px 18px;
+  align-content: center;
+}
+.team-shelf .team-detail {
+  grid-column: 2 / 4;
+  font-size: var(--size-fine);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.team-shelf .mark-ask .team-detail { color: var(--accent); }
+.team-shelf .talk-quick { top: 16px; }
+@media (pointer: coarse), (hover: none) {
+  .team-shelf .team-return, .team-shelf .team-parent { min-height: var(--touch-target); }
+  .team-shelf .team-parent { line-height: calc(var(--touch-target) - 2 * var(--space-1)); }
+}
+@media (max-height: 490px) {
+  .team-shelf { gap: var(--space-1); }
+  .team-shelf .team-context { margin-top: 0; }
+  .team-shelf .team-return { min-height: 32px; }
+  .team-shelf .team-parent { min-height: 32px; line-height: 24px; }
+}

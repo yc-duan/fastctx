@@ -634,21 +634,21 @@ impl TalkPage {
         if self.queue_at.is_some() && !control {
             return self.queue_key(ctx, &key);
         }
-        // A queued message being changed is saved by Enter, left by Esc.
+        // In a queued draft the send shortcut saves, but never dispatches.
         if self.editing.is_some() {
-            match key.code {
-                KeyCode::Esc => return self.queue_edit_end(ctx, false),
-                KeyCode::Enter if key.modifiers.is_empty() && !self.editor.text().ends_with('\\') => {
-                    return self.queue_edit_end(ctx, true);
-                }
-                _ => {
-                    self.editor.key(&key);
-                    return Act::Stay;
-                }
+            if key.code == KeyCode::Esc {
+                return self.queue_edit_end(ctx, false);
             }
+            return if self.editor.message_key(&key) == Edit::Enter {
+                self.queue_edit_end(ctx, true)
+            } else {
+                Act::Stay
+            };
         }
+        let newline = key.code == KeyCode::Enter && crate::chosen::modified_send();
         // The list under `/` has the keys that choose from it.
         if !control
+            && !newline
             && let Some(listed) = self.listed(ctx)
             && let Some(act) = self.slash_key(ctx, &key, &listed)
         {
@@ -656,6 +656,7 @@ impl TalkPage {
         }
         // So has the list of files under `@`.
         if !control
+            && !newline
             && self.mention_open()
             && let Some(act) = self.mention_key(&key)
         {
@@ -713,7 +714,7 @@ impl TalkPage {
             _ => {}
         }
         let ready = !self.editor.is_empty() || (self.shared_on() && self.has_attachments());
-        match self.editor.key(&key) {
+        match self.editor.message_key(&key) {
             Edit::Enter if ready && self.archived => {
                 self.note = Some(quiet(ctx, ctx.words.talk_archived_note()));
                 Act::Stay
@@ -1067,10 +1068,11 @@ impl TalkPage {
         self.draw_record(ctx, buffer, body);
 
         // The keys.
+        let (send, newline) = crate::chosen::message_keys();
         let keys = if self.queue_at.is_some() {
             self.queue_keys(ctx)
         } else if self.editing.is_some() {
-            vec![("Enter", words.kit_save()), ("Ctrl+J", words.key_newline()), ("Esc", words.kit_cancel())]
+            vec![(send, words.kit_save()), (newline, words.key_newline()), ("Esc", words.kit_cancel())]
         } else if self.picked.is_some() {
             vec![("Enter", words.key_open_colleague()), ("↑↓", words.key_choose()), ("Esc", words.key_back_to_typing())]
         } else if self.cursor.is_some() {
@@ -1078,8 +1080,7 @@ impl TalkPage {
         } else if self.gone.is_some() {
             vec![("↑", words.key_read_back()), ("Ctrl+K", words.key_more()), ("Esc", words.key_back())]
         } else {
-            let mut keys =
-                vec![("Enter", words.key_send()), ("Ctrl+J", words.key_newline()), ("↑", words.key_read_back())];
+            let mut keys = vec![(send, words.key_send()), (newline, words.key_newline()), ("↑", words.key_read_back())];
             if empty && !self.colleagues().is_empty() {
                 keys.push(("Tab", words.key_colleagues()));
             }

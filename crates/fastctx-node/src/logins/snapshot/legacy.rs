@@ -64,3 +64,27 @@ pub(super) fn overlay(value: &MachineLogins, prior: Option<&AgentsReply>) -> Age
     }
     reply
 }
+
+/// Reuse the workbench's actual program check; do not stat files in a picker.
+pub(super) fn programs(value: &mut MachineLogins, projected: &AgentsReply) {
+    let rows = projected
+        .agents
+        .iter()
+        .filter_map(|row| {
+            let key = (row.agent.as_str(), walk::key(&row.home.as_ref()?.dir));
+            let usable = match &row.program {
+                Fact::Known { value } => value.as_ref().is_some_and(|v| v.exists),
+                _ => true,
+            };
+            Some((key, usable))
+        })
+        .collect::<HashMap<_, _>>();
+    for (name, side) in [("codex", &mut value.codex), ("claude", &mut value.claude)]
+        .into_iter()
+        .chain(value.others.iter_mut().map(|(k, v)| (k.as_str(), v)))
+    {
+        for login in &mut side.listed {
+            login.program_ready = rows.get(&(name, walk::key(&login.dir))).copied();
+        }
+    }
+}

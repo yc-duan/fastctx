@@ -1,3 +1,4 @@
+import { location, loginHint } from "../memories/runner-place";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { goal } from "../film/attention";
@@ -144,9 +145,9 @@ export class TaskPreferences implements Page {
       : runner ? runner.model || t("自动选择", "Automatic")
         : role === "goal" ? t("设置目标复核", "Set up goal review") : t("设置计划概览", "Set up plan summaries");
     button.disabled = !view && !issue;
-    button.title = issue ? reason(issue, t) : runner?.dir ?? "";
+    button.title = issue ? reason(issue, t) : runner ? loginHint(runner, t) : "";
     button.setAttribute("aria-label", view && !runner ? label : t(`设置${name}，${label}`, `Configure ${name}, ${label}`));
-    const details = runner ? [hostName(runner), runner.machine, runner.dir.split(/[\\/]/).filter(Boolean).at(-1), effortName(runner.effort, t)] : [];
+    const details = runner ? [hostName(runner), location(runner, t), effortName(runner.effort, t)] : [];
     if (role === "plan" && runner) details.push(view?.settings?.illustrate === false ? t("仅文字", "Text only") : t("图文", "Illustrated"));
     button.innerHTML = `<span>${escape(label)}${runner ? `<small>${escape(details.filter(Boolean).join("　"))}</small>` : ""}</span>
       ${glyph(issue ? "reread" : "back", 16)}`;

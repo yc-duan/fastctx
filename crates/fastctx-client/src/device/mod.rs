@@ -74,6 +74,8 @@ pub struct Device {
     /// Its copy of what it may hold, once asked for (`replicate`).
     #[cfg(feature = "replica")]
     replica: std::sync::OnceLock<Arc<replica::Replica>>,
+    #[cfg(feature = "replica")]
+    timeline_usage: crate::timeline_usage::Cache,
 }
 
 pub(super) struct Session {
@@ -143,6 +145,8 @@ impl Device {
             inventory: inventory::Subscriptions::new(),
             #[cfg(feature = "replica")]
             replica: std::sync::OnceLock::new(),
+            #[cfg(feature = "replica")]
+            timeline_usage: crate::timeline_usage::Cache::default(),
         });
         for membership in memberships {
             device.start(membership)?;
@@ -498,6 +502,15 @@ struct Handler {
 }
 
 impl Handler {
+    #[cfg(feature = "replica")]
+    fn replica_reachability(&self, reconnected: bool) {
+        if let (Some(device), Some(link)) = (self.device.upgrade(), self.link.get().and_then(std::sync::Weak::upgrade))
+            && let Some(replica) = device.replica.get()
+        {
+            replica.reachability(&link, reconnected);
+        }
+    }
+
     fn inventory_changed(&self, directory: bool) {
         if let (Some(device), Some(link)) = (self.device.upgrade(), self.link.get().and_then(std::sync::Weak::upgrade))
         {
@@ -566,7 +579,7 @@ impl fastctx_net::link::Node for Handler {
                 (self.device.upgrade(), self.link.get().and_then(std::sync::Weak::upgrade))
             && let Some(replica) = device.replica.get()
         {
-            replica.directory_changed(link.hub());
+            replica.policy_changed(link.hub());
         }
         if change.metadata.kind == fastctx_types::history::RECORD_KIND {
             changed(&self.shown);
@@ -581,6 +594,8 @@ impl fastctx_net::link::Node for Handler {
     }
 
     fn presence_changed(&self) {
+        #[cfg(feature = "replica")]
+        self.replica_reachability(false);
         self.inventory_changed(false);
         changed(&self.shown);
     }
@@ -609,6 +624,8 @@ impl fastctx_net::link::Node for Handler {
     }
 
     fn connected(&self) {
+        #[cfg(feature = "replica")]
+        self.replica_reachability(true);
         self.inventory_changed(true);
         self.towns_changed();
     }

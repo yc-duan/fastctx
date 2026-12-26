@@ -4,6 +4,26 @@
 mod session;
 mod task;
 
+/// Only the running Fastctx binary may own the interactive desktop endpoint.
+pub fn computer_use(root: &Path, place: &Path, nonce: &str) -> anyhow::Result<()> {
+    ensure!(
+        place.parent() == Some(root.join("updates").as_path())
+            && place.file_name().is_some_and(|s| s.to_string_lossy().starts_with("desktop-")),
+        "unknown interactive request"
+    );
+    ensure!(
+        nonce.len() == 32 && nonce.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'),
+        "bad desktop request"
+    );
+    task::run(
+        root,
+        &std::env::current_exe()?,
+        &["desktop-worker".into(), place.display().to_string(), std::process::id().to_string(), nonce.into()],
+        Duration::from_secs(15),
+        true,
+    )
+}
+
 use anyhow::{Context as _, ensure};
 use std::path::Path;
 use std::time::Duration;
@@ -12,6 +32,11 @@ use std::time::Duration;
 /// installing or repairing the application for them waits until they are.
 pub fn signed_in() -> anyhow::Result<bool> {
     session::signed_in()
+}
+
+/// The same user's active session, not the service session.
+pub fn desktop_session() -> anyhow::Result<u32> {
+    session::current().map(|(_, session)| session)
 }
 
 /// Copies and verifies the runnable installer immediately before scheduling it.

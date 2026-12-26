@@ -13,7 +13,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     io,
 };
-const FAMILY: &str = "delivered-attachments";
+pub(super) const FAMILY: &str = "delivered-attachments";
 
 pub(crate) fn prepare(directory: &ConversationDir) -> io::Result<()> {
     records::legacy::map::<Vec<Attachment>>(directory, FAMILY, &directory.attachments().join("delivered.json"))
@@ -57,10 +57,28 @@ fn keep(directory: &ConversationDir, group: Vec<(NoticeId, Vec<Attachment>)>) ->
         Ok(())
     })
 }
+/// Host results use the file identity as the delivery identity.
+pub(crate) fn generated(directory: &ConversationDir, wanted: &NoticeId) -> io::Result<Option<Attachment>> {
+    prepare(directory)?;
+    records::read(directory, |rows| {
+        let files: Option<Vec<Attachment>> = rows.get(FAMILY, wanted.as_str())?;
+        Ok(files.into_iter().flatten().find(|file| file.id == *wanted))
+    })
+}
+
 /// Read a single delivery without accumulating the conversation's files.
 pub(crate) fn one(directory: &ConversationDir, wanted: &NoticeId) -> io::Result<Option<Attachment>> {
     prepare(directory)?;
     records::read(directory, |rows| {
+        // A generated result is indexed by its own id. A user can also
+        // attach its state file to a later message; that message may
+        // survive a branch or a history cut without the generating item.
+        if wanted.as_str().starts_with("sound-") {
+            let original: Option<Vec<Attachment>> = rows.get(FAMILY, wanted.as_str())?;
+            if let Some(file) = original.into_iter().flatten().find(|file| file.id == *wanted) {
+                return Ok(Some(file));
+            }
+        }
         let mut after = 0;
         loop {
             let page = rows.page::<Vec<Attachment>>(FAMILY, after, 64)?;

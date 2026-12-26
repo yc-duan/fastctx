@@ -10,6 +10,19 @@ use std::io::{self, Read};
 
 pub use super::remap::remap;
 
+// The image index follows the final answer budget; its digest survives
+// dropping a middle block or replaying a historical capture.
+fn shown_image(image: u32, mime: &str, width: u32, height: u32, base64: &str) -> DisplayPiece {
+    use sha2::{Digest as _, Sha256};
+    DisplayPiece::Image {
+        image,
+        mime: mime.to_owned(),
+        width,
+        height,
+        encoded_sha256: Some(format!("{:x}", Sha256::digest(base64.as_bytes()))),
+    }
+}
+
 #[derive(Clone)]
 struct Portion {
     view: u64,
@@ -266,11 +279,8 @@ pub fn read_with_matches(
                     spans.push(part);
                 }
             }
-            OutputPiece::Image { mime, width, height, .. } => {
-                spans.push(OutputSpan {
-                    note: None,
-                    piece: DisplayPiece::Image { image, mime: mime.clone(), width: *width, height: *height },
-                });
+            OutputPiece::Image { mime, width, height, base64, .. } => {
+                spans.push(OutputSpan { note: None, piece: shown_image(image, mime, *width, *height, base64) });
                 image += 1;
             }
             OutputPiece::Omitted { first_line, last_line } => {

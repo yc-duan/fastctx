@@ -1,14 +1,5 @@
-// A conversation's own parts, for the side of the desk while it is in focus
-// (`world-gui.md`, 对话的侧面板): its overview first, a card for each part,
-// then its goal, its files and its history, each a page of the side opened
-// on a tab, as each file read there is; a card, or the whole side, can be
-// taken out into a window of its own (`board.ts`) and put back; the
-// goal's bar above the input while the goal is worked toward. Who works with
-// it is drawn from two places: the colleagues it asked, from the World, and
-// the host's own agents, from the conversation itself as it goes. A colleague
-// pressed opens beside the conversation on the desk; everyone who works with
-// it, and one of the host's agents, are read in a sheet. Where it works is
-// said in the desk's corner, whether the side is open or folded away.
+// Each conversation owns its pages, file tabs and subscriptions. The desk
+// attaches the active set to a single panel; a detached view reads from it.
 
 import type { AgentRun } from "../conversation/agents";
 import { PlanPage, type PlanShown } from "../plan/panel";
@@ -27,19 +18,21 @@ import { SideFiles } from "./files-page";
 import type { ChangedFile } from "../files/model";
 import type { ViewTab } from "../files/view";
 import { SideWhere } from "./where";
-import { ALONE, ONLY, PULLS, askBack, bringFront, pullOut, sendFile, serve, standsOut, type FileAsked, type Served } from "./board";
+import { ALONE, ONLY, PULLS, askBack, bringFront, pullOut, sendFile, serve, standsOut, type EditorHandoff, type FileAsked, type Returning, type Served } from "./board";
 import { cardNames } from "./shown";
+import { EditorLink } from "./editor-handoff";
 import type { Reading } from "./file-tabs";
 import type { FileLines } from "../files/view";
 import { idsIn, type LiveFact } from "../plan/live";
 import type { PanePart, PartSet, Tab } from "./pane";
-import type { Following, SideSeams } from "./seams";
+import type { SideSeams } from "./seams";
 import type { CollabNode, GoalShown, NodeState, WhereShown } from "./types";
 
 /** The side's own parts, as their marks are named. */
-export const PART = { home: "part:home", goal: "part:goal", files: "part:files", history: "part:history" } as const;
+export const PART = { home: "part:home", files: "part:files", history: "part:history" } as const;
 
 export interface PartsContext {
+  editor?: EditorHandoff | undefined;
   host: "claude" | "codex";
   seams: SideSeams;
   brief?(item: CardDelivery | null): void;
@@ -85,6 +78,8 @@ export interface PartsFrame {
   restate(): void;
   /** Whether the side lies over the whole desk, with no room beside. */
   readonly lying: boolean;
+  /** Close an overlay before revealing a destination in the conversation. */
+  uncover(): void;
   /** Another conversation, opened beside this one on the desk. */
   beside(address: Address): void;
 }
@@ -118,9 +113,19 @@ function nodeOf(run: AgentRun, host: "claude" | "codex", now: number, doing?: (r
   };
 }
 
-/** A node's time worked to the minute: the team is drawn again as a minute
- *  passes, not as each second does. */
-const minutes = (name: string, value: unknown) => (name === "took" ? Math.floor((value as number) / 60_000) : value);
+/** Local activity snapshots can replace every object. Ignore time passing:
+ *  only visible rows need their elapsed label refreshed. */
+function sameTeam(before: CollabNode[], after: CollabNode[]): boolean {
+  if (before.length !== after.length) return false;
+  return before.every((a, index) => {
+    const b = after[index];
+    return a.id === b.id && a.machine === b.machine && a.kind === b.kind && a.agent === b.agent
+      && a.name === b.name && a.task === b.task && a.assignment === b.assignment && a.location === b.location
+      && a.state === b.state && a.began === b.began && a.ended === b.ended && a.goal === b.goal
+      && a.branchOf === b.branchOf && a.why === b.why && a.model === b.model && a.doing === b.doing
+      && a.steps === b.steps && a.tokens === b.tokens && (a.began != null || a.took === b.took);
+  });
+}
 
 export class SideParts implements PartSet {
   readonly parts: PanePart[];
@@ -146,18 +151,15 @@ export class SideParts implements PartSet {
   private goalAvailable = false;
   private readonly filesPage: SideFiles | null = null;
   private readonly planPage: PlanPage;
+  private readonly editor: EditorLink;
+  private returnedFiles: FileAsked[] = [];
   /** Its histories' page, where it has any. */
   private notes: HistoryBrowser | null = null;
   private readonly stops: (() => void)[] = [];
   private colleagues: CollabNode[] = [];
-  /** The colleagues followed, read in full while a page shows them. */
-  private following: Following | null = null;
   private detailed = false;
-  private shownPart: string | null = null;
-  private runs: AgentRun[] = [];
-  private drawnTeam = "";
-  /** The team as last drawn, in full. */
-  private shownTeam = "";
+  private native: CollabNode[] = [];
+  private receivedTeam = false;
   /** The goal as last shown, whose version a change is made against. */
   private shownGoal: GoalShown | null = null;
   /** What was last shown of each thing a board follows, and the boards
@@ -181,6 +183,7 @@ export class SideParts implements PartSet {
       // A decision on the plan is the user's words to the conversation.
       answer: (question, option) => context.answer(planWords.reply(question, option)),
     });
+    this.editor = new EditorLink(this.planPage, context.editor);
     const version = () => this.shownGoal?.version;
     this.goalPage = new GoalPage(words.goal, {
       save: (text, seen, standing) => this.act(seams.goal.set(text, seen, standing)),
@@ -191,10 +194,15 @@ export class SideParts implements PartSet {
       open: (node) => this.openNode(node),
     });
     this.bar = new GoalBar(words.goal, {
+      tick: () => {
+        if (!this.detailed) return;
+        this.home.goal(this.shownGoal);
+        this.goalPage.tick();
+      },
       pause: () => void this.act(seams.goal.pause(version())),
       resume: () => void this.act(seams.goal.resume(version())),
       clear: () => this.act(seams.goal.clear(version())),
-      expand: () => this.frame?.show(PART.goal),
+      expand: () => this.openGoal(),
     });
     // The files it changed and the folders it works in: what their card of
     // the overview turns to; in a window of their own, the window's first
@@ -218,13 +226,11 @@ export class SideParts implements PartSet {
     this.goalButton.title = words.pages.goal;
     this.goalButton.setAttribute("aria-label", words.pages.goal);
     this.goalButton.innerHTML = glyph("goal", 20);
-    this.goalButton.onclick = () => this.frame?.show(PART.goal);
+    this.goalButton.onclick = () => this.openGoal();
     page.querySelector(".composer-attach")?.after(this.goalButton);
     this.home = new SideHome(
       words,
       {
-        page: () => this.frame?.show(PART.goal),
-        file: (machine, path) => context.openFile?.(machine, path, "changes"),
         // A card taken out stands in a window of its own, its place kept
         // here; the files' goes with the files open, which are shut here.
         away: (card) => card !== "goal" && standsOut(seams.self, card),
@@ -237,11 +243,12 @@ export class SideParts implements PartSet {
             }
           : undefined,
       },
-      this.planPage.element,
+      {
+        plan: this.planPage, goal: this.goalPage,
+        colleagues: this.colleaguesPage, agents: this.agentsPage,
+        ...(this.filesPage && ONLY !== "files" ? { files: this.filesPage } : {}),
+      },
       seams.files?.words ?? null,
-      // The pages set into their cards. The files in a window of their own
-      // are that window's first page, not a card's.
-      { colleagues: this.colleaguesPage, agents: this.agentsPage, ...(this.filesPage && ONLY !== "files" ? { files: this.filesPage } : {}) },
     );
     this.parts =
       ONLY === "files" && this.filesPage && seams.files
@@ -259,12 +266,11 @@ export class SideParts implements PartSet {
       };
       this.stops.push(() => browser.leave());
     }
-    this.following = seams.colleagues((nodes) => {
+    const stopTeam = seams.colleagues((nodes) => {
+      if (this.receivedTeam && sameTeam(this.colleagues, nodes)) return;
       this.colleagues = nodes;
-      this.goalPage.showTeam(nodes);
       this.drawTeam();
     });
-    const following = this.following;
     this.stops.push(
       seams.where((where) => {
         this.shownWhere = where;
@@ -274,7 +280,7 @@ export class SideParts implements PartSet {
       }),
       seams.plan.watch((plan) => this.plan(plan), (issue) => this.home.issue("plan", issue)),
       () => this.stopGoal?.(),
-      () => following.stop(),
+      stopTeam,
     );
     this.goalsEnabled(!seams.noGoal);
     if (seams.tasks && !ONLY) {
@@ -282,7 +288,6 @@ export class SideParts implements PartSet {
         this.context.brief?.(item);
       }));
     }
-    this.drawTeam();
     // The cards of this side that stand in windows of their own are shown
     // and worked from here.
     if (!ALONE) this.stops.push(serve(seams.self, this.served()));
@@ -290,7 +295,11 @@ export class SideParts implements PartSet {
 
   /** The host's own agents, as the conversation now knows them. */
   agents(runs: AgentRun[]): void {
-    this.runs = runs;
+    const now = Date.now();
+    const doing = this.context.doing?.bind(this.context);
+    const next = runs.map((run) => nodeOf(run, this.context.host, now, doing));
+    if (sameTeam(this.native, next)) return;
+    this.native = next;
     this.drawTeam();
   }
 
@@ -337,11 +346,25 @@ export class SideParts implements PartSet {
    *  or the ones the desk sent a board. */
   reopen(files: FileAsked[]): void {
     for (const file of files) this.context.openFile?.(file.machine, file.path, file.tab);
+    const selected = files.find((file) => file.selected);
+    if (selected && selected !== files.at(-1)) this.context.openFile?.(selected.machine, selected.path, selected.tab);
   }
 
-  /** The files read on tabs here. */
+  /** Returned tabs belong to their original conversation, not whichever
+   *  pane happened to have focus when the board was closed. */
+  resumeFiles(): void {
+    if (!this.frame || !this.returnedFiles.length) return;
+    const files = this.returnedFiles;
+    this.returnedFiles = [];
+    this.reopen(files);
+  }
+
   filesOpen(): FileAsked[] {
-    return this.tabs.flatMap((tab) => (tab.file ? [{ ...tab.file, tab: null }] : []));
+    return this.tabs.flatMap((tab) => tab.file ? [{ ...tab.file, selected: tab.id === this.part }] : []);
+  }
+
+  returning(): Returning {
+    return { files: ONLY === "files" ? this.filesOpen() : [], editor: this.editor.takeBack() };
   }
 
   /** A file pressed in the conversation goes to where its files are read
@@ -361,9 +384,9 @@ export class SideParts implements PartSet {
     if (enabled === this.goals || ONLY) return;
     this.goalAvailable = enabled;
     this.goalButton.hidden = !enabled || this.hasGoalBar();
+    this.home.allowGoal(enabled);
     const { seams } = this.context;
     if (enabled) {
-      this.parts.push({ id: PART.goal, name: seams.words.pages.goal, page: this.goalPage });
       this.stopGoal = seams.goal.watch((goal, revoked) => this.goal(goal, revoked), (issue) => {
         this.home.issue("goal", issue);
         this.bar.element.toggleAttribute("data-stale", !!issue);
@@ -374,14 +397,14 @@ export class SideParts implements PartSet {
       this.goal(null, true);
       this.home.issue("goal", null);
       this.bar.element.removeAttribute("data-stale");
-      this.goalPage.element.remove();
-      for (const tabs of [this.parts, this.tabs]) {
-        const at = tabs.findIndex((tab) => tab.id === PART.goal);
-        if (at >= 0) tabs.splice(at, 1);
-      }
-      if (this.part === PART.goal) this.part = PART.home;
     }
     this.frame?.restate();
+  }
+
+  private openGoal(): void {
+    if (!this.goalAvailable || !this.frame) return;
+    this.frame.show(PART.home);
+    this.home.focus("goal");
   }
 
   /** The goal set from the input (`/goal`): it opens at once. */
@@ -394,24 +417,22 @@ export class SideParts implements PartSet {
     return this.parts[0]!.id;
   }
 
-  /** The part in view, none while the side is shut or shows another
-   *  conversation's: the colleagues' goals and agents are read only while
-   *  the overview, the goal or everyone's sheet shows them. */
+  /** Don't order and lay out a large team behind a closed panel. */
   seen(part: string | null): void {
-    this.shownPart = part;
-    this.follow();
-  }
-
-  private follow(): void {
-    const detailed = this.shownPart === PART.home || this.shownPart === PART.goal || this.telling.team.size > 0;
+    const detailed = part === PART.home || !!ONLY;
     if (detailed === this.detailed) return;
     this.detailed = detailed;
-    this.following?.detail(detailed);
+    if (detailed) {
+      this.home.goal(this.shownGoal);
+      this.paintTeam();
+    } else this.home.inactive();
   }
 
   leave(): void {
     for (const stop of this.stops) stop();
     for (const tab of this.tabs.splice(0)) tab.leave?.();
+    this.colleaguesPage.dispose();
+    this.agentsPage.dispose();
     this.where.dispose();
     this.home.dispose();
     this.bar.dispose();
@@ -427,6 +448,7 @@ export class SideParts implements PartSet {
       this.frame?.beside({ resident: node.id, machine: node.machine ?? this.context.seams.self.machine });
       return;
     }
+    this.frame?.uncover();
     this.context.jump(node.id);
   }
 
@@ -436,6 +458,7 @@ export class SideParts implements PartSet {
     this.shownPlan = plan;
     this.tell("plan");
     this.planPage.show(plan ?? { source: null, version: 0, when: "" });
+    if (plan?.source != null) this.editor.firstPlan();
     this.home.plan(plan?.source ?? null, plan?.source ? planShape(plan.source) : null);
   }
 
@@ -444,7 +467,7 @@ export class SideParts implements PartSet {
   }
 
   /** The goal: on its bar while it is worked toward, one done leaving it
-   *  for its page; its card on the overview while the bar does not say it. */
+   *  for its page. The overview has its own display preference. */
   private goal(goal: GoalShown | null, revoked = false): void {
     this.shownGoal = goal;
     this.tell("goal");
@@ -452,39 +475,27 @@ export class SideParts implements PartSet {
     const barred = this.hasGoalBar() ? goal : null;
     this.goalButton.hidden = !!barred || !this.goalAvailable;
     this.bar.show(barred);
-    this.home.goal(goal, barred !== null);
+    this.home.goal(goal);
+    if (!revoked) this.goalPage.showTeam(this.colleagues);
   }
 
-  /** Who works with the conversation, drawn again when it changed: who is
-   *  in it, how each stands, and the minutes they have worked. */
   private drawTeam(): void {
-    const now = Date.now();
-    const doing = this.context.doing?.bind(this.context);
-    // The host's agents are one level with the colleagues: one an agent
-    // sent of its own stands among them, not under it.
-    const nodes = [...this.colleagues, ...this.runs.map((run) => nodeOf(run, this.context.host, now, doing))];
-    const shown = JSON.stringify(nodes, minutes);
-    if (shown === this.shownTeam) return;
-    this.shownTeam = shown;
-    // What is new is told by what the World pushes, the same whether a
-    // page reads the colleagues in full or not: a colleague's goal comes
-    // and goes with the page and tells nothing.
-    const colleagues = nodes
-      .filter((node) => node.kind === "colleague")
-      .map((node) => ({ ...node, goal: null, branchOf: null, why: null }))
-      .sort((a, b) => `${a.machine}/${a.id}`.localeCompare(`${b.machine}/${b.id}`));
-    const key = JSON.stringify([...colleagues, ...nodes.filter((node) => node.kind !== "colleague")], minutes);
-    const fresh = this.drawnTeam !== "" && key !== this.drawnTeam;
-    this.drawnTeam = key;
-    this.teamNodes = nodes;
+    const fresh = this.receivedTeam;
+    this.receivedTeam = true;
+    this.teamNodes = this.native.length ? [...this.colleagues, ...this.native] : this.colleagues;
     this.tell("team");
-    this.colleaguesPage.show(nodes);
-    this.agentsPage.show(nodes);
-    this.home.team(nodes);
+    if (this.detailed || ONLY || !this.teamNodes.length) this.paintTeam();
     if (fresh) {
       this.fresh = true;
       this.frame?.restate();
     }
+  }
+
+  private paintTeam(): void {
+    this.goalPage.showTeam(this.colleagues);
+    this.colleaguesPage.show(this.teamNodes);
+    this.agentsPage.show(this.teamNodes);
+    this.home.team(this.teamNodes);
   }
 
   /** What a board is told of `topic` now: the plan with what is known of
@@ -529,15 +540,15 @@ export class SideParts implements PartSet {
     const follow = (topic: Topic) => (_board: string, tell: (...args: unknown[]) => void) => {
       this.telling[topic].add(tell);
       tell(...this.said(topic));
-      if (topic === "team") this.follow();
-      return () => {
-        this.telling[topic].delete(tell);
-        if (topic === "team") this.follow();
-      };
+      return () => { this.telling[topic].delete(tell); };
     };
     return {
       calls: {
-        hello: () => ({ host: context.host, list: !!seams.files?.list, browse: !!seams.files?.browse, reveal: !!seams.reveal, picture: !!reading?.picture, outside: !!reading?.outside }),
+        hello: (board) => ({
+          host: context.host, list: !!seams.files?.list, browse: !!seams.files?.browse,
+          reveal: !!seams.reveal, picture: !!reading?.picture, outside: !!reading?.outside,
+          editor: board.startsWith("plan:") && standsOut(this.self, "plan") ? this.editor.offer() : undefined,
+        }),
         "plan.save": (_board, text: string, expected: number) => seams.plan.seams.save(text, expected),
         "plan.open": (_board, id: string) => {
           seams.plan.seams.open?.(id);
@@ -555,8 +566,8 @@ export class SideParts implements PartSet {
         // One who works with the conversation is opened here, as from the
         // side: a colleague beside it, one of the host's agents at the row
         // of the conversation that sent it.
-        node: (_board, id: string) => {
-          const node = this.teamNodes.find((one) => one.id === id);
+        node: (_board, id: string, machine: string) => {
+          const node = this.teamNodes.find((one) => one.id === id && (one.machine ?? "") === machine);
           if (!node) return;
           this.openNode(node);
           window.focus();
@@ -594,6 +605,13 @@ export class SideParts implements PartSet {
           const stops = [held.subscribe((change) => tell("changed", change, held.extent)), held.interruptions?.((broken) => tell("broken", broken)) ?? (() => {})];
           return () => stops.forEach((stop) => stop());
         },
+      },
+      returned: (board, state) => {
+        if (board.startsWith("plan:") && state.editor) this.editor.accept(state.editor);
+        if (board.startsWith("files:") && state.files.length) {
+          this.returnedFiles = state.files;
+          this.resumeFiles();
+        }
       },
       left: (board) => {
         for (const [at, held] of lines) {

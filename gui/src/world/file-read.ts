@@ -14,6 +14,7 @@ export interface FileMetadata {
 
 /** The file as it was when opened, and the exact bytes chosen of it. */
 export interface FileReadInfo {
+  attachment?: { name: string; media_type: string; source: "original" | "host_record" };
   machine: MachineName;
   path: string;
   file: FileMetadata;

@@ -3,7 +3,7 @@
 //! it onto the old directory switch for clients that predate memory.
 
 use super::{memories::Access, storage};
-use fastctx_net::{authorization::Action, memories};
+use fastctx_net::authorization::Action;
 use fastctx_types::{
     AccountName,
     memories::{Intake, KIND, SETTINGS, STATUS, Settings, Stage, Status},
@@ -107,11 +107,8 @@ impl Access<'_> {
         let finishing = value["finish_import"].as_bool() == Some(true);
         let mut next: Settings = serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
         next.validate()?;
-        if next.on {
-            let machine = memories::runner(&store.book.directory, self.account, &next.runner.device)
-                .ok_or("choose a private computer owned by this account")?;
-            next.runner.machine = machine.name.clone();
-        }
+        let dir = &store.book.directory;
+        let mut previous = None;
         if let Some(prior) = prior {
             let mut old: Settings = serde_json::from_value(storage::read(&self.slot.path(KIND, SETTINGS))?.body)
                 .map_err(|e| e.to_string())?;
@@ -120,20 +117,41 @@ impl Access<'_> {
             if !has_routes {
                 next.by_project = old.by_project.clone();
             }
+            super::assignment::resolve_all(self.hub, dir, self.account, &mut old);
+            // A switch from an older client must not erase a handoff the
+            // client did not understand or turn it into a local login.
+            let preserve = |old: &fastctx_types::memories::Runner, new: &mut fastctx_types::memories::Runner| {
+                if new.via.is_none()
+                    && old.via.is_some()
+                    && new.host == old.host
+                    && new.device == old.device
+                    && new.dir == old.dir
+                {
+                    new.via.clone_from(&old.via);
+                }
+            };
+            preserve(&old.runner, &mut next.runner);
+            for (key, worker) in &mut next.by_project {
+                if let Some(before) = old.by_project.get(key) {
+                    preserve(before, worker);
+                }
+            }
+            if !next.on {
+                next.runner.clone_from(&old.runner);
+            }
+            super::assignment::resolve_all(self.hub, dir, self.account, &mut next);
             next.since = if old.on || !next.on { old.since } else { now };
+            previous = Some(old.clone());
             if finishing {
                 // A rename preserves membership. Re-enrollment does not.
-                old.runner.machine = memories::runner(&store.book.directory, self.account, &old.runner.device)
-                    .ok_or("the original migration computer is no longer available")?
-                    .name
-                    .clone();
+                super::assignment::assign(self.hub, &store.book.directory, self.account, &mut old.runner)?;
                 let status: Status = serde_json::from_value(storage::read(&self.slot.path(KIND, STATUS))?.body)
                     .map_err(|e| e.to_string())?;
                 if !old.on
                     || old.import.is_none()
                     || !next.on
                     || old.runner != next.runner
-                    || next.runner.machine != *self.from
+                    || next.runner.worker_name() != self.from
                     || status.settings != prior.metadata.version
                     || status.import != old.import
                     || !status.import_complete
@@ -168,15 +186,23 @@ impl Access<'_> {
         if next.import.is_some() && !next.by_project.is_empty() {
             return Err("project assignments are available after migration".into());
         }
+        // An expired grant in an unrelated project must not prevent its
+        // owner from repairing another route or stopping the whole service.
+        if next.on && previous.as_ref().is_none_or(|old| !old.on || !old.runner.same_assignment(&next.runner)) {
+            super::assignment::assign(self.hub, dir, self.account, &mut next.runner)?;
+        }
         if next.on {
-            let dir = &store.book.directory;
             next.by_project.retain(|key, _| {
                 fastctx_types::access::TownId::try_from(key.clone()).is_ok_and(|id| dir.in_project(self.account, &id))
             });
-            for worker in next.by_project.values_mut() {
-                let m = memories::runner(dir, self.account, &worker.device)
-                    .ok_or("choose a private computer owned by this account")?;
-                worker.machine = m.name.clone();
+        }
+        for (key, worker) in &mut next.by_project {
+            if previous
+                .as_ref()
+                .and_then(|old| old.by_project.get(key))
+                .is_none_or(|before| !before.same_assignment(worker))
+            {
+                super::assignment::assign(self.hub, dir, self.account, worker)?;
             }
         }
         *value = serde_json::to_value(next).map_err(|e| e.to_string())?;

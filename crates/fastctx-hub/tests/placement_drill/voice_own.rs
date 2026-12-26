@@ -14,7 +14,13 @@ pub(super) async fn goal(root: &Path, owner: &World, at: &Address) -> Result<()>
     let set = current(owner, at).await;
     record(
         "a conversation sets itself a goal while it has none",
-        ok && set.as_ref().is_some_and(|goal| goal.objective == "VOICE_OWN_GOAL" && goal.status == Status::Active),
+        ok && set.as_ref().is_some_and(|goal| {
+            goal.objective == "VOICE_OWN_GOAL"
+                && goal.status == Status::Active
+                && goal.owner == fastctx_types::goals::Owner::User
+                && goal.resident == *at
+                && goal.parent.is_none()
+        }),
         json!(text),
     );
     let block = told(root, at, "VOICE_OWN_GOAL").await;
@@ -123,7 +129,7 @@ pub(super) async fn change(world: &World, at: &Address, change: UserChange, pref
             anyhow::bail!("the goal read did not return its view")
         };
         let asked = GoalRequest::Change {
-            operation: format!("{prefix}-{attempt}"),
+            operation: format!("{prefix}-{}-{attempt}", at.resident),
             expected: view.version,
             change: change.clone(),
         };

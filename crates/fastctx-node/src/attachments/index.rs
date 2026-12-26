@@ -204,6 +204,17 @@ pub(super) fn admits(directory: &ConversationDir, file: &Attachment) -> io::Resu
     })
 }
 
+/// Optional previews cannot consume the part of the ledger reserved for
+/// user attachments. Check a whole page before starting its first file.
+pub(super) fn admits_samples(directory: &ConversationDir, count: usize) -> io::Result<bool> {
+    prepare(directory)?;
+    records::read(directory, |rows| {
+        let used = rows.get::<Budget>(BUDGET, "current")?.unwrap_or_default();
+        Ok(used.rows.saturating_add(count as u64) <= MAX_ROWS / 2
+            && used.bytes.saturating_add(count.saturating_mul(ROW_BYTES) as u64) <= MAX_BYTES / 2)
+    })
+}
+
 pub(super) fn put(directory: &ConversationDir, file: &Attachment, reference: bool) -> io::Result<()> {
     let (identity, original, body) = encoded(file)?;
     prepare(directory)?;

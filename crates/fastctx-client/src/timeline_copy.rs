@@ -289,6 +289,8 @@ pub async fn answer(copy: &Copy, request: TimelineAsk) -> Result<TimelineTold, F
             })
         }
         TimelineAsk::Running { .. } => Err(Failure::new("what runs now is read where the conversation lives")),
+        TimelineAsk::Usage { .. } => Err(Failure::new("usage requires an unbroken history")),
+
         TimelineAsk::Files { after, max_items, .. } => {
             fastctx_platform::roles::in_place("reading a copy's file changes", || {
                 files(&copy.library, &copy.scope, after, max_items)
@@ -408,7 +410,10 @@ pub fn marked(mut told: TimelineTold) -> TimelineTold {
         }
         TimelineTold::Moved { revision, .. } => revision.iter_mut().for_each(mark),
         TimelineTold::Files { through, .. } => mark(through),
-        TimelineTold::Running { .. } | TimelineTold::Object { .. } | TimelineTold::Reread => {}
+        TimelineTold::Running { .. }
+        | TimelineTold::Usage { .. }
+        | TimelineTold::Object { .. }
+        | TimelineTold::Reread => {}
     }
     told
 }

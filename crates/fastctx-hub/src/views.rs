@@ -47,11 +47,9 @@ pub(crate) struct Presence {
 
 pub(crate) trait Online {
     fn get(&self, name: &MachineName, key: &fastctx_net::sign::PublicKey) -> Option<Presence>;
-    /// Whether one of its logins has the workbench open, as it last told
-    /// (`crate::workbench`).
-    fn workbench(&self, name: &MachineName) -> Option<bool> {
-        let _ = name;
-        None
+    /// Last workbench and desktop capabilities, only for their owner.
+    fn capabilities(&self, _member: &Member) -> (Option<bool>, Option<bool>) {
+        (None, None)
     }
 }
 impl Online for HashMap<MachineName, Presence> {
@@ -63,8 +61,8 @@ impl Online for crate::Hub {
     fn get(&self, name: &MachineName, key: &fastctx_net::sign::PublicKey) -> Option<Presence> {
         self.sessions().get(name).filter(|session| session.key == *key).map(crate::presence_of)
     }
-    fn workbench(&self, name: &MachineName) -> Option<bool> {
-        crate::workbench::of(self, name)
+    fn capabilities(&self, member: &Member) -> (Option<bool>, Option<bool>) {
+        crate::workbench::of(self, member)
     }
 }
 
@@ -155,9 +153,10 @@ pub(crate) fn view_for_in(
         let reach = (whole && !others) || member.name == *me;
         let own = member.home.as_ref().is_some_and(|owner| mine.contains(owner));
         let rights = rights_of(x, &mine, &member.name);
-        permissions.push(projection::Fields { reach, own, others, withheld, counters: counters(own, rights) });
+        let desktop = sees_desktop(x, me, member);
+        permissions.push(projection::Fields { reach, own, desktop, others, withheld, counters: counters(own, rights) });
         let member = std::sync::Arc::make_mut(member);
-        present(store, online, member, reach, own, rights);
+        present(store, online, member, reach, own, desktop, rights);
         if others {
             member.direct.clear();
             member.relay.clear();
@@ -272,6 +271,7 @@ pub(crate) fn view_for_in(
         background_codex: true,
         codex_providers: true,
         memory_dream: true,
+        task_handoff: true,
         plan_card_history: true,
         collect_output: true,
         // Its machines tell how their own work goes with each heartbeat
@@ -306,6 +306,8 @@ pub(crate) fn view_for_in(
         goal_control: true,
         timeline_pages: true,
         file_changes: true,
+        timeline_usage: true,
+        computer_use: true,
         scratch_locations: true,
         goal_commands: true,
         goal_set: true,
@@ -350,7 +352,8 @@ pub(crate) fn presence_for(
     let own = member.home.as_ref().is_some_and(|owner| mine.contains(owner));
     let rights = rights_of(x, &mine, &member.name);
     let mut member = Member::clone(member);
-    present(store, online, &mut member, reach, own, rights);
+    let desktop = sees_desktop(x, reader, &member);
+    present(store, online, &mut member, reach, own, desktop, rights);
     if others {
         member.through = None;
         member.paths = None;
@@ -374,6 +377,7 @@ pub(crate) fn presence_for(
         paths: member.paths,
         strain: member.strain,
         workbench: member.workbench,
+        desktop_target: member.desktop_target,
         numbers: member.numbers,
     })
 }
@@ -695,6 +699,13 @@ pub(super) fn visible_numbers(
     (!told.is_empty()).then_some(told)
 }
 
+/// Acting for someone through assistance does not expose their desktops.
+fn sees_desktop(x: &Indexed<'_>, reader: &MachineName, member: &Member) -> bool {
+    !member.managed
+        && member.kind.is_computer()
+        && member.home.as_ref().is_some_and(|owner| member.logins.contains(owner) && x.logged_in(reader, owner))
+}
+
 /// `member` as it is connected now; `own`, whether the view is its owner's,
 /// who alone is told how its logins stand; `rights`, what the view's reader
 /// may do with it, which of its numbers it is told by (codex-8cc17361): how
@@ -706,10 +717,13 @@ fn present(
     member: &mut Member,
     reach: bool,
     own: bool,
+    desktop: bool,
     rights: fastctx_types::access::Rights,
 ) {
     member.settled = store.letters.get(&member.name).and_then(|letters| letters.settled);
-    member.workbench = if own { online.workbench(&member.name) } else { None };
+    let (workbench, target) = if own { online.capabilities(member) } else { (None, None) };
+    member.workbench = workbench;
+    member.desktop_target = target.filter(|_| desktop);
     match online.get(&member.name, &member.key) {
         Some(presence) => {
             member.online = true;

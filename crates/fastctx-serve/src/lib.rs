@@ -193,8 +193,9 @@ async fn serve_session(
                 let (session, output) = (session.for_call(params.get("_meta")), output.clone());
                 let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
                 let found = relayed.as_ref().and_then(|relayed| relayed.find(name));
-                let slots = (name == fastctx_types::media::TOOL && session.codex(params.get("_meta")))
-                    .then(|| media_slots.clone());
+                let slots = (matches!(name, fastctx_types::media::TOOL | fastctx_types::media::PREPARE)
+                    && session.codex(params.get("_meta")))
+                .then(|| media_slots.clone());
                 pending.start(key, found.is_some(), slot, async move {
                     let media = match slots {
                         Some(slots) => Some(slots.acquire_owned().await.expect("the media queue remains open")),
@@ -208,6 +209,12 @@ async fn serve_session(
                     } else {
                         match name {
                             "run" => session.run(&arguments, params.get("_meta")).await,
+                            fastctx_types::desktop::TOOL if session.woken() && session.codex(params.get("_meta")) => {
+                                session.computer_use(arguments, params.get("_meta")).await
+                            }
+                            fastctx_types::media::PREPARE if session.woken() && session.codex(params.get("_meta")) => {
+                                session.prepare_media(arguments, params.get("_meta")).await
+                            }
                             fastctx_types::media::TOOL if session.codex(params.get("_meta")) => {
                                 session.read_media(arguments, params.get("_meta")).await
                             }

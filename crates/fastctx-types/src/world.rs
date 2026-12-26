@@ -31,7 +31,7 @@ pub struct MachineFacts {
     pub private_chats: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_runtime: bool,
-    /// Opens a colleague's goal before its first input, without an ordinary initial-turn reply.
+    /// Understands colleague goals. A normal assignment still receives a turn reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goal_colleagues: bool,
     /// Starts a colleague as the preset it was asked as: with that kind's
@@ -165,6 +165,11 @@ pub struct MachineFacts {
     /// older machine is never asked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file_changes: bool,
+    /// Supports bounded whole-conversation usage readings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_usage: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub computer_use: bool,
     /// Tells when a piece of its state changed (`RemoteCall::Topics`), so a
     /// page that shows it waits instead of asking again on a timer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

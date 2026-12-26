@@ -256,7 +256,7 @@ html.framed .sp-host {
   padding: var(--safe-top) var(--space-3) 0 var(--gutter);
 }
 
-.sp-split[data-dock="right"] .sp-line {
+.sp-split[data-dock="right"] > .sp-panel:not(.sp-over) .sp-line {
   --sp-corner: calc(var(--sp-switch-right) + var(--sp-corner-width, 32px) + var(--space-2));
   padding-right: var(--sp-corner);
 }
@@ -283,6 +283,7 @@ html.framed .sp-panel.sp-over .sp-line {
 /* Over the whole page the side is shut by its own cross and says where the
    conversation works itself; beside the conversation the corner does
    both. */
+.sp-panel:not(.sp-over) .sp-arrange,
 .sp-panel:not(.sp-over) .sp-shut,
 .sp-panel:not(.sp-over) .sp-where {
   display: none;
@@ -293,7 +294,11 @@ html.framed .sp-panel.sp-over .sp-line {
 }
 
 .sp-body {
+  /* The tab strip can disappear. The body must still occupy the flexible
+     track, not the strip's content-sized track. */
+  grid-row: 3;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
 }
@@ -344,6 +349,7 @@ html.framed .sp-panel.sp-over .sp-line {
 }
 
 .sp-tabs-run {
+  position: relative;
   flex: 1 1 auto;
   display: flex;
   min-width: 0;
@@ -369,11 +375,21 @@ html.framed .sp-panel.sp-over .sp-line {
   transition: color var(--hover) var(--ease), background-color var(--hover) var(--ease);
 }
 
+/* A file opened at the far end of a long strip must not strand the
+   reader there. Keep the return target above the scrolling labels. */
 .sp-tab.fixed {
+  position: sticky;
+  left: 0;
+  z-index: 1;
   padding-right: var(--space-3);
+  background: var(--bg-sunken);
 }
 
-.sp-tab:hover,
+.sp-over .sp-tab.fixed { background: var(--bg); }
+.sp-tab.fixed.chosen { background: var(--bg-elevated); }
+.sp-tab:not(.fixed) { max-width: min(220px, calc(100% - 7em)); }
+
+.sp-tab:not(.fixed):hover,
 .sp-tab.chosen {
   color: var(--text);
 }
@@ -426,6 +442,17 @@ html.framed .sp-panel.sp-over .sp-line {
   opacity: 1;
 }
 
+@media (pointer: coarse), (max-width: 760px) {
+  .sp-tab, .sp-tab-name { min-height: var(--touch-target); }
+  .sp-tab-name { align-items: center; }
+  .sp-tab-shut {
+    width: var(--touch-target);
+    height: var(--touch-target);
+    opacity: 1;
+  }
+  .sp-tab { padding-inline-start: var(--space-2); }
+}
+
 .sp-tab-shut:hover {
   background: var(--hairline);
   color: var(--text);
@@ -453,74 +480,6 @@ html.framed .sp-panel.sp-over .sp-line {
   display: none;
 }
 
-/* The side's first page: a card for each part with anything to say, each
-   folding away under its name, as tall as it needs. The plan's takes what
-   height the others leave, its plan scrolling in it, and gives way to them
-   down to a few lines; only where they do not fit even so does the page
-   itself scroll, rather than cut a card off. */
-.sh-page.sp-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  padding-bottom: var(--space-3);
-}
-
-/* A card is a thing of its own on the side's sheet (the user, 2026-11-16:
-   "要做成一个个卡片的形式…只是加上一个背景而已"): a box that folds away
-   under its name, and can be taken out of the side and put back, which a
-   part of the sheet ruled off from the next would not look like. */
-.sh-card {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-radius: var(--radius-m);
-  background: var(--fill);
-}
-
-/* The goal's card stands only where the side lies over the conversation
-   and its bar above the input; beside it, the bar says it. */
-.sp-panel:not(.sp-over) .sh-card.barred,
-.sh-page.sh-has-unbarred > .sh-none,
-.sp-over .sh-page.sh-has-cards > .sh-none {
-  display: none;
-}
-
-/* The plan's card has no ceiling of its own: capped at a little over half
-   the side, it left the rest of the side empty under the other cards
-   while its plan was cut short. Its floor comes and goes with the fold. */
-.sh-card[data-of="plan"] {
-  /* It gives way to the others open or shut alike. Shut, it used to stop
-     giving way at once, and so sprang to its whole height before folding:
-     its foot, and the fade there, leapt down and came back up. */
-  flex: 0 1 auto;
-  min-height: 40px;
-  min-height: calc(1lh + 2 * var(--space-2));
-  transition: min-height var(--expand) var(--expand-easing);
-}
-
-.sh-card[data-of="plan"]:not(.shut) {
-  min-height: 160px;
-}
-
-.sh-card[data-of="plan"] > .sh-fold {
-  flex: 1 1 auto;
-}
-
-.sh-card[data-of="plan"] .sh-fold-inner {
-  display: flex;
-  flex-direction: column;
-}
-
-.sh-card[data-of="plan"] .sh-body {
-  flex: 1;
-  min-height: 0;
-  padding: 0;
-}
-
 /* A card folds as a conversation's steps do (`conversation.css`, Folding):
    its height carried by the grid, so nothing is measured, at the steps'
    pace and curve. */
@@ -545,194 +504,6 @@ html.framed .sp-panel.sp-over .sp-line {
   transition: visibility 0s var(--expand);
 }
 
-.sh-plan {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-/* The plan fades out at an edge where more of it lies past the card's: at
-   its foot until its end is reached, at its head once it has moved. Where
-   the scroll cannot drive that, its foot always fades, and its end scrolls
-   clear of the fade. */
-@property --sh-fade-head {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --sh-fade-foot {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-.sh-plan > .pb-page {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 0 var(--space-3) var(--space-3);
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--sh-fade-head), black calc(100% - var(--sh-fade-foot)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, black var(--sh-fade-head), black calc(100% - var(--sh-fade-foot)), transparent);
-}
-
-@supports (animation-timeline: scroll()) {
-  .sh-plan > .pb-page {
-    animation: sh-fade-head linear both, sh-fade-foot linear both;
-    animation-timeline: scroll(self), scroll(self);
-    animation-range: 0 var(--space-6), calc(100% - var(--space-8)) 100%;
-  }
-}
-
-@supports not (animation-timeline: scroll()) {
-  .sh-plan > .pb-page {
-    --sh-fade-foot: var(--space-8);
-    padding-bottom: var(--space-10);
-  }
-}
-
-@keyframes sh-fade-head {
-  from {
-    --sh-fade-head: 0px;
-  }
-
-  to {
-    --sh-fade-head: var(--space-6);
-  }
-}
-
-@keyframes sh-fade-foot {
-  from {
-    --sh-fade-foot: var(--space-8);
-  }
-
-  to {
-    --sh-fade-foot: 0px;
-  }
-}
-
-/* A card's head: its name, pressed to fold it, and at its end its marks:
-   the one that turns the files' card to their page, the one that takes a
-   card out of the side. The head is also what the card is carried by. */
-.sh-top {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.sh-top > .sh-head {
-  flex: 1 1 auto;
-}
-
-.sh-mark {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-right: var(--space-1);
-  color: var(--text-3);
-  opacity: 0.55;
-  transition: opacity var(--hover) var(--ease), color var(--hover) var(--ease);
-}
-
-.sh-card:hover .sh-mark,
-.sh-mark:focus-visible {
-  opacity: 1;
-}
-
-.sh-mark:hover {
-  color: var(--text);
-}
-
-/* Not where the side lies over the whole desk: a phone opens no window. */
-.sp-over .sh-pull {
-  display: none;
-}
-
-/* The place of a card that stands in a window of its own: its outline,
-   and a line saying so. */
-.sh-page .sh-card.sh-away {
-  flex: none;
-  min-height: 0;
-  background: none;
-  outline: 1px dashed var(--hairline);
-  outline-offset: -1px;
-}
-
-.sh-away .sh-name {
-  color: var(--text-3);
-}
-
-/* A card being carried: where it stood it fades; its head goes with the
-   pointer, lifted; a line in clay marks where among the cards it would
-   stand. Past the side's edge the head is ruled round, as a window is. */
-.sh-card.lifted {
-  opacity: 0.35;
-}
-
-.sh-ghost {
-  position: fixed;
-  z-index: 9500;
-  top: 0;
-  left: 0;
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-m);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-pop);
-  color: var(--text);
-  font-family: var(--font-reading);
-  font-size: var(--size-text);
-  pointer-events: none;
-}
-
-.sh-ghost.leaving {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-}
-
-.sh-drop {
-  position: fixed;
-  z-index: 9400;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent);
-  pointer-events: none;
-}
-
-.sh-drop[hidden] {
-  display: none;
-}
-
-html.sh-carrying,
-html.sh-carrying * {
-  cursor: grabbing !important;
-  user-select: none !important;
-}
-
-.sh-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-m);
-  color: var(--text-2);
-  font: inherit;
-  text-align: left;
-  transition: color var(--hover) var(--ease);
-}
-
-.sh-head:hover {
-  color: var(--text);
-}
-
-.sh-name {
-  font-family: var(--font-emphasis);
-}
-
 .sh-turn {
   display: grid;
   place-items: center;
@@ -742,250 +513,8 @@ html.sh-carrying * {
   transition: --turn var(--expand) var(--expand-easing);
 }
 
-.sh-card.shut .sh-turn {
+.sh-card.shut > .sh-top .sh-turn {
   --turn: -90deg;
-}
-
-.sh-state {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: var(--size-fine);
-  text-align: right;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-
-.sh-state.waiting,
-.sh-waits {
-  color: var(--accent);
-}
-
-.sh-waits {
-  margin-left: var(--space-2);
-}
-
-.sh-sync {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin: var(--space-1) var(--space-3);
-  color: var(--caution);
-  font-size: var(--size-text);
-}
-
-.sh-sync details {
-  flex: 1;
-  min-width: 0;
-}
-
-.sh-sync summary {
-  cursor: pointer;
-}
-
-.sh-sync p {
-  margin: var(--space-2) 0;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-
-.sh-sync .text-button {
-  min-height: 40px;
-}
-
-.sh-body {
-  display: flex;
-  flex-direction: column;
-  padding: 0 0 var(--space-2);
-}
-
-/* What a card opens: its words, a page of the side under them. */
-.sh-open {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin: 0 var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-s);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  transition: background-color var(--hover) var(--ease);
-}
-
-.sh-open:hover,
-.sh-ask:hover {
-  background: var(--fill-strong);
-}
-
-.sh-clamp {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-/* The plan's stops as dots along its way: walked in ink, the one it stands
-   at in clay, those ahead open. */
-.sh-stops {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-}
-
-.sh-stop {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  background: var(--text-2);
-}
-
-.sh-stop.here {
-  background: var(--accent);
-}
-
-.sh-stop.ahead,
-.sh-stop.maybe {
-  background: var(--fill-strong);
-}
-
-.sh-where {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.sh-ask {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: var(--space-2);
-  align-items: baseline;
-  margin: 0 var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-s);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  transition: background-color var(--hover) var(--ease);
-}
-
-.sh-said {
-  color: var(--accent);
-  white-space: nowrap;
-}
-
-.sh-ask-text {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* What a card holds scrolls in the card past a height: the card stands as
-   tall as what it holds up to that and no taller, and nothing of it is left
-   out to be asked for (the user, 2026-11-17: "全部搞成能滚动的，就没有展开
-   逻辑了"). The page set into a card is what scrolls; its frame is the
-   height it may take. */
-.sh-frame {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: min(38dvh, 280px);
-}
-
-.sh-frame > .cp-page {
-  flex: 0 1 auto;
-}
-
-/* The files' page stands taller: its switch stays at its head, the list or
-   the trees under it scroll. How many files and by how many lines is said
-   at the card's head. */
-.sh-card[data-of="files"] .sh-frame {
-  max-height: min(56dvh, 520px);
-  padding: 0 var(--space-3);
-}
-
-.sh-frame > .sf-page {
-  flex: 0 1 auto;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.sh-frame .sf-sum {
-  display: none;
-}
-
-/* What scrolls in a card fades out at an edge where more of it lies past
-   the edge, as the plan does, so that there is more is seen before it is
-   scrolled to. */
-.sh-files,
-.sh-frame > .cp-page,
-.sh-frame .sf-changes,
-.sh-frame .sf-folders {
-  -webkit-mask-image: linear-gradient(to bottom, transparent, black var(--sh-fade-head), black calc(100% - var(--sh-fade-foot)), transparent);
-  mask-image: linear-gradient(to bottom, transparent, black var(--sh-fade-head), black calc(100% - var(--sh-fade-foot)), transparent);
-}
-
-@supports (animation-timeline: scroll()) {
-  .sh-files,
-  .sh-frame > .cp-page,
-  .sh-frame .sf-changes,
-  .sh-frame .sf-folders {
-    animation: sh-fade-head linear both, sh-fade-foot linear both;
-    animation-timeline: scroll(self), scroll(self);
-    animation-range: 0 var(--space-6), calc(100% - var(--space-8)) 100%;
-  }
-}
-
-/* The files' card has two things to show, the files a line each and their
-   page, in one place: turned from the one to the other (`home.ts`,
-   `browse`), the card goes from the one height to the other while the one
-   left fades out over the one coming in. */
-.sh-views {
-  display: grid;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.sh-view {
-  grid-area: 1 / 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-.sh-view:not(.shown, .leaving) {
-  display: none;
-}
-
-.sh-view.leaving {
-  align-self: start;
-  pointer-events: none;
-}
-
-/* How many files and by how many lines, after how the card stands. */
-.sh-state > .cf-figures {
-  gap: 6px;
-  margin-left: var(--space-2);
-  vertical-align: bottom;
-}
-
-.sh-none {
-  margin: var(--space-3) var(--space-1) 0;
-  color: var(--text-2);
-}
-
-@media (pointer: coarse) {
-  .sh-head,
-  .sh-open,
-  .sh-ask {
-    min-height: 44px;
-  }
 }
 
 /* The histories a conversation's model works with (`../history/browser`):
@@ -1162,116 +691,6 @@ html.sh-carrying * {
 
 .sp-dock.away > .sp-more-room {
   opacity: 0;
-}
-
-.sp-menu {
-  position: absolute;
-  z-index: 8;
-  top: calc(100% + var(--space-1));
-  right: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--row-gap);
-  min-width: 160px;
-  padding: var(--space-1);
-  border-radius: var(--radius-m);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-pop);
-}
-
-.sp-menu[hidden],
-.sp-menu-row[hidden] {
-  display: none;
-}
-
-.sp-menu-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 34px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-s);
-  color: var(--text-2);
-  white-space: nowrap;
-}
-
-.sp-menu-row:hover:enabled {
-  background: var(--hairline);
-  color: var(--text);
-}
-
-.sp-menu-row:disabled {
-  color: var(--text-3);
-}
-
-.sp-menu-row[aria-checked="true"] {
-  background: var(--accent-wash);
-  color: var(--text-strong);
-}
-
-/* A card of the overview, shown or put away: its mark, its name, a tick
-   after it while it is shown. */
-.sp-menu-cards {
-  display: flex;
-  flex-direction: column;
-  gap: var(--row-gap);
-}
-
-.sp-menu-card {
-  width: 100%;
-  min-width: 176px;
-  font: inherit;
-  text-align: left;
-}
-
-.sp-menu-card > span {
-  flex: 1;
-}
-
-.sp-menu-card > .glyph:last-child {
-  visibility: hidden;
-  color: var(--text-2);
-}
-
-.sp-menu-card[aria-checked="true"] {
-  background: none;
-  color: var(--text);
-}
-
-.sp-menu-card[aria-checked="true"]:hover {
-  background: var(--hairline);
-}
-
-.sp-menu-card[aria-checked="true"] > .glyph:last-child {
-  visibility: visible;
-}
-
-.sp-menu-card[aria-checked="false"] {
-  color: var(--text-3);
-}
-
-.sp-menu-rule {
-  height: 1px;
-  margin: var(--space-1) var(--space-2);
-  background: var(--divider);
-}
-
-/* The overview's own menu, where the other button was pressed. */
-.sp-menu-float {
-  position: fixed;
-  z-index: 9000;
-  top: 0;
-  right: auto;
-  font-family: var(--font-reading);
-  font-size: var(--size-text);
-  opacity: var(--shown);
-  animation: sp-menu-in var(--enter) var(--fold-easing) both;
-}
-
-@keyframes sp-menu-in {
-  from {
-    --shown: 0;
-  }
 }
 
 /* On a phone the side lies over the whole page, coming from the screen's
@@ -1732,14 +1151,13 @@ button.gh-goal:hover,
 
 /* Who works with the conversation: a row for each, those at work first;
    the rows scroll in their own place. */
-.cp-page {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+.cp-page .roster-controls { margin-inline: var(--space-3); }
+.cp-page .cp-entry { align-content: center; min-width: 0; }
+.cp-page .cp-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* How it stands at the head, its task, how long; and under the task who
@@ -1802,6 +1220,13 @@ button.gh-goal:hover,
   flex: none;
 }
 
+.cp-goal {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.cp-meta > .cp-who,
+.cp-meta:has(.cp-goal) > span:first-child:not(.cp-goal),
 .cp-meta > .cp-doing {
   flex: 0 1 auto;
   min-width: 0;
@@ -1881,50 +1306,6 @@ button.gh-goal:hover,
   .cp-entry {
     min-height: 44px;
   }
-}
-
-/* The files the conversation changed: their card on the overview, a line
-   to a file; their page (`files-page.ts`), the list or the trees of the
-   folders it works in; and a file read on a tab (`files/view.ts`). */
-.sh-files {
-  display: flex;
-  flex-direction: column;
-  max-height: min(30dvh, 208px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.sh-file {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  margin: 0 var(--space-1);
-  padding: 5px var(--space-2);
-  border-radius: var(--radius-s);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  transition: background-color var(--hover) var(--ease);
-}
-
-.sh-file:hover {
-  background: var(--fill-strong);
-}
-
-.sh-file-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.sh-file .cf-figures {
-  gap: 6px;
-  font-size: var(--size-fine);
 }
 
 .sf-page.sp-page {

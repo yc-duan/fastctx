@@ -277,9 +277,16 @@ pub(super) async fn run(base: &Path) -> Result<()> {
         std::fs::write(&file, serde_json::to_vec(&shown["collab"])?)?;
         let file = file.to_string_lossy().into_owned();
         cell("A25", w_ca, &["profile", "collab", "--set", &file], true, None).await;
-        cell("A27", w_col, &["profile", "collab", "--set", &file], false, None).await;
     }
-    cell("A26", w_col, &["profile", "collab"], false, None).await;
+    // Each writer must start from its own current revision.
+    let (ok, text) = cell("A26", w_col, &["profile", "collab"], true, None).await;
+    if ok {
+        let at = text.find('{').context("the collaboration settings")?;
+        let shown: Value = serde_json::from_str(&text[at..])?;
+        let file = base.join("colleague-collab.json");
+        std::fs::write(&file, serde_json::to_vec(&shown["collab"])?)?;
+        cell("A27", w_col, &["profile", "collab", "--set", &file.to_string_lossy()], true, None).await;
+    }
     cell("A28", w_cc, &["project", "show", "pr-owner"], true, None).await;
     let (ok, _) =
         cell("A29", w_ca, &["project", "edit", "pr-owner", "--name", "Owner project renamed"], true, None).await;
@@ -377,8 +384,9 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     );
     let col_tag = tag(&col);
     cell("C20", w_col, &["conversation", "export", &col_tag], true, None).await;
-    cell("C21", w_col, &["conversation", "export", &ca_tag], false, None).await;
-    cell("C22", w_col, &["conversation", "rename", &ca_tag, "matrix-taken"], false, None).await;
+    cell("C21", w_col, &["conversation", "export", &ca_tag], true, None).await;
+    let (ok, _) = cell("C22", w_col, &["conversation", "rename", &ca_tag, "matrix-peer"], true, None).await;
+    record("C22 read back", ok && titled(&a, &ca, "matrix-peer").await, json!(null));
     let (ok, _) = cell("C23", w_col, &["conversation", "rename", &col_tag, "matrix-colleague"], true, None).await;
     record("C23 read back", ok && titled(&a, &col, "matrix-colleague").await, json!(null));
     let (ok, _) = cell("C24", w_ca, &["talk", &a2_tag, "MATRIX_FROM_CA"], true, None).await;
@@ -418,7 +426,7 @@ pub(super) async fn run(base: &Path) -> Result<()> {
     cell("G01", w_ca, &["goal"], true, None).await;
     cell("G02", w_cc, &["goal", "--of", &ca_tag], true, None).await;
     cell("G03", w_cb, &["goal", "--of", &ca_tag, "--past"], false, None).await;
-    cell("G04", w_col, &["goal", "--of", &ca_tag], false, None).await;
+    cell("G04", w_col, &["goal", "--of", &ca_tag], true, None).await;
     cell("G12", w_ca, &["goal", "--of", &cc_tag, "set", "MATRIX_NOT_YOURS"], false, None).await;
 
     // A job of C-a's on another machine asks there and is refused: the

@@ -44,7 +44,18 @@ pub(super) async fn start(world: World) {
     match tokio::task::spawn_blocking(move || started.replicate(tier)).await {
         // A tier chosen while the copy was opening holds from now on
         // (codex-f92d833e phone #12).
-        Ok(Ok(replica)) => replica.set_tier(chosen(&device)),
+        Ok(Ok(replica)) => {
+            replica.set_tier(chosen(&device));
+            // The service survives an Activity. Use the current visibility
+            // even on a cold service restart, before any WebView exists.
+            let mut visible = super::visibility();
+            loop {
+                replica.set_background(!*visible.borrow_and_update());
+                if visible.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
         Ok(Err(error)) => eprintln!("keeping this phone's copy of the World: {error}"),
         Err(error) => eprintln!("keeping this phone's copy of the World: {error}"),
     }

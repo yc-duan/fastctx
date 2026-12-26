@@ -96,7 +96,7 @@ export class FileTabs {
       name,
       hint: split(folder.replace(/[\\/]+$/, "")).name,
       title: `${machine}  ${path}`,
-      file: { machine, path },
+      file: { machine, path, get tab() { return view.showing; } },
       page: view,
       leave: () => {
         this.read.delete(key);

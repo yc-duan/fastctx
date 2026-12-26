@@ -1,6 +1,7 @@
 //! Account records are independent of the directory. Each account incarnation
 //! serializes its own operations; disk work never holds the registry lock.
 
+mod assignment;
 mod background;
 mod cards;
 mod dream;
@@ -384,7 +385,7 @@ async fn asked_of(
                         return Err("the memory project is no longer accessible".into());
                     }
                     if let Some(record) = &mut record {
-                        memories::read(&records, record, &current.book.directory, &account)?;
+                        memories::read(&hub, &records, record, &current.book.directory, &account)?;
                     }
                 }
                 if kind == "sentinel-settings"
@@ -553,14 +554,17 @@ async fn asked_of(
                     }
                 }
                 let previous = if before.is_some()
-                    && matches!(
+                    && !by_hub
+                    && (matches!(
                         kind.as_str(),
                         fastctx_types::owned_records::KIND
                             | fastctx_types::storage::KIND
                             | fastctx_types::storage::FILE_KIND
-                    )
-                    && !by_hub
-                {
+                    ) || memory
+                        && matches!(
+                            key.as_str(),
+                            fastctx_types::memories::SETTINGS | fastctx_types::memories::dream::KEY
+                        )) {
                     Some(storage::read(&slot.path(&kind, &key))?)
                 } else {
                     None

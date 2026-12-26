@@ -9,6 +9,13 @@ export interface TalkMenuWords {
   more: string;
   /** Opens it side by side with those shown. */
   beside: string;
+  pin: string;
+  unpin: string;
+  pinned: string;
+  didPin: string;
+  didUnpin: string;
+  morePins: string;
+  earlierPins: string;
   move: string;
   rename: string;
   /** Finding in the conversation, from its head's "⋯" on a phone. */
@@ -109,6 +116,13 @@ export interface TalkMenuWords {
 export const zhTalkMenu: TalkMenuWords = {
   more: "更多",
   beside: "分屏打开",
+  pin: "置顶",
+  unpin: "取消置顶",
+  pinned: "置顶",
+  didPin: "已置顶到侧栏",
+  didUnpin: "已取消置顶",
+  morePins: "下一页置顶会话",
+  earlierPins: "上一页置顶会话",
   move: "移入项目",
   rename: "重命名",
   find: "查找",
@@ -125,7 +139,7 @@ export const zhTalkMenu: TalkMenuWords = {
   delete: "删除",
   noProject: "不属于项目",
   noProjects: "暂无项目",
-  offline: (machine) => `${machine} 离线，仅可删除`,
+  offline: (machine) => `${machine} 离线`,
   departed: "已无法访问，仅可删除本设备上的副本",
   archived: "已归档",
   archivedGroup: "已归档",
@@ -165,7 +179,7 @@ export const zhTalkMenu: TalkMenuWords = {
   deleteTitle: (name) => `删除「${name}」？`,
   deleteWhat: "将从所有机器与设备中删除，无法恢复。",
   deleteParts: (host) => ["对话与附件", "各台机器上的命令与输出", host, "各设备上的副本"],
-  deleteColleagues: (count) => `它派出的 ${count} 段同事会话`,
+  deleteColleagues: (count) => `${count} 段派生代理会话`,
   hostRecord: (agent) => (agent === "codex" ? "Codex 的线程记录" : agent === "claude" ? "Claude Code 的会话记录" : "智能体自己的记录"),
   deleteWorking: "对话正在运行，将先停止。",
   deleteAway: (machine) => `${machine} 离线，恢复连接后删除。`,
@@ -181,6 +195,13 @@ export const zhTalkMenu: TalkMenuWords = {
 export const enTalkMenu: TalkMenuWords = {
   more: "More",
   beside: "Open side by side",
+  pin: "Pin to sidebar",
+  unpin: "Unpin",
+  pinned: "Pinned",
+  didPin: "Pinned to sidebar",
+  didUnpin: "Unpinned",
+  morePins: "Next pinned conversations",
+  earlierPins: "Previous pinned conversations",
   move: "Move to project",
   rename: "Rename",
   find: "Find",
@@ -197,7 +218,7 @@ export const enTalkMenu: TalkMenuWords = {
   delete: "Delete",
   noProject: "No project",
   noProjects: "No projects yet",
-  offline: (machine) => `${machine} is offline; only deleting works`,
+  offline: (machine) => `${machine} is offline`,
   departed: "No longer reachable; only this device's copy can be deleted",
   archived: "Archived",
   archivedGroup: "Archived",
@@ -237,7 +258,7 @@ export const enTalkMenu: TalkMenuWords = {
   deleteTitle: (name) => `Delete “${name}”?`,
   deleteWhat: "It goes from every machine and device, for good.",
   deleteParts: (host) => ["Messages and attachments", "Commands and output on every machine", host, "Copies on devices"],
-  deleteColleagues: (count) => (count === 1 ? "The conversation of the colleague it asked" : `The conversations of the ${count} colleagues it asked`),
+  deleteColleagues: (count) => (count === 1 ? "The delegated agent’s conversation" : `${count} delegated agent conversations`),
   hostRecord: (agent) => (agent === "codex" ? "Codex's thread" : agent === "claude" ? "Claude Code's session" : "The agent's own record"),
   deleteWorking: "It's working; it will be stopped first.",
   deleteAway: (machine) => `${machine} is offline; it's deleted there when it's back.`,

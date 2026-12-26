@@ -332,7 +332,8 @@ export function startPresence(options: PresenceOptions): void {
           route: talkLink(address),
           actions: [{ id: "open", title: words.open }],
         }, address);
-      } else if (was?.busy && !now.busy && !now.asked && r.about.origin.kind === "user" && r.about.world_started && endedUntold(r.now)) {
+      } else if (was?.busy && !now.busy && !now.asked && r.about.world_started && endedUntold(r.now)
+          && (r.now?.last_heard_user === true || r.about.origin.kind === "user")) {
         // Only conversations opened through the World: one the user opened
         // in an editor or an app is in front of them there.
         void call(`${id}:finished`, {

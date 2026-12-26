@@ -52,7 +52,7 @@ pub(in crate::memories) fn describe(
 }
 
 fn memories_runner(view: &fastctx_net::directory::View, library: &Library) -> String {
-    fastctx_net::memories::runner(view, &library.account().account, &library.settings.runner.device)
+    fastctx_net::memories::runner(view, &library.account().account, library.settings.runner.worker())
         .filter(|m| m.online)
         .map_or_else(|| view.me.to_string(), |m| m.name.to_string())
 }

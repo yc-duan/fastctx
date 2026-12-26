@@ -375,7 +375,7 @@ on("grant-end", (button) => {
     const shown = live.assistGrants(login, person);
     const sheet = new Sheet("lg-end-assist");
     const removal = t(
-      `${person} 将无法再使用这个登录。对方借用该登录创建的个人会话会从这台机器和中枢删除，无法撤销。同事会话和共享会话会保留。`,
+      `${person} 将无法再使用这个登录。对方借用该登录创建的个人会话会从这台机器和中枢删除，无法撤销。派生代理会话和共享会话会保留。`,
       `${person} will lose access. Their private conversations created with this login will be permanently deleted from this computer and the hub. Shared conversations and those with collaborators will be kept.`,
     );
     sheet.body.innerHTML = `${sheet.head(t(`结束对 ${person} 的协助`,`End assistance for ${person}`),t("关闭","Close"))}

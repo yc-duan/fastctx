@@ -24,7 +24,7 @@ type Frame =
   | "context" | "cache" | "clock" | "tree" | "rows" | "update" | "bell"
   | "note" | "plug" | "tune" | "skill"
   | "goal" | "pause" | "warning" | "resume" | "panel" | "repair" | "journal" | "spec" | "sentinel" | "steps" | "dock-right" | "dock-bottom" | "dock-left" | "dock-out" | "split"
-  | "unfold" | "fold"
+  | "unfold" | "fold" | "pin" | "unpin"
   | Marks;
 
 /** Which agent and which kind of device, drawn small beside a conversation's
@@ -42,6 +42,9 @@ type Marks =
 type Deeds = "test" | "commit" | "push";
 
 const paths: Record<Named, string> = {
+  pin: '<path d="m9 3.1 7.9 7.9m-1.4-1.4-4.2 2.2-.6 3.1-5.6-5.6 3.1-.6 2.2-4.2M8 12l-4.8 4.8"/>',
+  unpin: '<path d="m10.1 3.3 6.6 6.6m-1.5-1.5-2.3 1.2M8.3 8.7l-3.2.6 5.6 5.6.5-2.5M8 12l-4.8 4.8M3 3l14 14"/>',
+  sound: '<path d="M3 9v2m3.5-5v8M10 3v14m3.5-10v6M17 8.5v3"/>',
   menu: '<path d="M4 7h12M4 13h8"/>',
   update: '<path d="M10 3.75v8.5M6.75 9.25L10 12.5l3.25-3.25"/><path d="M4.75 15.75h10.5"/>',
 

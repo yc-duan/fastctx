@@ -128,6 +128,9 @@ pub struct MachineLogins {
     /// Can coordinate a scheduled, exclusive archive consolidation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub memory_dream: bool,
+    /// Can run a background assignment without becoming its data holder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub task_handoff: bool,
     /// The other agents found here, connected through their configuration
     /// alone (`world-layers.md`, 支持尽可能多的智能体), by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -238,6 +241,10 @@ pub struct Login {
     /// now; none when there is none to start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher: Option<Launcher>,
+    /// From the same projection as the new-chat program check. Unknown
+    /// does not exclude a login. Older snapshots have no such check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_ready: Option<bool>,
     /// The models a conversation in it can start on, as last read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<AgentModel>,

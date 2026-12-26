@@ -2,6 +2,7 @@
 // the settings. In the user's words (`world-gui.md`, 用词).
 
 import { enText, zhText } from "../conversation/text-words";
+import { enTeam, zhTeam, type TeamWords } from "../teams/words";
 import type { FolderPickerWords } from "./folder-picker";
 import { dollars, underCent } from "../world/money";
 import { agentName } from "../world/names";
@@ -62,6 +63,10 @@ export interface ShellWords {
   /** "laptop 上的 Claude". */
   someone(agent: string, machine: string): string;
   colleagueFor(asker: string): string;
+  teamSize(count: number): string;
+  teamWork(waiting: number, busy: number, queued: number): string;
+  viewTeam(count: number): string;
+  team: TeamWords;
   busy(lasted: string): string;
   idle: string;
   waiting: string;
@@ -462,6 +467,8 @@ export interface SettingsWords {
   proxyFailed: string;
   days(n: number): string;
   keys: string;
+  sendKey: string;
+  newLine(key: string): string;
   keyList: [string, string][];
   theme: string;
   system: string;
@@ -565,12 +572,13 @@ export const zhSettings: SettingsWords = {
   title: "设置",
   look: "外观",
   keys: "快捷键",
+  sendKey: "发送消息",
+  newLine: (key) => `按 ${key} 换行`,
   keyList: [
     ["Ctrl+K", "命令面板"],
     ["Ctrl+N", "新对话"],
     ["Ctrl+B", "显示/隐藏侧栏"],
     ["Ctrl+F", "在对话中查找"],
-    ["Enter", "发送（Shift+Enter 换行）"],
     ["/", "对话命令"],
     ["Esc", "关闭菜单与查找"],
   ],
@@ -711,12 +719,13 @@ export const enSettings: SettingsWords = {
   title: "Settings",
   look: "Appearance",
   keys: "Shortcuts",
+  sendKey: "Send message",
+  newLine: (key) => `${key} inserts a new line`,
   keyList: [
     ["Ctrl+K", "Command palette"],
     ["Ctrl+N", "New conversation"],
     ["Ctrl+B", "Show/hide sidebar"],
     ["Ctrl+F", "Find in conversation"],
-    ["Enter", "Send (Shift+Enter for new line)"],
     ["/", "Conversation commands"],
     ["Esc", "Close menus and find"],
   ],
@@ -1049,6 +1058,7 @@ export interface PaletteWords {
   actions: string;
   places: string;
   agents: string;
+  colleagues: string;
   machines: string;
   theme(name: string): string;
   /** Letting another device into an account. */
@@ -1064,6 +1074,7 @@ export const zhPalette: PaletteWords = {
   actions: "操作",
   places: "页面",
   agents: "对话",
+  colleagues: "派生代理会话",
   machines: "机器",
   theme: (name) => `主题：${name}`,
   invite: (login) => `添加设备到 ${login}`,
@@ -1078,6 +1089,7 @@ export const enPalette: PaletteWords = {
   actions: "Actions",
   places: "Pages",
   agents: "Conversations",
+  colleagues: "Delegated agent conversations",
   machines: "Machines",
   theme: (name) => `Theme: ${name}`,
   invite: (login) => `Add device to ${login}`,
@@ -1376,7 +1388,7 @@ export const zhComposer: ComposerWords = {
     hitTitle: (hit) => `最近一次请求，缓存命中 ${hit}`,
     warmTitle: (left, ttl) => `距上次回答，缓存还剩 ${left}（${ttl}）；过期后，下一次请求将重新写入整个上下文`,
     coldTitle: "缓存已过期，下一次请求将重新写入整个上下文",
-    requests: (n, span) => `${n} 次请求，${span}`,
+    requests: (n, span) => `${n.toLocaleString("en-US")} 次请求，${span}`,
     span: (ms) => {
       const minutes = Math.round(ms / 60_000);
       if (minutes < 1) return "不到一分钟";
@@ -1593,7 +1605,7 @@ export const enComposer: ComposerWords = {
     hitTitle: (hit) => `Last request: ${hit} of the prompt served from the cache`,
     warmTitle: (left, ttl) => `The cache stays ${left} more from the last answer (${ttl}); after that the next request writes the whole context to it again`,
     coldTitle: "The cache has expired: the next request writes the whole context to it again",
-    requests: (n, span) => `${n} requests, ${span}`,
+    requests: (n, span) => `${n.toLocaleString("en-US")} ${n === 1 ? "request" : "requests"}, ${span}`,
     span: (ms) => {
       const minutes = Math.round(ms / 60_000);
       if (minutes < 1) return "under a minute";
@@ -1694,7 +1706,11 @@ export const zhShell: ShellWords = {
   forked: "分叉出来的对话",
   sealed: "已封存",
   openedBy: (account) => `${account} 开的`,
-  colleagueFor: (asker) => `${asker} 调用的模型`,
+  colleagueFor: (asker) => `由 ${asker} 派发`,
+  teamSize: (n) => `${n} 个派生代理`,
+  teamWork: (waiting, busy, queued) => [waiting ? `${waiting} 等回复` : "", busy ? `${busy} 工作中` : "", queued ? `${queued} 排队` : ""].filter(Boolean).join("　"),
+  viewTeam: (n) => `查看全部 ${n} 个派生代理`,
+  team: zhTeam,
   busy: (lasted) => `工作中　${lasted}`,
   idle: "空闲",
   waiting: "等待回复",
@@ -1765,7 +1781,11 @@ export const enShell: ShellWords = {
   forked: "Forked from another conversation",
   sealed: "Sealed",
   openedBy: (account) => `Opened by ${account}`,
-  colleagueFor: (asker) => `called by ${asker}`,
+  colleagueFor: (asker) => `Requested by ${asker}`,
+  teamSize: (n) => n === 1 ? "1 delegated agent" : `${n} delegated agents`,
+  teamWork: (waiting, busy, queued) => [waiting ? `${waiting} waiting` : "", busy ? `${busy} working` : "", queued ? `${queued} queued` : ""].filter(Boolean).join("  "),
+  viewTeam: (n) => `View all ${n} delegated agents`,
+  team: enTeam,
   busy: (lasted) => `working, ${lasted}`,
   idle: "idle",
   waiting: "waiting for your reply",

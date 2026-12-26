@@ -24,15 +24,18 @@ pub fn resident_name(ctx: &Ctx, resident: &ResidentNow) -> String {
     name(ctx, resident.about.host.agent.as_str(), &resident.about.machine)
 }
 
-/// The name a conversation goes by: its host's title, else its first
-/// words, else its id.
+/// A chosen title takes precedence over the task a colleague started with.
 pub fn talk_name(resident: &ResidentNow) -> String {
-    resident
-        .now
-        .as_ref()
-        .and_then(|now| now.title.clone().or_else(|| now.first_words.clone()))
-        .map(|name| text::first_line(&name))
-        .filter(|name| !name.is_empty())
+    let now = resident.now.as_ref();
+    let task = match &resident.about.origin {
+        Origin::Colleague { label, .. } => Some(label.as_str()),
+        Origin::User => None,
+    };
+    [now.and_then(|n| n.title.as_deref()), task, now.and_then(|n| n.first_words.as_deref())]
+        .into_iter()
+        .flatten()
+        .map(text::first_line)
+        .find(|name| !name.is_empty())
         .unwrap_or_else(|| resident.about.id.to_string())
 }
 
@@ -66,6 +69,37 @@ pub fn agent_column(ctx: &Ctx, residents: &[&ResidentNow], room: usize) -> Vec<S
 pub fn address_name(ctx: &Ctx, address: &Address) -> String {
     let agent = address.resident.as_str().split('-').next().unwrap_or_default();
     name(ctx, agent, &address.machine)
+}
+
+/// Include archived colleagues in the confirmation, even when the list is filtered.
+pub fn asked(ctx: &Ctx, requester: &Address) -> usize {
+    let Some(world) = &ctx.world else { return 0 };
+    world
+        .who
+        .machines
+        .iter()
+        .filter_map(|machine| match machine {
+            MachineWho::Answered { reply, .. } => Some(&reply.residents),
+            _ => None,
+        })
+        .flatten()
+        .filter(|row| matches!(&row.about.origin, Origin::Colleague { asked_by, .. } if asked_by == requester))
+        .count()
+}
+
+/// A requester takes its colleagues with it. Don't independently submit
+/// those deletions, but keep a colleague selected without its requester.
+pub fn deletion_roots(selected: &[&ResidentNow]) -> Vec<Address> {
+    let parents: std::collections::HashSet<_> = selected
+        .iter()
+        .filter(|r| matches!(r.about.origin, Origin::User))
+        .map(|r| fastctx_client::town::address(r))
+        .collect();
+    selected
+        .iter()
+        .filter(|r| !matches!(&r.about.origin, Origin::Colleague { asked_by, .. } if parents.contains(asked_by)))
+        .map(|r| fastctx_client::town::address(r))
+        .collect()
 }
 
 /// The conversation at `address` as the World last told it.
@@ -104,7 +138,7 @@ pub fn account_of(ctx: &Ctx, address: &Address) -> Option<(HubName, AccountName)
 /// The mark before an agent: busy breathes, idle is open, asleep is faint.
 pub fn mark(ctx: &Ctx, resident: &ResidentNow) -> Span<'static> {
     let activity = resident.now.as_ref().map(|now| now.activity);
-    if busy(resident) {
+    if busy(resident) && !resident.turn_queued {
         Span::styled("•", ctx.look.faded(Role::Alive, ctx.breath))
     } else if resident.moved.is_some() || !resident.here || activity == Some(Activity::Asleep) {
         Span::styled("◦", ctx.look.text(Role::Faint))
@@ -148,6 +182,7 @@ pub fn second_line(ctx: &Ctx, resident: &ResidentNow, job: Option<&RunningJob>) 
     if let Some(now) = &resident.now {
         let since = words.since(now.since, ctx.now);
         parts.push(match now.activity {
+            _ if resident.turn_queued => Span::styled(words.waiting_for_slot(), look.text(Role::Muted)),
             Activity::Busy if now.waiting_for_user => Span::styled(words.waiting_for_user(), look.text(Role::Alive)),
             Activity::Busy => Span::styled(format!("{} {since}", words.busy()), look.text(Role::Alive)),
             Activity::Idle => Span::styled(format!("{} {since}", words.idle()), look.text(Role::Muted)),

@@ -43,10 +43,24 @@ fn output_inner(mut command: Command, what: &str, within: Duration, spawned: &mu
     *spawned = true;
     let stdout = child.stdout.take().map(read);
     let stderr = child.stderr.take().map(read);
+    let status = wait(&mut child, what, within)?;
+    let until = Instant::now() + AFTER_EXIT;
+    Ok(Output { status, stdout: collect(stdout, until), stderr: collect(stderr, until) })
+}
+
+/// For checks whose diagnostics can include account details. Discard both
+/// streams at the source instead of collecting and examining their text.
+pub fn status(mut command: Command, what: &str, within: Duration) -> io::Result<std::process::ExitStatus> {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _waiting = crate::doing::waiting_outside(what, within);
+    wait(&mut command.spawn()?, what, within)
+}
+
+fn wait(child: &mut std::process::Child, what: &str, within: Duration) -> io::Result<std::process::ExitStatus> {
     let started = Instant::now();
-    let status = loop {
+    loop {
         if let Some(status) = child.try_wait()? {
-            break status;
+            return Ok(status);
         }
         if started.elapsed() >= within {
             let _ = child.kill();
@@ -57,9 +71,7 @@ fn output_inner(mut command: Command, what: &str, within: Duration, spawned: &mu
             ));
         }
         std::thread::sleep(LOOK);
-    };
-    let until = Instant::now() + AFTER_EXIT;
-    Ok(Output { status, stdout: collect(stdout, until), stderr: collect(stderr, until) })
+    }
 }
 
 /// Whether `error` is `output`'s, for a program that ran past its deadline.

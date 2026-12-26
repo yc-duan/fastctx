@@ -104,7 +104,7 @@ export class UsageBadge {
     dial.innerHTML = share === null ? "" : ring(share);
     dial.classList.toggle("caution", warm ? left! > 0 && left! < warm.ttl / 10 : !!(used && window && used / window >= 0.85));
     dial.classList.toggle("cold", !!warm && left! <= 0);
-    // With nothing to measure, the button still opens the account's limits.
+    // Even without a current figure, the history and account limits stay reachable.
     this.button.querySelector<HTMLElement>(".talk-gauge-bare")!.hidden = this.shows;
     const label = [...this.figures.values()].filter((element) => !element.hidden).map((element) => element.title);
     this.button.setAttribute("aria-label", [words.title, ...label].join(" "));

@@ -12,12 +12,7 @@ import type { CollabNode, GoalShown, PastGoal, WhereShown } from "./types";
 import type { SideWords } from "./words";
 import type { ReportIssue } from "./record-watch";
 
-/** The colleagues followed: stopped, or asked for more or less of them. */
-export interface Following {
-  stop(): void;
-  /** Whether a page shows the colleagues' goals now. */
-  detail(shown: boolean): void;
-}
+
 
 export interface SideSeams {
   words: SideWords;
@@ -46,10 +41,8 @@ export interface SideSeams {
     resume(seen?: number): Promise<boolean>;
     clear(seen?: number): Promise<boolean>;
   };
-  /** The colleagues the conversation asked: who each is and how it
-   *  stands, as the World is pushed; with `detail`, each one's goal too,
-   *  read only while a page shows them. */
-  colleagues(show: (nodes: CollabNode[]) => void): Following;
+  /** Current colleagues and their goal states from the existing World view. */
+  colleagues(show: (nodes: CollabNode[]) => void): () => void;
   /** Where it works, followed as the World changes. */
   where(show: (where: WhereShown | null) => void): () => void;
   /** The account's MCP servers, each turned off or on for this

@@ -129,6 +129,10 @@ pub struct ToolImage {
     pub turn: Option<String>,
     pub item: String,
     pub image: u32,
+    /// The immutable event object, when this image came from a timeline
+    /// preview. Without one, use the native host record as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<String>,
 }
 
 impl AttachmentSource {

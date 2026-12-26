@@ -9,7 +9,9 @@
 //! changed in each owner library since it stood there, telling the hub
 //! where it stands (`standing`).
 
+mod background;
 mod cache;
+mod listing;
 mod objects;
 mod pass;
 mod pins;
@@ -67,10 +69,14 @@ struct Called {
     moved: BTreeMap<(String, String), u64>,
     /// Something calls for a whole look: a fact, a scope let go.
     whole: bool,
+    facts: BTreeSet<String>,
+    /// Check access and catch up from the last settled directory position.
+    revisit: bool,
 }
 
 pub struct Replica {
     pub(super) previews: Weak<crate::cache::Cache>,
+    background: std::sync::atomic::AtomicBool,
     sources: sources::Sources,
     selections: Mutex<BTreeMap<HubId, selection::Selected>>,
     library: Library,
@@ -142,6 +148,7 @@ impl Replica {
         let pins = pins::Pins::open(dir.join("hubs.json"))?;
         Ok(Self {
             previews: Weak::new(),
+            background: Default::default(),
             sources: Default::default(),
             selections: Default::default(),
             library,
@@ -261,6 +268,7 @@ impl Replica {
         // What a purge left before the device stopped goes on, online or not.
         let _ = self.upkeep().await;
         let mut looked: Option<Instant> = None;
+        let mut cursor = None::<listing::Cursor>;
         loop {
             let Some(up) = link.upgrade() else { return };
             if !self.current(&hub, &up) {
@@ -280,14 +288,38 @@ impl Replica {
             }
             self.sources.begin(&hub);
             let called = std::mem::take(self.called.lock().entry(hub.clone()).or_default());
-            let whole = called.whole || looked.is_none_or(|at| at.elapsed() >= LOOK_WHOLE);
-            let ended =
-                if whole { self.pass_whole(&hub, &up).await } else { self.pass_moved(&hub, &up, called.moved).await };
+            let due = looked.is_none_or(|at| at.elapsed() >= LOOK_WHOLE);
+            let check = due || called.revisit || !called.facts.is_empty();
+            let sleeping = self.background.load(std::sync::atomic::Ordering::Acquire);
+            let recover = !sleeping
+                && self.on_demand(&hub)
+                && (self.sources.returned(&up) || cursor.as_ref().is_some_and(|last| !last.continuous(&up)));
+            let standby = !called.whole
+                && !recover
+                && (called.revisit || sleeping)
+                && self.on_demand(&hub)
+                && up.view_current()
+                && up.view().storage
+                && cursor.as_ref().is_some_and(listing::Cursor::recent);
+            let whole = called.whole || recover || (!standby && check);
+            let ended = if whole {
+                cursor = None;
+                self.sources.scanning(&hub);
+                self.pass_whole(&hub, &up, &mut cursor).await
+            } else if standby && (check || !called.moved.is_empty()) {
+                self.pass_background(&hub, &up, called, &mut cursor).await
+            } else {
+                self.pass_moved(&hub, &up, called.moved, None).await
+            };
+            if ended.is_err() {
+                cursor = None;
+                looked = None;
+            }
             let more = match &ended {
                 Ok(more) => *more,
                 Err(_) => false,
             };
-            if whole && ended.is_ok() {
+            if (whole || check) && ended.is_ok() {
                 looked = Some(Instant::now());
             }
             // What a turn left goes on at once, as a whole look: streams
@@ -305,7 +337,12 @@ impl Replica {
     }
 
     /// Looks at every scope held of `hub`: whether more is left to take.
-    async fn pass_whole(&self, hub: &HubId, link: &Arc<Link>) -> Result<bool, String> {
+    async fn pass_whole(
+        &self,
+        hub: &HubId,
+        link: &Arc<Link>,
+        cursor: &mut Option<listing::Cursor>,
+    ) -> Result<bool, String> {
         let library = &self.library;
         let key = pass::open(self, hub, link).await?;
         if !self.current(hub, link) {
@@ -333,8 +370,12 @@ impl Replica {
         };
         // Stood in only on a listing whole and settled: a scope not listed is
         // one the device may lack.
-        let listed_whole = match pass::discover(self, hub, link, &key, &network).await {
-            Ok(listed) => listed.is_some(),
+        let listed_whole = match listing::discover(self, hub, link, &key, &network, None).await {
+            Ok(Some(listed)) => {
+                *cursor = listed.cursor;
+                true
+            }
+            Ok(None) => false,
             Err(why) => {
                 failed.get_or_insert(why);
                 false
@@ -347,6 +388,11 @@ impl Replica {
         let mut more = false;
         for (scope, descriptor, holding) in held {
             let owner = standing::owner_of(&descriptor);
+            // A library first discovered in this very pass has no feed
+            // position from before the scan. Do not skip its initial sync.
+            if owner.as_ref().is_none_or(|owner| !owners.contains(owner)) {
+                *cursor = None;
+            }
             match pass::pull(self, hub, link, &key, &scope, holding).await {
                 // Pulled whole in its holding period, as the tier holds it:
                 // its changes carry it from now on.
@@ -391,6 +437,7 @@ impl Replica {
         hub: &HubId,
         link: &Arc<Link>,
         moved: BTreeMap<(String, String), u64>,
+        opened: Option<fastctx_net::sign::PublicKey>,
     ) -> Result<bool, String> {
         let library = &self.library;
         let theirs = hub.as_str().to_string();
@@ -398,7 +445,10 @@ impl Replica {
         if moved.is_empty() && stood.is_empty() {
             return Ok(false);
         }
-        let key = pass::open(self, hub, link).await?;
+        let key = match opened {
+            Some(key) => key,
+            None => pass::open(self, hub, link).await?,
+        };
         let changed = moved.keys().any(|(_, stream)| matches!(stream.as_str(), "settings" | "meta"));
         let mut more = false;
         let scopes: BTreeSet<String> = moved.keys().map(|(scope, _)| scope.clone()).collect();
@@ -457,6 +507,12 @@ impl Replica {
         Ok(more || left || self.called.lock().get(hub).is_some_and(|called| called.whole))
     }
 
+    /// A stored policy can opt into history on a phone while it sleeps.
+    pub(crate) fn policy_changed(&self, hub: &HubId) {
+        self.call_whole(hub);
+        self.wake(hub).notify_one();
+    }
+
     /// Something calls for a whole look of `hub` at the next pass.
     fn call_whole(&self, hub: &HubId) {
         self.called.lock().entry(hub.clone()).or_default().whole = true;
@@ -477,6 +533,7 @@ impl Replica {
     /// The hub `hub` told the device something unasked. A scope it reads no
     /// more ends its holding at once, as a node's does (§6.3).
     pub(crate) fn pushed(&self, hub: &HubId, push: Push) {
+        let bundle = self.quiet(hub) && matches!(push, Push::Moved { .. } | Push::Fact { .. });
         {
             let mut called = self.called.lock();
             let called = called.entry(hub.clone()).or_default();
@@ -491,11 +548,22 @@ impl Replica {
                     let library = self.library.clone();
                     tokio::task::spawn_blocking(move || close(&library));
                 }
-                Push::Fact { .. } => called.whole = true,
+                Push::Fact { scope, .. } => {
+                    called.facts.insert(scope);
+                }
                 Push::Checkpointed { .. } => return,
             }
+            // Hints are optional. Bound the deferred set and let a full
+            // listing replace it if a burst exceeds the budget.
+            if called.moved.len() + called.facts.len() > 2048 {
+                called.whole = true;
+                called.moved.clear();
+                called.facts.clear();
+            }
         }
-        self.wake(hub).notify_one();
+        if !bundle || !self.quiet(hub) {
+            self.wake(hub).notify_one();
+        }
     }
 
     /// `hub`'s directory changed: what the device may hold of a scope it
@@ -503,8 +571,12 @@ impl Replica {
     /// machines its account may use now (§29, 2.4) — so the next pass looks
     /// whole, with what the hub withholds now (codex-5c30d5e9 R03).
     pub(crate) fn directory_changed(&self, hub: &HubId) {
-        self.called.lock().entry(hub.clone()).or_default().whole = true;
-        self.wake(hub).notify_one();
+        if self.quiet(hub) {
+            self.revisit(hub);
+        } else {
+            self.call_whole(hub);
+            self.wake(hub).notify_one();
+        }
     }
 
     /// The device left `hub`'s network: every scope of it held here goes,

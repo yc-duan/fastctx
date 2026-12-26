@@ -11,6 +11,7 @@ import type { Attached } from "./attach";
 import { glyph } from "./glyphs";
 import { escape } from "./prose";
 import { composing } from "../typing";
+import { sends } from "../send-key";
 
 export interface QueueWords {
   /** Above the queue: how many wait, and when they go. */
@@ -190,7 +191,7 @@ export class SendQueue {
 
   private keyed(event: KeyboardEvent): void {
     const target = event.target as HTMLElement;
-    // Changing one: Enter keeps it, Escape leaves it as it was.
+    // The send shortcut saves a queued draft without dispatching it.
     if (target.classList.contains("queue-edit")) {
       if (composing(event)) return;
       const key = target.closest<HTMLElement>("[data-key]")?.dataset.key;
@@ -199,9 +200,10 @@ export class SendQueue {
         event.stopPropagation();
         this.editing = null;
         this.draw();
-      } else if (event.key === "Enter" && !event.shiftKey && key) {
+      } else if (key && sends(event)) {
         event.preventDefault();
-        this.save(key);
+        event.stopPropagation();
+        if (!event.repeat) this.save(key);
       }
       return;
     }

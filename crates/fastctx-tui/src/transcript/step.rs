@@ -37,6 +37,9 @@ pub enum Act {
     Command,
     Search,
     Image,
+    GenerateImage,
+    GenerateSound,
+    FetchSound,
     Ask,
     Message,
     Fetch,
@@ -205,7 +208,10 @@ fn headline(tool: &Tool) -> Headline {
             Headline { added: counted(added), removed: counted(removed), ..Headline::of(act, Some(object), true) }
         }
         Does::Search { query } => Headline::of(Act::Search, Some(query.clone()), false),
-        Does::Image { path } => Headline::of(Act::Image, path.as_deref().map(base), true),
+        Does::Image { path } => {
+            let act = if tool.name == "image_generation" { Act::GenerateImage } else { Act::Image };
+            Headline::of(act, path.as_deref().map(base), true)
+        }
         Does::Colleague { to, task } => {
             if matches!(tool.name.as_str(), "Agent" | "Task" | "spawnAgent") {
                 return Headline::of(Act::Delegate, task.as_deref().map(text::first_line), false);
@@ -231,6 +237,12 @@ fn headline(tool: &Tool) -> Headline {
             Headline::of(act, object, false)
         }
         Does::Call => match tool.name.as_str() {
+            "sound.generate_audio" | "sound.extend_audio" if tool.server.as_deref() == Some("codex_apps") => {
+                Headline::of(Act::GenerateSound, Some("Sound".to_owned()), false)
+            }
+            "sound.get_audio_result" if tool.server.as_deref() == Some("codex_apps") => {
+                Headline::of(Act::FetchSound, Some("Sound".to_owned()), false)
+            }
             "Read" => Headline::of(Act::Read, input("file_path").as_deref().map(base), true),
             "Grep" | "Glob" => Headline::of(Act::Search, input("pattern"), false),
             "WebFetch" => Headline::of(Act::Fetch, input("url"), false),

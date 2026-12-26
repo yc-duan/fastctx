@@ -24,6 +24,7 @@ export function installHints(): void {
     const at = event.target as HTMLElement | null;
     if (!at || at.closest("[data-own-press], input, textarea, [contenteditable]")) return;
     const target = at.closest<HTMLElement>("[title]");
+    if (at.closest(".bubble, .prose") && !at.closest("button, [role=button]")) return;
     const text = target?.getAttribute("title")?.trim();
     if (!target || !text) return;
     event.preventDefault();

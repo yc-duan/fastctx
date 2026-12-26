@@ -54,9 +54,9 @@
   display: none;
 }
 
-/* A long stretch's earlier rows, asked for from a quiet line above the
-   rows it shows. */
-.rows-earlier {
+/* Explicit batches on either side of the steps being read. */
+.rows-earlier,
+.rows-later {
   display: block;
   margin-left: calc(var(--rail-glyph) + var(--rail-gap));
   height: var(--row-line);
@@ -71,7 +71,9 @@
 }
 
 .rows-earlier:hover,
-.rows-earlier:focus-visible {
+.rows-earlier:focus-visible,
+.rows-later:hover,
+.rows-later:focus-visible {
   color: var(--text-2);
 }
 
@@ -2126,6 +2128,8 @@ a.bubble-file:hover {
   /* One column the card's width: a long name must not widen it. */
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
+  /* A pinch may begin in the narrow margin beside the picture. */
+  touch-action: none;
   width: min(1040px, 100vw - 48px);
   height: min(760px, 86dvh);
   padding: var(--space-3);

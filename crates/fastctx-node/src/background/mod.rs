@@ -1,7 +1,14 @@
 //! Isolated workbench assignments. Background features do not
 //! share prompts, thread history, credentials, tool grants, or switches.
 
+mod answer;
+mod charged;
+mod permit;
+mod policy;
+mod remote;
+pub(crate) use remote::{serve, tool};
 mod cards;
+pub(crate) use answer::Answer;
 mod continuity;
 pub(crate) mod host;
 mod plans;
@@ -19,30 +26,42 @@ use fastctx_net::{
 use fastctx_types::{
     ResidentId,
     access::{Acting, HubAccount},
-    background::Role,
+    background::{Job, Role},
     memories::Runner,
 };
 use host::Background;
-use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 pub(crate) use plans::follow;
 
 pub(crate) struct Tasks {
+    tools: remote::Tools,
     /// Duplicate requests for a single work item share its saved answer.
     pub reviews: Registry<(HubAccount, ResidentId), Semaphore>,
     slots: Semaphore,
+    hosts: Semaphore,
     idle_summaries: Arc<Semaphore>,
 }
 
 impl Default for Tasks {
     fn default() -> Self {
-        Self { reviews: Registry::default(), slots: Semaphore::new(4), idle_summaries: Arc::new(Semaphore::new(4)) }
+        Self {
+            tools: Default::default(),
+            reviews: Registry::default(),
+            slots: Semaphore::new(4),
+            hosts: Semaphore::new(4),
+            idle_summaries: Arc::new(Semaphore::new(4)),
+        }
     }
 }
 
-pub(crate) fn available(node: &Node, runner: &Runner) -> bool {
+pub(crate) fn available(node: &Node, account: &fastctx_types::access::HubAccount, runner: &Runner) -> bool {
+    if runner.via.is_some() {
+        return node
+            .link_of(&account.hub)
+            .is_some_and(|link| remote::destination(&link, &account.account, runner).is_some());
+    }
     crate::logins::workbench::known(node, runner.host.name(), &runner.dir) == Some(true)
         && crate::risk::born_refusal(
             node,
@@ -59,11 +78,18 @@ pub(crate) async fn current(node: &Node, link: &Arc<Link>, assigned: &Assignment
     if !node.link_of(&account.hub).is_some_and(|l| Arc::ptr_eq(&l, link))
         || !assigned.here(link)
         || role == Role::Plan && !link.view().conversation_plans
-        || !available(node, &assigned.settings.runner)
+        || !available(node, &assigned.account, &assigned.settings.runner)
     {
         return false;
     }
-    assignment(link, &account.account, role).await.is_ok_and(|active| active.as_ref() == Some(assigned))
+    assignment(link, &account.account, role).await.is_ok_and(|active| {
+        active.is_some_and(|now| {
+            now.account == assigned.account
+                && now.opened == assigned.opened
+                && now.version == assigned.version
+                && now.settings.runner.same_assignment(&assigned.settings.runner)
+        })
+    })
 }
 
 pub(crate) struct Session<'a> {
@@ -82,27 +108,29 @@ impl<'a> Session<'a> {
         node: &'a Arc<Node>,
         link: &'a Arc<Link>,
         assigned: &'a Assignment,
-        role: Role,
-        instructions: &str,
+        job: Job,
     ) -> Result<Self, String> {
-        Self::acquire(node, link, assigned, role, instructions, None).await
+        Self::acquire(node, link, assigned, job, None).await
     }
 
     async fn acquire(
         node: &'a Arc<Node>,
         link: &'a Arc<Link>,
         assigned: &'a Assignment,
-        role: Role,
-        instructions: &str,
+        job: Job,
         prior: Option<Background>,
     ) -> Result<Self, String> {
+        let role = match job {
+            Job::Review { .. } => Role::Goal,
+            Job::Summary { .. } | Job::Drawing => Role::Plan,
+            _ => return Err("not a conversation task".into()),
+        };
         let slot = node.background.slots.acquire().await.map_err(|_| "the node is stopping")?;
         let runner = &assigned.settings.runner;
         if !current(node, link, assigned, role).await {
             return Err("the selected workbench login is not available".into());
         }
-        let thread =
-            Background::open(node, &assigned.account, runner, role.purpose(), instructions, None, prior).await?;
+        let thread = Background::open(node, &assigned.account, runner, job, None, prior).await?;
         Ok(Self { node, link, assigned, role, thread, plan: None, painting: None, _slot: slot })
     }
 
@@ -110,7 +138,7 @@ impl<'a> Session<'a> {
         self.thread.window.unwrap_or(128_000).min(1_048_576) as usize
     }
 
-    pub(crate) async fn ask(&mut self, input: &str, schema: Value) -> Result<String, String> {
+    pub(crate) async fn ask(&mut self, input: &str) -> Result<String, String> {
         let Self { node, link, assigned, role, .. } = *self;
         let mut status = link.subscribe();
         let mut changes = link.record_changes();
@@ -124,8 +152,7 @@ impl<'a> Session<'a> {
         {
             return Err(OBSOLETE.into());
         }
-        let mut turn =
-            self.thread.start(input, Some(schema)).await.map_err(|_| "the selected host could not start this task")?;
+        let mut turn = self.thread.start(input).await.map_err(|_| "the selected host could not start this task")?;
         let deadline = tokio::time::sleep(Duration::from_secs(180));
         tokio::pin!(deadline);
         let mut check = tokio::time::interval(Duration::from_secs(2));
@@ -168,7 +195,7 @@ impl<'a> Session<'a> {
             }
             if !assigned.here(link)
                 || role == Role::Plan && !link.view().conversation_plans
-                || !available(node, &assigned.settings.runner)
+                || !available(node, &assigned.account, &assigned.settings.runner)
             {
                 break turn.stop().await?;
             }

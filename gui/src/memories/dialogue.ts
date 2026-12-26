@@ -1,3 +1,4 @@
+import { onLine, sourceName } from "./runner-place";
 import { route, hostName } from "./runner";
 //! A private organizer is an account correspondent. The workspace owns
 //! rendering and input; this adapter supplies only the permitted messages.
@@ -25,7 +26,7 @@ export class OrganizerChat {
   private online: string[] = [];
   private get offline(): boolean {
     const runner = this.view && route(this.view, this.key);
-    return !!runner && !this.online.includes(runner.machine);
+    return !!runner && !onLine(runner, this.online);
   }
   private key = "";
   private generation = 0;
@@ -81,7 +82,7 @@ export class OrganizerChat {
       words: { ...words, took: () => "", tally: counts => [{ kind:"done", said: t(`${counts.other} 次记忆改动`,
         counts.other === 1 ? "1 archive change" : `${counts.other} archive changes`) }] },
       here: "", conversation: this.conversation,
-      someone: { agent, machine: runner.machine, model: runner.model, project: null, heldByWorld: true },
+      someone: { agent, machine: sourceName(runner, t), model: runner.model, project: null, heldByWorld: true },
       listedTitle: () => this.view?.settings?.import ? agent : `${nameOf(this.view ?? view,scope,t)}　${t("记忆智能体", "Memory agent")}`,
       head: (title, actions) => pageHead(words.english ? enShell : zhShell, title, actions, t("记忆", "Memory")),
       direct: {

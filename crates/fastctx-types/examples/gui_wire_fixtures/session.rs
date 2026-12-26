@@ -225,6 +225,7 @@ fn tools() -> Vec<Tool> {
                                 turn: Some("turn-1".into()),
                                 item: "tool-1".into(),
                                 image: 0,
+                                record: Some("4".repeat(64)),
                             },
                         }),
                     },

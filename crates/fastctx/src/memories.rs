@@ -10,7 +10,7 @@ use fastctx_client::{
     memories::{Pages, request},
 };
 use fastctx_types::{
-    AccountName, Call, HubName, MachineName, Reply, TownName,
+    AccountName, Call, HubName, Reply, TownName,
     memories::{Action, Answer, PERSONAL, Selection},
 };
 use std::path::PathBuf;
@@ -55,13 +55,8 @@ enum Command {
     Logins,
     /// Organize private workbench messages and visible replies using Codex or Antigravity. With --project NAME, override just that project.
     Configure {
-        machine: MachineName,
-        #[arg(long)]
-        home: PathBuf,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        effort: Option<String>,
+        #[command(flatten)]
+        login: crate::task_login::Login,
         /// Start with existing notes. Required when classic notes exist.
         /// Starting migration permanently replaces classic notes on this account.
         #[arg(long)]
@@ -226,7 +221,7 @@ async fn manage(args: Args) -> Result<()> {
         }
         Command::Logins => Action::Logins,
         Command::Files { .. } | Command::Note { .. } => bail!("leave a note from a conversation"),
-        Command::Configure { machine, home, model, effort, migrate } => {
+        Command::Configure { login, migrate } => {
             if migrate && view.version.is_some() {
                 bail!("migration was already requested or memory was enabled; see fastctx memory status");
             }
@@ -234,11 +229,7 @@ async fn manage(args: Args) -> Result<()> {
                 bail!("use --migrate to organize existing notes first; originals are kept, activation is permanent");
             }
             let Answer::Logins { choices } = ask(Action::Logins).await? else { bail!("missing workbench logins") };
-            let choice = choices
-                .into_iter()
-                .find(|c| c.runner.machine == machine && c.runner.dir == home)
-                .ok_or_else(|| anyhow::anyhow!("choose an online workbench login listed by fastctx memory logins"))?;
-            let runner = choice.select(model, effort).map_err(anyhow::Error::msg)?;
+            let runner = login.select(choices)?;
             if key != PERSONAL {
                 anyhow::ensure!(!migrate, "migration applies to the whole account");
                 Action::ProjectRunner { expected: expected()?, project: key, runner: Some(runner) }

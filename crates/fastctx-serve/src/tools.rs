@@ -24,6 +24,8 @@ pub struct Machines {
     /// colleague's does, as its last words go to the agent that asked it.
     pub speaks: bool,
     pub media: bool,
+    pub prepare_media: bool,
+    pub computer_use: bool,
     /// For a colleague, the agent that asked it, which its
     /// `message_colleague` reaches.
     pub asker: Option<fastctx_types::Address>,
@@ -57,11 +59,8 @@ pub fn list_changed() -> Value {
     json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" })
 }
 
-/// The tools this session lists: the shell, and the colleague tools where
-/// an account enabled for this caller, which a colleague never has: the
-/// World is one level deep (`world-colleagues.md`). A colleague messages the
-/// agent that asked it instead, and answers the user with `message_user`; a
-/// session working for the user answers in its own last words.
+/// A colleague may message its requester even without caller settings.
+/// Only the original conversation can ask for a new colleague.
 /// Writing files and going to other machines are commands in the shell
 /// (`world-run.md`, `world-write.md`). `woken` says whether the World can
 /// start a turn here when a job ends or an answer comes; elsewhere they come
@@ -69,12 +68,18 @@ pub fn list_changed() -> Value {
 /// the tools from Codex's `exec` must set.
 pub fn definitions(writes_off: bool, woken: bool, codex: bool, machines: Option<&Machines>) -> Value {
     let mut tools = vec![run_definition(writes_off, woken, codex, machines)];
-    if codex && machines.is_some_and(|m| m.media) {
+    if codex && let Some(node) = machines.filter(|m| m.media) {
         tools.push(crate::session::media::definition());
+        if woken && node.prepare_media {
+            tools.push(crate::session::prepare::definition());
+        }
+        if woken && node.computer_use {
+            tools.push(crate::session::desktop::definition());
+        }
     }
     let colleague = machines.is_some_and(|machines| machines.asker.is_some());
     if colleague {
-        tools.push(message_asker_definition());
+        tools.push(message_asker_definition(machines.is_some_and(|m| m.collab.is_some())));
     } else if let Some(collab) = machines.and_then(|machines| machines.collab.as_ref()) {
         if !collab.callees.is_empty() {
             tools.push(ask_colleague_definition(collab));
@@ -125,6 +130,11 @@ fn run_definition(writes_off: bool, woken: bool, codex: bool, machines: Option<&
     let ends = if woken { RUN_ENDS_WOKEN } else { RUN_ENDS_ASKED };
     let exec = if codex { RUN_EXEC } else { "" };
     let paths = run_paths(writes_off);
+    let images = if codex && machines.is_some_and(|m| m.media) {
+        "- Files on other machines are not local image paths. For image edits, show the references with fastctx view and image(block), then use the recent images in the conversation.\n"
+    } else {
+        ""
+    };
     let properties = json!({
         "command": {
             "type": "string",
@@ -140,7 +150,7 @@ fn run_definition(writes_off: bool, woken: bool, codex: bool, machines: Option<&
     json!({
         "name": "run",
         "description": format!(
-            "{exec}{}\n\n{RUN_SHELL}{RUN_START}\n{RUN_SHELL_REST}{ends}\n\nFiles:\n{paths}{RUN_FILES}{writing}{RUN_COPY}\n\n{}\n\n{}\n\n{RUN_COMMANDS}{held}",
+            "{exec}{}\n\n{RUN_SHELL}{RUN_START}\n{RUN_SHELL_REST}{ends}\n\nFiles:\n{paths}{RUN_FILES}{images}{writing}{RUN_COPY}\n\n{}\n\n{}\n\n{RUN_COMMANDS}{held}",
             opening(machines),
             run_on(writes_off),
             run_together(writes_off),
@@ -356,30 +366,21 @@ fn message_colleague_definition() -> Value {
     })
 }
 
-/// A colleague's `message_colleague`: to the agent that asked it, the only
-/// one it messages.
-fn message_asker_definition() -> Value {
-    json!({
-        "name": "message_colleague",
-        "description": fastctx_types::collab_prompt::MESSAGE_ASKER_DESCRIPTION,
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "message": {
-                    "type": "string",
-                    "description": "What to tell it, delivered word for word."
-                }
-            },
-            "required": ["message"]
-        },
-        "annotations": {
-            "title": "Message the agent that asked you",
-            "readOnlyHint": false,
-            "destructiveHint": false,
-            "idempotentHint": false,
-            "openWorldHint": true
-        }
-    })
+/// Omit the destination for a one-way update to the requester.
+fn message_asker_definition(can_address: bool) -> Value {
+    let mut tool = message_colleague_definition();
+    tool["inputSchema"]["required"] = json!(["message"]);
+    let description = fastctx_types::collab_prompt::MESSAGE_ASKER_DESCRIPTION;
+    if can_address {
+        tool["description"] = json!(format!(
+            "Omit `to` to reach your requester. {description} Use `to` for a follow-up to another existing conversation; its reply comes back automatically."
+        ));
+    } else {
+        tool["inputSchema"]["properties"].as_object_mut().expect("message properties").remove("to");
+        tool["description"] = json!(description);
+        tool["annotations"]["title"] = json!("Message the agent that asked you");
+    }
+    tool
 }
 
 /// `message_user`, as a colleague reads it: the person whose words it

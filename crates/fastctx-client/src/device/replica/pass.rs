@@ -11,7 +11,7 @@ use super::sources::{self, Source};
 use super::tiers::{self, Hold, RECENT_BEHIND, RECENT_BYTES, Tier};
 use super::{REVOKED, Replica, SEALED, blocking};
 use fastctx_content::v2::{
-    Backfilled, Header, Holder, Imported, Installed, Network, RawFrame, Signed, Verifier, Window, hub_orders,
+    Backfilled, Header, Holder, Imported, Installed, RawFrame, Signed, Verifier, Window, hub_orders,
 };
 use fastctx_net::ids::HubId;
 use fastctx_net::link::Link;
@@ -64,81 +64,6 @@ pub(super) async fn open(replica: &Replica, hub: &HubId, link: &Arc<Link>) -> Re
         replica.called.lock().entry(hub.clone()).or_default().whole = true;
     }
     Ok(key)
-}
-
-/// Installs each scope the hub says the device may hold that it does not
-/// hold, or holds under another descriptor, the descriptor the hub's word;
-/// all it listed, when one listing under one basis gave them all.
-pub(super) async fn discover(
-    replica: &Replica,
-    hub: &HubId,
-    link: &Arc<Link>,
-    key: &PublicKey,
-    network: &Network,
-) -> Result<Option<BTreeSet<String>>, String> {
-    let library = &replica.library;
-    let (revoked, device) = (replica.revoked.clone(), replica.device());
-    let before = blocking(library, move |lib| revoked.before_listing(lib, &device)).await?;
-    let mut listed = BTreeSet::new();
-    let (mut after, mut basis, mut unsettled) = (None, None::<String>, false);
-    loop {
-        let Reply::Holdings { scopes, next, through, basis: said, .. } =
-            ask(replica, link, Request::Holdings { after: after.clone() }).await?
-        else {
-            return Err("the hub did not list what this device may hold".into());
-        };
-        unsettled |= said.is_empty() || basis.as_ref().is_some_and(|basis| *basis != said);
-        basis.get_or_insert(said);
-        for held in scopes {
-            if !replica.pins.heard(hub, key, &held.descriptor.fact.0, &held.descriptor.word.0) {
-                return Err(format!("the descriptor of {} is not the hub's", held.scope));
-            }
-            let read: wire::Descriptor =
-                serde_json::from_slice(&held.descriptor.fact.0).map_err(|error| error.to_string())?;
-            if read.scope != held.scope || read.hub != hub.as_str() {
-                return Err(format!("the hub listed another scope than {}", held.scope));
-            }
-            let (scope, fact, network) = (held.scope.clone(), held.descriptor.fact.0, network.clone());
-            let holds = held.holds.join("\n");
-            let readers = serde_json::json!({ "of": held.readers,"frozen":held.frozen }).to_string();
-            let revoked = replica.revoked.clone();
-            let installed = blocking(library, move |lib| {
-                let current = lib.held_listing(&scope)?;
-                let install = current.as_ref().map(|v| v.description.as_slice()) != Some(fact.as_slice());
-                let allow = install
-                    || current
-                        .as_ref()
-                        .is_none_or(|v| v.allowed.as_deref() != Some(&holds) || v.readers.as_deref() != Some(&readers));
-                if !allow && !revoked.contains(&scope) {
-                    return Ok(true);
-                }
-                revoked.install(&scope, before, || {
-                    if install {
-                        lib.install_on(&network, &scope, fact, read.seq as i64)?;
-                    }
-                    if allow {
-                        lib.allow(&scope, &holds, &readers)?;
-                    }
-                    Ok(())
-                })
-            })
-            .await?;
-            if installed {
-                listed.insert(held.scope);
-            } else {
-                replica.call_whole(hub);
-                unsettled = true;
-            }
-        }
-        // A device keeps no listing between passes: where one goes on from
-        // (`through`) is a node's concern alone.
-        let _ = through;
-        match next {
-            Some(next) => after = Some(next),
-            None => break,
-        }
-    }
-    Ok((!unsettled).then_some(listed))
 }
 
 /// Takes the hub's signed epochs and gap facts of `stream` of `scope`,
@@ -406,7 +331,8 @@ pub(super) async fn hold(
             let here = match at {
                 Some(head) => head,
                 None => blocking(&replica.library, move |library| library.stream_next(&scope_text, &stream_text))
-                    .await?.unwrap_or(here),
+                    .await?
+                    .unwrap_or(here),
             };
             frames(replica, link, scope, stream, holding, here, next, u64::MAX, None).await?.unwrap_or(true)
         }

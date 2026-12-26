@@ -53,7 +53,9 @@ pub(crate) async fn tool(node: &Arc<Node>, grant: String, name: String, input: V
     {
         return Err(Failure::refused("invalid archive tool request"));
     }
-    let library = node.memories.assigned(&grant).ok_or_else(closed)?;
+    let Some(library) = node.memories.assigned(&grant) else {
+        return crate::background::tool(node, &grant, name, input).await;
+    };
     if !library.current(node) || !(library.runner() || library.dream.accepts(&grant, &name)) {
         return Err(closed());
     }

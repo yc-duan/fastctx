@@ -81,6 +81,27 @@ pub fn set_theme(theme: Option<Theme>) -> std::io::Result<()> {
     keep("theme", theme.map(|theme| serde_json::json!(theme.tag())))
 }
 
+// Read the preference once, not on every keystroke and frame.
+static MODIFIED_SEND: std::sync::LazyLock<std::sync::atomic::AtomicBool> = std::sync::LazyLock::new(|| {
+    std::sync::atomic::AtomicBool::new(
+        kept().get("modified_send").and_then(serde_json::Value::as_bool).unwrap_or(false),
+    )
+});
+
+pub(crate) fn modified_send() -> bool {
+    MODIFIED_SEND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_modified_send(value: bool) -> std::io::Result<()> {
+    keep("modified_send", value.then_some(serde_json::json!(true)))?;
+    MODIFIED_SEND.store(value, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+pub(crate) fn message_keys() -> (&'static str, &'static str) {
+    if modified_send() { ("Ctrl+Enter", "Enter") } else { ("Enter", "Ctrl+J") }
+}
+
 /// Whether only plain letters are drawn, as chosen on this computer.
 pub fn plain() -> bool {
     kept().get("plain").and_then(serde_json::Value::as_bool).unwrap_or(false)

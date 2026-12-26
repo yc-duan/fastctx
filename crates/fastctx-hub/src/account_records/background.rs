@@ -25,9 +25,10 @@ impl Access<'_> {
 
     pub(super) fn reviewer(&self) -> Result<Option<Record>, String> {
         let Some(mut record) = self.held(SETTINGS, Role::Goal.key())? else { return Ok(None) };
-        let settings: Settings = serde_json::from_value(record.body).map_err(|e| e.to_string())?;
+        let mut settings: Settings = serde_json::from_value(record.body).map_err(|e| e.to_string())?;
         let store = self.hub.store();
-        let pc = memories::runner(&store.book.directory, self.account, &settings.runner.device);
+        super::assignment::resolve(self.hub, &store.book.directory, self.account, &mut settings.runner);
+        let pc = memories::runner(&store.book.directory, self.account, settings.runner.worker());
         let Some(target) = pc.filter(|_| settings.on) else { return Ok(None) };
         record.metadata.by = None;
         record.metadata.key = fastctx_types::background::REVIEW_TARGET.into();
@@ -81,10 +82,11 @@ impl Access<'_> {
     fn check_worker(&self, role: Role, revision: u64) -> Result<Settings, String> {
         let error = "the background assignment changed";
         let record = self.held(SETTINGS, role.key())?.filter(|r| r.metadata.version == revision).ok_or(error)?;
-        let settings: Settings = serde_json::from_value(record.body).map_err(|e| e.to_string())?;
+        let mut settings: Settings = serde_json::from_value(record.body).map_err(|e| e.to_string())?;
         let store = self.hub.store();
+        super::assignment::resolve(self.hub, &store.book.directory, self.account, &mut settings.runner);
         if !settings.on
-            || memories::runner(&store.book.directory, self.account, &settings.runner.device)
+            || memories::runner(&store.book.directory, self.account, settings.runner.worker())
                 .is_none_or(|computer| computer.name != *self.from)
         {
             return Err(error.into());
@@ -106,9 +108,7 @@ impl Access<'_> {
                     .transpose()
                     .map_err(|e| e.to_string())?;
                 if settings.on {
-                    let pc = memories::runner(directory, self.account, &settings.runner.device)
-                        .ok_or("choose a private computer owned by this account")?;
-                    settings.runner.machine = pc.name.clone();
+                    super::assignment::assign(self.hub, directory, self.account, &mut settings.runner)?;
                 } else {
                     settings.runner = before.as_ref().ok_or("choose a workbench login first")?.runner.clone();
                 }
@@ -171,6 +171,11 @@ impl Access<'_> {
         let kind = one.metadata.kind.as_str();
         let key = one.metadata.key.as_str();
         if kind == SETTINGS {
+            let mut settings: Settings = serde_json::from_value(one.body.clone()).map_err(|e| e.to_string())?;
+            super::assignment::resolve(self.hub, &self.hub.store().book.directory, self.account, &mut settings.runner);
+            if let Some(entry) = record {
+                entry.body = serde_json::to_value(settings).map_err(|e| e.to_string())?;
+            }
             return Ok(());
         }
         let unavailable =

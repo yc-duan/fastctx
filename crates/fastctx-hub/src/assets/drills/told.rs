@@ -56,6 +56,7 @@ fn a_look_that_finds_nothing_to_put_right_writes_nothing() {
         paths: None,
         strain: None,
         workbench: None,
+        desktop_target: None,
         numbers: None,
         settled: None,
     }));

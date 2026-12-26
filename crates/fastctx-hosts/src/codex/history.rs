@@ -143,7 +143,9 @@ pub(super) fn project_timeline(
     let mut projector = Projector::new(running, owner, at);
     let mut events = Vec::new();
     for entry in timeline {
-        projector.push(entry, &mut |turn, id| Ok(times.get(&(turn, id)).copied()), &mut events).expect("timed from memory");
+        projector
+            .push(entry, &mut |turn, id| Ok(times.get(&(turn, id)).copied()), &mut events)
+            .expect("timed from memory");
     }
     let running = projector.running_projection();
     Projected { events, turns: projector.finish(), running }
@@ -176,13 +178,26 @@ pub(super) type Timed<'t> = dyn FnMut(&str, &str) -> Result<Option<Timing>, Stri
 
 impl<'a> Projector<'a> {
     pub(super) fn new(running: Option<&'a str>, owner: Option<&'a fastctx_types::Address>, at: Timestamp) -> Self {
-        Self { running, owner, at, turns: Vec::new(), last: HashMap::new(), messages: HashMap::new(), submissions: Default::default() }
+        Self {
+            running,
+            owner,
+            at,
+            turns: Vec::new(),
+            last: HashMap::new(),
+            messages: HashMap::new(),
+            submissions: Default::default(),
+        }
     }
 
     pub(super) fn running_projection(&self) -> Option<RunningProjection> {
         let turn = self.running?;
         let span = self.turns.last().filter(|span| span.id == turn && !span.ended)?;
-        Some(RunningProjection { span: span.clone(), at: self.at, message: self.messages.get(turn).cloned(), submissions: self.submissions.clone() })
+        Some(RunningProjection {
+            span: span.clone(),
+            at: self.at,
+            message: self.messages.get(turn).cloned(),
+            submissions: self.submissions.clone(),
+        })
     }
 
     pub(super) fn resume(turn: &'a str, owner: Option<&'a fastctx_types::Address>, state: &RunningProjection) -> Self {
@@ -195,14 +210,25 @@ impl<'a> Projector<'a> {
     }
 
     /// Projects `entry`, the next of the timeline, onto `events`.
-    pub(super) fn push(&mut self, entry: &Value, timed: &mut Timed<'_>, events: &mut Vec<SessionEvent>) -> Result<(), String> {
+    pub(super) fn push(
+        &mut self,
+        entry: &Value,
+        timed: &mut Timed<'_>,
+        events: &mut Vec<SessionEvent>,
+    ) -> Result<(), String> {
         let turn = entry.get("turnId").and_then(Value::as_str).unwrap_or_default();
         let before = events.len();
         match entry.get("type").and_then(Value::as_str) {
             Some("turnStarted") => {
                 self.at = seconds(entry.get("startedAt"));
                 events.push(SessionEvent { at: self.at, happened: Happened::TurnStarted { turn: turn.into() } });
-                self.turns.push(TurnSpan { id: turn.into(), position: entry["position"].as_u64(), start: self.at, last: self.at, ended: false });
+                self.turns.push(TurnSpan {
+                    id: turn.into(),
+                    position: entry["position"].as_u64(),
+                    start: self.at,
+                    last: self.at,
+                    ended: false,
+                });
                 self.last.insert(turn.to_string(), self.turns.len() - 1);
             }
             Some("item") => {
@@ -215,7 +241,11 @@ impl<'a> Projector<'a> {
                 if let Some(completed) = timing.and_then(|timing| timing.completed) {
                     self.at = millis(Some(&Value::from(completed)));
                 }
-                let ordinal = if item["type"] == "userMessage" { Arc::make_mut(&mut self.submissions).observe(turn, item) } else { None };
+                let ordinal = if item["type"] == "userMessage" {
+                    Arc::make_mut(&mut self.submissions).observe(turn, item)
+                } else {
+                    None
+                };
                 let facts = items::agent_facts(item);
                 if let Some(mut happened) = completed(turn, item, &mut self.messages) {
                     if let Happened::Heard { message: Some(message), .. } = &mut happened {
@@ -227,7 +257,8 @@ impl<'a> Projector<'a> {
                         let timing = if listed == Some(item.id.as_str()) { timing } else { timed(turn, &item.id)? };
                         if let Some(timing) = timing {
                             item.started_at = timing.started.and_then(|n| jiff::Timestamp::from_millisecond(n).ok());
-                            if let Some(end) = timing.completed.and_then(|n| jiff::Timestamp::from_millisecond(n).ok()) {
+                            if let Some(end) = timing.completed.and_then(|n| jiff::Timestamp::from_millisecond(n).ok())
+                            {
                                 item.thought_until(end);
                             }
                         }
@@ -235,9 +266,15 @@ impl<'a> Projector<'a> {
                     events.push(SessionEvent { at: self.at, happened });
                 }
                 let at = self.at;
-                events.extend(facts.into_iter().map(|change| SessionEvent { at, happened: Happened::Changed { turn: Some(turn.into()), change } }));
+                events.extend(facts.into_iter().map(|change| SessionEvent {
+                    at,
+                    happened: Happened::Changed { turn: Some(turn.into()), change },
+                }));
             }
-            Some("realtime") => events.push(SessionEvent { at: self.at, happened: Happened::Realtime { item: entry["item"].clone(), complete: true } }),
+            Some("realtime") => events.push(SessionEvent {
+                at: self.at,
+                happened: Happened::Realtime { item: entry["item"].clone(), complete: true },
+            }),
             Some("turnCompleted") if self.running != Some(turn) => {
                 self.at = seconds(entry.get("completedAt"));
                 events.push(SessionEvent {
@@ -277,12 +314,25 @@ impl<'a> Projector<'a> {
     }
 }
 
+/// Even a metadata read can come with turns on older hosts. Individual
+/// items go through their own projection, never into the thread header.
+pub(super) fn header(thread: &Value) -> Value {
+    let Some(fields) = thread.as_object() else { return Value::Null };
+    Value::Object(
+        fields
+            .iter()
+            .filter(|(key, _)| key.as_str() != "turns")
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}
+
 pub(super) fn title(metadata: &Value) -> Vec<SessionEvent> {
     let mut events = vec![SessionEvent {
         at: seconds(metadata.get("updatedAt")),
         happened: Happened::Changed {
             turn: None,
-            change: fastctx_types::session::SessionChange::Metadata { metadata: metadata.clone() },
+            change: fastctx_types::session::SessionChange::Metadata { metadata: header(metadata) },
         },
     }];
     events.extend(metadata.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|title| {

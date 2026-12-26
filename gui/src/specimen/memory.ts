@@ -16,6 +16,14 @@ const choices: Choice[] = [
 choices.push({ runner: { machine: "laptop", device: "laptop", dir: "/Users/me/.gemini", host: "antigravity", model: null },
   name: "studio@example.com", models: ["Gemini Flash"], efforts: { "Gemini Flash": ["low", "high"] } });
 
+choices.push({
+  runner: {
+    machine: "cy-mac", device: "cy-mac", dir: "/Users/cy/.codex", model: null,
+    via: { owner: "cy", keeper: { machine: "desktop", device: "desktop" }, grant: "sample", default_login: true },
+  },
+  name: "cy@example.com", models: ["gpt-5.5"], efforts: { "gpt-5.5": ["low", "medium", "high"] },
+});
+
 export function sampleMemory(params: URLSearchParams, english: boolean): Endpoint {
   function find(reader: Reader) {
     const key = JSON.stringify([reader, english, params.get("memory")]);

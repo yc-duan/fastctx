@@ -7,6 +7,9 @@ use fastctx_types::NoticeId;
 
 pub(crate) async fn given(node: &Arc<Node>, resident: &ResidentId, id: &NoticeId) -> Result<Attachment, Failure> {
     node.residents.active(resident)?;
+    if id.as_str().starts_with("sound-") && !crate::codex::sound::arriving(node, resident, id).await {
+        return Err(Failure::not_run("this Sound result is still downloading; try again shortly"));
+    }
     let (directory, wanted) = (node.world.conversation(resident), id.clone());
     let file = fastctx_platform::task::blocking(move || delivered::one(&directory, &wanted)).await.map_err(failure)?;
     node.residents.active(resident)?;

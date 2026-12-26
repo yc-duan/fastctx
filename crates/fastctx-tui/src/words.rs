@@ -187,8 +187,8 @@ impl Words {
     /// A colleague's line: who asked for it, and the task they wrote.
     pub(crate) fn asked_by(&self, asker: &str) -> String {
         match self.lang {
-            Lang::Zh => format!("{asker} 的同事"),
-            Lang::En => format!("colleague of {asker}"),
+            Lang::Zh => format!("{asker} 的派生代理"),
+            Lang::En => format!("delegated by {asker}"),
         }
     }
 
@@ -217,6 +217,10 @@ impl Words {
 
     pub(crate) fn busy(&self) -> &'static str {
         self.pick("工作中", "working")
+    }
+
+    pub(crate) fn waiting_for_slot(&self) -> &'static str {
+        self.pick("排队中", "queued")
     }
 
     pub(crate) fn waiting_for_user(&self) -> &'static str {
@@ -1051,11 +1055,11 @@ impl Words {
     }
 
     pub(crate) fn key_colleagues(&self) -> &'static str {
-        self.pick("同事", "colleagues")
+        self.pick("派生代理", "delegated agents")
     }
 
     pub(crate) fn key_open_colleague(&self) -> &'static str {
-        self.pick("打开同事对话", "open colleague")
+        self.pick("打开派生代理对话", "open delegated agent")
     }
 
     pub(crate) fn key_back_to_typing(&self) -> &'static str {
@@ -1122,8 +1126,8 @@ impl Words {
 
     pub(crate) fn running_unseen(&self, why: &str) -> String {
         match self.lang {
-            Lang::Zh => format!("无法获取同事与作业：{why}"),
-            Lang::En => format!("couldn't load colleagues and jobs: {why}"),
+            Lang::Zh => format!("无法获取派生代理与作业：{why}"),
+            Lang::En => format!("couldn't load delegated agents and jobs: {why}"),
         }
     }
 

@@ -15,11 +15,19 @@ use fastctx_types::write::{ApplyPatchRequest, EditRequest, WriteOp, WriteRequest
 use fastctx_types::{Address, AgentName, Call, Reply, ResidentId};
 use serde_json::Value;
 
+pub(crate) mod desktop;
 #[cfg(test)]
 mod lifetime;
 #[cfg(test)]
 mod listing;
 pub(crate) mod media;
+pub(crate) mod prepare;
+
+/// The host's call metadata is captured before local queueing. It must
+/// never grant access, but can rule out a call left over from another turn.
+fn codex_turn(meta: Option<&Value>) -> Option<String> {
+    meta?.get("x-codex-turn-metadata")?.get("turn_id")?.as_str().map(str::to_owned)
+}
 
 use crate::answer::{self, Answer};
 use crate::protocol::{CLIENT_INFO, VERSION_KEY};
@@ -503,8 +511,7 @@ impl Session {
             Ok(message) => message,
             Err(error) => return failed(error),
         };
-        // A colleague's tool names no one: what it says goes to the agent
-        // that asked it, which the node names.
+        // Omitting the destination is a one-way update to the requester.
         if arguments.get("to").is_none() {
             let asker = match self.machines(meta).await {
                 Ok(machines) => machines.and_then(|machines| machines.asker),
@@ -545,6 +552,11 @@ impl Session {
         .await;
         let mut answer = match reply {
             Ok(Reply::Spoken { to, landed, .. }) => {
+                let reply = if matches!(landed, Landed::Sent) {
+                    ""
+                } else {
+                    "\nThe last message of the turn it goes into will be delivered to you."
+                };
                 let how = match landed {
                     Landed::Uncertain { why } => format!(
                         "acceptance is unknown: {why}; the words remain recorded and will not be submitted again"
@@ -561,7 +573,7 @@ impl Session {
                 Answer {
                     facts: None,
                     content: vec![Content::Text(format!(
-                        "=== message to {} on {} ({how}) ===\nThe last message of the turn it goes into will be delivered to you.",
+                        "=== message to {} on {} ({how}) ==={reply}",
                         to.resident, to.machine
                     ))],
                     is_error: false,
@@ -869,7 +881,18 @@ impl Session {
                         .map(|name| (name, Err(fastctx_types::scratch::words::OLD_NODE.into())))
                         .collect();
                 }
-                Ok(Some(crate::tools::Machines { here, others, groups, collab, scratch, speaks, asker, media }))
+                Ok(Some(crate::tools::Machines {
+                    here,
+                    others,
+                    groups,
+                    collab,
+                    scratch,
+                    speaks,
+                    asker,
+                    media,
+                    prepare_media: client.prepare_media,
+                    computer_use: client.computer_use,
+                }))
             }
             Ok(other) => Err(format!("the node answered something else: {other:?}")),
             Err(error) => Err(error.to_string()),

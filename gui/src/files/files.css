@@ -63,7 +63,7 @@
 }
 
 .cf-mark.cf-changed {
-  color: var(--caution);
+  color: var(--mod-fg);
 }
 
 .cf-mark.cf-removed {

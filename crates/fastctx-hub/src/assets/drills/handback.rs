@@ -192,6 +192,7 @@ fn first(base: &Path, dir: &Path) {
         paths: None,
         strain: None,
         workbench: None,
+        desktop_target: None,
         settled: None,
         numbers: None,
     });

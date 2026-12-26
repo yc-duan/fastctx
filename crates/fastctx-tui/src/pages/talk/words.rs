@@ -133,11 +133,8 @@ impl Words {
         };
         match self.lang {
             Lang::Zh => {
-                let asked = if colleagues > 0 {
-                    format!("、它派出的 {colleagues} 段同事会话")
-                } else {
-                    String::new()
-                };
+                let asked =
+                    if colleagues > 0 { format!("、{colleagues} 段派生代理会话") } else { String::new() };
                 format!(
                     "将从所有机器与设备中删除，无法恢复：对话与附件、各台机器上的命令与输出、{record}、各设备上的副本{asked}。"
                 )
@@ -145,8 +142,8 @@ impl Words {
             Lang::En => {
                 let asked = match colleagues {
                     0 => String::new(),
-                    1 => ", the conversation of the colleague it asked".to_string(),
-                    count => format!(", the conversations of the {count} colleagues it asked"),
+                    1 => ", the delegated agent's conversation".to_string(),
+                    count => format!(", {count} delegated agent conversations"),
                 };
                 format!(
                     "It goes from every machine and device, for good: its messages and attachments, its commands and their output on every machine, {record}, the copies on devices{asked}."
@@ -830,10 +827,8 @@ impl Words {
                 "持续目标连续两次停下且未留下唤醒条件，已暂停",
                 "The standing goal stopped twice with nothing to wake it, and is paused",
             ),
-            GoalFact::WaitingChanged => self.pick(
-                "同事的目标变了，这段对话等待的事随之改变",
-                "The colleague's goal changed what this conversation waits for",
-            ),
+            GoalFact::WaitingChanged => self
+                .pick("派生代理的目标变更，等待条件已更新", "The delegated agent’s goal changed the waiting condition"),
             GoalFact::ReviewExhausted => {
                 self.pick("已连续给出两次复核建议，保留此次停止", "This stop stands after two consecutive suggestions")
             }

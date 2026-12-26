@@ -30,11 +30,16 @@ mod contract;
 pub mod control_error;
 mod control_start;
 mod controls;
+mod creative;
+#[cfg(windows)]
+pub mod desktop;
 #[cfg(feature = "drill")]
 pub mod drill;
 pub mod follow;
 mod fork_inputs;
+mod generated;
 pub use fork_inputs::ForkInputs;
+pub use generated::SoundFile;
 mod history;
 pub mod identify;
 mod image_position;
@@ -264,6 +269,15 @@ pub enum HostEvent {
         thread: String,
         done: EventBarrier,
     },
+    /// Temporary file grants stay on this login's machine, outside the report log.
+    #[serde(skip)]
+    Sound {
+        thread: String,
+        turn: String,
+        item: String,
+        at: Timestamp,
+        files: Vec<SoundFile>,
+    },
     Unloaded {
         thread: String,
     },
@@ -383,6 +397,8 @@ impl Drop for StateGuard<'_> {
 struct Thread {
     #[serde(default)]
     submissions: user_images::Submissions,
+    #[serde(skip)]
+    creative: Option<Arc<creative::Inputs>>,
     #[serde(default)]
     accounting: accounting::Accounting,
     #[serde(default)]
@@ -1245,6 +1261,7 @@ impl CodexHost {
                 thread.loaded = false;
                 thread.subscribed = false;
                 thread.turn = None;
+                thread.creative = None;
                 thread.host_active = false;
                 thread.requests.clear();
                 thread.usage = None;
@@ -1327,6 +1344,7 @@ impl CodexHost {
             entry.item_starts.retain(|(item_turn, _), _| item_turn != turn);
             if entry.turn.as_deref() == Some(turn) {
                 entry.turn = None;
+                entry.creative = None;
             }
             let said = match &entry.last_message {
                 Some((said_in, _)) if said_in == turn => entry.last_message.take().map(|(_, text)| text),
@@ -1481,6 +1499,20 @@ impl CodexHost {
                 let (Some(item), Some(turn)) = (params.get("item"), turn) else { return };
                 let completed = method == "item/completed";
                 let at = millis(params.get(if completed { "completedAtMs" } else { "startedAtMs" }));
+                if completed {
+                    let files = generated::files(item);
+                    if !files.is_empty()
+                        && let Some(id) = item["id"].as_str()
+                    {
+                        let _ = self.events.send(HostEvent::Sound {
+                            thread: thread.clone(),
+                            turn: turn.clone(),
+                            item: id.to_string(),
+                            at,
+                            files,
+                        });
+                    }
+                }
                 let computer = item.get("type").and_then(Value::as_str) == Some("mcpToolCall")
                     && item.get("server").and_then(Value::as_str) == Some(COMPUTER_USE);
                 if computer {
@@ -1827,6 +1859,7 @@ impl CodexHost {
                 entry.loaded = false;
                 entry.host_active = false;
                 entry.requests.clear();
+                entry.creative = None;
                 if let Some(turn) = entry.turn.take() {
                     entry.started.remove(&turn);
                     self.finished.insert(thread, &turn);
@@ -1993,49 +2026,25 @@ fn not_loaded(thread: &str) -> String {
     format!("thread not loaded: {thread}")
 }
 
-/// The plugins whose tools work the screen and the browser of the machine
-/// Codex runs on, by the name before their marketplace.
-const DESKTOP_PLUGINS: [&str; 4] = ["computer-use", "unified-computer-use", "chrome", "browser"];
-
-/// The MCP server the desktop app's Computer Use runs in, the browser's
-/// tools included.
-const DESKTOP_SERVER: &str = "node_repl";
-
-/// The hands of a login's own configuration that work the screen and the
-/// browser of the machine it runs on: its Computer Use server, if it has
-/// one, and the plugins of `DESKTOP_PLUGINS`, as that configuration names
-/// them.
-pub fn desktop_hands(codex_home: &Path) -> Result<(Vec<String>, Vec<String>), String> {
-    let config = launch::read_config(codex_home)?;
-    let servers = config
-        .get("mcp_servers")
-        .and_then(toml::Value::as_table)
-        .filter(|servers| servers.contains_key(DESKTOP_SERVER))
-        .map(|_| vec![DESKTOP_SERVER.to_string()])
-        .unwrap_or_default();
-    let plugins = config
-        .get("plugins")
-        .and_then(toml::Value::as_table)
-        .map(|plugins| {
-            plugins
-                .keys()
-                .filter(|name| DESKTOP_PLUGINS.contains(&name.split('@').next().unwrap_or_default()))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok((servers, plugins))
-}
-
-/// Removes the desktop tools when the user disables screen access for a
-/// colleague. Full assisted-login isolation is implemented in `assisted`.
-pub fn without_desktop(config: &mut Value, servers: &[String], plugins: &[String]) {
-    for name in servers {
-        config["mcp_servers"][name] = json!({ "enabled": false });
+/// A managed Windows conversation uses the live desktop grant instead of a
+/// second direct desktop runtime. Unrelated user-defined REPLs are untouched.
+pub fn gated_desktop(home: &Path, config: &mut Value) -> Result<(), String> {
+    let current = launch::read_config(home)?;
+    if current.get("mcp_servers").and_then(|s| s.get("node_repl")).and_then(|s| s.get("env")).is_some_and(|env| {
+        env.get("SKY_CUA_NATIVE_PIPE").is_some()
+            || env.get("SKY_CUA_NATIVE_PIPE_DIRECTORY").is_some()
+            || env
+                .get("NODE_REPL_TRUSTED_SERVICES")
+                .and_then(toml::Value::as_str)
+                .and_then(|value| serde_json::from_str::<Value>(value).ok())
+                .is_some_and(|v| v["sky"] == "@oai/sky/service")
+    }) {
+        config["mcp_servers"]["node_repl"] = json!({"enabled":false});
     }
-    for name in plugins {
-        config["plugins"][name] = json!({ "enabled": false });
+    for name in ["computer-use@openai-bundled", "unified-computer-use@openai-bundled"] {
+        config["plugins"][name] = json!({"enabled":false});
     }
+    Ok(())
 }
 
 /// The settings that give a thread the World's tools, `tools`, in place of

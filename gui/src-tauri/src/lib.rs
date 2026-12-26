@@ -121,9 +121,11 @@ mod titlebar;
 #[cfg(all(unix, desktop))]
 mod unix_instance;
 
+mod computer_use;
 #[cfg(desktop)]
 mod conversation_checks;
 mod conversation_files;
+mod conversation_usage;
 mod conversation_watch;
 mod replica;
 mod replica_reads;
@@ -1298,6 +1300,8 @@ pub fn run() {
             watch_delivery::watch_delivery_resend,
             transcript::conversation_part,
             conversation_files::conversation_files,
+            conversation_usage::conversation_usage,
+            computer_use::conversation_desktop,
             conversation_preview,
             replica_reads::conversation_page,
             replica_reads::conversation_object,
@@ -1346,6 +1350,7 @@ pub fn run() {
             thumbnail,
             thumbnail_attachment,
             fetch_attachment,
+            binary_reading::read_attachment_media,
             line_reading::lines_open,
             line_reading::lines_read,
             line_reading::lines_find,

@@ -48,7 +48,7 @@ export function freeName(collab: Collab, kind: PresetKind): string {
 }
 
 /** A new preset of `kind`, in `codex` where there is one: a scout quick and
- *  many at once, without the screen. */
+ *  many at once. */
 export function fresh(collab: Collab, kind: PresetKind, codex: CalleeLogin | null): Callee {
   const scout = kind === "scout";
   const model = codex?.models.find((one) => one.is_default) ?? codex?.models[0];
@@ -59,7 +59,7 @@ export function fresh(collab: Collab, kind: PresetKind, codex: CalleeLogin | nul
     login: codex?.login ?? { machine: "", agent: "codex", home: null },
     model: null,
     effort: quick ? SCOUT_EFFORT : null,
-    screen: !scout,
+    screen: true,
     ...(scout ? { at_once: { most: SCOUT_AT_ONCE } } : {}),
     preset: { kind },
   };
