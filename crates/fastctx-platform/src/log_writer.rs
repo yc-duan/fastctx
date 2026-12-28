@@ -26,6 +26,7 @@ enum Message {
 
 pub struct LogWriter {
     sender: SyncSender<Message>,
+    worker: std::thread::ThreadId,
     recent: Arc<Mutex<VecDeque<String>>>,
     dropped: Arc<AtomicU64>,
     /// Lines handed over and not yet written.
@@ -45,7 +46,7 @@ impl LogWriter {
         let waiting = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let written = waiting.clone();
         let named = name.to_string();
-        std::thread::Builder::new().name(named.clone()).spawn(move || {
+        let worker = std::thread::Builder::new().name(named.clone()).spawn(move || {
             crate::roles::set(crate::roles::Role::Blocking);
             let mut failing = false;
             while let Ok(message) = receiver.recv() {
@@ -71,6 +72,7 @@ impl LogWriter {
         })?;
         Ok(Self {
             sender,
+            worker: worker.thread().id(),
             recent: Arc::new(Mutex::new(VecDeque::with_capacity(RECENT))),
             dropped,
             waiting,
@@ -80,8 +82,10 @@ impl LogWriter {
 
     /// Hands `line`, ending in a newline, over to be written.
     pub fn line(&self, line: String) {
-        {
-            let mut recent = self.recent.lock();
+        // A panic hook can run while this thread owns the tail. Skip the
+        // in-memory copy under contention, not the line for the log file.
+        let recent = if std::thread::panicking() { self.recent.try_lock() } else { Some(self.recent.lock()) };
+        if let Some(mut recent) = recent {
             if recent.len() == RECENT {
                 recent.pop_front();
             }
@@ -107,6 +111,10 @@ impl LogWriter {
     /// Waits at most `within` for every line handed over so far to be
     /// written; whether they were.
     pub fn flush(&self, within: Duration) -> bool {
+        // A fault in the writer itself cannot be flushed until the hook returns.
+        if std::thread::current().id() == self.worker {
+            return false;
+        }
         let until = Instant::now() + within;
         let (done, written) = mpsc::channel();
         let mut message = Message::Flush(done);
