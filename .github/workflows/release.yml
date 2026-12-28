@@ -91,6 +91,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - run: python scripts/check-release-inputs.py "$EARLIER_RELEASE"
       - run: python scripts/check-sync-inventory.py
       - run: python scripts/check-sync-dependencies.py
       - run: python scripts/check-sync-wire.py
