@@ -19,13 +19,19 @@ impl Bodies {
         self.0.lock().get(&(id.clone(), name.into())).is_some_and(|body| !body.text.is_empty())
     }
 
+    pub(crate) fn has_source(&self, id: &ResidentId, name: &str, source: &str) -> bool {
+        self.0.lock().get(&(id.clone(), name.into())).is_some_and(|body| body.source == source)
+    }
+
     pub(crate) fn remove(&self, id: &ResidentId) {
         self.0.lock().retain(|(resident, _), _| resident != id);
         self.1.remove(id);
     }
 
     pub(crate) fn confirm_directory(&self, id: &ResidentId, name: &str, revision: u64, hash: &str) {
-        if let Some((text, _)) = self.with_fact(id, name, hash) {
+        if !self.1.confirmed(id, name, revision)
+            && let Some((text, _)) = self.with_fact(id, name, hash)
+        {
             self.1.confirm(id, name, revision, &text);
         }
     }
@@ -37,8 +43,14 @@ impl Bodies {
     /// (`with_fact`) finds both or neither of a revision.
     pub(super) fn put_with_fact(&self, id: &ResidentId, name: &str, source: &str, text: &str, fact: &str) {
         let mut bodies = self.0.lock();
-        bodies.insert((id.clone(), name.into()), Body { source: source.into(), text: text.into() });
-        bodies.insert((id.clone(), format!("{name}-fact")), Body { source: source.into(), text: fact.into() });
+        let body_key = (id.clone(), name.to_owned());
+        let fact_key = (id.clone(), format!("{name}-fact"));
+        if bodies.get(&body_key).is_none_or(|body| body.source != source || body.text != text) {
+            bodies.insert(body_key, Body { source: source.into(), text: text.into() });
+        }
+        if bodies.get(&fact_key).is_none_or(|body| body.source != source || body.text != fact) {
+            bodies.insert(fact_key, Body { source: source.into(), text: fact.into() });
+        }
     }
     /// A block's body and what it says changed, as kept for `source`.
     pub(super) fn with_fact(&self, id: &ResidentId, name: &str, source: &str) -> Option<(String, String)> {

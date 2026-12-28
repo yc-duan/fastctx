@@ -43,21 +43,8 @@ async fn collect(node: Arc<Node>, link: Arc<Link>, transfer: Transfer, mut strea
         return Err("the job header is too large".into());
     }
     let header: Header = serde_json::from_slice(&bytes(&mut stream, size).await?).map_err(|e| e.to_string())?;
-    let job = &header.job;
+    validate(&node, &link, &transfer, &header)?;
     let capture = &transfer.capture;
-    if !transfer.valid(&node, &link)
-        || job.id != capture.job
-        || job.started_at != capture.started
-        || !link.view().same(&job.machine, &transfer.sender.machine)
-        || job.end.as_ref().map(|end| end.at) != Some(capture.finished)
-        || job.call_id.as_deref() != Some(&capture.call)
-        || job.output_ended_at.is_none()
-        || job.owner.resident().is_none_or(|a| a.resident != capture.resident || !node.is_me(&a.machine))
-        || job.stderr.is_some() != header.stderr.is_some()
-        || job.on.as_ref().is_some_and(|on| !on.state.is_empty())
-    {
-        return Err("job header does not match the accepted terminal facts".into());
-    }
     let header = Arc::new(header);
     let (opening, request, details) = (node.clone(), transfer.clone(), header.clone());
     let mut store = blocking(move || Archive::open(&opening, &request, &details)).await?;
@@ -94,5 +81,28 @@ async fn collect(node: Arc<Node>, link: Arc<Link>, transfer: Transfer, mut strea
     if !transfer.valid(&node, &link) {
         return Err("output access was withdrawn".into());
     }
-    stream.say(&receipt).await
+    stream.say(&receipt).await?;
+    // Keep both directions alive until the sender reads the receipt.
+    // The control reply also ends this feed, after the sender commits.
+    let _ = tokio::time::timeout(WAIT, stream.closed()).await;
+    Ok(())
+}
+
+pub(super) fn validate(node: &Node, link: &Link, transfer: &Transfer, header: &Header) -> Result<(), String> {
+    let job = &header.job;
+    let capture = &transfer.capture;
+    if !transfer.valid(node, link)
+        || job.id != capture.job
+        || job.started_at != capture.started
+        || !link.view().same(&job.machine, &transfer.sender.machine)
+        || job.end.as_ref().map(|end| end.at) != Some(capture.finished)
+        || job.call_id.as_deref() != Some(&capture.call)
+        || job.output_ended_at.is_none()
+        || job.owner.resident().is_none_or(|a| a.resident != capture.resident || !node.is_me(&a.machine))
+        || job.stderr.is_some() != header.stderr.is_some()
+        || job.on.as_ref().is_some_and(|on| !on.state.is_empty())
+    {
+        return Err("job header does not match the accepted terminal facts".into());
+    }
+    Ok(())
 }

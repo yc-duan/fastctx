@@ -2158,6 +2158,9 @@ function liveTalk(address: Address): DeskTalk {
   const ownHistory = sideHistory(address, historyWas.town);
   const here = world?.here ?? null;
   const conversation = new Conversation();
+  if (known?.now?.turn && presenceOf(world, address) === null) {
+    conversation.listedTurn(known.now.turn, known.now.since);
+  }
   // The agent by its name, or, not yet listed, its resident's id.
   conversation.thoughtWords = !/^codex/i.test(someone.agent);
   // A conversation just begun here opens with its first words on their way.
@@ -2498,6 +2501,10 @@ function liveTalk(address: Address): DeskTalk {
         const known = residentAt(now, address);
         reading.recheck?.(known ? lookRevision(now, address.machine) : null);
         const who = someoneOf(now, address);
+        // A fresh watch outranks the directory. If it broke after saying
+        // idle, its stale idle report must not hide a newly listed turn.
+        if (!left && known?.now?.turn && presenceOf(now, address) === null
+          && conversation.listedTurn(known.now.turn, known.now.since)) page.update();
         if (
           !left &&
           !nowTold &&

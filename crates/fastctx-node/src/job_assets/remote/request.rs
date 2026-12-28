@@ -8,7 +8,7 @@ use fastctx_types::{
     remote::{RemoteCall, RemoteReply},
 };
 
-pub(super) async fn collect(node: &Arc<Node>, transfer: &Transfer) -> bool {
+pub(super) async fn collect(node: &Arc<Node>, transfer: &Transfer, retry: bool) -> bool {
     let from = &transfer.sender;
     let who = &from.account;
     let Some(link) = node.link_of(&who.hub) else { return false };
@@ -36,9 +36,18 @@ pub(super) async fn collect(node: &Arc<Node>, transfer: &Transfer) -> bool {
     if !transfer.valid(node, &link) {
         return false;
     }
-    let call = RemoteCall::CollectOutput { capture: Box::new(transfer.capture.clone()) };
-    let feed = super::receive::feed(node.clone(), link.clone(), transfer.clone());
-    let result = link.call_with_stream(&name, &who.account, Purpose::Hands, call, feed).await;
+    let compact =
+        if facts.compact_jobs { super::compact::collect(node, &link, &name, transfer, retry).await } else { None };
+    let result = match compact {
+        Some(result) => result,
+        None if transfer.valid(node, &link) => {
+            let call = RemoteCall::CollectOutput { capture: Box::new(transfer.capture.clone()), step: None };
+            let feed = super::receive::feed(node.clone(), link.clone(), transfer.clone());
+            fastctx_platform::readings::counter("jobs.output.streamed").add(1);
+            link.call_with_stream(&name, &who.account, Purpose::Hands, call, feed).await
+        }
+        None => return false,
+    };
     let failure = match result {
         Ok(Ok(RemoteReply::Set)) => None,
         Ok(Ok(_)) => Some("unexpected collection reply".into()),

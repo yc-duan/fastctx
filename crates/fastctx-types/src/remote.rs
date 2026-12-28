@@ -186,10 +186,12 @@ pub enum RemoteCall {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<crate::attachments::Attachment>,
     },
-    /// Collect an ended capture into its owner's conversation. Offsets
-    /// and the durable receipt travel on the same data connection.
+    /// Collect an ended capture into its owner's conversation. With no
+    /// step, offsets, bytes and the receipt share a resumable data stream.
     CollectOutput {
         capture: Box<crate::run::Capture>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<crate::run::OutputStep>,
     },
     /// Hand over, on this call's data connection, the standard output of
     /// the `on` job `job`, which went straight on to the calling machine
@@ -925,6 +927,12 @@ impl RemoteCall {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "reply")]
 pub enum RemoteReply {
+    /// No header means that this capture needs its regular data stream.
+    /// A header without bytes answers a reader that holds the full output.
+    ShortOutput {
+        job: Option<Box<crate::run::JobRecord>>,
+        data: Option<String>,
+    },
     Desktop(Box<crate::desktop::Answer>),
     WorkingCopy {
         location: crate::placement::Location,
@@ -1222,6 +1230,7 @@ impl RemoteReply {
         use crate::sync::transfer::Purpose;
         match self {
             Self::Desktop(_) => Some(Purpose::ExecutionControl),
+            Self::ShortOutput { .. } => Some(Purpose::AssetSync),
             Self::Media { .. } => Some(Purpose::Observation),
             Self::Storage { .. } => Some(Purpose::AssetSync),
             Self::GoalReviewed { .. } => Some(Purpose::ExecutionControl),

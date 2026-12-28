@@ -53,6 +53,10 @@ impl Delivered {
         self.0.lock().retain(|(resident, _), _| resident != id);
     }
 
+    pub fn confirmed(&self, id: &ResidentId, name: &str, revision: u64) -> bool {
+        self.0.lock().get(&(id.clone(), name.to_owned())).is_some_and(|basis| basis.revision >= revision)
+    }
+
     pub fn confirm(&self, id: &ResidentId, name: &str, revision: u64, text: &str) {
         let key = (id.clone(), name.to_owned());
         if self.0.lock().get(&key).is_some_and(|b| b.revision >= revision) {

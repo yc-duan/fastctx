@@ -363,19 +363,16 @@ fn record(
 /// Called with `starting` held, after the job record is durable and before
 /// its supervisor starts. The dispatch gate orders registration and cancellation
 /// independently of other jobs. The incoming identity commits before execution.
-pub(crate) fn register(node: &Arc<Node>, path: &Path, dispatch: &NoticeId) -> Result<(), Failure> {
+pub(crate) fn register(node: &Arc<Node>, path: &Path, dispatch: &NoticeId, debt: Option<&[u8]>) -> Result<(), Failure> {
     let result = (|| -> io::Result<bool> {
         let mut record = fastctx_hands::run::record::read(path)?;
         let owner = record.owner.resident().ok_or_else(|| io::Error::other("a dispatch needs a resident"))?;
         let scope = record.account.clone().ok_or_else(|| io::Error::other("a dispatch needs its account"))?;
         let incoming = incoming_path(node, owner, dispatch)?;
-        if read::<Incoming>(&incoming)?.is_some() {
-            return Err(io::Error::other(
-                "this dispatch was already accepted; its previous execution was not repeated",
-            ));
-        }
-        items::create(&incoming, &serde_json::to_vec(&Incoming { job: record.id.clone(), scope: scope.clone() })?)?;
-        crate::job_metadata::put_raw(&path.with_extension("run-request"), dispatch.as_str().as_bytes())?;
+        let metadata = crate::job_metadata::Job::of(path, &record)?;
+        metadata.newly_reserved()?;
+        let body = serde_json::to_vec(&Incoming { job: record.id.clone(), scope: scope.clone() })?;
+        metadata.accept_dispatch(&incoming, &body, dispatch, debt)?;
         if let Some(cancelled) = read::<HubAccount>(&incoming.with_extension("stopped"))? {
             if cancelled != scope {
                 return Err(io::Error::other("the dispatch cancellation belongs to another account"));

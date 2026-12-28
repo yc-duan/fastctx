@@ -760,6 +760,8 @@ pub fn facts(node: &Node) -> MachineFacts {
         collaboration_tree: true,
         collaboration_watch: true,
         timeline_reads: true,
+        control_reads: true,
+        compact_jobs: true,
         file_changes: true,
         timeline_usage: true,
         computer_use: true,
@@ -948,16 +950,19 @@ impl fastctx_net::link::Node for Handler {
                 let from = caller.machine.clone();
                 let acting = Acting::one(hub.clone(), caller.account.clone());
                 let machine = node.machine();
-                if matches!(
-                    &call,
-                    RemoteCall::Thumbnail { .. }
-                        | RemoteCall::AttachmentThumbnail { .. }
-                        | RemoteCall::Lines {
+                // Older callers use a disposable stream for cancellation.
+                // Current viewers cancel these bounded reads on the call itself.
+                if (stream.is_some()
+                    && matches!(&call, RemoteCall::Thumbnail { .. } | RemoteCall::AttachmentThumbnail { .. }))
+                    || matches!(
+                        &call,
+                        RemoteCall::Lines {
                             request: fastctx_types::lines::Request::Find { .. }
                                 | fastctx_types::lines::Request::Changed { .. }
                                 | fastctx_types::lines::Request::Close { .. }
                         }
-                ) {
+                    )
+                {
                     let mut stream =
                         stream.ok_or_else(|| Failure::new("a cancellable read requires its data connection"))?;
                     let reading = async {
@@ -1040,14 +1045,18 @@ impl fastctx_net::link::Node for Handler {
                                 None => Address { machine: from, resident },
                             };
                             let account = HubAccount { hub: hub.clone(), account: caller.account.clone() };
-                            crate::retention::received_from(
-                                &node,
-                                &owner,
-                                &delivery,
-                                origin.as_ref(),
-                                through_exit,
-                                Some(&account),
-                            )
+                            let receiving = node.clone();
+                            fastctx_platform::task::blocking(move || {
+                                crate::retention::received_from(
+                                    &receiving,
+                                    &owner,
+                                    &delivery,
+                                    origin.as_ref(),
+                                    through_exit,
+                                    Some(&account),
+                                )
+                            })
+                            .await
                             .map_err(|error| Failure::new(format!("recording job delivery: {error}")))?;
                             Ok(RemoteReply::Set)
                         } else {
@@ -1081,7 +1090,14 @@ impl fastctx_net::link::Node for Handler {
                             .map(|(taken, following)| RemoteReply::OnReceipt { taken, following })
                             .map_err(|error| Failure::new(format!("reading the on receipt: {error}")))
                     }
-                    RemoteCall::CollectOutput { capture } => {
+                    RemoteCall::CollectOutput { capture, step } => {
+                        if let Some(step) = step {
+                            if stream.is_some() {
+                                return Err(Failure::not_run("a compact output request cannot carry a stream"));
+                            }
+                            return crate::job_assets::remote::serve_compact(&node, &asker, &caller, *capture, step)
+                                .await;
+                        }
                         let stream = stream.ok_or_else(|| Failure::not_run("job output needs a data connection"))?;
                         crate::job_assets::remote::serve(&node, &asker, &caller, *capture, stream).await?;
                         Ok(RemoteReply::Set)
@@ -1189,15 +1205,17 @@ impl fastctx_net::link::Node for Handler {
                     }
                     RemoteCall::Timeline { request } => {
                         let admitted = RemoteCall::Timeline { request: request.clone() };
-                        let mut stream =
-                            stream.ok_or_else(|| Failure::new("a timeline read requires its data connection"))?;
                         let reading =
                             crate::timeline::api::checked(&node, crate::timeline::api::served(&node, request), || {
                                 crate::admission::admit(&node, &link, &caller, &admitted).map(|_| ())
                             });
-                        tokio::select! {
-                            result = reading => result.map(RemoteReply::Timeline),
-                            () = stream.closed() => Err(Failure::new("the timeline reader disconnected")),
+                        if let Some(mut stream) = stream {
+                            tokio::select! {
+                                result = reading => result.map(RemoteReply::Timeline),
+                                () = stream.closed() => Err(Failure::new("the timeline reader disconnected")),
+                            }
+                        } else {
+                            reading.await.map(RemoteReply::Timeline)
                         }
                     }
                     RemoteCall::Agents => crate::agents::here(&node)
@@ -1718,6 +1736,7 @@ impl fastctx_net::link::Node for Handler {
                 }
                 _ => identity.id.clone(),
             };
+            let mut recorded = false;
             let result = async {
                 match letter {
                     Letter::ControlResult { request, result } => {
@@ -1730,7 +1749,9 @@ impl fastctx_net::link::Node for Handler {
                     Letter::Fragment { .. } => unreachable!("nested fragments are rejected"),
                     Letter::JobFacts { to, update } => {
                         let sender = crate::job_assets::remote::Sender::of(&node, &hub, &caller);
-                        crate::run_facts::receive(&node, to, *update, sender).await?;
+                        let stamp = handoff.stamp(received.as_ref());
+                        crate::run_facts::receive(&node, to, *update, sender, stamp).await?;
+                        recorded = true;
                         Ok(Ok(()))
                     }
                     Letter::Notice { to, notice } => {
@@ -1800,7 +1821,9 @@ impl fastctx_net::link::Node for Handler {
             }
             .await;
             if matches!(result, Ok(Ok(()))) {
-                handoff.finish(received.as_ref()).await?;
+                if !recorded {
+                    handoff.finish(received.as_ref()).await?;
+                }
                 if let Some(completion) = completion {
                     completion.finish()?;
                 }

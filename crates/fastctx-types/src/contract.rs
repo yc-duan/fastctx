@@ -352,7 +352,14 @@ impl RemoteCall {
             | Self::ReadLines { .. }
             | Self::ReadLineNotes { .. }
             | Self::CopyFetch { .. } => Contract::READ,
-            Self::CollectOutput { .. } => Contract { max_request_bytes: 32 * 1024, ..Contract::TRANSFER },
+            Self::CollectOutput { step, .. } => Contract {
+                max_request_bytes: 32 * 1024,
+                ..match step {
+                    Some(crate::run::OutputStep::Read { .. }) => Contract::QUERY,
+                    Some(crate::run::OutputStep::Confirm) => Contract::CHANGE,
+                    None => Contract::TRANSFER,
+                }
+            },
             Self::StoreUpload { .. } | Self::Place { .. } | Self::Upload { .. } | Self::CopyReceive { .. } => {
                 Contract::TRANSFER
             }

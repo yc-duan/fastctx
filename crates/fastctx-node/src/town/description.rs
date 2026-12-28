@@ -36,6 +36,10 @@ pub(crate) fn path(world: &fastctx_types::layout::WorldDir, town: &TownName) -> 
 type Written = HashMap<PathBuf, (jiff::Timestamp, u32)>;
 static WRITTEN: LazyLock<fastctx_platform::sync::Mutex<Written>> = LazyLock::new(Default::default);
 
+// Serialize publication, intake and removal only for the affected working copy.
+pub(super) static PUBLICATIONS: LazyLock<crate::record_gates::Gates> =
+    LazyLock::new(|| crate::record_gates::Gates::new(fastctx_platform::doing::Rank::RECORDS, "project description"));
+
 /// Writes the description file of `town` from `record`, of the project
 /// opened as `opened` says, when it says otherwise; written empty for a
 /// record without one, so that it can be written.
@@ -61,8 +65,13 @@ fn publish(
     text: &str,
 ) -> std::io::Result<Vec<PathBuf>> {
     let file = path(world, town);
-    let mut written = WRITTEN.lock();
+    let gate = PUBLICATIONS.get(&file);
+    let _publication = gate.lock();
     if !kept_here(world, town) {
+        return Ok(Vec::new());
+    }
+    let last = WRITTEN.lock().get(&file).copied();
+    if last == Some((opened, version)) && super::description_intake::published(&file, opened, version, text) {
         return Ok(Vec::new());
     }
     // Read of a project since gone from here, another now kept under its
@@ -72,7 +81,7 @@ fn publish(
     }
     // A later version of the same project was written already: an older
     // one read before it is not put back, though the file be gone meanwhile.
-    if written.get(&file).is_some_and(|last| last.0 == opened && last.1 > version) {
+    if last.is_some_and(|last| last.0 == opened && last.1 > version) {
         return Ok(Vec::new());
     }
     // What another program wrote there and is not taken in yet is not
@@ -82,7 +91,7 @@ fn publish(
         return Ok(kept);
     };
     kept.extend(super::description_intake::write(world, &file, opened, version, text, &current)?);
-    written.insert(file, (opened, version));
+    WRITTEN.lock().insert(file, (opened, version));
     Ok(kept)
 }
 
@@ -96,7 +105,8 @@ pub(super) fn put_back(
     read: &[u8],
 ) -> std::io::Result<Option<PathBuf>> {
     let file = path(world, town);
-    let mut written = WRITTEN.lock();
+    let gate = PUBLICATIONS.get(&file);
+    let _publication = gate.lock();
     if !kept_here(world, town) {
         return Ok(None);
     }
@@ -107,7 +117,7 @@ pub(super) fn put_back(
     }
     let Some((record, opened)) = super::read::current(world, town)? else { return Ok(None) };
     let kept = super::description_intake::write(world, &file, opened.at, record.version, &record.description, read)?;
-    written.insert(file, (opened.at, record.version));
+    WRITTEN.lock().insert(file, (opened.at, record.version));
     Ok(kept)
 }
 
@@ -120,7 +130,8 @@ pub(super) fn put_back(
 /// nothing is removed.
 fn let_go(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
     let file = path(world, town);
-    let mut written = WRITTEN.lock();
+    let gate = PUBLICATIONS.get(&file);
+    let _publication = gate.lock();
     match fastctx_platform::disk::metadata(world.town(town).ledger().join("project")) {
         Ok(_) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -136,7 +147,7 @@ fn let_go(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::
     {
         return Ok(());
     }
-    written.remove(&file);
+    WRITTEN.lock().remove(&file);
     super::description_intake::forget(&file);
     remove_file(&file)
 }
@@ -146,8 +157,9 @@ fn let_go(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::
 /// ends before it is removed, and one after writes nothing.
 pub(crate) fn forget(world: &fastctx_types::layout::WorldDir, town: &TownName) -> std::io::Result<()> {
     let file = path(world, town);
-    let mut written = WRITTEN.lock();
-    written.remove(&file);
+    let gate = PUBLICATIONS.get(&file);
+    let _publication = gate.lock();
+    WRITTEN.lock().remove(&file);
     super::description_intake::forget(&file);
     remove_file(&file)
 }

@@ -166,8 +166,9 @@ pub(super) async fn answer(inner: Arc<Inner>, replier: Replier, message: Envelop
             return;
         }
         use super::answer_pack::Reply;
-        let prepared = if held.packed_reply && result.is_ok() {
-            match inner.blocking(move || Reply::prepare(result)).await {
+        let packing = held.packed_reply;
+        let prepared = if super::answer_pack::prepare_off_line(&result, packing) {
+            match inner.blocking(move || Reply::prepare(result, packing)).await {
                 Ok(reply) => reply,
                 Err(e) => Reply::Plain(Box::new(Err(Failure::new(format!("preparing the answer: {e}"))))),
             }

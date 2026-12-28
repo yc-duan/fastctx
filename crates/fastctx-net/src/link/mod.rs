@@ -31,6 +31,7 @@ mod changes;
 mod clock;
 mod collab;
 mod conversation_history;
+mod declarations;
 mod direct;
 mod heartbeat;
 mod history_api;
@@ -377,6 +378,7 @@ pub(crate) enum Replier {
 }
 
 pub(crate) struct Inner {
+    declarations: declarations::Declarations,
     /// This link itself, for what it starts that outlives a call.
     this: Weak<Inner>,
     dir: NetDir,
@@ -601,6 +603,7 @@ impl Link {
         let (status, _) = watch::channel(Status::Connecting { since: Timestamp::now(), last_error: None });
         let receiving = dir.path().display().to_string();
         let inner = Arc::new_cyclic(|this| Inner {
+            declarations: declarations::Declarations::default(),
             this: this.clone(),
             dir,
             addresses: Mutex::new(membership.addresses.clone()),

@@ -27,7 +27,7 @@ mod worker;
 
 pub(crate) use bridge::tool;
 pub(crate) use cache::{Libraries, follow};
-pub(crate) use context::{automatic, note, prepare, project, search};
+pub(crate) use context::{automatic, directory_text, note, prepare, project, search};
 pub(crate) use organize::instructions;
 pub(crate) use source::{authored_input, served};
 pub(crate) use upgrade::schema as heading_schema;

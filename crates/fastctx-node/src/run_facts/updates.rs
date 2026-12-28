@@ -65,13 +65,21 @@ pub(crate) fn job(node: &Node, record_path: &Path) -> io::Result<()> {
     emit(node, record_path, before)
 }
 
+/// Projections can be reconstructed from the job and its journal. The
+/// book settles its own database before releasing those sources. Neither
+/// projection authorizes sending a letter or discarding its evidence.
+pub(crate) fn observe(node: &Node, record_path: &Path) {
+    let project = || {
+        super::step_view::report(node, super::step_view::refresh(record_path));
+        if let Err(error) = crate::activity_book::observe(node, record_path) {
+            node.log.line(format_args!("recording activity for {}: {error}", record_path.display()));
+        }
+    };
+    if node.earlier.waits_for_disk("job_facts") { project() } else { fastctx_storage::unwaited(project) }
+}
+
 fn emit(node: &Node, record_path: &Path, before: JobRecord) -> io::Result<()> {
-    super::step_view::report(node, super::step_view::refresh(record_path));
-    if let Err(error) = crate::activity_book::observe(node, record_path) {
-        // The journal remains pinned by the book cursor; its separate database
-        // must not prevent the job's owner from hearing progress or completion.
-        node.log.line(format_args!("recording activity for job {}: {error}", before.id));
-    }
+    observe(node, record_path);
     if before.call_id.is_none() || before.owner.resident().is_none() {
         return Ok(());
     }
@@ -104,7 +112,11 @@ fn emit(node: &Node, record_path: &Path, before: JobRecord) -> io::Result<()> {
         emitted.sql_members = true;
         emitted.metadata_sent = emitted.sequence > 0;
         emitted.journal_version = 1;
-        metadata.put("facts-state", &emitted)?;
+        // A new job's first frame always carries its state. Commit
+        // the new cursor with that frame, not in a separate transaction.
+        if emitted.state.is_some() {
+            metadata.put("facts-state", &emitted)?;
+        }
     }
     loop {
         let writes = super::read_since(record_path, &mut emitted.writes_offset)?;

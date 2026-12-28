@@ -36,17 +36,24 @@ pub struct FactView {
 }
 
 impl Answer {
-    pub async fn keep_facts(&mut self, mut client: Client) -> Result<(), fastctx_client::CallError> {
-        if let Some(view) = &mut self.facts {
-            view.facts.spans = view.regions.iter().map(|region| region.span.clone()).collect();
+    pub async fn keep_facts(
+        &mut self,
+        session: &crate::session::Session,
+        meta: Option<&serde_json::Value>,
+    ) -> Result<(), String> {
+        let Some(mut view) = self.facts.take() else { return Ok(()) };
+        let mut fresh;
+        let client = if let Some((client, _, _)) = &mut self.receipt {
             client
-                .call(Call::StoreRunFacts {
-                    resident: view.resident.clone(),
-                    call_id: view.call_id.clone(),
-                    facts: view.facts.clone(),
-                })
-                .await?;
-        }
+        } else {
+            fresh = session.client(meta).await?;
+            &mut fresh
+        };
+        view.facts.spans = view.regions.into_iter().map(|region| region.span).collect();
+        client
+            .call(Call::StoreRunFacts { resident: view.resident, call_id: view.call_id, facts: view.facts })
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 

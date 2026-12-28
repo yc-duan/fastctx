@@ -276,6 +276,7 @@ impl Session {
             },
         };
         let machine = fastctx_hands::run::preread::on_only(&command).ok().map(|(machine, _)| machine);
+        let mut connection = None;
         let reply = async {
             let mut client = self.client(meta).await.map_err(crate::run_failure::Failure::before_dispatch)?;
             let call = Call::Run {
@@ -302,7 +303,9 @@ impl Session {
             // The node records failures after accepting Run; the one-use host
             // proof must never be consumed again to record the same call.
             *sent = true;
-            client.call(call).await.map_err(crate::run_failure::Failure::from)
+            let reply = client.call(call).await.map_err(crate::run_failure::Failure::from)?;
+            connection = Some(client);
+            Ok::<_, crate::run_failure::Failure>(reply)
         }
         .await;
         let answering = match &reply {
@@ -310,34 +313,26 @@ impl Session {
             _ => None,
         };
         let mut answer = match reply {
-            Ok(Reply::Run(reply)) => {
+            Ok(Reply::Run(mut reply)) => {
                 let (content, regions) = fastctx_hands::run::present::projected(&reply, self.allowance(meta));
                 let call_id = meta
                     .and_then(|meta| meta.get("claudecode/toolUseId").or_else(|| meta.get("callId")))
                     .and_then(Value::as_str)
                     .filter(|id| !id.is_empty());
-                let facts = call_id.zip(reply.run.clone()).map(|(id, facts)| crate::answer::FactView {
+                let facts = call_id.zip(reply.run.take()).map(|(id, facts)| crate::answer::FactView {
                     resident: whereabouts.resident.clone(),
                     call_id: id.to_string(),
-                    facts,
                     regions,
                     full_output: fastctx_types::run_facts::OutputRef {
-                        policy: reply
-                            .run
-                            .as_ref()
-                            .and_then(|run| run.output.as_ref())
-                            .and_then(|output| output.policy.clone()),
-                        content: reply
-                            .run
-                            .as_ref()
-                            .and_then(|run| run.output.as_ref())
-                            .and_then(|output| output.content.clone()),
+                        policy: facts.output.as_ref().and_then(|output| output.policy.clone()),
+                        content: facts.output.as_ref().and_then(|output| output.content.clone()),
                         machine: reply.machine.clone(),
                         path: reply.output.log.clone(),
                         bytes: reply.output.bytes,
                         lines: reply.output.lines,
                         cut: false,
                     },
+                    facts,
                 });
                 Answer {
                     facts,
@@ -364,7 +359,7 @@ impl Session {
             Ok(other) => Answer::error(format!("=== run (the node answered something else: {other:?}) ===")),
             Err(error) => error.answer(machine.as_deref()),
         };
-        self.add_waiting_words_about(whereabouts, answering, &mut answer, meta).await;
+        self.add_waiting_words_about(whereabouts, answering, &mut answer, meta, connection).await;
         answer
     }
 
@@ -643,7 +638,7 @@ impl Session {
     /// it, ride along with its answer, each in a block of its own
     /// (`world-colleagues.md`, 话怎样送到居民眼前; `world-projects.md`).
     async fn add_waiting_words(&self, whereabouts: &Whereabouts, answer: &mut Answer, meta: Option<&Value>) {
-        self.add_waiting_words_about(whereabouts, None, answer, meta).await;
+        self.add_waiting_words_about(whereabouts, None, answer, meta, None).await;
     }
 
     /// What waits for the resident, added to an answer that itself tells of
@@ -654,15 +649,21 @@ impl Session {
         answering: Option<fastctx_types::JobId>,
         answer: &mut Answer,
         meta: Option<&Value>,
+        connection: Option<Client>,
     ) {
         let collect =
             Call::Collect { resident: whereabouts.resident.clone(), answering, subagent: whereabouts.subagent };
-        let mut client = match self.client(meta).await {
-            Ok(client) => client,
-            Err(error) => {
-                answer.follow(format!("=== words for you could not be read: {error} ==="));
-                return;
-            }
+        // The channel belongs to just this answer, from its command
+        // through collection and the post-stdout Taken receipt.
+        let mut client = match connection {
+            Some(client) => client,
+            None => match self.client(meta).await {
+                Ok(client) => client,
+                Err(error) => {
+                    answer.follow(format!("=== words for you could not be read: {error} ==="));
+                    return;
+                }
+            },
         };
         let collected = client.call(collect).await.map_err(|error| error.to_string());
         match collected {

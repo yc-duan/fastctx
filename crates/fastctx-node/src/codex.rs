@@ -222,6 +222,17 @@ impl Drop for Starting {
     }
 }
 
+/// Only these reports release a turn held for node handoff.
+fn ends_turn(event: &HostEvent) -> bool {
+    matches!(
+        event,
+        HostEvent::Happened {
+            event: SessionEvent { happened: fastctx_types::session::Happened::TurnEnded { .. }, .. },
+            ..
+        } | HostEvent::Gone { .. }
+    )
+}
+
 /// Whether a report is kept on disk until it is applied.
 fn durable(event: &HostEvent) -> bool {
     match event {
@@ -306,16 +317,14 @@ async fn drain_reports(node: &Arc<Node>, thread: &str, background: bool) {
                 return;
             }
         };
-        let event = selected.event.clone();
         let Some(id) = node.residents.resident_of_thread(thread) else {
             reports::failed(node, thread);
             return;
         };
         let result =
-            if selected.applied {
-                Ok(())
-            } else {
-                match event {
+            match selected.take() {
+                None => Ok(()),
+                Some(event) => match event {
                     HostEvent::Synchronized { .. } | HostEvent::Sound { .. } => Ok(()),
                     HostEvent::Unloaded { .. } => {
                         if node.residents.about(&id).is_some_and(|(about, _)| {
@@ -373,7 +382,7 @@ async fn drain_reports(node: &Arc<Node>, thread: &str, background: bool) {
                         }
                         result
                     }
-                }
+                },
             };
         if let Err(error) = result {
             reports::failed(node, thread);
@@ -386,21 +395,14 @@ async fn drain_reports(node: &Arc<Node>, thread: &str, background: bool) {
             node.log.line(format_args!("acknowledging a report for {thread}: {error}"));
             return;
         }
-        let applied = selected.event;
-        if let HostEvent::Synchronized { done, .. } = &applied {
-            if let Some(answer) = done.lock().take() {
-                let _ = answer.send(Ok(()));
+        if let Some(receipt) = selected.receipt {
+            if let HostEvent::Synchronized { done, .. } = &*receipt {
+                if let Some(answer) = done.lock().take() {
+                    let _ = answer.send(Ok(()));
+                }
+                continue;
             }
-            continue;
-        }
-        node.codex.acknowledge(&applied);
-        if matches!(
-            &applied,
-            HostEvent::Happened {
-                event: SessionEvent { happened: fastctx_types::session::Happened::TurnEnded { .. }, .. },
-                ..
-            } | HostEvent::Gone { .. }
-        ) {
+            node.codex.acknowledge(&receipt);
             node.watchers.changed.tell(&id);
         }
         node.handoff.changed();

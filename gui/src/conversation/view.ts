@@ -1239,6 +1239,9 @@ export class ConversationView {
       user || (previous?.kind === "ended" && !this.context.words.turn(previous.end.how, previous.end.reason));
     const previous = this.blocks[index - 1];
     slot.element.classList.toggle("first", index === 0);
+    // An interrupted draft can still receive its final text after a steer.
+    // Only the actual tail, not the last mounted row, owns the live cursor.
+    if (block.kind === "prose") slot.element.classList.toggle("at-tail", index === this.blocks.length - 1);
     slot.element.classList.toggle("turn-start", index > 0 && begins(previous));
     const chat = this.context.nested ? undefined : this.conversation.chatPrevious(block.key);
     slot.element.classList.toggle("chat-first", chat === null);

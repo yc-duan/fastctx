@@ -24,14 +24,12 @@ struct Watched {
     forgetting: HashSet<PathBuf>,
 }
 
+pub(crate) fn watching(node: &Node, path: &Path) -> bool {
+    node.job_watches.0.lock().watching.contains(path)
+}
+
 /// Restores observation of jobs whose launching node has already exited.
-pub(crate) async fn restore(node: &Arc<Node>, path: &Path, record: &JobRecord) -> std::io::Result<()> {
-    if record.call_id.is_some() {
-        let (node, path) = (node.clone(), path.to_path_buf());
-        fastctx_platform::task::spawn_blocking(move || crate::run_facts::update_job(&node, &path))
-            .await
-            .map_err(std::io::Error::other)??;
-    }
+pub(crate) fn restore(node: &Arc<Node>, path: &Path, record: &JobRecord) -> std::io::Result<()> {
     if let Some(identity) = &record.supervisor {
         start(node, path, Some(identity.clone()));
     } else if let Some(program) = &record.program

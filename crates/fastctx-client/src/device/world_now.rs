@@ -14,7 +14,7 @@ use fastctx_net::directory::Member;
 use fastctx_net::ids::HubId;
 use fastctx_net::link::{Elsewhere, Link, Status};
 use fastctx_types::project::TownSummary;
-use fastctx_types::remote::{RemoteCall, RemoteReply};
+use fastctx_types::remote::RemoteReply;
 use fastctx_types::town::{MachineWho, WhoReply, WhoScope, WorldWho};
 use fastctx_types::world::{HubNodes, MachineFacts, Node as NodeView, NodesReply, WorldNow};
 use fastctx_types::{AccountName, Call, MachineName, ProjectCall, Reply};
@@ -288,8 +288,7 @@ impl Device {
             let before = kept.as_ref().map(|kept| kept.facts.clone());
             let (device, link, name, since) = (self.clone(), link.clone(), member.name.clone(), member.since);
             tokio::spawn(async move {
-                let purpose = fastctx_types::access::Purpose::Look;
-                let answer = match link.call(&name, &account, purpose, RemoteCall::Facts).await {
+                let answer = match link.declared(&name, &account).await {
                     Ok(Ok(RemoteReply::Facts(facts))) => Ok(facts),
                     Ok(Ok(_)) => Err("it answered something else".to_string()),
                     Ok(Err(failure)) => Err(failure.message),

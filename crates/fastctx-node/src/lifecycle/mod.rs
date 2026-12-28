@@ -5,6 +5,7 @@
 mod adapters;
 pub(crate) mod attached;
 pub(crate) mod cooldown;
+mod recent;
 pub(crate) mod refused;
 mod retention;
 pub(crate) mod retry;

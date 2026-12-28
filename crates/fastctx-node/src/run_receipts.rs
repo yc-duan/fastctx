@@ -42,44 +42,72 @@ pub(crate) fn prepare(node: &Node, resident: &ResidentId) -> io::Result<fastctx_
     crate::inbox::storage::initialize(&directory)?;
     Ok(directory)
 }
-pub(crate) fn remember(node: &Node, owner: &Address, reply: &RunReply) -> io::Result<()> {
+/// Pair the eventual Taken with the exact completed output. The owner
+/// of a cross-machine answer can persist this alongside its return route.
+pub(crate) struct Pair {
+    key: String,
+    receipt: Receipt,
+    pub bytes: usize,
+}
+
+impl Pair {
+    pub(crate) fn install(self, rows: &records::Rows<'_>) -> fastctx_storage::Result<()> {
+        rows.put_until(
+            "run-receipts",
+            &self.key,
+            &self.receipt,
+            Some(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(30 * 24)),
+        )
+    }
+}
+
+pub(crate) fn pair(node: &Node, owner: &Address, reply: &RunReply) -> io::Result<Option<Pair>> {
     if !node.is_me(&owner.machine) || matches!(reply.state, RunState::Running | RunState::Exited { .. }) {
-        return Ok(());
+        return Ok(None);
     }
     let id = crate::inbox::end_id(owner, &reply.machine, &reply.job, None);
     let mut ids = vec![id.clone()];
     if let Ok(identity) = crate::letters::Identity::at(node, &(&reply.machine).into(), id.as_str()) {
         ids.extend(identity.ids().cloned());
     }
-    let directory = prepare(node, &owner.resident)?;
-    let (key, receipt) = (key(&reply.machine, &reply.job), Receipt { output: reply.output.log.clone(), ids });
-    let bytes = fastctx_types::json_size(&receipt)?;
-    records::write_at(&directory, fastctx_storage::Priority::Normal, bytes, move |rows| {
-        rows.put_until(
-            "run-receipts",
-            &key,
-            &receipt,
-            Some(jiff::Timestamp::now() + jiff::SignedDuration::from_hours(30 * 24)),
-        )
-    })
+    prepare(node, &owner.resident)?;
+    let key = key(&reply.machine, &reply.job);
+    let receipt = Receipt { output: reply.output.log.clone(), ids };
+    let bytes = fastctx_types::json_size(&receipt)? + key.len();
+    Ok(Some(Pair { key, receipt, bytes }))
+}
+
+pub(crate) fn remember(node: &Node, owner: &Address, reply: &RunReply) -> io::Result<()> {
+    let Some(pair) = pair(node, owner, reply)? else { return Ok(()) };
+    let directory = node.world.conversation(&owner.resident);
+    records::write_at(&directory, fastctx_storage::Priority::Normal, pair.bytes, move |rows| pair.install(rows))
 }
 pub(crate) fn confirmed(node: &Node, owner: &Address, machine: &MachineName, delivery: &JobDelivery) -> io::Result<()> {
     if !node.is_me(&owner.machine) {
         return Ok(());
     }
     let directory = prepare(node, &owner.resident)?;
-    let (key, output) = (key(machine, &delivery.job), delivery.output.clone());
-    records::write_at(&directory, fastctx_storage::Priority::Interactive, 512, move |rows| {
-        let Some(receipt) = rows.get::<Receipt>("run-receipts", &key)? else { return Ok(()) };
-        if receipt.output != output {
-            return Err(fastctx_storage::Error::new("the run answer receipt refers to another output"));
-        }
-        for id in receipt.ids {
-            if !crate::inbox::storage::delivered(rows, id.as_str())? {
-                rows.put("delivery-receipts", id.as_str(), &crate::inbox::storage::Receipt::Answered)?;
-            }
-        }
-        rows.delete("run-receipts", &key)?;
-        Ok(())
+    let (machine, delivery) = (machine.clone(), delivery.clone());
+    records::write_at(&directory, fastctx_storage::Priority::Interactive, delivery.output.len() + 512, move |rows| {
+        confirm_in(rows, &machine, &delivery)
     })
+}
+
+pub(crate) fn confirm_in(
+    rows: &records::Rows<'_>,
+    machine: &MachineName,
+    delivery: &JobDelivery,
+) -> fastctx_storage::Result<()> {
+    let key = key(machine, &delivery.job);
+    let Some(receipt) = rows.get::<Receipt>("run-receipts", &key)? else { return Ok(()) };
+    if receipt.output != delivery.output {
+        return Err(fastctx_storage::Error::new("the run answer receipt refers to another output"));
+    }
+    for id in receipt.ids {
+        if !crate::inbox::storage::delivered(rows, id.as_str())? {
+            rows.put("delivery-receipts", id.as_str(), &crate::inbox::storage::Receipt::Answered)?;
+        }
+    }
+    rows.delete("run-receipts", &key)?;
+    Ok(())
 }

@@ -7,7 +7,7 @@ use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::{
@@ -21,15 +21,17 @@ pub(super) struct Original {
     pub size: u64,
 }
 
-pub(super) type Files = Arc<Mutex<HashMap<String, Arc<Original>>>>;
-type Handles = HashMap<String, Arc<Original>>;
+type Originals = Mutex<HashMap<String, Arc<Original>>>;
+pub(super) type Files = Arc<Originals>;
+// Neither a lingering connection nor an open handle owns a turn's files.
+type Handles = HashMap<String, Weak<Original>>;
 
 // Bound the encoded bodies still being written to official clients across
 // every conversation, not only files concurrently being prepared.
 static PAYLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 const MAX: u64 = 32 << 20;
 
-pub(super) async fn serve(listener: TcpListener, token: String, files: Files) {
+pub(super) async fn serve(listener: TcpListener, token: String, files: Weak<Originals>) {
     let mut peers = tokio::task::JoinSet::new();
     let auth = Arc::new(format!("Bearer {token}"));
     loop {
@@ -44,7 +46,7 @@ pub(super) async fn serve(listener: TcpListener, token: String, files: Files) {
     }
 }
 
-async fn connection(socket: TcpStream, auth: Arc<String>, files: Files) {
+async fn connection(socket: TcpStream, auth: Arc<String>, files: Weak<Originals>) {
     let check = move |req: &Request, response: Response| {
         if req.uri().path() == "/"
             && req.uri().query().is_none()
@@ -94,12 +96,12 @@ async fn connection(socket: TcpStream, auth: Arc<String>, files: Files) {
                     Some(json!({"sessionId":session,"environmentInfo":info()}))
                 }
                 "environment/info" if ready => Some(info()),
-                _ if ready => read(&files, &mut handles, method, args),
+                _ if ready => files.upgrade().and_then(|files| read(&files, &mut handles, method, args)),
                 _ => None,
             };
             result.map(|value| json!({"id":id,"result":value}).to_string())
         };
-        let body = answer.unwrap_or_else(|| {
+        let body = answer.filter(|_| !method.starts_with("fs/") || files.strong_count() > 0).unwrap_or_else(|| {
             json!({"id":id,"error":{"code":-32602,"message":"Only prepared media files can be read in this turn."}})
                 .to_string()
         });
@@ -138,7 +140,7 @@ fn read(files: &Files, handles: &mut Handles, method: &str, args: &Value) -> Opt
             if handles.contains_key(key) {
                 return None;
             }
-            handles.insert(key.to_string(), file);
+            handles.insert(key.to_string(), Arc::downgrade(&file));
             Some(json!({"handleId":key}))
         }
         _ => None,
@@ -147,14 +149,14 @@ fn read(files: &Files, handles: &mut Handles, method: &str, args: &Value) -> Opt
 
 /// Write aligned Base64 blocks into the final JSON buffer, avoiding a
 /// full-sized raw allocation and multiple copies of the encoded picture.
-async fn payload(files: &Files, handles: &Handles, method: &str, args: &Value, id: &Value) -> Option<String> {
+async fn payload(files: &Weak<Originals>, handles: &Handles, method: &str, args: &Value, id: &Value) -> Option<String> {
     let whole = method == "fs/readFile";
     let (file, offset, len) = if whole {
-        let file = files.lock().get(args["path"].as_str()?)?.clone();
+        let file = files.upgrade()?.lock().get(args["path"].as_str()?)?.clone();
         let n = file.size;
         (file, 0, n)
     } else {
-        let file = handles.get(args["handleId"].as_str()?)?.clone();
+        let file = handles.get(args["handleId"].as_str()?)?.upgrade()?;
         let start = args["offset"].as_u64()?;
         let n = args["len"].as_u64()?.min(1 << 20).min(file.size.checked_sub(start)?);
         (file, start, n)

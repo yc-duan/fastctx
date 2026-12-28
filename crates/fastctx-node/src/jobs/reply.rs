@@ -3,7 +3,7 @@
 use crate::Node;
 use fastctx_types::{
     ipc::Failure,
-    run::{JobRecord, RunReply, RunState},
+    run::{JobRecord, RunReply},
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -18,15 +18,14 @@ pub(super) async fn finish(
         reply.scratch = crate::scratch::jobs::locations(&path, &reply.machine)
             .map_err(|error| super::failure("reading scratch locations", error))?;
         if record.call_id.is_some() {
-            let mut facts = crate::run_facts::assemble(&reply, &path)
+            let facts = crate::run_facts::assemble(&reply, &path, &record)
                 .map_err(|error| super::failure("recording run facts", error))?;
-            if matches!(reply.state, RunState::Ended { .. }) && !facts.output.as_ref().is_some_and(|output| output.cut)
-            {
-                facts.output = None;
-            }
             reply.run = Some(Box::new(facts));
         }
         if let Some(owner) = record.owner.resident() {
+            if !node.is_me(&owner.machine) {
+                crate::attachment_files::job_picture::remember(owner, record.call_id.as_deref(), &reply);
+            }
             crate::run_receipts::remember(&node, owner, &reply)
                 .map_err(|error| super::failure("remembering the run answer", error))?;
         }

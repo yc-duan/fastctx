@@ -1314,6 +1314,7 @@ async fn start(
             None,
             false,
             None,
+            false,
         )
         .await?;
     let follower = registration.lock().take().expect("registered before spawn");

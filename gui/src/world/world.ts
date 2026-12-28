@@ -244,6 +244,8 @@ export interface MachineFacts {
   private_chats?: boolean;
   /** Answers bounded timeline queries. */
   timeline_reads?: boolean;
+  control_reads?: boolean;
+  compact_jobs?: boolean;
   control_letters?: boolean;
   run_stops?: boolean;
   node_lifetime?: {

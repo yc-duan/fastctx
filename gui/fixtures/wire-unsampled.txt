@@ -33,6 +33,8 @@ Looked.newer sent: update::Looked.newer, the releases newer than the one running
 Looked.releases sent: update::Looked.releases, GitHub's list of releases
 Looked.stable sent: update::Looked.stable, the latest stable release read
 Looked.why sent: update::Looked.why, why the last look failed
+MachineFacts.control_reads sent: world::MachineFacts.control_reads, a node that accepts cancellable reads on a shared connection
+MachineFacts.compact_jobs sent: world::MachineFacts.compact_jobs, a node that accepts bounded job outputs and receipts on the control channel
 MachineFacts.form sent: world::MachineFacts.form, the kind of device
 MachineFacts.timeline_reads sent: world::MachineFacts.timeline_reads, a node that reads timelines a page at a time
 MachineLogAction[machine_updates].relays sent: machine_log::Action::MachineUpdates.relays, where the relaying of packages changed

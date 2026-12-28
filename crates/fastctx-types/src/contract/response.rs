@@ -24,6 +24,7 @@ impl RemoteCall {
             }
             | Self::DesktopWork { operation: crate::desktop::Operation::Setup, .. } => Response::Answer,
             Self::Desktop { .. } | Self::DesktopWork { .. } => Response::Submit,
+            Self::CollectOutput { step: Some(_), .. } => Response::Answer,
             Self::AgentActivity { .. }
             | Self::AgentCalls { .. }
             | Self::AgentLogins
@@ -99,7 +100,7 @@ impl RemoteCall {
             Self::CopyFetch { .. }
             | Self::CopyReceive { .. }
             | Self::CopySend { .. }
-            | Self::CollectOutput { .. }
+            | Self::CollectOutput { step: None, .. }
             | Self::Follow { .. }
             | Self::McpServe { .. }
             | Self::BackgroundTask { .. }

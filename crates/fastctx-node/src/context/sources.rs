@@ -13,6 +13,23 @@ static SOURCES: std::sync::LazyLock<crate::record_gates::Gates> = std::sync::Laz
     crate::record_gates::Gates::new(fastctx_platform::doing::Rank::EMITTING, "local context source")
 });
 
+mod answer;
+
+pub(crate) fn for_answer(node: &Node, id: &ResidentId) -> io::Result<(Vec<String>, Receipt)> {
+    let gate = SOURCES.get(node.world.conversation(id).path());
+    let _refreshing = gate.lock();
+    let (about, town) = node.residents.about(id).ok_or_else(|| io::Error::other(words::UNKNOWN))?;
+    let town = town.as_ref();
+    if node.earlier.collect_held()
+        && let Some(collected) = answer::unchanged(node, &about, town)?
+    {
+        fastctx_platform::readings::counter("context.answer.current").add(1);
+        return Ok(collected);
+    }
+    local_current(node, id, town, &about.acting)?;
+    super::collect(node, id)
+}
+
 pub(crate) fn refresh_local_now(node: &Node, id: &ResidentId) -> io::Result<()> {
     let gate = SOURCES.get(node.world.conversation(id).path());
     let _refreshing = gate.lock();
@@ -47,24 +64,52 @@ fn local_part(
     acting: &Acting,
     part: super::parts::Part,
 ) -> io::Result<()> {
-    use super::parts::Part;
-    // A sealed conversation, or one whose work stopped, is told nothing new.
-    if node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some() {
-        return Ok(());
+    let Some(source) = read_local(node, id, town, acting, part)? else { return Ok(()) };
+    storage::set(
+        &node.world,
+        id,
+        source.name,
+        &source.text,
+        Change { by: source.by.as_ref(), version: &source.version, fact: &source.fact, full: true },
+    )?;
+    if source.moved {
+        crate::town::described::written(node, id);
     }
-    match part {
+    Ok(())
+}
+
+struct Local {
+    name: &'static str,
+    text: String,
+    version: String,
+    by: Option<Address>,
+    fact: String,
+    moved: bool,
+}
+
+fn read_local(
+    node: &Node,
+    id: &ResidentId,
+    town: Option<&TownName>,
+    acting: &Acting,
+    part: super::parts::Part,
+) -> io::Result<Option<Local>> {
+    use super::parts::Part;
+    if node.residents.sealed(id).is_some() || node.residents.stopped(id).is_some() {
+        return Ok(None);
+    }
+    let source = match part {
         Part::User => {
-            // Being born, its record not written yet, it is the agent its
-            // birth names: what it is first told holds that agent's prompt.
             let agent = crate::here::agent_of(node, id).unwrap_or_default();
-            let prompt = crate::profile::session::text(&crate::profile::session::prompt(node, acting, &agent));
-            storage::set(
-                &node.world,
-                id,
-                "user",
-                &prompt,
-                Change { by: None, version: "", fact: &words::changed("user", words::USER), full: true },
-            )
+            let text = crate::profile::session::text(&crate::profile::session::prompt(node, acting, &agent));
+            Local {
+                name: "user",
+                text,
+                version: String::new(),
+                by: None,
+                fact: words::changed("user", words::USER),
+                moved: false,
+            }
         }
         Part::Project => {
             let (text, author, version, by, moved) = match town {
@@ -80,7 +125,7 @@ fn local_part(
                         let rendered = text;
                         let (text, moved, looking) = crate::town::described::told(node, id, town, &rendered);
                         if looking && but_for_place(node, id, &version, &rendered)? {
-                            return Ok(());
+                            return Ok(None);
                         }
                         let by = match record.by {
                             Writer::Resident { address } if !moved => Some(address),
@@ -92,32 +137,23 @@ fn local_part(
                 },
                 None => (String::new(), None, String::new(), words::USER.into(), false),
             };
-            storage::set(
-                &node.world,
-                id,
-                "project",
-                &text,
-                Change { by: author.as_ref(), version: &version, fact: &words::changed("project", &by), full: true },
-            )?;
-            if moved {
-                crate::town::described::written(node, id);
-            }
-            Ok(())
+            Local { name: "project", text, version, by: author, fact: words::changed("project", &by), moved }
         }
         Part::Focus => {
-            // Told only of what this conversation may see now.
-            let focus = crate::focus::shown(node, id, &node.world.conversation(id), acting)?
+            let text = crate::focus::shown(node, id, &node.world.conversation(id), acting)?
                 .unwrap_or_else(|| crate::focus::READING_AGAIN.to_string());
-            storage::set(
-                &node.world,
-                id,
-                "focus",
-                &focus,
-                Change { by: None, version: "selection", fact: &words::changed("focus", words::USER), full: true },
-            )
+            Local {
+                name: "focus",
+                text,
+                version: "selection".into(),
+                by: None,
+                fact: words::changed("focus", words::USER),
+                moved: false,
+            }
         }
         _ => unreachable!("not a local context source"),
-    }
+    };
+    Ok(Some(source))
 }
 
 /// Whether the project block `id` keeps is of `version` and says what

@@ -391,6 +391,8 @@ fn nodes() -> Vec<NodesReply> {
         collaboration_tree: false,
         collaboration_watch: false,
         timeline_reads: false,
+        control_reads: false,
+        compact_jobs: false,
         file_changes: false,
         timeline_usage: false,
         computer_use: false,

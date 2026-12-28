@@ -121,19 +121,24 @@ pub fn fit(bytes: &[u8], mime: &str, most: usize) -> Result<Fitted, String> {
 /// (as `fit` says), or the fewest bytes any encoding of it took.
 fn encoded(image: &DynamicImage, format: ImageFormat, most: usize) -> Result<Result<Fitted, usize>, String> {
     let (width, height) = (image.width(), image.height());
-    let png = if format == ImageFormat::Jpeg { None } else { Some(png(image)?) };
-    if let Some(png) = png.as_ref().filter(|png| png.len() <= PREFERRED.min(most)) {
-        return Ok(Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height }));
+    let mut png = if format == ImageFormat::Jpeg { None } else { Some(png(image)?) };
+    if let Some(bytes) = png.take_if(|png| png.len() <= PREFERRED.min(most)) {
+        return Ok(Ok(Fitted { bytes, mime: "image/png", width, height }));
     }
-    let flat = flattened(image);
+    let converted;
+    let flat = match image.as_rgb8() {
+        Some(rgb) => rgb,
+        None => {
+            converted = flattened(image);
+            &converted
+        }
+    };
     let mut smallest = png.as_ref().map_or(usize::MAX, Vec::len);
     for quality in QUALITIES {
-        let jpeg = jpeg(&flat, quality)?;
+        let jpeg = jpeg(flat, quality)?;
         // A PNG smaller than the best JPEG is given as it is.
-        if quality == QUALITIES[0]
-            && let Some(png) = png.as_ref().filter(|png| png.len() <= jpeg.len() && png.len() <= most)
-        {
-            return Ok(Ok(Fitted { bytes: png.clone(), mime: "image/png", width, height }));
+        if let Some(bytes) = png.take().filter(|png| png.len() <= jpeg.len() && png.len() <= most) {
+            return Ok(Ok(Fitted { bytes, mime: "image/png", width, height }));
         }
         if jpeg.len() <= most {
             return Ok(Ok(Fitted { bytes: jpeg, mime: "image/jpeg", width, height }));
@@ -147,10 +152,11 @@ fn encoded(image: &DynamicImage, format: ImageFormat, most: usize) -> Result<Res
 fn png(image: &DynamicImage) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let encoder = PngEncoder::new(&mut out);
-    let written = if image.color().has_alpha() {
-        image.to_rgba8().write_with_encoder(encoder)
-    } else {
-        image.to_rgb8().write_with_encoder(encoder)
+    let written = match image {
+        DynamicImage::ImageRgb8(rgb) => rgb.write_with_encoder(encoder),
+        DynamicImage::ImageRgba8(rgba) => rgba.write_with_encoder(encoder),
+        _ if image.color().has_alpha() => image.to_rgba8().write_with_encoder(encoder),
+        _ => image.to_rgb8().write_with_encoder(encoder),
     };
     written.map_err(|error| error.to_string())?;
     Ok(out)
@@ -169,7 +175,14 @@ pub(crate) fn flattened(image: &DynamicImage) -> RgbImage {
     if !image.color().has_alpha() {
         return image.to_rgb8();
     }
-    let rgba = image.to_rgba8();
+    let converted;
+    let rgba = match image.as_rgba8() {
+        Some(rgba) => rgba,
+        None => {
+            converted = image.to_rgba8();
+            &converted
+        }
+    };
     let mut flat = RgbImage::new(rgba.width(), rgba.height());
     for (to, from) in flat.pixels_mut().zip(rgba.pixels()) {
         let alpha = u16::from(from.0[3]);

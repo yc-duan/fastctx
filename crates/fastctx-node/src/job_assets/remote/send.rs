@@ -11,6 +11,9 @@ use fastctx_types::{
 };
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+
+mod compact;
+pub(crate) use compact::serve_compact;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 struct Local {
@@ -24,7 +27,7 @@ fn failure(error: impl std::fmt::Display) -> Failure {
     Failure::new(error.to_string())
 }
 
-fn open(node: &Node, who: &Asker, caller: &Caller, request: &Capture) -> Result<Local, Failure> {
+fn open(node: &Node, who: &Asker, caller: &Caller, request: &Capture, streamed: bool) -> Result<Local, Failure> {
     let account = HubAccount { hub: who.hub.clone(), account: who.account.clone() };
     let owner = Address { machine: who.machine.clone(), resident: request.resident.clone() };
     let path = node.world.job_record(&node.names(), None, &JobOwner::Resident(owner), &request.job);
@@ -60,6 +63,7 @@ fn open(node: &Node, who: &Asker, caller: &Caller, request: &Capture) -> Result<
     let stderr = job
         .stderr
         .as_deref()
+        .filter(|_| streamed)
         .map(|s| fastctx_hands::files::content_fingerprint(Path::new(s)))
         .transpose()
         .map_err(failure)?;
@@ -128,7 +132,7 @@ pub(crate) async fn serve(
     mut stream: Stream,
 ) -> Result<(), Failure> {
     let (opening, asker, reader, request) = (node.clone(), who.clone(), caller.clone(), capture.clone());
-    let local = blocking(move || open(&opening, &asker, &reader, &request)).await?;
+    let local = blocking(move || open(&opening, &asker, &reader, &request, true)).await?;
     let may = || authorized(node, who, caller);
     if !may() {
         return Err(Failure::refused("job output access ended"));
@@ -149,15 +153,17 @@ pub(crate) async fn serve(
     if received != Receipt::new(&capture, header.stderr) || !may() {
         return Err(Failure::refused("invalid or unauthorized job output receipt"));
     }
-    // The scoped metadata key includes the job's owner and exact birth.
-    blocking(move || {
-        let _held = local._held;
-        let record = fastctx_hands::run::record::read(&local.path)?;
-        if record.started_at != received.started || record.id != received.job {
-            return Err(std::io::Error::other("the job changed while collecting its output"));
-        }
-        crate::job_metadata::Job::of(&local.path, &record)?.put("collected", &received)
-    })
-    .await
-    .map_err(failure)
+    blocking(move || record(&local.path, local._held, &received)).await
+}
+
+fn record(path: &Path, _held: crate::job_reader::Lease, received: &Receipt) -> Result<(), Failure> {
+    let job = fastctx_hands::run::record::read(path).map_err(failure)?;
+    if job.started_at != received.started || job.id != received.job {
+        return Err(failure("the job changed while collecting its output"));
+    }
+    let metadata = crate::job_metadata::Job::of(path, &job).map_err(failure)?;
+    if metadata.get::<Receipt>("collected").map_err(failure)?.as_ref() == Some(received) {
+        return Ok(());
+    }
+    fastctx_storage::waited(|| metadata.put("collected", received)).map_err(failure)
 }

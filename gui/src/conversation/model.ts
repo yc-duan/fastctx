@@ -18,6 +18,7 @@
 import { soundResult, type Sound } from "./generated/result";
 import { standalone } from "./visual/evidence";
 import { restoreInFlight, sameSend, stillSending } from "./in-flight";
+import { SendEchoes } from "./heard-pages";
 import { LAST_WORDS, lastWordsKey, sameWords } from "./last-words";
 import type { Health, HostAgentEnd, MachineName, Notice, SessionChange, SessionEvent, Speaker, Step, Tool, TurnEnd } from "../world/events";
 import type { Attachment, AttachmentSource } from "../world/attachments";
@@ -364,6 +365,7 @@ export class Fold {
   private current = 0;
   /** Words sent from here, numbered apart: they outlive a reading. */
   private sends = 0;
+  private echoes = new SendEchoes();
   /** The user's words heard as they came that no words of this window's
    *  queue have yet been told apart by, numbered as they came: the words
    *  a shared queue says are on their way may have been heard first. */
@@ -610,7 +612,7 @@ export class Fold {
     for (const ask of waiting) {
       if (ask.kind === "ask" && !this.entries.some((entry) => entry.kind === "ask" && askKey(entry.id) === askKey(ask.id))) this.add(ask);
     }
-    const pending = stillSending(previous, this.entries);
+    const pending = stillSending(previous, this.entries, (sent, echo) => this.echoes.byText(sent, echo.delivery ?? undefined, this.sends));
     for (const sent of pending) this.add(sent);
     if (!places && pending.length) this.entries = restoreInFlight(previous, this.entries);
   }
@@ -687,6 +689,7 @@ export class Fold {
     next.haltedWords = this.haltedWords.map((word) => ({ ...word }));
     next.haltedUnseen = this.haltedUnseen;
     next.sends = this.sends; next.heardSeq = this.heardSeq;
+    next.echoes = this.echoes;
     next.settlers = new Map(this.settlers);
     next.unclaimed = [...this.unclaimed]; next.claimedHeard = new Set(this.claimedHeard);
     next.pendingIds = new Set(pending.flatMap((event) => event.event === "changed" && event.change.kind === "request" ? [askKey(event.change.id)] : []));
@@ -745,7 +748,8 @@ export class Fold {
     // it is shown again) is drawn where it was before, under the same key.
     next.stale = false;
     next.endings = this.endings; next.lastEnding = this.lastEnding;
-    for (const sent of stillSending(this.entries, next.entries)) next.add(sent);
+    const remaining = stillSending(this.entries, next.entries, (sent, echo) => this.echoes.byText(sent, echo.delivery ?? undefined, this.sends));
+    for (const sent of remaining) next.add(sent);
     next.entries = next.entries.map((entry) => {
       const prior = this.byKey.get(entry.key);
       if (prior && sameProjection(prior, entry)) { prior.at = entry.at; return prior; }
@@ -911,9 +915,11 @@ export class Fold {
         // tells them now (`world-concurrency.md`, 一句话从发出到落定).
         if (heard.delivery) this.remove((entry) => entry.kind === "uncertain" && entry.key === `u:${heard.delivery}`);
         const identified = this.placed ? this.entries.find((entry): entry is Heard => entry.kind === "heard" &&
-          (!!heard.delivery && entry.delivery === heard.delivery || !!heard.message?.id && entry.messageId === heard.message.id)) : undefined;
+          (!!heard.delivery && entry.delivery === heard.delivery ||
+            !!heard.message?.id && entry.messageId === heard.message.id && entry.turn === heard.turn && !(entry.delivery && heard.delivery))) : undefined;
         if (identified) {
-          identified.text = heard.text; identified.turn = heard.turn; identified.from = heard.from; identified.time = at;
+          identified.text = heard.text; identified.turn = heard.turn; identified.from = heard.from;
+          this.locateHeard(identified, at);
           if (heard.delivery) identified.delivery = heard.delivery;
           if (heard.message?.id) identified.messageId = heard.message.id;
           if (heard.notice) identified.notice = heard.notice;
@@ -936,7 +942,8 @@ export class Fold {
             sent.turn = heard.turn;
             sent.from = heard.from;
             sent.at = this.current;
-            sent.time = at;
+            this.echoes.byText(sent, heard.delivery ?? undefined, this.sends);
+            this.locateHeard(sent, at);
             if (heard.delivery) sent.delivery = heard.delivery;
             if (heard.message?.id) sent.messageId = heard.message.id;
             // Its files as the World kept them, which its pictures are drawn
@@ -955,7 +962,12 @@ export class Fold {
         const turnKey = heard.turn ?? "";
         const known =
           !this.placed && heard.turn !== null &&
-          (this.byTurn.get(heard.turn) ?? []).some((entry) => entry.kind === "heard" && entry.text.trim() === heard.text.trim());
+          (this.byTurn.get(heard.turn) ?? []).some((entry) => {
+            if (entry.kind !== "heard") return false;
+            if (entry.delivery && heard.delivery) return entry.delivery === heard.delivery;
+            if (entry.messageId && heard.message?.id) return entry.messageId === heard.message.id;
+            return entry.text.trim() === heard.text.trim();
+          });
         if (!known) {
           const ordinal = this.heardIn.get(turnKey) ?? 0;
           this.heardIn.set(turnKey, ordinal + 1);
@@ -1660,6 +1672,25 @@ export class Fold {
     ];
   }
 
+  /** An optimistic bubble had no host time. Once heard it must order
+   * replayed drafts by the receipt's time, including after a refold. */
+  private locateHeard(entry: Heard, at: number): void {
+    entry.time = at;
+    if (!Number.isFinite(at)) return;
+    entry.startedAt = at;
+    this.startByKey.set(entry.key, at);
+  }
+
+  /** An earlier page may contain the receipt a short tail did not hold. */
+  receivedEarlier(deliveries: ReadonlySet<string>): void {
+    if (!deliveries.size) return;
+    this.remove((entry) => {
+      if (entry.kind !== "heard" || !entry.sending || !entry.delivery || !deliveries.has(entry.delivery)) return false;
+      this.settlers.delete(entry.key);
+      return true;
+    });
+  }
+
   /** How far the user's words heard so far reach: words that join the
    *  queue now are heard after this. */
   heardMark(): number {
@@ -1799,6 +1830,8 @@ export class Fold {
   /** Words shown as being sent that went into the queue instead. */
   unsend(key: string): void {
     this.settlers.delete(key);
+    const entry = this.byKey.get(key);
+    if (entry?.kind !== "heard" || !entry.sending) return;
     this.remove((entry) => entry.key === key);
     // Words that did not go start no turn: a stop waiting for them has
     // nothing of them to find, by id or by what they say.
@@ -1830,13 +1863,18 @@ export class Fold {
   /** The World answered for words being sent: `delivery` is their id where
    *  they went, `null` where it gave none. Words the World has answered for
    *  are no longer on their way to it, only to the session. */
-  named(key: string, delivery: string | null): void {
+  named(key: string, delivery: string | null, receivedEarlier = false): void {
     const entry = this.byKey.get(key);
-    // An echo can beat the reply for a pair of identical sends. Do not
-    // assign an already displayed delivery to the other pending bubble.
-    if (entry?.kind === "heard" && entry.sending && (!delivery ||
-      !this.entries.some((other) => other !== entry && other.kind === "heard" && other.delivery === delivery))) {
-      entry.delivery = delivery;
+    const crossed = !!delivery && this.echoes.crossed(key, delivery);
+    if (entry?.kind === "heard" && entry.sending && !crossed) {
+      const shown = delivery && this.entries.find((other) => other !== entry && other.kind === "heard" && other.delivery === delivery);
+      if (receivedEarlier || shown) {
+        this.settlers.delete(key);
+        this.remove((other) => other === entry);
+      } else {
+        entry.delivery = delivery;
+        this.touch(entry);
+      }
     }
     // A stop asked before the World answered waits for them by it now.
     for (const word of this.haltedWords) if (word.key === key) word.delivery = delivery;
@@ -1890,8 +1928,9 @@ export class Fold {
    *  what it writes no longer grows here and what it starts shows cut off;
    *  its items' final words, as its host keeps them, still come. Words still
    *  on their way stay as they are: the turn they start stops too. */
-  halt(): void {
+  halt(listed?: string): void {
     this.halted = new Set(this.running);
+    if (!this.halted.size && listed) this.halted.add(listed);
     this.haltedUnseen = false;
     const sending = this.entries.filter((entry): entry is Heard => entry.kind === "heard" && entry.sending !== undefined);
     this.haltedWords = sending.map((entry) => ({ key: entry.key, delivery: entry.delivery, text: entry.text.trim() }));

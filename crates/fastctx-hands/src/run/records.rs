@@ -68,6 +68,21 @@ enum Data<'a> {
     Records(Bytes),
 }
 impl<'a> Parts<'a> {
+    pub(super) fn retained_bytes(&self) -> usize {
+        match &self.0 {
+            Data::Text(std::borrow::Cow::Owned(text)) => text.capacity(),
+            Data::Text(text) => text.len(),
+            Data::Records(bytes) => bytes.retained_bytes(),
+        }
+    }
+
+    pub(super) fn into_owned(self) -> Parts<'static> {
+        match self.0 {
+            Data::Text(text) => Parts::from_text(std::borrow::Cow::Owned(text.into_owned())),
+            Data::Records(bytes) => Parts::from_records(bytes),
+        }
+    }
+
     /// Stream text without collecting a potentially enormous terminal row.
     /// Images remain identifiable in a text viewer through a size label.
     pub fn write_text(&self, out: &mut impl Write) -> io::Result<()> {

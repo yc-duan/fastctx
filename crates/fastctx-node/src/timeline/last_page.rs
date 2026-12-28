@@ -12,7 +12,7 @@ pub(crate) struct Reading {
     generation: u64,
 }
 
-fn identity(node: &Node, machine: &Written, resident: &ResidentId) -> Option<LastPageKey> {
+pub(crate) fn identity(node: &Node, machine: &Written, resident: &ResidentId) -> Option<LastPageKey> {
     let links = node.locate(machine).ok()?;
     let [link] = links.as_slice() else { return None };
     let view = crate::authorization::current_view(link).ok()?;

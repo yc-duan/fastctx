@@ -260,15 +260,31 @@ impl Job {
         checkpoints: &[fastctx_platform::output_pipe::Checkpoint],
         resume: &mut Option<std::sync::mpsc::Sender<()>>,
     ) -> io::Result<()> {
-        self.publish().await?;
+        // The control endpoint and supervisor identity are already durable.
+        // A short foreground shell can publish its PID in the end record
+        // instead of forcing a separate journal flush and node round trip.
+        let mut pending = if self.record.call_id.is_some() && self.record.on.is_none() {
+            Some(tokio::time::Instant::now() + std::time::Duration::from_millis(48))
+        } else {
+            self.publish().await?;
+            None
+        };
         let mut empty = false;
         let mut drained_out = None;
         let mut drained_err = (streams == 1).then_some(0);
+        // Reaping, pipe EOF and the last process exiting are separate OS
+        // events. Do not force a durable snapshot and an IPC round trip
+        // between them. A real transition shortens the PID-only deadline.
         loop {
             tokio::select! {
+                () = async { if let Some(when) = pending { tokio::time::sleep_until(when).await; } }, if pending.is_some() => {
+                    pending = None;
+                    self.publish().await?;
+                }
                 request = server.next() => {
                     let (connection, request) = request?;
                     self.waiting.push(connection);
+                    pending = None;
                     resume.take();
                     self.stop(tree, request).await?;
                 }
@@ -304,6 +320,7 @@ impl Job {
                             Event::Empty(result) => { result?; empty = true; }
                             #[cfg(unix)]
                             Event::Stop(request) => {
+                                pending = None;
                                 resume.take();
                                 self.stop(tree, request?).await?;
                             },
@@ -322,14 +339,24 @@ impl Job {
                             self.record.end = Some(Ended { at: Timestamp::now(), how });
                             return self.publish_end().await;
                         }
-                        // The record is a snapshot. Include events already queued
-                        // before publishing it, without delaying for future events.
+                        // Fold events already in the queue into this snapshot.
                         match events.try_recv() {
                             Ok(next) => event = next,
                             Err(_) => break,
                         }
                     }
-                    self.publish().await?;
+                    if self.record.exit.is_some()
+                        && (self.record.output_ended_at.is_some() || self.record.output_drained.is_some())
+                        && self.record.remaining.is_some_and(|count| count > 0)
+                    {
+                        // A finished shell with live descendants is an
+                        // actionable answer even before the tree is empty.
+                        pending = None;
+                        self.publish().await?;
+                    } else {
+                        let due = tokio::time::Instant::now() + std::time::Duration::from_millis(4);
+                        pending = Some(pending.map_or(due, |prior| prior.min(due)));
+                    }
                 }
             }
         }
@@ -342,10 +369,12 @@ impl Job {
             // and a record not written now, as on a disk full for a while,
             // does not keep the tree from being stopped: it is written with
             // the end.
-            let published = self.publish().await;
+            let published = record::write(&self.path, &self.record);
             tree.kill()?;
             if let Err(error) = published {
                 eprintln!("recording who stopped the job: {error}; it is recorded with its end");
+            } else {
+                tell_node(&self.world, &self.record).await;
             }
         }
         Ok(())

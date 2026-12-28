@@ -8,7 +8,7 @@ use fastctx_types::session::control::{
 };
 use serde_json::{Value, json};
 
-use super::controls::Selection;
+use super::choices::Selection;
 use super::{CodexHost, Input, Sent, server::AppServer};
 
 pub(super) const COMMANDS: &[(&str, &str, Option<&str>, CommandArguments)] = &[
@@ -197,7 +197,10 @@ impl CodexHost {
             let entry = state.threads.get(thread).ok_or("unknown Codex thread")?;
             entry.spec.as_ref().filter(|_| !entry.loaded).map(|spec| spec.choices.clone())
         };
-        let kept = kept.map(|choices| Selection::read(&choices)).transpose()?;
+        let kept = match kept {
+            Some(path) => Some(fastctx_platform::task::blocking(move || Selection::read(&path)).await?),
+            None => None,
+        };
         // A thread not loaded since this app-server started has not said how
         // it keeps its history, which decides whether it can go back; Codex
         // says it without loading the thread.

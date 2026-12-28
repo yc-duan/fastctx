@@ -68,6 +68,10 @@ impl Adapter {
         matches!(self, Self::Claude)
     }
 
+    pub(super) async fn idle_elapsed(&self, node: &Node, about: &About) -> bool {
+        !matches!(self, Self::Codex) || super::recent::elapsed(node, about).await
+    }
+
     pub(crate) async fn candidate(&self, node: &Arc<Node>, about: &About) -> Result<Option<Candidate>, Failure> {
         match self {
             Self::Claude => {

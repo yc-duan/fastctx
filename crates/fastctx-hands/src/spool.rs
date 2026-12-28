@@ -98,6 +98,15 @@ impl Write for Spool {
 }
 
 impl Bytes {
+    /// A slice holds its entire backing store. Charge a spilled range at
+    /// least one block so a row cache also bounds open file descriptors.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        match self.storage.as_ref() {
+            Storage::Memory(bytes) => bytes.capacity(),
+            Storage::File { tail, .. } => tail.capacity().max(BLOCK),
+        }
+    }
+
     pub fn as_slice(&self) -> Option<&[u8]> {
         match self.storage.as_ref() {
             Storage::Memory(bytes) => Some(&bytes[self.range.start as usize..self.range.end as usize]),

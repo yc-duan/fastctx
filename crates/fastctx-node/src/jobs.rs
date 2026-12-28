@@ -24,6 +24,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
 use crate::Node;
+mod progress;
 mod reply;
 
 /// How long a wait for a job's change goes before its record is read
@@ -128,6 +129,18 @@ impl Jobs {
             crate::inbox::retry_job(node, &path);
         })?;
         let _ = self.changes.send(job.clone());
+        // Registration publishes Running and installs the exit watcher.
+        // A PID alone adds no facts. A different node process must still
+        // restore observation, even if it finds the job running.
+        if record.end.is_none()
+            && record.exit.is_none()
+            && record.output_ended_at.is_none()
+            && record.stop.is_none()
+            && crate::job_watch::watching(node, &path)
+        {
+            fastctx_platform::readings::counter("node.jobs.pid_only").add(1);
+            return Ok(());
+        }
         if record.end.is_some() {
             crate::replicas::commands::answering(node, &path, &record).await;
         }
@@ -143,7 +156,7 @@ impl Jobs {
         .await
         .map_err(|error| failure("updating call facts", std::io::Error::other(error)))?
         .map_err(|error| failure("updating call facts", error))?;
-        match crate::inbox::tell_if_ended(node, &path, &record).await {
+        match crate::inbox::tell_after_facts(node, &path, &record).await {
             Ok(()) => Ok(()),
             Err(error) => {
                 crate::inbox::retry_job(node, &path);
@@ -178,6 +191,7 @@ impl Jobs {
         account: Option<fastctx_types::access::HubAccount>,
         answer_receipts: bool,
         dispatch: Option<fastctx_types::NoticeId>,
+        coalesce: bool,
     ) -> Result<run::Launched, Failure> {
         self.began.store(jiff::Timestamp::now().as_second().max(0) as u64, std::sync::atomic::Ordering::Relaxed);
         crate::replicas::commands::starting(node).await;
@@ -240,7 +254,9 @@ impl Jobs {
             };
             // Parsing starts an external bash process; unrelated conversations
             // must remain able to publish and collect their job records.
+            let phase = std::time::Instant::now();
             let checked = launch.check()?;
+            fastctx_platform::readings::timing("run.executor.parse").record(phase.elapsed());
             let directory = world.job_owner(&names, &owner);
             let _directories = [directory.jobs(), directory.out()]
                 .iter()
@@ -264,24 +280,32 @@ impl Jobs {
                 input.as_deref(),
                 |job, path| {
                     let Some(held) = registering.job_files.hold(path) else { return Ok(None) };
-                    Ok((!crate::job_assets::used(&registering, &owner, job, path)?).then_some(held))
+                    let used = crate::job_assets::used(&registering, &owner, job, path)?
+                        || crate::job_metadata::legacy::occupied(path)?;
+                    Ok((!used).then_some(held))
                 },
                 |path| {
+                    let phase = std::time::Instant::now();
                     reserved = Some(path.to_path_buf());
                     crate::job_index::started(&registering.world, path);
-                    if owner.resident().is_some() && (on.is_some() || answer_receipts) {
-                        let debt: &[u8] = if on.is_none() && answer_receipts { b"answer" } else { b"" };
-                        crate::job_metadata::put_raw(&path.with_extension("owed"), debt)
-                            .map_err(|e| before_start("keeping completion debt", e))?;
-                    }
+                    let debt = (owner.resident().is_some() && (on.is_some() || answer_receipts))
+                        .then_some(if on.is_none() && answer_receipts { b"answer".as_slice() } else { b"" });
                     if let Some(dispatch) = &dispatch {
-                        crate::run_stops::register(&registering, path, dispatch)?;
+                        crate::run_stops::register(&registering, path, dispatch, debt)?;
+                    } else if let Some(debt) = debt {
+                        crate::job_metadata::Job::open(path)
+                            .and_then(|metadata| {
+                                metadata.newly_reserved()?;
+                                metadata.put_raw("owed", debt)
+                            })
+                            .map_err(|e| before_start("keeping completion debt", e))?;
                     }
                     if let Some(registration) = registration {
                         let follower = crate::on::Follower::reserved(&registering, path)
                             .ok_or_else(|| failure("following the job", crate::job_reader::gone()))?;
                         *registration.lock() = Some(follower);
                     }
+                    fastctx_platform::readings::timing("run.executor.register").record(phase.elapsed());
                     Ok(())
                 },
             );
@@ -302,8 +326,15 @@ impl Jobs {
             crate::job_watch::start(&registering, &launched.record, launched.supervisor.clone());
             // Its call's facts not kept, the command runs all the same: what
             // follows its start is done before that is answered.
-            let facts = crate::run_facts::update_job(&registering, &launched.record)
-                .map_err(|error| failure("updating call facts", error));
+            let phase = std::time::Instant::now();
+            let facts = if coalesce {
+                crate::run_facts::updates::observe(&registering, &launched.record);
+                Ok(())
+            } else {
+                crate::run_facts::update_job(&registering, &launched.record)
+                    .map_err(|error| failure("updating call facts", error))
+            };
+            fastctx_platform::readings::timing("run.executor.launch_facts").record(phase.elapsed());
             drop(files);
             Ok((launched, facts))
         })
@@ -432,7 +463,22 @@ impl Jobs {
             .then(|| owner.resident().filter(|address| node.is_me(&address.machine)).cloned())
             .flatten();
         let town_of_job = town.clone();
-        let launched = self.launch(node, owner, town, request, None, None, account, answer_receipts, dispatch).await?;
+        fastctx_platform::readings::timing("run.executor.inputs").record(started.elapsed());
+        let mut phase = std::time::Instant::now();
+        // Registration, cancellation and the completion obligation are
+        // durable immediately. Only an empty Running progress letter can
+        // be superseded by the first real change of a foreground job.
+        let coalesce = dispatch.is_some()
+            && answer_receipts
+            && !wait.is_zero()
+            && request.call_id.is_some()
+            && owner.resident().is_some_and(|o| !node.is_me(&o.machine))
+            && !node.earlier.job_facts_queued();
+        let launched =
+            self.launch(node, owner, town, request, None, None, account, answer_receipts, dispatch, coalesce).await?;
+        let mut progress = progress::First::new(coalesce);
+        fastctx_platform::readings::timing("run.executor.launch").record(phase.elapsed());
+        phase = std::time::Instant::now();
         let mut answered = None;
         // When it answered for words that came, if it did.
         let mut words_at = None;
@@ -454,6 +500,9 @@ impl Jobs {
                     }
                     continue;
                 }
+                () = progress.due(), if progress.waiting() => {
+                    progress.start(node, &launched.record);
+                }
                 () = changed_or(&mut changes, &launched.job, BACKSTOP) => continue,
                 () = tokio::time::sleep_until(deadline) => {
                     answered = Some(Answered::WaitOver { seconds: seconds(wait) });
@@ -471,6 +520,11 @@ impl Jobs {
             // It ended without saying how; the record says so now.
             record = interrupt(&launched.record, "its supervisor ended without finishing the record").await?;
         }
+        fastctx_platform::readings::timing("run.executor.wait").record(phase.elapsed());
+        phase = std::time::Instant::now();
+        progress.finish(node, &launched.record).await?;
+        fastctx_platform::readings::timing("run.executor.first_progress").record(phase.elapsed());
+        phase = std::time::Instant::now();
         crate::replicas::commands::answering(node, &launched.record, &record).await;
         let output = {
             let log = PathBuf::from(&record.output);
@@ -480,9 +534,16 @@ impl Jobs {
                 .owner
                 .resident()
                 .map_or(Allowance::STANDARD, |address| Allowance::of_resident(&address.resident));
-            fastctx_platform::task::spawn_blocking(move || match through {
-                Some(bytes) => window::window_through(&log, bytes, allowance),
-                None => window::window(&log, allowance),
+            let codex = record.owner.resident().is_some_and(|a| a.resident.agent().as_str().starts_with("codex"));
+            fastctx_platform::task::spawn_blocking(move || {
+                let mut output = match through {
+                    Some(bytes) => window::window_through(&log, bytes, allowance),
+                    None => window::window(&log, allowance),
+                }?;
+                if codex {
+                    fastctx_hands::run::batch::fit(&mut output.pieces);
+                }
+                Ok::<_, std::io::Error>(output)
             })
             .await
             .map_err(|error| Failure::new(format!("reading the output: {error}")))?
@@ -565,6 +626,7 @@ impl Jobs {
             taken,
         };
         let finished = reply::finish(node, launched.record, record, reply).await;
+        fastctx_platform::readings::timing("run.executor.answer").record(phase.elapsed());
         // Its host may ask its model of the words now, those that went into
         // the turn under way before it answered among them: once the answer
         // is made, and not where making it failed.

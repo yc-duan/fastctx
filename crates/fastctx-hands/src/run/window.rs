@@ -9,6 +9,7 @@
 //! of counting all lines; graphics announced in the header retain their own
 //! fixed image allowance. The log retains every original byte.
 
+mod replay;
 mod sampled;
 
 use super::allowance::Allowance;
@@ -21,7 +22,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use fastctx_types::run::{LegacyLines, OutputPiece, OutputWindow};
 
-use super::terminal::{Line, Lines, Part, VIEW_MARK};
+use super::terminal::{Line, Lines, Part};
 
 /// What the complete answer may hold, head notes and delivered words
 /// included, in the units Codex counts a tool's output in: each text block
@@ -79,7 +80,7 @@ pub fn window_through(log: &Path, bytes: u64, allowance: Allowance) -> io::Resul
 }
 
 fn snapshot(log: &Path, through: Option<u64>, allowance: Allowance) -> io::Result<OutputWindow> {
-    use std::io::{Read, Seek, SeekFrom};
+    use std::io::Read as _;
     let mut file = fastctx_platform::disk::open_regular(log)?;
     let available = file.metadata()?.len();
     let size = through.unwrap_or(available);
@@ -89,41 +90,48 @@ fn snapshot(log: &Path, through: Option<u64>, allowance: Allowance) -> io::Resul
     if !sampled::replay(&mut file, size)? {
         return sampled::read(&mut file, log, size, allowance);
     }
-    // Which regions `fastctx view` wrote and closed, read in a pass of its
-    // own; output that never ran it, nearly all, skips that pass.
-    let closed_views = if holds_view_mark((&mut file).take(size))? {
-        file.seek(SeekFrom::Start(0))?;
-        let mut scan = Lines::new((&mut file).take(size));
-        while scan.next_line()?.is_some() {}
-        scan.closed_views().clone()
-    } else {
-        Default::default()
-    };
-    file.seek(SeekFrom::Start(0))?;
+    // The terminal reader already identifies closed views. Ordinary rows
+    // can be weighed immediately, until the first view whose closing mark
+    // might change the answer. Keep small captures for the remaining passes.
+    let mut retained = replay::Rows::new();
     let mut regular = Selection::new(allowance);
     let mut lines = Lines::new((&mut file).take(size));
+    let mut first_view = None;
     let mut id = 0;
     while let Some(line) = lines.next_line()? {
-        if !closed_views.contains(&line.view)? {
+        if line.view != 0 {
+            first_view.get_or_insert(id);
+        }
+        if first_view.is_none() {
             regular.push(Entry::of(id, &line, allowance.image)?)?;
         }
+        retained.remember(line);
         id += 1;
     }
+    let closed_views = lines.closed_views().clone();
+    let raw = lines.raw_lines();
+    let unfinished = lines.unfinished();
+    let failed = lines.failed().to_vec();
+    drop(lines);
+    if let Some(first) = first_view {
+        retained.visit(&mut file, size, |id, line| {
+            if id >= first && !closed_views.contains(&line.view)? {
+                regular.push(Entry::of(id, line, allowance.image)?)?;
+            }
+            Ok(())
+        })?;
+    }
     let (mut chosen, used) = regular.finish()?;
-    // A view's lines are shown whole while their bytes fit what is left.
     let mut view_left = bytes(allowance.view_in_run()).saturating_sub(used);
-    file.seek(SeekFrom::Start(0))?;
-    let mut lines = Lines::new(file.take(size));
     let mut assembly = Assembly::new(allowance.image_bytes);
     let mut omitted: Option<(u64, u64)> = None;
-    id = 0;
-    while let Some(line) = lines.next_line()? {
-        let entry = Entry::of(id, &line, allowance.image)?;
+    retained.visit(&mut file, size, |id, line| {
+        let entry = Entry::of(id, line, allowance.image)?;
         let portions = if closed_views.contains(&line.view)? {
             let portions = if entry.bytes <= view_left {
                 vec![Portion::Whole]
             } else {
-                match chars_within(&line, view_left)? {
+                match chars_within(line, view_left)? {
                     0 => Vec::new(),
                     chars => vec![Portion::Start(chars)],
                 }
@@ -136,8 +144,8 @@ fn snapshot(log: &Path, through: Option<u64>, allowance: Allowance) -> io::Resul
             let mut portions = Vec::new();
             for portion in chosen.get(id)? {
                 portions.push(match portion {
-                    Portion::Start(room) => Portion::Start(chars_within(&line, room)?),
-                    Portion::End(room) => Portion::End(chars_within_end(&line, room)?),
+                    Portion::Start(room) => Portion::Start(chars_within(line, room)?),
+                    Portion::End(room) => Portion::End(chars_within_end(line, room)?),
                     Portion::Whole => Portion::Whole,
                 });
             }
@@ -152,47 +160,26 @@ fn snapshot(log: &Path, through: Option<u64>, allowance: Allowance) -> io::Resul
             }
             for portion in portions {
                 match portion {
-                    Portion::Whole => assembly.whole(&line)?,
-                    Portion::Start(budget) => assembly.start_of(&line, budget)?,
-                    Portion::End(budget) => assembly.end_of(&line, budget)?,
+                    Portion::Whole => assembly.whole(line)?,
+                    Portion::Start(budget) => assembly.start_of(line, budget)?,
+                    Portion::End(budget) => assembly.end_of(line, budget)?,
                 }
             }
         }
-        id += 1;
-    }
+        Ok(())
+    })?;
     if let Some((first, last)) = omitted {
         assembly.omitted(first, last);
     }
-    if let Some(unfinished) = lines.unfinished() {
+    if let Some(unfinished) = unfinished {
         assembly.pieces.push(OutputPiece::Unreadable {
             line: unfinished.line,
             reason: format!("{}; raw bytes: {}", unfinished.description(), log.display()),
         });
     }
-    let mut window = assembly.finish(log, size, lines.raw_lines());
-    window.failed = lines.failed().to_vec();
+    let mut window = assembly.finish(log, size, raw);
+    window.failed = failed;
     Ok(window)
-}
-
-/// Whether the log holds the mark `fastctx view` writes first, read in
-/// chunks that overlap by the mark's length less one.
-fn holds_view_mark(mut file: impl io::Read) -> io::Result<bool> {
-    let mark = &VIEW_MARK.as_bytes()[..VIEW_MARK.len() - 1];
-    let finder = memchr::memmem::Finder::new(mark);
-    let mut buffer = vec![0u8; 1 << 20];
-    let mut kept = 0;
-    loop {
-        let read = file.read(&mut buffer[kept..])?;
-        if read == 0 {
-            return Ok(false);
-        }
-        let filled = kept + read;
-        if finder.find(&buffer[..filled]).is_some() {
-            return Ok(true);
-        }
-        kept = (mark.len() - 1).min(filled);
-        buffer.copy_within(filled - kept..filled, 0);
-    }
 }
 
 /// What of a line an answer shows. In the selection, a start or an end is

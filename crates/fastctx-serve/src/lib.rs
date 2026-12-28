@@ -241,25 +241,20 @@ async fn serve_session(
                     main.watch_tools(&output, params.get("_meta"));
                     match session.bound(&mut answer, params.get("_meta")) {
                         Ok(()) => {
-                            if answer.facts.is_some() {
-                                let kept = match session.client(params.get("_meta")).await {
-                                    Ok(client) => answer.keep_facts(client).await.map_err(|error| error.to_string()),
-                                    Err(error) => Err(error),
-                                };
-                                if let Err(error) = kept {
-                                    output
-                                        .send(&error_response(
-                                            &id,
-                                            -32603,
-                                            &format!("could not preserve call facts: {error}"),
-                                        ))
-                                        .await;
-                                    return;
-                                }
+                            if let Err(error) = answer.keep_facts(&session, params.get("_meta")).await {
+                                output
+                                    .send(&error_response(
+                                        &id,
+                                        -32603,
+                                        &format!("could not preserve call facts: {error}"),
+                                    ))
+                                    .await;
+                                return;
                             }
-                            let response =
-                                protocol.response(&id, tools::result(&answer.content, answer.is_error), false);
-                            let _ = output.send_answer(response, answer, media).await;
+                            let blocks = std::mem::take(&mut answer.content);
+                            let response = protocol.response(&id, tools::result(blocks, answer.is_error), false);
+                            let _ =
+                                output.send_answer(response, answer, media, session.codex(params.get("_meta"))).await;
                         }
                         Err(error) => {
                             eprintln!("fastctx serve: could not preserve the full answer: {error}");

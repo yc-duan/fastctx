@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use base64::Engine as _;
-use fastctx_types::access::{Acting, Purpose};
+use fastctx_types::access::Acting;
 use fastctx_types::ipc::Failure;
 use fastctx_types::remote::{RemoteCall, RemoteReply};
 use fastctx_types::thumbnail::{Thumbnail, ThumbnailRequest};
@@ -30,20 +30,7 @@ pub(crate) async fn call(
     request: ThumbnailRequest,
 ) -> Result<Thumbnail, Failure> {
     if let Some(machine) = machine.filter(|machine| !node.is_here(machine)) {
-        return match node
-            .call_with_stream(
-                &Acting::Here,
-                &machine,
-                Purpose::Hands,
-                RemoteCall::Thumbnail { request },
-                fastctx_net::cancellable::feed,
-            )
-            .await
-            .map_err(|error| Failure::new(error.to_string()))??
-        {
-            RemoteReply::Thumbnail(thumbnail) => Ok(thumbnail),
-            _ => Err(Failure::new("the machine answered something other than a thumbnail")),
-        };
+        return remote(node, &machine, RemoteCall::Thumbnail { request }).await;
     }
     here(node, request, None).await
 }
@@ -58,6 +45,13 @@ pub(crate) async fn attachment(
     max: u32,
 ) -> Result<Thumbnail, Failure> {
     let machine: Written = attachment.thumbnail_owner().machine.clone().into();
+    if !node.is_here(&machine) && matches!(&attachment, fastctx_types::attachments::AttachmentSource::ToolImage { .. })
+    {
+        let cancelled = Cancel::default();
+        if let Some(file) = crate::attachment_files::replica(node, &attachment, cancelled.0.clone()).await {
+            return draw(node, ThumbnailRequest { path: String::new(), max }, Some(file), cancelled).await;
+        }
+    }
     // Kept elsewhere, its original in the asset library here: drawn from it,
     // that machine offline or not (§28.27).
     if !node.is_here(&machine)
@@ -68,20 +62,7 @@ pub(crate) async fn attachment(
         return here(node, ThumbnailRequest { path, max }, None).await;
     }
     if !node.is_here(&machine) {
-        return match node
-            .call_with_stream(
-                &Acting::Here,
-                &machine,
-                Purpose::Agents,
-                RemoteCall::AttachmentThumbnail { attachment, max },
-                fastctx_net::cancellable::feed,
-            )
-            .await
-            .map_err(|error| Failure::new(error.to_string()))??
-        {
-            RemoteReply::Thumbnail(thumbnail) => Ok(thumbnail),
-            _ => Err(Failure::new("the machine answered something other than an attachment thumbnail")),
-        };
+        return remote(node, &machine, RemoteCall::AttachmentThumbnail { attachment, max }).await;
     }
     if let fastctx_types::attachments::AttachmentSource::Upload(receipt) = &attachment
         && !node.is_me(&receipt.owner.machine)
@@ -116,6 +97,25 @@ pub(crate) async fn attachment(
     }
 }
 
+async fn remote(node: &crate::Node, machine: &Written, call: RemoteCall) -> Result<Thumbnail, Failure> {
+    node.settled(machine).await;
+    let speakers =
+        node.speakers(&Acting::Here, machine, call.purpose()).map_err(|error| Failure::new(error.to_string()))?;
+    let mut refused = None;
+    for (link, account) in speakers {
+        match fastctx_net::cancellable::call(&link, &machine.name, &account, call.clone())
+            .await
+            .map_err(|error| Failure::new(error.to_string()))?
+        {
+            Ok(RemoteReply::Thumbnail(thumbnail)) => return Ok(thumbnail),
+            Ok(_) => return Err(Failure::new("the machine answered something other than a thumbnail")),
+            Err(error) if error.not_run => refused = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(refused.expect("there is a speaker to ask"))
+}
+
 pub(crate) async fn history(
     node: &Arc<crate::Node>,
     attachment: fastctx_types::attachments::Attachment,
@@ -138,18 +138,26 @@ pub(crate) async fn history(
 
 async fn here(
     node: &Arc<crate::Node>,
-    mut request: ThumbnailRequest,
+    request: ThumbnailRequest,
     attachment: Option<fastctx_types::attachments::AttachmentSource>,
 ) -> Result<Thumbnail, Failure> {
-    let program = node.fastctx.clone();
-    let node = node.clone();
-    let cancelled = Cancel(Arc::new(AtomicBool::new(false)));
-    let cancel = cancelled.0.clone();
-    let max = request.max;
+    let cancelled = Cancel::default();
     let uploaded = match attachment {
-        Some(attachment) => Some(crate::attachment_files::resolve(&node, attachment, cancel.clone()).await?),
+        Some(attachment) => Some(crate::attachment_files::resolve(node, attachment, cancelled.0.clone()).await?),
         None => None,
     };
+    draw(node, request, uploaded, cancelled).await
+}
+
+async fn draw(
+    node: &Arc<crate::Node>,
+    mut request: ThumbnailRequest,
+    uploaded: Option<crate::attachment_files::File>,
+    cancelled: Cancel,
+) -> Result<Thumbnail, Failure> {
+    let program = node.fastctx.clone();
+    let cancel = cancelled.0.clone();
+    let max = request.max;
     if let Some(uploaded) = &uploaded {
         request.path = crate::world::native(&uploaded.path);
     }
@@ -175,7 +183,9 @@ async fn here(
     .await
     .map_err(|error| Failure::new(error.to_string()))?
     .map_err(Failure::new)?;
-    let content = if uploaded.is_some() {
+    let content = if let Some(version) = uploaded.as_ref().and_then(|file| file.version.as_ref()) {
+        Some(fastctx_types::session::Fingerprint { size: before.size, sha256: version.clone() })
+    } else if uploaded.is_some() {
         let source = path.clone();
         Some(
             fastctx_platform::task::spawn_blocking(move || fastctx_hands::files::content_fingerprint(&source))
@@ -347,8 +357,15 @@ pub fn worker(path: &Path, max: u32, budget: u64) -> Result<(), String> {
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
     image.apply_orientation(orientation);
     let (width, height) = size(image.width(), image.height(), max);
-    let small = image.resize_exact(width, height, image::imageops::FilterType::Triangle).to_rgba8();
-    drop(image);
+    let small = if (width, height) == (image.width(), image.height()) {
+        image
+    } else if image.width() / width >= 2 && image.height() / height >= 2 && !image.color().has_alpha() {
+        // Area averaging needs no full-width floating point intermediate.
+        image.thumbnail_exact(width, height)
+    } else {
+        image.resize_exact(width, height, image::imageops::FilterType::Triangle)
+    }
+    .into_rgba8();
     let mut bytes = Vec::new();
     let mime = if small.pixels().any(|pixel| pixel[3] != 255) {
         use image::ImageEncoder as _;

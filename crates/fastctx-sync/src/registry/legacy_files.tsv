@@ -208,7 +208,7 @@ Reference	AttachmentReceipt.original	Asset	crates/fastctx-node/src/attachments	A
 File	C/books/turn-facts/*.json	Runtime	crates/fastctx-node/src/claude/turn_facts/storage.rs	Migration	Confirmed	Legacy turn accounting source
 File	C/books/run-receipts/*.json	Runtime	crates/fastctx-node/src/run_receipts.rs	Migration	Confirmed	Legacy job consumption receipts
 File	C/books-retired	Runtime	crates/fastctx-node/src/books/cleanup.rs	Maintenance	Confirmed	Runtime retirement marker; does not authorize asset deletion
-File	C/artifacts-delivered.json	Runtime	crates/fastctx-node/src/job_receipts.rs	Maintenance	Confirmed	Artifact delivery state; does not authorize asset deletion
+File	C/artifacts-delivered.json	Runtime	crates/fastctx-node/src/job_receipts.rs	Maintenance	Confirmed	Retired directory-wide clock; old copies remain readable for inventory, never authorize deletion
 File	R/updates/settings.json	Asset	crates/fastctx-node/src/updates/mod.rs	Assets	Confirmed	Device update preferences
 File	R/updates/{looked.json,github-list.json,github-speed.json,doctor-seen.json}	Derived	crates/fastctx-node/src/updates	Maintenance	Confirmed	Local release discovery and diagnostics observations
 File	R/updates/{repair-request.json,repair-request.lock}	Runtime	crates/fastctx-node/src/updates/repair.rs	Maintenance	Confirmed	Repair request state and ownership

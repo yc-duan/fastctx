@@ -2,7 +2,7 @@
 //! ledger. Facts become visible only after the bytes and end are durable.
 
 use super::{Arc, Header, Link, Node, PIECE, Positions, Transfer};
-use fastctx_content::v2::{JobFacts, JobOutput, Kind as _, LEASE, Library, Signer, Write, Writer};
+use fastctx_content::v2::{JobFacts, JobOutput, Kind as _, LEASE, Lease, Library, Signer, Write, Writer};
 use sha2::{Digest, Sha256};
 use std::io;
 
@@ -14,6 +14,8 @@ pub(super) struct Archive {
     holding: i64,
     name: String,
     pub positions: Positions,
+    single_piece: bool,
+    pending: Option<(Write<JobOutput>, Lease)>,
     out_hash: Sha256,
     err_hash: Sha256,
 }
@@ -37,6 +39,8 @@ impl Archive {
             holding,
             name: transfer.name(),
             positions: Positions::default(),
+            single_piece: header.stderr.is_none() && transfer.capture.output.size <= PIECE,
+            pending: None,
             out_hash: Sha256::new(),
             err_hash: Sha256::new(),
         };
@@ -45,6 +49,35 @@ impl Archive {
             store.resume("stderr", stderr.size)?;
         }
         Ok(store)
+    }
+
+    /// A committed header is a hint, not proof of retained bytes. Reopen
+    /// the original holding, rehash every piece, and check the full end.
+    pub(super) fn complete(node: &Arc<Node>, link: &Link, transfer: &Transfer) -> Result<bool, String> {
+        let library = &node.assets.as_ref().ok_or("no local conversation library")?.library;
+        let Some((scope, holding)) = super::super::conversation_writable(node, library, &transfer.capture.resident)?
+        else {
+            return Ok(false);
+        };
+        let writer = Writer::<JobFacts>::new(library, &scope, JobFacts::STREAM).map_err(error)?.in_holding(holding);
+        let Some(bytes) = writer.read(transfer.name().as_bytes()).map_err(error)? else { return Ok(false) };
+        // Oversized scripts with an external object, and split logs, take
+        // the regular resumable path and receive the sender's full header.
+        let Ok(job) = serde_json::from_slice::<fastctx_types::run::JobRecord>(&bytes) else { return Ok(false) };
+        if job.stderr.is_some() || job.on.is_some() {
+            return Ok(false);
+        }
+        let header = Header { job: Box::new(job), stderr: None };
+        super::receive::validate(node, link, transfer, &header)?;
+        let archive = Self::open(node, transfer, &header)?;
+        if archive.scope != scope
+            || archive.holding != holding
+            || archive.positions.output != transfer.capture.output.size
+        {
+            return Ok(false);
+        }
+        archive.finish(node, link, transfer, &header)?;
+        Ok(true)
     }
 
     fn advance(&mut self, part: &str, bytes: &[u8]) {
@@ -91,14 +124,12 @@ impl Archive {
             "job":self.name, "part":part, "offset":self.at(part), "length":bytes.len(),
         }))
         .map_err(error)?;
-        self.output
-            .write_all(
-                vec![Write { order: item.clone(), item, value: Some(value), objects: vec![lease.object] }],
-                vec![lease],
-                false,
-                self.signer.clone(),
-            )
-            .map_err(error)?;
+        let write = Write { order: item.clone(), item, value: Some(value), objects: vec![lease.object] };
+        if self.single_piece {
+            self.pending = Some((write, lease));
+        } else {
+            self.output.write_all(vec![write], vec![lease], false, self.signer.clone()).map_err(error)?;
+        }
         self.advance(part, bytes);
         Ok(())
     }
@@ -137,15 +168,14 @@ impl Archive {
             "job":self.name, "end":true, "output":self.positions.output, "stderr":self.positions.stderr, "missing":missing,
         })).map_err(error)?;
         let item = format!("{}/end", self.name).into_bytes();
+        // A one-piece capture has no intermediate resume point. Commit
+        // its reference and end marker together, after the full digest.
+        let (mut output, leases): (Vec<_>, Vec<_>) = self.pending.into_iter().unzip();
         if self.output.read(&item).map_err(error)?.as_ref() != Some(&end) {
-            self.output
-                .write_all(
-                    vec![Write { order: item.clone(), item, value: Some(end), objects: Vec::new() }],
-                    Vec::new(),
-                    true,
-                    self.signer.clone(),
-                )
-                .map_err(error)?;
+            output.push(Write { order: item.clone(), item, value: Some(end), objects: Vec::new() });
+        }
+        if !output.is_empty() {
+            self.output.write_all(output, leases, true, self.signer.clone()).map_err(error)?;
         }
         let writer = Writer::<JobFacts>::new(&self.library, &self.scope, JobFacts::STREAM)
             .map_err(error)?

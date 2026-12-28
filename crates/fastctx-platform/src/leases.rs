@@ -1,6 +1,6 @@
 //! Shared values whose registry entry lives exactly as long as their users.
 
-use fastctx_platform::sync::Mutex;
+use crate::sync::Mutex;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Deref;

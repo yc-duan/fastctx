@@ -161,6 +161,13 @@ pub struct MachineFacts {
     /// Answers bounded timeline queries (`RemoteCall::Timeline`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub timeline_reads: bool,
+    /// Reads a timeline page or thumbnail using call cancellation, without
+    /// a second connection solely for noticing that the caller went away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub control_reads: bool,
+    /// Bounded capture reads and verified receipts on the control channel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact_jobs: bool,
     /// Answers the files a conversation changed (`TimelineAsk::Files`); an
     /// older machine is never asked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

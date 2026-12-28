@@ -25,7 +25,18 @@ pub(super) fn receive_at(
     conversation: &str,
     update: &JobFacts,
     priority: fastctx_storage::Priority,
+    publish: impl FnMut(JobFacts),
+) -> io::Result<bool> {
+    accept(database, conversation, update, priority, publish, None)
+}
+
+pub(super) fn accept(
+    database: &Database,
+    conversation: &str,
+    update: &JobFacts,
+    priority: fastctx_storage::Priority,
     mut publish: impl FnMut(JobFacts),
+    arrival: Option<super::arrival::Arrival>,
 ) -> io::Result<bool> {
     let Some(mut incoming) = database
         .read_now(|db| {
@@ -34,6 +45,13 @@ pub(super) fn receive_at(
         })
         .map_err(io::Error::other)?
     else {
+        // A stale call or turn accepts no facts. A replay must still
+        // find its business receipt without touching the other turn.
+        if let Some(arrival) = arrival {
+            database
+                .write_now_at(priority, arrival.bytes, move |db| arrival.stamp.record(db))
+                .map_err(io::Error::other)?;
+        }
         return Ok(false);
     };
     let writes = std::mem::take(&mut incoming.writes);
@@ -113,21 +131,37 @@ pub(super) fn receive_at(
     let staged = saved
         .notes
         .take()
-        .map(|notes| crate::record_payloads::stage(database, conversation, sql::encode(&notes)?, priority))
+        .map(|notes| crate::record_payloads::Attached::prepare(database, conversation, sql::encode(&notes)?, priority))
         .transpose()
         .map_err(io::Error::other)?;
     let scope = conversation.to_string();
-    let bytes = sql::encode(&saved).map_err(io::Error::other)?.len();
+    let bytes = sql::encode(&saved).map_err(io::Error::other)?.len() + staged.as_ref().map_or(0, |s| s.admission());
+    let bytes = bytes + arrival.as_ref().map_or(0, |a| a.bytes);
     let changed = database
-        .write_now_at(priority, bytes, move |db| {
-            crate::conversation_store::check(db, &scope)?;
-            let changed = snapshot::receive_in(db, &scope, &saved, staged.as_ref().map(|staged| &staged.reference))?;
-            if let Some(staged) = &staged {
-                crate::record_payloads::finish(db, &scope, staged)?;
-            }
-            Ok(changed)
-        })
-        .map_err(io::Error::other)?;
+        .write_now_then_at(
+            priority,
+            bytes,
+            move |db| {
+                crate::conversation_store::check(db, &scope)?;
+                let notes = staged.as_ref().map(|s| s.install(db, &scope)).transpose()?;
+                let changed = snapshot::receive_in(db, &scope, &saved, notes)?;
+                if let Some(staged) = &staged {
+                    staged.finish(db, &scope)?;
+                }
+                let wake = match arrival {
+                    Some(arrival) => arrival.commit(db, &scope, &saved)?,
+                    None => None,
+                };
+                Ok((changed, wake))
+            },
+            |(_, wake)| {
+                if let Some(wake) = wake {
+                    wake.send_replace(());
+                }
+            },
+        )
+        .map_err(io::Error::other)?
+        .0;
     if any && !changed {
         // The metadata wrote nothing, so its commit carried no member.
         database.settle_now(priority).map_err(io::Error::other)?;

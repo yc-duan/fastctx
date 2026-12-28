@@ -36,7 +36,7 @@ DISPATCHERS = {
     "crates/fastctx-types/src/calls.rs::Call": ("node_ipc", "purpose"),
     "crates/fastctx-types/src/calls.rs::Reply": ("node_ipc", "answer_purpose"),
     "crates/fastctx-types/src/remote.rs::RemoteCall": (("timeline_reads", "asset_sync", "managed_files", "computer_use", "read_media", "collect_output", "automatic_memory", "background_codex", "task_handoff"), "transfer_purpose"),
-    "crates/fastctx-types/src/remote.rs::RemoteReply": (("timeline_reads", "managed_files", "computer_use", "read_media", "automatic_memory", "background_codex"), "answer_purpose"),
+    "crates/fastctx-types/src/remote.rs::RemoteReply": (("timeline_reads", "managed_files", "computer_use", "read_media", "automatic_memory", "background_codex", "compact_jobs"), "answer_purpose"),
     "crates/fastctx-types/src/remote.rs::Letter": ("source_stops", "letter_purpose"),
     "crates/fastctx-types/src/composer/sync.rs::Frame": ("composer_documents", "purpose"),
     "crates/fastctx-types/src/assets.rs::Request": ("asset_sync", "purpose"),

@@ -34,6 +34,11 @@ fn equal(bytes: &Bytes, value: &[u8]) -> io::Result<bool> {
     Ok(bytes.len() == value.len() && bytes.to_vec()? == value)
 }
 fn trim(bytes: &Bytes) -> io::Result<Bytes> {
+    if bytes.byte(0)?.is_some_and(|b| !b.is_ascii_whitespace())
+        && bytes.byte(bytes.len() - 1)?.is_some_and(|b| !b.is_ascii_whitespace())
+    {
+        return Ok(bytes.clone());
+    }
     let mut first = None;
     let mut last = 0;
     let mut offset = 0;
@@ -130,14 +135,21 @@ fn decode(bytes: &Bytes) -> io::Result<Result<Bytes, DecodeError>> {
     let mut input = bytes.reader();
     let mut buffer = [0; crate::spool::BLOCK];
     let mut out = Spool::default();
+    let mut decoded = Vec::new();
     let mut at = 0;
     while at < prefix {
         let count = (prefix - at).min(buffer.len());
         input.read_exact(&mut buffer[..count])?;
-        if let Some((offset, &byte)) = buffer[..count].iter().enumerate().find(|(_, byte)| !alphabet(**byte)) {
-            return Ok(Err(DecodeError::InvalidByte(at + offset, byte)));
+        // Full chunks must be unpadded. The decoder validates the alphabet;
+        // only a malformed chunk needs a second scan for the precise offset.
+        decoded.clear();
+        let result = STANDARD.decode_vec(&buffer[..count], &mut decoded);
+        if result.is_err() || decoded.len() != count / 4 * 3 {
+            if let Some((offset, &byte)) = buffer[..count].iter().enumerate().find(|(_, byte)| !alphabet(**byte)) {
+                return Ok(Err(DecodeError::InvalidByte(at + offset, byte)));
+            }
+            result.map_err(io::Error::other)?;
         }
-        let decoded = STANDARD.decode(&buffer[..count]).map_err(io::Error::other)?;
         out.write_all(&decoded)?;
         at += count;
     }

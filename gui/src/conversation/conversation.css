@@ -1421,7 +1421,7 @@ button.event-whole:hover {
 }
 
 /* A message still being written. */
-.prose.writing > :last-child::after {
+.at-tail > .prose.writing > :last-child::after {
   content: "";
   display: inline-block;
   width: 0.5em;
@@ -1435,7 +1435,7 @@ button.event-whole:hover {
   animation: pulse var(--breath) var(--ease-in-out) infinite;
 }
 
-:root[data-reduced] .prose.writing > :last-child::after {
+:root[data-reduced] .at-tail > .prose.writing > :last-child::after {
   animation: none;
 }
 

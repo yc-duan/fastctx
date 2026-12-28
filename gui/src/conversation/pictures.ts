@@ -11,6 +11,7 @@
 // while the page is open, its bar saying how it comes.
 
 import { SentImages } from "./sent-images";
+import { Previews, nearFirst, previewSide } from "./visual/previews";
 import { album, unavailable } from "./visual/strip";
 import { onShade, watchShade } from "../app/shade-press";
 import { layerOpened } from "../app/back";
@@ -101,13 +102,7 @@ export interface Picture extends PictureSource {
   generatedWidth?: number | undefined;
 }
 
-/** Pixels on the longer side of a picture in the conversation: twice what
- *  the largest of them is drawn at (`.bubble-picture img`, 260 CSS pixels),
- *  for screens of twice the density. */
-const SMALL = 520;
-/** The most pictures kept made at once: the one asked for longest ago goes
- *  first, and is asked of its machine again if it comes back into view. */
-const KEPT = 200;
+
 
 /** Whether a failure says the picture is nowhere to be had: a file the user
  *  sent says so itself; a file on a machine is gone when the system says
@@ -119,11 +114,7 @@ const isGone = (error: unknown, message: string): boolean =>
 
 export class Pictures {
   readonly sent = new SentImages();
-  private readonly made = new Map<string, Promise<string>>();
-  /** Those of them that have come, as they are put in a picture's element:
-   *  a picture drawn again is put in at once, with no frame of waiting
-   *  between. */
-  private readonly ready = new Map<string, string>();
+  private readonly previews = new Previews();
   private readonly watching: IntersectionObserver;
   private readonly arriving: MutationObserver;
   private readonly pending = new Set<HTMLImageElement>();
@@ -148,15 +139,15 @@ export class Pictures {
       },
       // Asked for a little before they scroll in, so they are there when
       // they arrive.
-      { root: null, rootMargin: "400px 0px" },
+      { root: root.closest(".talk-scroller"), rootMargin: "180px 0px" },
     );
     const look = (within: ParentNode) => {
       for (const frame of within.querySelectorAll<HTMLElement>(".bubble-picture.waiting:not([data-since])")) frameCame(frame);
       for (const image of within.querySelectorAll<HTMLImageElement>("img[data-picture]:not([src])")) {
         if (this.drawing.has(image) || image.closest(".visual-missed")) continue;
         const picture = this.pictureOf(image);
-        const key = this.keyOf(picture, SMALL);
-        const ready = this.sent.get(picture.attachment) ?? (key ? this.ready.get(key) : undefined);
+        const key = this.keyOf(picture, previewSide(picture));
+        const ready = this.sent.get(picture.attachment) ?? (key ? this.previews.get(key) : undefined);
         if (ready) image.src = ready;
         else this.watching.observe(image);
       }
@@ -204,8 +195,8 @@ export class Pictures {
         const opener = target.closest<HTMLElement>("button[data-frame]");
         const pictures = selected.pictures();
         for (const picture of pictures) {
-          const key = this.keyOf(picture, SMALL);
-          if (!picture.source && key) picture.source = this.ready.get(key) ?? "";
+          const key = this.keyOf(picture, previewSide(picture));
+          if (!picture.source && key) picture.source = this.previews.get(key) ?? "";
         }
         this.viewer?.close();
         this.viewer = new PictureViewer(pictures, selected.index, this, this.options, () => {
@@ -251,32 +242,16 @@ export class Pictures {
   sized(picture: Picture, max: number): Promise<string> | null {
     const key = this.keyOf(picture, max);
     if (!key) return null;
-    const kept = this.made.get(key);
-    if (kept) {
-      // The latest asked for is the last to go.
-      this.made.delete(key);
-      this.made.set(key, kept);
-      return kept;
-    }
-    const made = picture.attachment
+    return this.previews.make(key, () => picture.attachment
       ? this.options.seams.attachmentThumbnail(picture.attachment, max)
-      : this.options.seams.thumbnail(picture.machine, picture.path!, max);
-    // A failure is not kept: the next look asks again.
-    made.then(
-      (source) => {
-        if (this.made.get(key) === made) this.ready.set(key, source);
-      },
-      () => {
-        if (this.made.get(key) === made) this.made.delete(key);
-      },
-    );
-    this.made.set(key, made);
-    for (const oldest of this.made.keys()) {
-      if (this.made.size <= KEPT) break;
-      this.made.delete(oldest);
-      this.ready.delete(oldest);
-    }
-    return made;
+      : this.options.seams.thumbnail(picture.machine, picture.path!, max));
+  }
+
+  /** A print still in flight when its viewer opens. Do not start a second
+   *  download for a picture whose strip has not requested it. */
+  arrivingPreview(picture: Picture): Promise<string> | undefined {
+    const key = this.keyOf(picture, previewSide(picture));
+    return key ? this.previews.existing(key) : undefined;
   }
 
   private forget(image: HTMLImageElement): void {
@@ -287,7 +262,8 @@ export class Pictures {
   /** A burst of results must not compete with the picture the user opens.
    *  Drop queued reads that scroll out or leave the virtual list. */
   private startPreviews(): void {
-    for (const image of this.pending) {
+    if (!this.pending.size || this.active >= 4) return;
+    for (const image of nearFirst(this.pending, this.root.closest(".talk-scroller"))) {
       if (this.active >= 4) break;
       this.forget(image);
       if (this.drawing.has(image) || image.src || !this.root.contains(image)) continue;
@@ -305,7 +281,7 @@ export class Pictures {
     const picture = this.pictureOf(image);
     const local = this.sent.get(picture.attachment);
     if (local) { image.src = local; return; }
-    const made = this.sized(picture, SMALL);
+    const made = this.sized(picture, previewSide(picture));
     if (!made) return;
     try {
       const source = await made;
@@ -336,8 +312,7 @@ export class Pictures {
     this.watching.disconnect();
     this.arriving.disconnect();
     this.sent.close();
-    this.made.clear();
-    this.ready.clear();
+    this.previews.clear();
   }
 
   /** Opens the viewer on a picture the conversation names by its path, as
@@ -534,6 +509,12 @@ class PictureViewer {
       return;
     }
     this.place(picture.source, shown, "preview");
+    if (!picture.source) {
+      void this.maker?.arrivingPreview(picture)?.then(
+        (source) => this.place(source, shown, "preview"),
+        () => { /* The screen-sized request reports its own failure. */ },
+      );
+    }
     // Thumbnails do not play animations. Fetch the actual result on opening.
     if (picture.generatedWidth !== undefined && picture.attachment) {
       this.whole(picture.generatedWidth);

@@ -85,9 +85,8 @@ fn introduction(machine: &fastctx_types::MachineName, private: bool, files: bool
     )
 }
 
-pub(crate) fn project(node: &Node, id: &ResidentId, town: Option<&TownName>, acting: &Acting) -> io::Result<()> {
-    let text = node
-        .memories
+pub(crate) fn directory_text(node: &Node, id: &ResidentId, town: Option<&TownName>, acting: &Acting) -> String {
+    node.memories
         .for_actor(node, acting)
         .and_then(|library| {
             if !allowed(node, id, &library) {
@@ -103,7 +102,11 @@ pub(crate) fn project(node: &Node, id: &ResidentId, town: Option<&TownName>, act
             listing::append(&mut text, &library, scope.as_ref());
             Some(text)
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+pub(crate) fn project(node: &Node, id: &ResidentId, town: Option<&TownName>, acting: &Acting) -> io::Result<()> {
+    let text = directory_text(node, id, town, acting);
     if text.is_empty() && !node.context_bodies.has_text(id, NAME) {
         return Ok(());
     }

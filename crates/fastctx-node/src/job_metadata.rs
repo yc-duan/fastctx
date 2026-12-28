@@ -3,8 +3,9 @@
 //! The count of a job's frames is kept by its record's path, one row for each
 //! job, as long as its conversation is.
 
-mod legacy;
+pub(crate) mod legacy;
 pub(crate) mod owed;
+mod registration;
 
 use crate::records::{self, Rows, Source};
 use fastctx_storage::{Priority, Result};
@@ -76,6 +77,15 @@ impl Job {
                 records::items::write_in(rows, &source, &key, b"")
             })
         })
+    }
+    /// Claim the pre-encoded sequence range only if another attempt has
+    /// not consumed any of its numbers. A gap requires fresh allocation.
+    pub(crate) fn advance(&self, rows: &Rows<'_>, after: u64, through: u64) -> Result<bool> {
+        if rows.get::<u64>("job-sequences", &self.sequence_key)?.unwrap_or(0) > after {
+            return Ok(false);
+        }
+        rows.put("job-sequences", &self.sequence_key, &through)?;
+        Ok(true)
     }
     pub(crate) fn next_sequence(&self, minimum: u64) -> io::Result<u64> {
         let key = self.sequence_key.clone();
@@ -311,11 +321,38 @@ pub(crate) fn raw(marker: &Path) -> io::Result<Option<Vec<u8>>> {
 pub(crate) fn exists(marker: &Path) -> io::Result<bool> {
     raw(marker).map(|bytes| bytes.is_some())
 }
-/// Takes the relaxed commits of the database that holds `record`'s job to the
-/// disk: before a file outside it tells of what they wrote.
-pub(crate) fn settle(record: &Path) -> io::Result<()> {
-    let (directory, ..) = crate::record_database::item(record)?;
-    records::settle(&directory)
+impl Job {
+    /// Treat the earliest host delivery time as final. A duplicate may
+    /// strengthen shown_whole but cannot shorten another job's retention.
+    pub(crate) fn confirm_delivery(
+        &self,
+        mut receipt: fastctx_types::run::JobDelivery,
+    ) -> io::Result<fastctx_types::run::JobDelivery> {
+        self.scalar("owed")?;
+        self.scalar("delivered")?;
+        let owed = self.family("owed");
+        let listed = self.record.to_string_lossy().into_owned();
+        let bytes = fastctx_types::json_size(&receipt)? + listed.len() + 512;
+        let (confirmed, committed) = fastctx_storage::waited(|| {
+            self.change("delivered", bytes, move |rows, family| {
+                let before = rows.connection().total_changes();
+                if let Some(kept) = rows.get::<fastctx_types::run::JobDelivery>(family, "value")? {
+                    receipt.at = kept.at;
+                    receipt.shown_whole |= kept.shown_whole;
+                }
+                rows.put(family, "value", &receipt)?;
+                rows.delete(&owed, "value")?;
+                rows.delete(OWED, &listed)?;
+                Ok((receipt, rows.connection().total_changes() != before))
+            })
+        })?;
+        // A no-op cannot carry earlier relaxed writes to disk. In
+        // particular, a child's confirmation may still need its barrier.
+        if !committed {
+            records::settle(&self.directory)?;
+        }
+        Ok(confirmed)
+    }
 }
 
 pub(crate) fn put(marker: &Path, value: &impl Serialize) -> io::Result<()> {

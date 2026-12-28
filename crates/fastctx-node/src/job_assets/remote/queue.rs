@@ -20,24 +20,17 @@ struct Pending {
     due: Timestamp,
 }
 
-pub(crate) fn remember(node: &Node, sender: Sender, capture: Capture) -> io::Result<()> {
-    let directory = node.world.conversation(&capture.resident);
+/// Stage collection in the same transaction as the job's terminal
+/// measurement. The transfer itself runs only after commit.
+pub(crate) fn remember_in(rows: &records::Rows<'_>, sender: Sender, capture: Capture) -> fastctx_storage::Result<bool> {
     let task = Pending { transfer: Transfer { sender, capture }, failures: 0, due: Timestamp::now() };
     let key = task.transfer.name();
-    let body = serde_json::to_vec(&task)?;
-    let added = records::write_at(&directory, Priority::Normal, body.len(), move |rows| {
-        crate::conversation_store::check(rows.connection(), rows.conversation())?;
-        if rows.exists(FAMILY, &key)? {
-            return Ok(false);
-        }
-        let order = (task.due.as_nanosecond() ^ i128::MIN).to_be_bytes();
-        rows.put_raw_ordered(FAMILY, &key, &body, &order)?;
-        Ok(true)
-    })?;
-    if added {
-        node.collect_output.send_replace(());
+    if rows.exists(FAMILY, &key)? {
+        return Ok(false);
     }
-    Ok(())
+    let order = (task.due.as_nanosecond() ^ i128::MIN).to_be_bytes();
+    rows.put_raw_ordered(FAMILY, &key, &records::encode(&task)?, &order)?;
+    Ok(true)
 }
 
 // Entries stay in the index during transfer. Reading the first PARALLEL
@@ -66,6 +59,9 @@ pub(crate) fn start(node: &Arc<Node>) {
     fastctx_platform::lasting::spawn(move || {
         let (weak, mut changes) = (weak.clone(), changes.clone());
         async move {
+            // A previous worker can stop after the durable end but before
+            // recording even one failed attempt. Check those entries too.
+            let started = Timestamp::now();
             let mut active = HashSet::new();
             let mut requests = FuturesUnordered::new();
             let mut pause = None;
@@ -84,7 +80,8 @@ pub(crate) fn start(node: &Arc<Node>) {
                                     break;
                                 }
                                 active.insert(key.clone());
-                                requests.push(run(node.clone(), key, task));
+                                let recover = task.failures != 0 || task.due <= started;
+                                requests.push(run(node.clone(), key, task, recover));
                             }
                         }
                         Err(error) => {
@@ -116,8 +113,8 @@ pub(crate) fn start(node: &Arc<Node>) {
     });
 }
 
-async fn run(node: Arc<Node>, key: String, mut task: Pending) -> (String, io::Result<()>) {
-    let retry = !super::request::collect(&node, &task.transfer).await;
+async fn run(node: Arc<Node>, key: String, mut task: Pending, recover: bool) -> (String, io::Result<()>) {
+    let retry = !super::request::collect(&node, &task.transfer, recover).await;
     let directory = node.world.conversation(&task.transfer.capture.resident);
     let id = key.clone();
     let saved = blocking(move || {

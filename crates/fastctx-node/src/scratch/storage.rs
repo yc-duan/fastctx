@@ -78,6 +78,22 @@ pub(super) fn observe(world: &WorldDir, id: &ResidentId, paths: Descriptions, de
     if described && records::read(&directory, |rows| rows.get::<bool>("scratch-state", "described"))?.unwrap_or(false) {
         return Ok(());
     }
+    // A repeated execution normally reports the same one or two
+    // locations. No writer is needed when all are already known and seen.
+    if !described
+        && paths.len() <= 16
+        && records::read(&directory, |rows| {
+            for (machine, path) in &paths {
+                let Some(known) = rows.get::<Entry>("scratch-known", machine)? else { return Ok(false) };
+                if known.path != *path || rows.get::<u64>("scratch-seen", machine)?.unwrap_or(0) < known.revision {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })?
+    {
+        return Ok(());
+    }
     let mut paths = paths.into_iter();
     loop {
         let group: Vec<_> = paths.by_ref().take(16).collect();

@@ -113,7 +113,7 @@ mod jobs;
 mod labels;
 mod layers;
 mod learned;
-mod leases;
+use fastctx_platform::leases;
 mod ledger;
 mod letters;
 mod lifecycle;
@@ -331,7 +331,7 @@ pub(crate) struct Node {
     said: said::Said,
     job_files: job_files::Files,
     run_dispatches: leases::Registry<PathBuf, fastctx_platform::doing::SyncMutex<()>>,
-    artifact_clocks: leases::Registry<PathBuf, fastctx_platform::doing::SyncMutex<()>>,
+
     /// Each conversation's place here, deleted alone (`data::places`).
     places: data::places::Places,
 
@@ -1063,7 +1063,7 @@ pub async fn run_prepared(
                 native_context: Default::default(),
                 job_files: Default::default(),
                 run_dispatches: Default::default(),
-                artifact_clocks: Default::default(),
+
                 places: Default::default(),
                 residents,
                 codex,

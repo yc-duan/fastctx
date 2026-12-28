@@ -12,6 +12,8 @@ use std::sync::{Arc, atomic::AtomicBool};
 pub(crate) mod job_picture;
 mod record_read;
 mod tool_record;
+pub(crate) mod viewed;
+pub(crate) use tool_record::replica;
 
 static READING: std::sync::LazyLock<crate::ranked::Pictures> = std::sync::LazyLock::new(Default::default);
 
@@ -96,7 +98,7 @@ pub(crate) async fn resolve(
     if let AttachmentSource::ToolImage { owner, tool_image } = &source
         && tool_image.record.is_some()
     {
-        return tool_record::resolve(node.clone(), owner.resident.clone(), tool_image.clone(), cancel).await;
+        return tool_record::resolve(node.clone(), owner.clone(), tool_image.clone(), cancel).await;
     }
     // Codex lists a turn's items: the tool's own is read from there.
     if let AttachmentSource::ToolImage { tool_image, .. } = &source

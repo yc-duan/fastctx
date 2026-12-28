@@ -191,6 +191,9 @@ impl CodexHosts {
     /// A report's effects are durable: the host it came from lets its turn
     /// go (the others hold none of its threads).
     pub(crate) fn acknowledge(&self, event: &HostEvent) {
+        if !super::ends_turn(event) {
+            return;
+        }
         for host in self.all() {
             host.acknowledge(event);
         }

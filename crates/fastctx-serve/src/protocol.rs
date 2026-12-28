@@ -61,7 +61,9 @@ impl Protocol {
                 result["cacheScope"] = json!("private");
             }
         }
-        json!({ "jsonrpc": "2.0", "id": id, "result": result })
+        let mut reply = json!({ "jsonrpc": "2.0", "id": id });
+        reply["result"] = result;
+        reply
     }
 }
 

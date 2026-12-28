@@ -1,118 +1,14 @@
 //! Stable conversation controls of app-server 0.160. Choices are local to
 //! the World's next turn; they do not use the experimental settings RPCs.
 
-use std::path::Path;
 use std::sync::Arc;
 
-use fastctx_platform::{Permissions, ensure_private_dir, publish};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::control_error::ControlError;
-use super::{CodexHost, ThreadSpec};
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub(super) struct Selection {
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    #[serde(default)]
-    pub service_tier: Option<String>,
-}
-
-impl Selection {
-    pub(super) fn read(path: &Path) -> Result<Self, String> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("reading {}: {error}", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(format!("reading {}: {error}", path.display())),
-        }
-    }
-
-    pub(super) fn write(&self, path: &Path) -> Result<(), String> {
-        ensure_private_dir(path.parent().expect("choices directory"))
-            .and_then(|()| publish(path, &serde_json::to_vec(self)?, Permissions::Private))
-            .map_err(|error| format!("saving the next turn's model: {error}"))
-    }
-
-    pub(super) fn apply(&self, params: &mut Value) {
-        if let Some(model) = &self.model {
-            params["model"] = json!(model);
-        }
-        if let Some(effort) = &self.effort {
-            params["effort"] = json!(effort);
-        }
-        if let Some(tier) = &self.service_tier {
-            params["serviceTier"] = json!(tier);
-        }
-    }
-}
+use super::{CodexHost, ThreadSpec, choices::Selection};
 
 impl CodexHost {
-    pub async fn select_model(
-        self: &Arc<Self>,
-        thread: &str,
-        model: Option<String>,
-        effort: Option<String>,
-    ) -> Result<(), String> {
-        // A choice is only kept for the next turn: the thread is not loaded
-        // and nothing is listed for it, so nothing is asked of Codex now.
-        let models = self.catalog();
-        let mut state = self.lock();
-        let entry = state.threads.get_mut(thread).ok_or("unknown Codex thread")?;
-        let choices = entry.spec.as_ref().ok_or("how the Codex thread was started is not known")?.choices.clone();
-        // A thread not loaded since its app-server started knows its earlier
-        // choices only from where they were kept.
-        let kept = if entry.loaded { entry.selection.clone() } else { Selection::read(&choices)? };
-        let switched = model.as_ref().is_some_and(|next| kept.model.as_ref().or(entry.model.as_ref()) != Some(next));
-        let explicit_effort = effort.is_some();
-        let mut selection = Selection {
-            model: model
-                .or_else(|| kept.model.clone())
-                .or_else(|| entry.model.clone())
-                .or_else(|| entry.spec.as_ref().and_then(|spec| spec.started("model"))),
-            effort: effort.or_else(|| kept.effort.clone()).or_else(|| entry.effort.clone()),
-            service_tier: kept.service_tier.clone().or_else(|| entry.service_tier.clone()),
-        };
-        let selected = selection.model.as_deref().ok_or("Codex has not reported this thread's model")?;
-        if let Some(models) = &models {
-            let model = models
-                .iter()
-                .find(|model| model.id == selected)
-                .ok_or_else(|| format!("Codex does not offer model {selected}"))?;
-            if switched {
-                if !explicit_effort && selection.effort.as_ref().is_some_and(|e| !model.efforts.contains(e)) {
-                    selection.effort = None;
-                }
-                if selection
-                    .service_tier
-                    .as_deref()
-                    .is_some_and(|id| id != "default" && !model.service_tiers.iter().any(|t| t.id == id))
-                {
-                    selection.service_tier = Some("default".into());
-                }
-            }
-            if let Some(effort) = &selection.effort
-                && !model.efforts.contains(effort)
-            {
-                return Err(format!(
-                    "model {selected} does not offer reasoning effort {effort}; choose one of: {}",
-                    model.efforts.join(", ")
-                ));
-            }
-            if let Some(tier) = &selection.service_tier
-                && tier != "default"
-                && !model.service_tiers.iter().any(|offer| &offer.id == tier)
-            {
-                return Err(format!(
-                    "model {selected} does not offer service tier {tier}; select /tier default before changing models"
-                ));
-            }
-        }
-        selection.write(&choices)?;
-        entry.selection = selection;
-        Ok(())
-    }
-
     pub async fn rename(self: &Arc<Self>, thread: &str, name: &str) -> Result<(), ControlError> {
         let server = self.server().await?;
         self.ensure_loaded(&server, thread).await?;

@@ -337,6 +337,8 @@ export class ConversationPage {
   /** Why the watch ended or broke, in the kernel's words, for the hover. */
   private goneWhy = "";
   private offered: Offers | null = null;
+  private choiceRevision = 0;
+  private choosing = false;
   /** The next asking of what the conversation offers, after one that
    *  failed, and how many failed in a row. */
   private offersAgain = -1;
@@ -2467,9 +2469,17 @@ export class ConversationPage {
     const controls = this.options.controls;
     if (!controls || this.left) return;
     clearTimeout(this.offersAgain);
+    const revision = this.choiceRevision;
+    const superseded = () => this.choosing || revision !== this.choiceRevision;
     try {
       const offered = await controls.offers();
-      this.offered = offered;
+      if (this.left) return;
+      // A menu read that raced a choice can update commands and usage,
+      // but it did not observe the acknowledged selection.
+      const saved = this.offered;
+      this.offered = saved && superseded()
+        ? { ...offered, model: saved.model, effort: saved.effort, service_tier: saved.service_tier }
+        : offered;
       this.syncControls([...(offered.pending_controls ?? []), ...(offered.pending_newer ?? [])]);
       // Its host is still being started: what came is what the node knows
       // without it, and the rest is asked for again, soon and then less often.
@@ -2485,7 +2495,7 @@ export class ConversationPage {
       // soon and then less often; after that, when a turn ends. Its machine
       // offers a model picker whatever its host answers, so only a machine
       // out of reach leaves it out.
-      this.offered = null;
+      if (!superseded()) this.offered = null;
       if (this.offersFailed < OFFERS_TRIES) {
         const wait = 1000 * 2 ** this.offersFailed++;
         this.offersAgain = window.setTimeout(() => void this.askOffers(), wait);
@@ -2710,28 +2720,38 @@ export class ConversationPage {
     // A model with no efforts listed goes on with none named, not the last one's.
     const chosen = before?.models.find((one) => one.id === (model ?? before.model));
     const kept = chosen && !chosen.efforts.length ? null : (effort ?? before?.effort ?? null);
-    if (before) this.choose({ ...before, model: model ?? before.model, effort: kept });
+    if (before) {
+      const tier = chosen && before.service_tier && !chosen.service_tiers.some((t) => t.id === before.service_tier)
+        ? "default" : before.service_tier;
+      this.choose({ ...before, model: model ?? before.model, effort: kept, service_tier: tier });
+    }
     const done = await this.run({ name: "model", description: "", args: null, arguments: "optional", control: "model", source: null }, "", { do: "model", model, effort }, true);
-    if (!done && before) this.unchoose(before);
-    else if (done) keepChoice(this.options.someone.agent, model ?? before?.model ?? null, kept);
+    this.settledChoice(done ? null : before);
+    if (done) keepChoice(this.options.someone.agent, model ?? before?.model ?? null, kept);
   }
 
   private async setTier(id: string): Promise<void> {
     const before = this.offered;
     if (before) this.choose({ ...before, service_tier: id });
     const done = await this.run({ name: "tier", description: "", args: null, arguments: "optional", control: null, source: null }, id, { do: "command", name: "tier", args: id }, true);
-    if (!done && before) this.unchoose(before);
+    this.settledChoice(done ? null : before);
   }
 
   private choose(next: Offers): void {
+    this.choiceRevision++;
+    this.choosing = true;
     this.offered = next;
     this.drawChip();
     this.sayNextTurn();
   }
 
-  private unchoose(before: Offers): void {
-    this.offered = before;
-    this.drawChip();
+  private settledChoice(restore: Offers | null): void {
+    this.choiceRevision++;
+    this.choosing = false;
+    if (restore && this.offered) {
+      this.offered = { ...this.offered, model: restore.model, effort: restore.effort, service_tier: restore.service_tier };
+      this.drawChip();
+    }
   }
 
   /** What the next turn runs with, said under the input once the host took

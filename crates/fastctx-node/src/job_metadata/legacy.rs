@@ -1,6 +1,56 @@
 //! Scalar sidecars have distinct released formats. Presence markers are not
 //! JSON, and the older pending-facts form remains accepted by its real reader.
 use std::io;
+use std::path::Path;
+
+pub(crate) const SCALARS: &[&str] = &[
+    "owed",
+    "notice",
+    "delivered",
+    "wait-taken",
+    "on-taken",
+    "on-stopped",
+    "on-piped",
+    "answer-wait",
+    "posted",
+    "copied",
+    "run-request",
+    "facts-state",
+    "facts-pending",
+    "facts-output",
+    "done",
+    "retry",
+];
+
+/// Never reuse a short id with orphaned evidence, even if the old
+/// supervisor record and its output have already disappeared.
+pub(crate) fn occupied(path: &Path) -> io::Result<bool> {
+    let other = [
+        "sh",
+        "lock",
+        "writes",
+        "writes.jsonl",
+        "writes-pending",
+        "steps",
+        "steps-index",
+        "steps.jsonl",
+        "on",
+        "scratch",
+        "waited",
+        "consumed",
+        "exit-receipt",
+        "collected",
+    ];
+    for suffix in SCALARS.iter().copied().chain(other) {
+        match fastctx_platform::disk::symlink_metadata(path.with_extension(suffix)) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
 fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> io::Result<()> {
     serde_json::from_slice::<T>(bytes).map(|_| ()).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }

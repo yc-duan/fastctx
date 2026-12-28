@@ -240,7 +240,8 @@ export class ModelPanel {
       // A model that has the effort chosen keeps it; one that has not takes
       // its own default.
       const effort = offered?.effort && chosen.efforts.includes(offered.effort) ? offered.effort : chosen.default_effort;
-      this.want({ model: chosen.id, effort }, false);
+      const tier = this.wanted?.tier;
+      this.want({ model: chosen.id, effort, tier: tier && chosen.service_tiers.some((one) => one.id === tier) ? tier : null }, false);
       // Chosen, the models give way to what it can set, if anything.
       this.turn(!this.controlled());
       return;
@@ -282,7 +283,8 @@ export class ModelPanel {
       if ((wanted.model !== null && wanted.model !== offered?.model) || (wanted.effort !== null && wanted.effort !== offered?.effort)) {
         await this.choose.model(wanted.model ?? offered?.model ?? null, wanted.effort);
       }
-      if (wanted.tier !== null && wanted.tier !== (offered?.service_tier ?? "default")) await this.choose.tier(wanted.tier);
+      if (wanted !== this.wanted || (wanted.model !== null && this.offered?.model !== wanted.model)) return;
+      if (wanted.tier !== null && wanted.tier !== (this.offered?.service_tier ?? "default")) await this.choose.tier(wanted.tier);
     } catch (error) {
       console.error("choosing the model", error);
     }

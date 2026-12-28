@@ -165,7 +165,7 @@ fn render(reply: &RunReply, project: bool, allowance: Allowance) -> (Vec<Content
 
 /// An image given as `base64`, fitted within `most` bytes
 /// (`image::fit::fit`): its type, size and bytes as base64.
-fn refit(mime: &str, base64: &str, most: usize) -> Result<(String, u32, u32, String), String> {
+pub(super) fn refit(mime: &str, base64: &str, most: usize) -> Result<(String, u32, u32, String), String> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|error| error.to_string())?;
     let fitted = crate::image::fit::fit(&bytes, mime, most)?;

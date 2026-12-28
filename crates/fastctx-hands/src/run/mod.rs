@@ -7,6 +7,7 @@
 //! where it ran.
 
 pub mod allowance;
+pub mod batch;
 mod cells;
 pub mod control;
 mod display;

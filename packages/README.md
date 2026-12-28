@@ -10,7 +10,7 @@ Each root pins all six optional dependencies. npm picks the one matching the OS 
 | macOS | `@fastctx/darwin-x64` | `@fastctx/darwin-arm64` |
 | Windows | `@fastctx/win32-x64` | `@fastctx/win32-arm64` |
 
-## Choose a channel before building
+## Choose a channel before tagging
 
 The workspace version determines the channel. `python scripts/npm_release.py --channel` prints the decision used by both build and release jobs.
 
@@ -50,11 +50,14 @@ A successful upload can take several minutes to appear in the public registry. W
 
 Configure GitHub Actions as a trusted publisher on that package for `yc-duan/fastctx`, workflow `release.yml`, with direct `npm publish` permission. Repeat the registry check. The tag job skips a matching manual upload, so that upload cannot validate the new publisher. Check the [first-use deadline](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry) and permissions again before the next npm release.
 
-### Recheck a publishing fix
+### Reuse a build for npm
 
-For a change limited to npm registry checks or upload handling, push the corrected descendant to `ci/distribution/RUN_ID`. Replace `RUN_ID` with the ID of the original successful full CI run. This path checks the source, the build inputs and the hashes of both original archives. It runs the corrected registry check and attaches the unchanged release files and npm tarballs to the new run. It requires both artifacts to be available.
+Before tagging, push the distribution change to `ci/distribution/RUN_ID`, where `RUN_ID` identifies the original successful build, not another distribution check. This runs one verification job. It does not compile, sign or publish anything.
 
-Use the new green commit for the tag. Review the file digests against the source run before publishing. Any change to the product, version, package contents, signing or build steps requires a normal `ci/` build. A distribution check cannot be the source of another one.
+- To add npm to an already built beta, set only `npm-beta` in `Cargo.toml` to that exact version. The job assembles the eight npm packages from the original `release` and `windows-arm-command` artifacts.
+- To recheck a registry or upload fix for an existing npm build, leave the channel unchanged. The job reuses `release` and `npm-packages` byte for byte.
+
+The check rejects changes to the product, version, signing or package contents. Missing or expired inputs stop the check; it never starts a replacement build. Review the verified digests, then tag the successful distribution commit.
 
 ## Publish and resume
 

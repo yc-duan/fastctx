@@ -153,11 +153,9 @@ impl Threads {
             .map(|(id, _)| id.clone())
             .collect();
         for id in dormant {
-            let bytes = serde_json::to_vec(&serde_json::json!({
-                "generation": self.generation, "thread": self.entries[&id],
-            }))
-            .expect("encoding Codex thread cache");
-            self.entries.remove(&id);
+            let thread = self.entries.remove(&id).expect("dormant thread");
+            let bytes = serde_json::to_vec(&Stored { generation: self.generation, thread })
+                .expect("encoding Codex thread cache");
             self.dormant_bytes += bytes.len();
             self.dormant.insert(id.clone(), bytes);
             self.order.push_back(id);

@@ -12,7 +12,7 @@ pub use super::remap::remap;
 
 // The image index follows the final answer budget; its digest survives
 // dropping a middle block or replaying a historical capture.
-fn shown_image(image: u32, mime: &str, width: u32, height: u32, base64: &str) -> DisplayPiece {
+pub(super) fn shown_image(image: u32, mime: &str, width: u32, height: u32, base64: &str) -> DisplayPiece {
     use sha2::{Digest as _, Sha256};
     DisplayPiece::Image {
         image,

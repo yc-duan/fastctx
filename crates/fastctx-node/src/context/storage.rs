@@ -53,7 +53,7 @@ pub(super) fn state_path(world: &WorldDir, id: &ResidentId) -> PathBuf {
     world.conversation(id).path().join("context-state.json")
 }
 
-fn exists(world: &WorldDir, id: &ResidentId) -> io::Result<()> {
+pub(super) fn exists(world: &WorldDir, id: &ResidentId) -> io::Result<()> {
     let home = world.conversation(id);
     if fastctx_platform::disk::exists(world.deleted().join(format!("{id}.json")))?
         || fastctx_platform::disk::exists(home.path().join("deleting"))?
@@ -138,22 +138,7 @@ fn set_mode(
     }
     exists(world, id)?;
     let source = crate::profile::session::hash(text);
-    let (text, fact) = if matches!(name, "history" | "memory") {
-        (text.to_string(), change.fact.to_string())
-    } else {
-        (bounded(text, BLOCK_KEPT_BYTES), bounded(change.fact, FACT_BYTES))
-    };
-    let incoming = Block {
-        revision: 0,
-        written_epoch: 0,
-        source: source.clone(),
-        version: change.version.into(),
-        text: if bodies.is_some() { String::new() } else { text.clone() },
-        transient: bodies.is_some(),
-        by: change.by.cloned(),
-        fact: if bodies.is_some() { String::new() } else { fact.clone() },
-        full: change.full,
-    };
+    let transient = bodies.is_some();
     let key = name.to_string();
     let withdraw = bodies.is_some() || (text.is_empty() && matches!(name, "project" | "map" | "history"));
     let empty = text.is_empty() && change.version.is_empty();
@@ -163,11 +148,15 @@ fn set_mode(
     // kept only in memory is put back, as after the node started again.
     let withdrawal = (directory(world, id), key.clone());
     let withdrawn = !withdraw || WITHDRAWN.lock().contains(&withdrawal);
-    let (unchanged, looking) = (incoming.clone(), key.clone());
+    // Most reads find the same source. Compare identities before preparing
+    // the bounded text, especially for a multi-megabyte project description.
     let records = super::records::prepare(world, id)?;
-    let written = crate::records::read(&records, move |rows| {
-        let old = rows.get::<Block>(super::records::BLOCKS, &looking)?;
-        Ok(old.as_ref().is_some_and(|old| unchanged.same_as(old)) || (old.is_none() && empty))
+    let written = crate::records::read(&records, |rows| {
+        let old = rows.get::<Block>(super::records::BLOCKS, &key)?;
+        Ok(old
+            .as_ref()
+            .is_some_and(|old| old.source == source && old.version == change.version && old.transient == transient)
+            || (old.is_none() && empty))
     })?;
     // There can be no further migration of this family after prepare.
     // If a scan fails, retain the normal durable intent and cleanup.
@@ -178,19 +167,41 @@ fn set_mode(
             &withdrawal.0.join(format!("{name}.json")),
         )
         .unwrap_or(true);
+    let prepare = || {
+        use std::borrow::Cow;
+        if matches!(name, "history" | "memory") {
+            (Cow::Borrowed(text), Cow::Borrowed(change.fact))
+        } else {
+            (Cow::Owned(bounded(text, BLOCK_KEPT_BYTES)), Cow::Owned(bounded(change.fact, FACT_BYTES)))
+        }
+    };
     if written && !remove_original {
         if !withdrawn {
             remember_withdrawal(withdrawal);
         }
         if let Some(bodies) = bodies {
+            let (text, fact) = prepare();
             bodies.put_with_fact(id, name, &source, &text, &fact);
         }
         return Ok(());
     }
+    let (mut text, mut fact) = prepare();
+    let bytes = text.len() + fact.len() + 1024;
+    let incoming = Block {
+        revision: 0,
+        written_epoch: 0,
+        source: source.clone(),
+        version: change.version.into(),
+        text: if transient { String::new() } else { std::mem::take(&mut text).into_owned() },
+        transient,
+        by: change.by.cloned(),
+        fact: if transient { String::new() } else { std::mem::take(&mut fact).into_owned() },
+        full: change.full,
+    };
     let committed = super::records::commit(
         world,
         id,
-        text.len() + fact.len() + 1024,
+        bytes,
         super::projection::Selection::Block(key.clone()),
         |_| {
             if let Some(bodies) = bodies {
@@ -208,6 +219,10 @@ fn set_mode(
         remember_withdrawal(withdrawal);
     }
     committed
+}
+
+pub(super) fn withdrawn(world: &WorldDir, id: &ResidentId, name: &str) -> bool {
+    WITHDRAWN.lock().contains(&(directory(world, id), name.to_string()))
 }
 
 fn remember_withdrawal(withdrawal: (PathBuf, String)) {
@@ -353,52 +368,72 @@ pub(super) fn collect(
     withheld: &[&str],
 ) -> io::Result<(Vec<String>, Receipt)> {
     exists(world, &me.resident)?;
-    super::records::read(world, &me.resident, |state, blocks| {
-        let mut notes = Vec::new();
-        if state.compacted.as_deref() == Some("fork") && !state.settled {
-            notes.push(words::fork(&me.resident));
+    super::records::read(world, &me.resident, |state, blocks| Ok(render(me, bodies, withheld, state, blocks)))
+}
+
+pub(super) fn render(
+    me: &Address,
+    bodies: &super::memory::Bodies,
+    withheld: &[&str],
+    state: State,
+    blocks: BTreeMap<String, Block>,
+) -> (Vec<String>, Receipt) {
+    let mut notes = Vec::new();
+    if state.compacted.as_deref() == Some("fork") && !state.settled {
+        notes.push(words::fork(&me.resident));
+    }
+    let mut revisions = BTreeMap::new();
+    let mut versions = BTreeMap::new();
+    for (name, mut block) in blocks {
+        // Left out, it is neither told nor taken as heard.
+        if withheld.contains(&name.as_str()) {
+            continue;
         }
-        let mut revisions = BTreeMap::new();
-        let mut versions = BTreeMap::new();
-        for (name, block) in with_bodies(&me.resident, blocks, bodies) {
-            // Left out, it is neither told nor taken as heard.
-            if withheld.contains(&name.as_str()) {
-                continue;
-            }
-            revisions.insert(name.clone(), block.revision);
-            versions.insert(name.clone(), block.version.clone());
-            if (block.text.is_empty() && !state.seen.contains_key(&name) && state.compacted.is_none())
-                || state.seen.get(&name) == Some(&block.revision)
-            {
-                continue;
-            }
-            let restoring =
-                state.compacted.is_some() && !state.settled && state.restored.get(&name) != Some(&state.epoch);
-            if block.by.as_ref() == Some(me) && (!restoring || block.written_epoch == state.epoch) {
-                continue;
-            }
-            if !restoring
-                && block.full
-                && matches!(name.as_str(), "history" | "memory")
-                && let Some(&seen) = state.seen.get(&name)
-                && let Some(changes) = bodies.directory_changes(&me.resident, &name, seen, &block.text)
-            {
-                notes.push(words::heading(&name, &changes));
-                continue;
-            }
-            let fact = if restoring { words::restored(&name) } else { block.fact };
-            let text = if block.text.is_empty() {
-                words::removed(&name)
-            } else if restoring || block.full {
-                block.text
+        if block.transient {
+            if state.seen.get(&name) == Some(&block.revision) {
+                // A delivered body needs only its revision, not another
+                // copy of the whole memory directory or plan.
+                if !bodies.has_source(&me.resident, &name, &block.source) {
+                    continue;
+                }
+            } else if let Some(pair) = bodies.with_fact(&me.resident, &name, &block.source) {
+                (block.text, block.fact) = pair;
             } else {
-                String::new()
-            };
-            notes.push(words::heading(&name, &format!("{fact}\n{text}")));
+                continue;
+            }
         }
-        let shown = 0..notes.len();
-        Ok((notes, Receipt { epoch: state.epoch, revisions, versions, reserved: false, shown }))
-    })
+        revisions.insert(name.clone(), block.revision);
+        versions.insert(name.clone(), block.version.clone());
+        if (block.text.is_empty() && !state.seen.contains_key(&name) && state.compacted.is_none())
+            || state.seen.get(&name) == Some(&block.revision)
+        {
+            continue;
+        }
+        let restoring = state.compacted.is_some() && !state.settled && state.restored.get(&name) != Some(&state.epoch);
+        if block.by.as_ref() == Some(me) && (!restoring || block.written_epoch == state.epoch) {
+            continue;
+        }
+        if !restoring
+            && block.full
+            && matches!(name.as_str(), "history" | "memory")
+            && let Some(&seen) = state.seen.get(&name)
+            && let Some(changes) = bodies.directory_changes(&me.resident, &name, seen, &block.text)
+        {
+            notes.push(words::heading(&name, &changes));
+            continue;
+        }
+        let fact = if restoring { words::restored(&name) } else { block.fact };
+        let text = if block.text.is_empty() {
+            words::removed(&name)
+        } else if restoring || block.full {
+            block.text
+        } else {
+            String::new()
+        };
+        notes.push(words::heading(&name, &format!("{fact}\n{text}")));
+    }
+    let shown = 0..notes.len();
+    (notes, Receipt { epoch: state.epoch, revisions, versions, reserved: false, shown })
 }
 /// The block `name` of `id` as it is kept, where it is: its version and its
 /// text.
@@ -421,6 +456,31 @@ pub(super) fn seen_revision(rows: &crate::records::Rows<'_>, name: &str) -> fast
 
 pub(super) fn acknowledge(world: &WorldDir, id: &ResidentId, receipt: &Receipt) -> io::Result<Option<Receipt>> {
     exists(world, id)?;
+    // The usual tool response carries no new context. A read transaction
+    // suffices if this exact receipt is already settled and projected.
+    // Return the receipt as before so independent observers can still recover.
+    if receipt.shown.is_empty() {
+        let directory = super::records::prepare(world, id)?;
+        let current = crate::records::read(&directory, |rows| {
+            let Some(state) = rows.get::<State>(super::records::STATE, "current")? else { return Ok(false) };
+            if !state.settled
+                || state.epoch != receipt.epoch
+                || !receipt.revisions.iter().all(|(name, revision)| {
+                    state.seen.get(name) == Some(revision) && state.restored.get(name) == Some(&state.epoch)
+                })
+            {
+                return Ok(false);
+            }
+            Ok(!rows.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM context_projection_dirty WHERE conversation=?1)",
+                [rows.conversation()],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })?;
+        if current {
+            return Ok(Some(receipt.clone()));
+        }
+    }
     let receipt = receipt.clone();
     super::records::state(world, id, move |rows, state| {
         if state.epoch != receipt.epoch {

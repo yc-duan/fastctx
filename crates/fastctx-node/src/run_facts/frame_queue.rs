@@ -1,5 +1,6 @@
 //! One published page per job. Frames are staged independently; a small manifest
 //! and the source cursors commit together. An interrupted stage is discarded on retry.
+mod compact;
 use super::updates::Emitted;
 use crate::{job_metadata::Job, record_payloads as payloads};
 use fastctx_types::run_facts::JobFacts;
@@ -17,15 +18,18 @@ const QUEUE: &str = "facts-queue";
 const PARTS: &str = "facts-frames";
 pub(super) const MAX_PARTS: usize = 4096;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 struct Queue {
     next: u64,
     through: u64,
 }
 
 pub(super) fn publish(job: &Job, update: JobFacts, emitted: &mut Emitted) -> io::Result<()> {
+    let mut frames = super::frames::split(update)?;
+    if compact::publish(job, &mut frames, emitted)? {
+        return Ok(());
+    }
     clear_staging(job)?;
-    let frames = super::frames::split(update)?;
     if frames.len() > MAX_PARTS {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "one fact page exceeds its 4096-frame budget"));
     }
@@ -78,7 +82,13 @@ pub(super) fn drain(job: &Job, mut send: impl FnMut(&JobFacts) -> io::Result<()>
         // A lab kill point: a frame sent, not taken off its queue.
         fastctx_platform::lab::die_at("facts-queued", "");
         let parts = parts.clone();
+        let last = queue.next == queue.through;
         job.change(QUEUE, 512, move |rows, family| {
+            // A late receipt cannot advance a replacement page. Compare
+            // both ends, including the sequence about to be retired.
+            if rows.get::<Queue>(family, "value")?.as_ref() != Some(&queue) {
+                return Ok(());
+            }
             let key = format!("{:020}", queue.next);
             rows.delete(&parts, &key)?;
             payloads::link(rows.connection(), rows.conversation(), &parts, &key, None)?;
@@ -96,6 +106,9 @@ pub(super) fn drain(job: &Job, mut send: impl FnMut(&JobFacts) -> io::Result<()>
             }
             Ok(())
         })?;
+        if last {
+            return Ok(());
+        }
     }
 }
 

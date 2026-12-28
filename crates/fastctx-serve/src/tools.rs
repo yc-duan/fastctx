@@ -427,22 +427,27 @@ fn message_user_definition() -> Value {
     })
 }
 
-/// A tool's answer as MCP carries it.
-pub fn result(content: &[Content], is_error: bool) -> Value {
-    let blocks: Vec<Value> = content
-        .iter()
-        .map(|block| match block {
-            Content::Text(text) => json!({ "type": "text", "text": text }),
-            Content::Sample { mime, base64 } => {
-                let kind = if mime.starts_with("audio/") { "audio" } else { "image" };
-                json!({ "type": kind, "data": base64, "mimeType": mime })
-            }
-            Content::Image { mime, base64 } => {
-                json!({ "type": "image", "data": base64, "mimeType": mime })
-            }
+/// Move potentially multi-megabyte media into the response without
+/// serializing it into a fresh value at every level of the envelope.
+pub fn result(content: Vec<Content>, is_error: bool) -> Value {
+    let blocks = content
+        .into_iter()
+        .map(|block| {
+            let (mut item, key, data) = match block {
+                Content::Text(text) => (json!({"type":"text"}), "text", text),
+                Content::Sample { mime, base64 } => {
+                    let kind = if mime.starts_with("audio/") { "audio" } else { "image" };
+                    (json!({"type":kind,"mimeType":mime}), "data", base64)
+                }
+                Content::Image { mime, base64 } => (json!({"type":"image","mimeType":mime}), "data", base64),
+            };
+            item[key] = Value::String(data);
+            item
         })
         .collect();
-    json!({ "content": blocks, "isError": is_error })
+    let mut answer = json!({"isError":is_error});
+    answer["content"] = Value::Array(blocks);
+    answer
 }
 
 #[cfg(test)]

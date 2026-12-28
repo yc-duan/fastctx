@@ -17,8 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::Node;
 mod forward;
+mod forwarding;
 pub(crate) use forward::changed;
+use forwarding::enqueue;
 mod graph;
+mod online;
 pub(crate) mod storage;
 use crate::records::items;
 pub(crate) use forward::start;
@@ -72,114 +75,54 @@ struct ExitReceipt {
     consumed: Vec<NoticeId>,
 }
 
-/// Durable before an inbox entry or the parent job can disappear. A remote
-/// node receives the original host time, even after an offline interval.
+/// The result says whether this confirmation is already durable. The
+/// caller still settles local work committed without waiting for disk.
 pub(crate) fn confirmed(
     node: &Node,
     owner: Address,
     machine: MachineName,
     delivery: JobDelivery,
     acting: Option<&Acting>,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let acting = match acting {
         Some(acting) => acting.clone(),
         None => crate::authorization::resident(node, &owner.resident).map_err(io::Error::other)?,
     };
-    crate::run_receipts::confirmed(node, &owner, &machine, &delivery)?;
     let dispatched = crate::here::get_dispatched(node, &owner, &machine, &delivery.job, &delivery.output)?;
     let destination =
         dispatched.as_ref().map(|route| route.destination.clone()).unwrap_or_else(|| machine.clone().into());
-    let route_owner = owner.clone();
-    let route_town = dispatched.as_ref().and_then(|route| route.town.clone());
-    if node.is_here(&destination) {
-        received_here(node, &owner, &delivery, None, false, None, &mut HashSet::new())?;
-    } else {
-        let hub = destination.hub;
-        enqueue(
-            node,
-            Sending {
-                town: route_town,
-                owner,
-                machine,
-                acting,
-                delivery: Some(delivery),
-                consumption: None,
-                origin: None,
-                hub,
-                through_exit: false,
-            },
-        )?;
+    let remote = !node.is_here(&destination);
+    let together =
+        remote && dispatched.is_some() && node.is_me(&owner.machine) && !node.earlier.waits_for_disk("receipts");
+    if !together {
+        crate::run_receipts::confirmed(node, &owner, &machine, &delivery)?;
     }
-    if let Some(route) = dispatched {
-        crate::here::delete_dispatched(node, &route_owner, &route.key)?;
+    let mut durable = false;
+    if remote {
+        let sending = Sending {
+            town: dispatched.as_ref().and_then(|route| route.town.clone()),
+            owner: owner.clone(),
+            machine,
+            acting,
+            delivery: Some(delivery),
+            consumption: None,
+            origin: None,
+            hub: destination.hub,
+            through_exit: false,
+        };
+        if let Some(route) = dispatched.as_ref().filter(|_| together) {
+            durable = forwarding::confirm(node, sending, route)?;
+        } else {
+            enqueue(node, sending)?;
+        }
+    } else {
+        received_here(node, &owner, &delivery, None, false, None, &mut HashSet::new())?;
+    }
+    if !together && let Some(route) = dispatched {
+        crate::here::delete_dispatched(node, &owner, &route.key)?;
     }
     node.job_files.changed.notify_one();
-    Ok(())
-}
-
-fn enqueue(node: &Node, sending: Sending) -> io::Result<()> {
-    let request = sending.origin.as_ref().and_then(|origin| origin.request.as_ref()).map_or("", |id| id.as_str());
-    let (job, output, phase) = match (&sending.delivery, &sending.consumption) {
-        (Some(delivery), None) => (delivery.job.as_str(), delivery.output.as_str(), "delivered"),
-        (None, Some(delivery)) => (delivery.id.as_str(), "", "consumed"),
-        _ => return Err(io::Error::other("invalid completion receipt phase")),
-    };
-    let key = crate::speech::fixed_id(
-        "job-delivery",
-        &[
-            sending.owner.machine.key(),
-            sending.owner.resident.as_str(),
-            sending.machine.key(),
-            job,
-            output,
-            request,
-            phase,
-            if sending.through_exit { "exit" } else { "end" },
-        ],
-    );
-    let directory = node.world.owner(&node.names(), &sending.owner).book("job-deliveries");
-    // What goes to another machine waits for the disk before it goes, as
-    // part of a confirmation that does not (`crate::server`'s `taken`).
-    fastctx_storage::waited(|| queue(&directory.join(format!("{key}.json")), sending))?;
-    forward::changed(node);
-    Ok(())
-}
-
-fn queue(path: &Path, sending: Sending) -> io::Result<()> {
-    let bytes = fastctx_types::json_size(&sending)?;
-    items::change(path, bytes, move |rows, family, key| {
-        let prior = rows
-            .get_raw(family, key)?
-            .map(|bytes| {
-                serde_json::from_slice::<Sending>(&bytes)
-                    .map_err(|error| fastctx_storage::Error::new(error.to_string()))
-            })
-            .transpose()?;
-        let next = if let Some(mut prior) = prior {
-            if prior.owner != sending.owner
-                || prior.machine != sending.machine
-                || prior.origin != sending.origin
-                || prior.through_exit != sending.through_exit
-                || (prior.hub.is_some() && sending.hub.is_some() && prior.hub != sending.hub)
-            {
-                return Err(fastctx_storage::Error::new("job delivery queue identity changed"));
-            }
-            if prior.hub.is_none() {
-                prior.hub.clone_from(&sending.hub);
-            }
-            match (&mut prior.delivery, &sending.delivery, &prior.consumption, &sending.consumption) {
-                (Some(prior), Some(next), None, None) if prior.job == next.job && prior.output == next.output => {
-                    prior.shown_whole |= next.shown_whole
-                }
-                (None, None, Some(prior), Some(next)) if prior.id == next.id && prior.notice == next.notice => {}
-                _ => return Err(fastctx_storage::Error::new("job delivery queue identity changed")),
-            }
-            prior
-        } else {
-            sending
-        };
-        rows.put_raw(family, key, &crate::records::encode(&next)?)
-    })
+    Ok(durable)
 }
 
 pub(crate) fn received(node: &Node, owner: &Address, delivery: &JobDelivery) -> io::Result<()> {
@@ -322,21 +265,14 @@ fn received_in(
         if through_exit {
             return Ok(true);
         }
-        if first.as_ref().is_some_and(|prior| prior.shown_whole != confirmed.shown_whole) {
-            crate::job_metadata::put(&marker, &confirmed)?;
-        } else {
-            create(&marker, &confirmed)?;
-        }
-        crate::completion_debt::paid(path)?;
-        // The files that tell of the delivery come after the records of it
-        // are on the disk, however they were committed (`unwaited`).
-        crate::job_metadata::settle(path)?;
+        let metadata = crate::job_metadata::Job::of(path, &job)?;
+        let confirmed = metadata.confirm_delivery(confirmed)?;
         crate::jobs::retain_scratch(path, confirmed.at)?;
         if confirmed.shown_whole {
             node.job_files.due.lock().insert(path.clone());
         }
-        let directory = path.parent().and_then(Path::parent).expect("job owner directory");
-        keep_artifact_time(node, directory, confirmed.at)?;
+        // Retention uses the per-job receipt, not a shared clock for
+        // unrelated jobs in this directory.
         node.job_files.changed.notify_one();
         return Ok(true);
     }
@@ -634,31 +570,6 @@ pub(crate) fn consumed(node: &Node, owner: &Address, acting: &Acting, id: Notice
         },
     )?;
     node.job_files.changed.notify_one();
-    Ok(())
-}
-
-fn create(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    match crate::job_metadata::create(path, &serde_json::to_vec(value).map_err(io::Error::other)?) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        result => result,
-    }
-}
-
-/// Preserves the maximum host receipt time shared by one directory's jobs.
-pub(crate) fn keep_artifact_time(node: &Node, directory: &Path, at: Timestamp) -> io::Result<()> {
-    let path = directory.join("artifacts-delivered.json");
-    let gate = node.artifact_clocks.get_or_insert_with(&path, || {
-        fastctx_platform::doing::SyncMutex::new(
-            fastctx_platform::doing::Rank::JOB_ARTIFACTS,
-            "job artifact time",
-            path.to_string_lossy().into_owned(),
-            (),
-        )
-    });
-    let _clock = gate.lock();
-    if fastctx_install::renewal::read_json::<Timestamp>(&path)?.is_none_or(|prior| prior < at) {
-        fastctx_install::renewal::write_json(&path, &at)?;
-    }
     Ok(())
 }
 

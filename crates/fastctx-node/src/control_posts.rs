@@ -42,6 +42,14 @@ pub(crate) struct Reply {
     result: Result<(), Failure>,
 }
 
+/// A request whose id was registered before posting must continue by
+/// mail, even across a restart between posting and saving the marker.
+pub(crate) fn registered(node: &Node, path: &Path, id: &NoticeId) -> io::Result<bool> {
+    Ok(requests::get(node, id)?.is_some()
+        || items::get::<Posted>(&path.with_extension("posted"))?.is_some_and(|stored| stored.id == *id)
+        || items::get::<Reply>(&path.with_extension("reply"))?.is_some_and(|stored| stored.id == *id))
+}
+
 pub(crate) fn send(
     node: &Node,
     path: &Path,

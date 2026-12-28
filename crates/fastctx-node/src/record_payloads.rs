@@ -3,6 +3,8 @@
 //! pieces, and replacement manifests are bounded by the 64 MiB admission limit.
 //! Staging pins survive cancellation through the writer closure; maintenance
 //! never removes a live pin or a root committed before its deletion batch.
+mod attached;
+pub(crate) use attached::Attached;
 mod collect;
 #[cfg(feature = "storage-drill")]
 pub(crate) use collect::collect;
@@ -114,8 +116,8 @@ pub(crate) fn stage(database: &Database, scope: &str, bytes: Vec<u8>, priority: 
         database.write_now_at(priority, body.len() + bytes.len() + 512, move |db| {
             let kept = kept;
             pin_manifest(db, &scope, &kept, &body)?;
-            put_pieces(db, &scope, &kept, pieces)?;
-            completed(db, &scope, &kept)
+            put_pieces(db, &scope, &kept.reference, &pieces)?;
+            completed(db, &scope, &kept.reference)
         })?;
         return Ok(staged);
     }
@@ -131,13 +133,13 @@ pub(crate) fn stage(database: &Database, scope: &str, bytes: Vec<u8>, priority: 
         let (scope, pin) = (scope.clone(), staged.clone());
         database.write_now_at(priority, group.len() + 512, move |db| {
             let pin = pin;
-            put_pieces(db, &scope, &pin, pieces)
+            put_pieces(db, &scope, &pin.reference, &pieces)
         })?;
     }
     let (scope, pin) = (scope.clone(), staged.clone());
     database.write_now_at(priority, 128, move |db| {
         let pin = pin;
-        completed(db, &scope, &pin)
+        completed(db, &scope, &pin.reference)
     })?;
     Ok(staged)
 }
@@ -148,23 +150,28 @@ fn pin_manifest(db: &Connection, scope: &str, kept: &Staged, body: &[u8]) -> Res
         "INSERT INTO record_payload_leases(conversation,identity,hash) VALUES(?1,?2,?3)",
         (scope, &kept.lease, &kept.reference.hash),
     )?;
+    put_manifest(db, scope, &kept.reference, body)?;
+    changed(db, scope)
+}
+
+fn put_manifest(db: &Connection, scope: &str, reference: &Reference, body: &[u8]) -> Result<()> {
     db.execute(
         "INSERT OR IGNORE INTO record_payload_manifests(conversation,hash,bytes,body) VALUES(?1,?2,?3,?4)",
-        params![scope, kept.reference.hash, kept.reference.bytes as i64, body],
+        params![scope, reference.hash, reference.bytes as i64, body],
     )?;
     let matches: bool = db.query_row(
         "SELECT bytes=?3 AND body=?4 FROM record_payload_manifests WHERE conversation=?1 AND hash=?2",
-        params![scope, kept.reference.hash, kept.reference.bytes as i64, body],
+        params![scope, reference.hash, reference.bytes as i64, body],
         |row| row.get(0),
     )?;
     if !matches {
         return Err(corrupt("record projection manifest differs from its digest"));
     }
-    changed(db, scope)
+    Ok(())
 }
 
 /// Writes pieces of a projection being staged, each a member of its manifest.
-fn put_pieces(db: &Connection, scope: &str, pin: &Staged, pieces: Vec<(String, Vec<u8>)>) -> Result<()> {
+fn put_pieces(db: &Connection, scope: &str, reference: &Reference, pieces: &[(String, Vec<u8>)]) -> Result<()> {
     let mut insert =
         db.prepare_cached("INSERT OR IGNORE INTO record_payload_chunks(conversation,hash,body) VALUES(?1,?2,?3)")?;
     let mut verify =
@@ -178,16 +185,16 @@ fn put_pieces(db: &Connection, scope: &str, pin: &Staged, pieces: Vec<(String, V
         if !verify.query_row(params![scope, digest, body], |row| row.get::<_, bool>(0))? {
             return Err(corrupt("record projection piece differs from its digest"));
         }
-        member.execute((scope, &pin.reference.hash, digest))?;
+        member.execute((scope, &reference.hash, digest))?;
     }
     Ok(())
 }
 
 /// Marks a staged projection's manifest complete: every piece is written.
-fn completed(db: &Connection, scope: &str, pin: &Staged) -> Result<()> {
+fn completed(db: &Connection, scope: &str, reference: &Reference) -> Result<()> {
     db.execute(
         "UPDATE record_payload_manifests SET complete=1 WHERE conversation=?1 AND hash=?2 AND complete=0",
-        (scope, &pin.reference.hash),
+        (scope, &reference.hash),
     )?;
     Ok(())
 }

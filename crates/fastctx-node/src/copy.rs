@@ -424,6 +424,10 @@ struct Offer {
     manifest_bytes: u64,
     #[serde(default)]
     resumes: bool,
+    /// The manifest omits no unreadable entries. An older sender reports
+    /// those only at the end, so a lost final reply cannot imply success.
+    #[serde(default)]
+    complete: bool,
 }
 
 /// The source's side when it is fetched from: walks `from`, here, and sends
@@ -434,7 +438,10 @@ pub async fn give(node: &Arc<Node>, from: &str, mut stream: Stream) -> Result<Co
     let walking = stream.settling();
     let Walked { manifest, files, problems, holding: _held } = walked(node, from).await?;
     drop(walking);
-    stream.say(&Offer { manifest_bytes: manifest.len() as u64, resumes: true }).await.map_err(broke)?;
+    stream
+        .say(&Offer { manifest_bytes: manifest.len() as u64, resumes: true, complete: problems.is_empty() })
+        .await
+        .map_err(broke)?;
     feed(stream, manifest, files).await.map_err(broke)?;
     Ok(CopyReport {
         from: slashed(Path::new(from)),
@@ -462,33 +469,59 @@ async fn fetch(
 ) -> Result<CopyReport, Failure> {
     // The feed keeps what it took before it sends its receipt; the source
     // answers only after the receipt, so the answer never comes first.
-    let taken: Arc<fastctx_platform::sync::Mutex<Option<CopyReport>>> = Arc::default();
+    type Local = Result<(CopyReport, bool), Failure>;
+    let taken: Arc<Mutex<Option<Local>>> = Arc::default();
     let feed = || -> Feed {
         let (here, to, kept, began) = (node.clone(), to.to_string(), taken.clone(), began.clone());
         Box::new(move |mut stream| {
             Box::pin(async move {
                 began.now();
                 let offer: Offer = stream.hear_step("offer").await?;
-                let report = take_files(&here, to, offer.manifest_bytes, None, offer.resumes, &mut stream)
-                    .await
-                    .map_err(|failure| failure.message)?;
-                *kept.lock() = Some(report);
+                let report = match take_files(&here, to, offer.manifest_bytes, None, offer.resumes, &mut stream).await {
+                    Ok(report) => report,
+                    Err(failure) => {
+                        let why = failure.message.clone();
+                        if !failure.is_unanswered() {
+                            *kept.lock() = Some(Err(failure));
+                        }
+                        return Err(why);
+                    }
+                };
+                *kept.lock() = Some(Ok((report, offer.complete)));
                 stream.done().await
             })
         })
     };
     let call = RemoteCall::CopyFetch { from: from.to_string() };
     let answer = node.call_with_stream(acting, from_machine, Purpose::Hands, call, feed).await;
-    let answer = answer.map_err(|failure| ended(failure, began))?;
-    let sent = match answer {
-        Ok(RemoteReply::Copied(report)) => report,
-        Ok(_) => return Err(Failure::new(format!("{from_machine} answered something other than a copy"))),
-        Err(failure) => return Err(failure),
+    let local = taken.lock().take().transpose()?;
+    let source = match answer {
+        Ok(Ok(RemoteReply::Copied(report))) => Ok(report),
+        Ok(Ok(_)) => return Err(Failure::new(format!("{from_machine} answered something other than a copy"))),
+        Ok(Err(failure)) if failure.is_unanswered() => Err(failure),
+        Ok(Err(failure)) => return Err(failure),
+        Err(failure @ CallFailure::Unknown { .. }) => Err(ended(failure, began)),
+        Err(failure) => return Err(ended(failure, began)),
     };
-    let mut report = taken
-        .lock()
-        .take()
-        .ok_or_else(|| Failure::new(format!("{from_machine} answered before the copy had arrived")))?;
+    let sent = match source {
+        Ok(report) => report,
+        Err(failure) => {
+            // Repeating after publication could overwrite a subsequent
+            // edit. The local report includes all failed files and links.
+            let Some((mut report, complete)) = local else { return Err(failure) };
+            report.from = slashed(Path::new(from));
+            report.from_machine = from_machine.name.clone();
+            if !complete {
+                report
+                    .problems
+                    .push(format!("{from_machine} did not confirm the full source list: {}", failure.message));
+            }
+            fastctx_platform::readings::counter("copy.received_without_final_reply").add(1);
+            return Ok(report);
+        }
+    };
+    let (mut report, _) =
+        local.ok_or_else(|| Failure::new(format!("{from_machine} answered before the copy had arrived")))?;
     report.from = sent.from;
     report.from_machine = sent.from_machine;
     let mut problems = sent.problems;
@@ -623,7 +656,11 @@ pub async fn receive(
     mut stream: Stream,
 ) -> Result<CopyReport, Failure> {
     let report = take_files(node, to, manifest_bytes, Some(&manifest_sha256), resumes, &mut stream).await?;
-    stream.done().await.map_err(broke)?;
+    // The independent control reply carries the verified destination
+    // report even if the data channel broke after the last file.
+    if stream.done().await.is_err() {
+        fastctx_platform::readings::counter("copy.receipt_interrupted").add(1);
+    }
     Ok(report)
 }
 

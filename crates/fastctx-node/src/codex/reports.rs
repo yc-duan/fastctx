@@ -17,8 +17,8 @@ pub(super) struct State {
 }
 #[derive(Default)]
 pub(super) struct Queue {
-    incoming: VecDeque<(String, HostEvent)>,
-    live: VecDeque<(u64, String, HostEvent)>,
+    incoming: VecDeque<(String, Arc<HostEvent>)>,
+    live: VecDeque<(u64, String, Arc<HostEvent>)>,
     tail: Option<u64>,
     /// Last durable position removed by this thread's consumer. Before
     /// initialization the queue has no knowledge of its previous process.
@@ -46,10 +46,24 @@ pub(super) enum Identity {
 #[derive(Clone)]
 pub(super) struct Selected {
     identity: Identity,
-    pub event: HostEvent,
-    pub applied: bool,
+    event: Option<Arc<HostEvent>>,
+    pub receipt: Option<Arc<HostEvent>>,
 }
 impl Selected {
+    fn new(identity: Identity, event: Arc<HostEvent>) -> Self {
+        Self { identity, event: Some(event), receipt: None }
+    }
+
+    /// Durable events come back from storage with a single owner. Only
+    /// synchronization and turn boundaries need the host again after apply.
+    pub fn take(&mut self) -> Option<HostEvent> {
+        let event = self.event.take()?;
+        if matches!(&*event, HostEvent::Synchronized { .. }) || super::ends_turn(&event) {
+            self.receipt = Some(event.clone());
+        }
+        Some(Arc::unwrap_or_clone(event))
+    }
+
     pub async fn apply(
         &mut self,
         node: &Arc<Node>,
@@ -82,6 +96,19 @@ pub(super) enum Next {
     Empty,
 }
 
+/// Updates are complete snapshots, not text deltas. Two adjacent ones
+/// for the same item can share one pending position. Never replace the
+/// front (possibly being applied), or cross a durable event or a barrier.
+fn supersedes(new: &HostEvent, prior: &HostEvent) -> bool {
+    use fastctx_types::session::{Happened, SessionEvent};
+    let HostEvent::Happened { event: SessionEvent { happened: Happened::Updated { turn, item }, .. }, .. } = new else {
+        return false;
+    };
+    matches!(prior, HostEvent::Happened {
+        event: SessionEvent { happened: Happened::Updated { turn: previous, item: old }, .. }, ..
+    } if turn == previous && !item.id.is_empty() && item.id == old.id)
+}
+
 pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool, bool) {
     let mut state = node.unclaimed.state.lock();
     let claimed = node.residents.resident_of_thread(&thread).is_some();
@@ -99,6 +126,7 @@ pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool,
             return (false, false);
         }
     }
+    let event = Arc::new(event);
     if !claimed {
         if *node.unclaimed.starting.lock() > 0 && super::durable(&event) {
             state
@@ -113,7 +141,6 @@ pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool,
         return (false, false);
     }
     let queue = state.queues.entry(thread).or_default();
-    let id = crate::speech::new_id("host-report").to_string();
     let start = !queue.scheduled;
     queue.scheduled = true;
     // With no pending append, the existing tail orders this event. A
@@ -122,10 +149,18 @@ pub(super) fn push(node: &Arc<Node>, thread: String, event: HostEvent) -> (bool,
         && queue.incoming.is_empty()
         && !super::durable(&event)
     {
-        queue.live.push_back((tail, id, event));
+        if queue.live.len() > 1
+            && let Some((after, _, last)) = queue.live.back_mut()
+            && *after == tail
+            && supersedes(&event, last)
+        {
+            *last = event;
+        } else {
+            queue.live.push_back((tail, crate::speech::new_id("host-report").to_string(), event));
+        }
         return (false, start);
     }
-    queue.incoming.push_back((id, event));
+    queue.incoming.push_back((crate::speech::new_id("host-report").to_string(), event));
     let flush = !queue.flushing;
     queue.flushing = true;
     (flush, start)
@@ -253,14 +288,10 @@ pub(super) async fn next(node: &Arc<Node>, thread: &str) -> io::Result<Next> {
     if let Some((after, id, event)) = queue.live.front()
         && stored.as_ref().is_none_or(|(position, _)| position > after)
     {
-        return Ok(Next::Event(Box::new(Selected {
-            identity: Identity::Live(id.clone()),
-            event: event.clone(),
-            applied: false,
-        })));
+        return Ok(Next::Event(Box::new(Selected::new(Identity::Live(id.clone()), event.clone()))));
     }
     if let Some((position, event)) = stored {
-        return Ok(Next::Event(Box::new(Selected { identity: Identity::Stored(position), event, applied: false })));
+        return Ok(Next::Event(Box::new(Selected::new(Identity::Stored(position), Arc::new(event)))));
     }
     if !queue.incoming.is_empty() {
         return Ok(Next::More);
@@ -270,9 +301,7 @@ pub(super) async fn next(node: &Arc<Node>, thread: &str) -> io::Result<Next> {
 }
 pub(super) fn applied(node: &Node, thread: &str, selected: &Selected) {
     if let Some(queue) = node.unclaimed.state.lock().queues.get_mut(thread) {
-        let mut selected = selected.clone();
-        selected.applied = true;
-        queue.applied = Some(selected);
+        queue.applied = Some(selected.clone());
     }
 }
 pub(super) async fn acknowledge(node: &Arc<Node>, thread: &str, selected: &Selected) -> io::Result<()> {
@@ -301,7 +330,7 @@ pub(super) fn failed(node: &Node, thread: &str) {
         // Do not take items out of a prefix being persisted. Failed
         // barriers become no-ops if the thread later recovers.
         for event in queue.incoming.iter().map(|(_, e)| e).chain(queue.live.iter().map(|(_, _, e)| e)) {
-            if let HostEvent::Synchronized { done, .. } = event
+            if let HostEvent::Synchronized { done, .. } = &**event
                 && let Some(answer) = done.lock().take()
             {
                 let _ = answer.send(Err("some Codex events could not be applied; see the node log".into()));

@@ -33,6 +33,13 @@ fn keep_at(path: &std::path::Path, observed: &Seen) -> Result<(), Failure> {
     if body.len() > 4096 {
         return Err(Failure::new("the observed plan identity exceeds its 4 KiB budget"));
     }
+    // A repeated context receipt observes the same plan on most calls.
+    // Only changes need the writer; compare again on it to protect ordering.
+    if metadata::get::<Seen>(path).map_err(|error| Failure::new(error.to_string()))?.is_some_and(|before| {
+        before.account == observed.account && before.owner == observed.owner && before.version >= observed.version
+    }) {
+        return Ok(());
+    }
     let observed = observed.clone();
     metadata::change(path, body.len(), move |rows, family| {
         if rows.get::<Seen>(family, "value")?.is_some_and(|before| {

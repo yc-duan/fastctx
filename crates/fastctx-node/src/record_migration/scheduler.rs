@@ -252,7 +252,10 @@ pub(crate) fn known(world: &Path, conversation: &str, family: &str) -> bool {
         return false;
     };
     let queue = engine.queue.lock();
-    queue.ready.has(conversation, family) || queue.born.contains(conversation)
+    queue.ready.has(conversation, family)
+        || queue.born.contains(conversation)
+        || (family.starts_with("jobs/")
+            && family.rsplit_once('/').is_some_and(|(job, _)| queue.ready.has(conversation, &family[..=job.len()])))
 }
 
 /// A blocking reader has already checked the durable completion marker.

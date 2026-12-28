@@ -9,10 +9,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use fastctx_net::directory::Member;
-use fastctx_net::link::{CallFailure, Link, Way};
-use fastctx_net::sign::PublicKey;
-use fastctx_types::access::{HubId, Purpose};
-use fastctx_types::remote::{RemoteCall, RemoteReply};
+use fastctx_net::link::{CallFailure, Link};
+use fastctx_types::access::HubId;
+use fastctx_types::remote::RemoteReply;
 use fastctx_types::world::MachineFacts;
 use fastctx_types::{AccountName, MachineName};
 use jiff::Timestamp;
@@ -28,7 +27,7 @@ const AGAIN: jiff::SignedDuration = jiff::SignedDuration::from_secs(30);
 pub(crate) struct Facts {
     kept: Mutex<HashMap<HubId, BTreeMap<MachineName, Kept>>>,
     asking: Mutex<HashSet<(HubId, MachineName)>>,
-    current: Mutex<HashMap<(HubId, MachineName), Declaration>>,
+
     /// The askings behind a listing that may go at once: a network of
     /// hundreds is asked a few dozen at a time (codex-580b4d87).
     turns: Arc<tokio::sync::Semaphore>,
@@ -36,73 +35,19 @@ pub(crate) struct Facts {
 
 impl Default for Facts {
     fn default() -> Self {
-        Self {
-            kept: Mutex::default(),
-            asking: Mutex::default(),
-            current: Mutex::default(),
-            turns: Arc::new(tokio::sync::Semaphore::new(32)),
-        }
+        Self { kept: Mutex::default(), asking: Mutex::default(), turns: Arc::new(tokio::sync::Semaphore::new(32)) }
     }
 }
 
-struct Declaration {
-    key: PublicKey,
-    way: Way,
-    facts: MachineFacts,
-}
-
-fn connection(link: &Link, machine: &MachineName) -> Option<(PublicKey, Way)> {
-    if !link.view_current() {
-        return None;
-    }
-    let view = link.view();
-    let member = view.member(machine)?;
-    let way = link.way_to(&member.name)?;
-    if matches!(way, Way::Hub { since: None, .. }) {
-        return None;
-    }
-    Some((member.key, way))
-}
-
-fn remember(node: &Node, link: &Link, machine: &MachineName, before: Option<(PublicKey, Way)>, facts: &MachineFacts) {
-    let Some((key, way)) = before.filter(|before| connection(link, machine).as_ref() == Some(before)) else {
-        return;
-    };
-    let mut current = node.facts.current.lock();
-    let index = (link.membership().id.clone(), machine.clone());
-    if current.len() >= 4096
-        && !current.contains_key(&index)
-        && let Some(old) = current.keys().next().cloned()
-    {
-        current.remove(&old);
-    }
-    current.insert(index, Declaration { key, way, facts: facts.clone() });
-}
-
-/// Reuses capabilities heard on this connection; older cached display facts
-/// do not decide which calls the peer can decode.
+/// Facts used for live compatibility checks are kept by the link, not
+/// taken from the on-disk display snapshot.
 pub(crate) async fn declared(
-    node: &Node,
+    _node: &Node,
     link: &Link,
     machine: &MachineName,
     account: &AccountName,
 ) -> Result<fastctx_types::remote::RemoteResult, CallFailure> {
-    let before = connection(link, machine);
-    if let Some((key, way)) = &before {
-        let index = (link.membership().id.clone(), machine.clone());
-        let current = node.facts.current.lock();
-        if let Some(declaration) = current.get(&index)
-            && declaration.key == *key
-            && declaration.way == *way
-        {
-            return Ok(Ok(RemoteReply::Facts(declaration.facts.clone())));
-        }
-    }
-    let answer = link.call(machine, account, Purpose::Look, RemoteCall::Facts).await?;
-    if let Ok(RemoteReply::Facts(facts)) = &answer {
-        remember(node, link, machine, before, facts);
-    }
-    Ok(answer)
+    link.declared(machine, account).await
 }
 
 /// What a machine said of itself, and when it had connected then.
@@ -184,6 +129,7 @@ fn ask(
             write(&node, &hub, machines);
         }
         node.facts.asking.lock().remove(&(hub, name));
+        crate::job_receipts::changed(&node);
         node.shown_changed();
     });
 }
@@ -244,13 +190,41 @@ pub(crate) fn run_stops(node: &Node, destination: &fastctx_types::access::Writte
     reported_at_least(node, destination, "1.0.1-beta.12")
 }
 
-/// Absence of a declaration during startup is not a legacy declaration:
-/// a consumption receipt may be the only proof that settles a remote job.
-pub(crate) fn completion_receipts(node: &Node, destination: &fastctx_types::access::Written) -> Option<bool> {
-    if let Some(facts) = cached(node, destination) {
-        return Some(facts.completion_receipts);
+/// A missing declaration is not a legacy declaration. Let the shared
+/// facts reader refresh it once per machine, without stalling the queue
+/// behind one slow or offline peer.
+pub(crate) fn receipt_protocol(
+    node: &Arc<Node>,
+    acting: &fastctx_types::access::Acting,
+    destination: &fastctx_types::access::Written,
+) -> Option<(bool, bool)> {
+    if let Ok((link, account)) = node.mailbox(acting, destination, fastctx_types::access::Purpose::Look) {
+        let view = link.view();
+        if let Some(member) = view.member(&destination.name) {
+            if link.compact_jobs(&member.name, &account) {
+                return Some((true, true));
+            }
+            let online = member.online && link.view_current();
+            let known = of(node, &link, member, online.then_some(account));
+            if let Ok(facts) = known {
+                if facts.completion_receipts {
+                    return Some((true, facts.control_letters));
+                }
+                // A stale negative display entry must never retire work.
+                let kept = node.facts.kept.lock();
+                let declaration = kept.get(link.hub())?.get(&member.name)?;
+                if online
+                    && declaration.since == member.since
+                    && declaration.failed.is_none()
+                    && let Ok(latest) = &declaration.facts
+                {
+                    return Some((latest.completion_receipts, latest.control_letters));
+                }
+            }
+        }
     }
-    version_hint(node, destination, "1.0.1-beta.11")
+    let supported = version_hint(node, destination, "1.0.1-beta.11")?;
+    supported.then(|| (true, reported_at_least(node, destination, "1.0.1-beta.12")))
 }
 
 fn reported_at_least(node: &Node, destination: &fastctx_types::access::Written, minimum: &str) -> bool {

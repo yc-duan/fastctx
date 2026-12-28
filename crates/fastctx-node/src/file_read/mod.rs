@@ -75,6 +75,7 @@ pub(crate) fn attachment_for(
         tokio::select! {
             () = sender.closed() => {},
             result = async {
+                let viewer = acting.is_none();
                 let (mut attachment, mut acting) = match &attachment {
                     fastctx_types::attachments::AttachmentSource::Upload(receipt) =>
                         match { let (finding, receipt) = (node.clone(), receipt.clone()); fastctx_platform::task::blocking(move || crate::attachments::forwarded::original(&finding, &receipt)).await }? {
@@ -104,6 +105,13 @@ pub(crate) fn attachment_for(
                     && let Some(read) = from_library(&node, receipt, range.clone(), &sender).await
                 {
                     return Ok(read);
+                }
+                if viewer && !node.is_me(&machine)
+                    && let Some(file) = crate::attachment_files::replica(&node, &attachment, cancel.0.clone()).await
+                {
+                    let request = ReadFileRequest { path: crate::world::native(&file.path), range };
+                    return Ok(local::read_attachment(node.machine(), request, Some(file.description.clone()),
+                        Some(file.snapshot.clone()), file.version.clone(), &sender).await);
                 }
                 if !node.is_here(&machine.clone().into()) {
                     let destination = fastctx_types::access::Written { name: machine.clone(),hub:via };

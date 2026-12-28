@@ -108,16 +108,17 @@ pub(super) fn keep(directory: &ConversationDir, id: &str, facts: &RunFacts, disp
     let projections =
         super::projections::Call::prepare(&database, &conversation, &mut stored, fastctx_storage::Priority::Normal)
             .map_err(io::Error::other)?;
-    let members = database
-        .read_now(|db| {
-            sql::difference(db, &conversation, id, &stored.facts.writes, &stored.facts.steps, &stored.facts.visited)
-        })
-        .map_err(io::Error::other)?;
-    super::acceptance::keep_members(&database, &conversation, id, members)?;
-    stored.facts.writes.clear();
-    stored.facts.steps.clear();
-    stored.facts.visited.clear();
-    let bytes = sql::encode(&stored).map_err(io::Error::other)?.len();
+    let facts = &mut stored.facts;
+    if !facts.writes.is_empty() || !facts.steps.is_empty() || !facts.visited.is_empty() {
+        let members = database
+            .read_now(|db| sql::difference(db, &conversation, id, &facts.writes, &facts.steps, &facts.visited))
+            .map_err(io::Error::other)?;
+        super::acceptance::keep_members(&database, &conversation, id, members)?;
+        facts.writes.clear();
+        facts.steps.clear();
+        facts.visited.clear();
+    }
+    let bytes = sql::encode(&stored).map_err(io::Error::other)?.len() + projections.admission();
     mutate(directory, id.to_string(), bytes, move |db, conversation| {
         let mut preserve_notes = false;
         if let Some(previous) = sql::head(db, conversation, &stored.call_id)? {
@@ -226,48 +227,21 @@ pub(crate) fn archived_notes(
         .map_err(io::Error::other)
 }
 
-/// A job can finish before its final output measurement arrives or vice
-/// versa. Only the committed combination permits a collection request.
-pub(super) fn capture(
+pub(crate) fn receive(node: &Node, resident: &ResidentId, update: &JobFacts) -> io::Result<()> {
+    receive_with(node, resident, update, None)
+}
+
+pub(super) fn receive_with(
     node: &Node,
     resident: &ResidentId,
     update: &JobFacts,
-) -> io::Result<Option<fastctx_types::run::Capture>> {
-    let (database, conversation) = database(&node.world.conversation(resident))?;
-    database
-        .read_background_now(|db| {
-            let transaction = db.unchecked_transaction()?;
-            let Some(saved) = sql::job(&transaction, &conversation, update)? else { return Ok(None) };
-            let Some(finished) = saved.finished_at else { return Ok(None) };
-            let Some(output) = saved.output.and_then(|o| o.content) else { return Ok(None) };
-            let started: Option<String> = transaction
-                .prepare_cached(
-                    "SELECT started FROM run_job_sources WHERE conversation=?1 AND call=?2 AND machine=?3 AND job=?4",
-                )?
-                .query_row((&conversation, &update.call_id, update.machine.as_str(), update.job.as_str()), |row| {
-                    row.get(0)
-                })
-                .optional()?
-                .flatten();
-            let Some(started) = started.and_then(|at| at.parse().ok()) else { return Ok(None) };
-            Ok(Some(fastctx_types::run::Capture {
-                resident: resident.clone(),
-                job: update.job.clone(),
-                call: update.call_id.clone(),
-                started,
-                finished,
-                output,
-            }))
-        })
-        .map_err(io::Error::other)
-}
-
-pub(crate) fn receive(node: &Node, resident: &ResidentId, update: &JobFacts) -> io::Result<()> {
+    arrival: Option<super::arrival::Arrival>,
+) -> io::Result<()> {
     if !node.residents.knows(resident) {
         return Err(io::Error::other("unknown resident"));
     }
     let (database, conversation) = database(&node.world.conversation(resident))?;
-    super::acceptance::receive(&database, &conversation, update, |observed| {
+    let publish = |observed: JobFacts| {
         node.watchers.publish(
             resident,
             &SessionEvent {
@@ -281,7 +255,19 @@ pub(crate) fn receive(node: &Node, resident: &ResidentId, update: &JobFacts) -> 
                 },
             },
         );
-    })?;
+    };
+    if let Some(arrival) = arrival {
+        super::acceptance::accept(
+            &database,
+            &conversation,
+            update,
+            fastctx_storage::Priority::Normal,
+            publish,
+            Some(arrival),
+        )?;
+    } else {
+        super::acceptance::receive(&database, &conversation, update, publish)?;
+    }
     // The asset timeline brought to the run's facts: one that settled before
     // they changed is checked whole (DD06, CC15).
     crate::timeline::runs_changed(node, resident);

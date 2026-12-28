@@ -655,12 +655,7 @@ impl Device {
                 ))
                 .into());
             }
-            let facts = session
-                .link
-                .call(&machine, &account, fastctx_types::access::Purpose::Look, RemoteCall::Facts)
-                .await
-                .map_err(failed)?
-                .map_err(failed)?;
+            let facts = session.link.declared(&machine, &account).await.map_err(failed)?.map_err(failed)?;
             // Of an earlier release: what reads it opens it the older way.
             if !matches!(&facts, RemoteReply::Facts(facts) if facts.timeline_reads) {
                 return Err(crate::CallError::Failed(fastctx_types::ipc::Failure::unsupported(

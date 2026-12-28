@@ -12,25 +12,7 @@ use std::{
 
 const QUEUES: &[&str] =
     &["received", "received-controls", "job-deliveries", "on-deliveries", "on-stops", "run-stops", "run-requests"];
-const SCALARS: &[&str] = &[
-    "owed",
-    "notice",
-    "delivered",
-    "wait-taken",
-    "on-taken",
-    "on-stopped",
-    "on-piped",
-    "answer-wait",
-    "posted",
-    "copied",
-    "run-request",
-    "facts-state",
-    "facts-pending",
-    "facts-output",
-    "done",
-    "retry",
-];
-
+use crate::job_metadata::legacy::SCALARS;
 // Each pass admits bounded work and remembers sources already ready. New node
 // writes use SQL; gathering and bundle installation happen before registration.
 #[derive(Default)]

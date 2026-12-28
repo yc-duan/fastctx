@@ -1,8 +1,8 @@
 //! Reasons to keep a host runtime, and opportunistic retirement.
 //!
 //! A conversation's host runtime is kept for the model's activity alone
-//! (2026-11-16): a turn running, and, for Claude, for `IDLE` after the model
-//! last acted (`sweep`). Who looks at the conversation — a window that keeps
+//! during a turn, briefly for an immediate Codex follow-up, and for Claude
+//! for `IDLE` after the model last acted (`sweep`). Who looks at the conversation — a window that keeps
 //! it open, a subscription, `fastctx attach` — and a card that waits for the
 //! user's answer keep nothing: what wakes a conversation (its words, the
 //! World's events) wakes it again. The few seconds a word is handed over, a
@@ -72,12 +72,14 @@ async fn consider(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
         return Ok(());
     }
     let Some(adapter) = Adapter::for_conversation(&about).filter(|adapter| !adapter.delayed()) else { return Ok(()) };
-    // A Codex thread is loaded for a turn and let go as it ends: one looked
-    // at is shown from what the World keeps of it, never loaded to be seen.
+    // A viewer reads the World's copy; viewing never loads a thread.
     if held(node, id).await? {
         return Ok(());
     }
     if adapter.candidate(node, &about).await?.is_none() {
+        return Ok(());
+    }
+    if !adapter.idle_elapsed(node, &about).await {
         return Ok(());
     }
     let action = crate::control_queue::gate(node, id);

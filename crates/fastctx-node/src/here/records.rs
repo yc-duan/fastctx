@@ -36,6 +36,10 @@ pub(super) fn summarize(command: &str) -> String {
 }
 
 pub(crate) fn prepare(directory: &ConversationDir) -> io::Result<()> {
+    budget(directory).map(drop)
+}
+
+fn budget(directory: &ConversationDir) -> io::Result<Budget> {
     let folder = directory.elsewhere();
     records::ensure_each(directory, RUNNING, move |push| {
         let entries = match fastctx_platform::disk::read_dir(&folder) {
@@ -75,8 +79,8 @@ pub(crate) fn prepare(directory: &ConversationDir) -> io::Result<()> {
         }
         Ok(())
     })?;
-    if records::read(directory, |rows| rows.exists(COUNTS, "current"))? {
-        return Ok(());
+    if let Some(budget) = records::read(directory, |rows| rows.get(COUNTS, "current"))? {
+        return Ok(budget);
     }
     let budget = records::read_background(directory, |rows| {
         let (count, bytes) = rows.connection().query_row(
@@ -86,10 +90,11 @@ pub(crate) fn prepare(directory: &ConversationDir) -> io::Result<()> {
         Ok(Budget { rows: count as u64, bytes: bytes as u64 })
     })?;
     records::write_at(directory, Priority::Background, 64, move |rows| {
-        if !rows.exists(COUNTS, "current")? {
-            rows.put(COUNTS, "current", &budget)?;
+        if let Some(current) = rows.get(COUNTS, "current")? {
+            return Ok(current);
         }
-        Ok(())
+        rows.put(COUNTS, "current", &budget)?;
+        Ok(budget)
     })
 }
 
@@ -102,8 +107,7 @@ fn full() -> io::Error {
 }
 
 pub(super) fn available(directory: &ConversationDir) -> io::Result<()> {
-    prepare(directory)?;
-    let budget = records::read(directory, |rows| rows.get::<Budget>(COUNTS, "current"))?.unwrap_or_default();
+    let budget = budget(directory)?;
     if budget.rows >= ROWS || budget.bytes >= BYTES { Err(full()) } else { Ok(()) }
 }
 
@@ -120,10 +124,15 @@ pub(super) fn put(
     family: &'static str,
     key: String,
     value: &impl Serialize,
+    receipt: Option<crate::run_receipts::Pair>,
 ) -> io::Result<()> {
     let body = encode(value)?;
     prepare(directory)?;
-    records::write_at(directory, Priority::Interactive, body.len() + key.len() + 128, move |rows| {
+    let bytes = body.len() + key.len() + 128 + receipt.as_ref().map_or(0, |r| r.bytes);
+    records::write_at(directory, Priority::Interactive, bytes, move |rows| {
+        if let Some(receipt) = receipt {
+            receipt.install(rows)?;
+        }
         let old: Option<i64> = rows
             .connection()
             .query_row(
@@ -161,6 +170,26 @@ pub(super) fn delete(directory: &ConversationDir, family: &'static str, key: &st
     records::write_at(directory, Priority::Interactive, 128 + key.len(), move |rows| {
         delete_in(rows, family, &key, None)
     })
+}
+
+/// Check the stored destination again inside the transaction which enqueues
+/// that completion. A duplicate may already have retired its route.
+pub(crate) fn retire_dispatch(
+    rows: &records::Rows<'_>,
+    key: &str,
+    machine: &fastctx_types::MachineName,
+    delivery: &fastctx_types::run::JobDelivery,
+    hub: &Option<fastctx_types::HubName>,
+) -> fastctx_storage::Result<bool> {
+    let Some(stored) = rows.get::<super::Dispatch>(DISPATCHED, key)? else { return Ok(false) };
+    if stored.machine != *machine
+        || stored.job != delivery.job
+        || stored.output != delivery.output
+        || &stored.to.hub != hub
+    {
+        return Err(Error::new("the completion route changed before confirmation"));
+    }
+    delete_in(rows, DISPATCHED, key, None)
 }
 
 /// A stale retirement sweep cannot consume a completion already claimed

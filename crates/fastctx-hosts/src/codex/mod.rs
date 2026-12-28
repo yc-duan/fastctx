@@ -23,6 +23,7 @@ mod app_package;
 pub mod background;
 mod cache;
 mod children;
+mod choices;
 mod commands;
 mod compaction_history;
 #[cfg(test)]
@@ -46,6 +47,7 @@ mod image_position;
 mod items;
 pub mod launch;
 mod lifetime;
+mod loading;
 pub mod login_files;
 mod management;
 mod models;
@@ -77,7 +79,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use fastctx_types::session::{
-    Happened, Health, HealthKind, Item, Part, SessionChange, SessionEvent, Step, StepStatus, TurnEnd, TurnHow, What,
+    Happened, Health, HealthKind, Part, SessionChange, SessionEvent, Step, StepStatus, TurnEnd, TurnHow, What,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -340,10 +342,7 @@ pub struct CodexHost {
     generation: Mutex<()>,
     /// Starting the app-server is done by one caller at a time.
     starting: fastctx_platform::doing::Mutex<()>,
-    /// Resuming is done one thread at a time: a second resume of a loaded
-    /// thread starts none of its tool servers again, so nothing would say
-    /// how they started.
-    loading: fastctx_platform::doing::Mutex<()>,
+    loading: loading::Loading,
     /// Woken whenever the app-server says how a thread's World tools
     /// started.
     tools_changed: Notify,
@@ -403,7 +402,7 @@ struct Thread {
     accounting: accounting::Accounting,
     #[serde(default)]
     request_timing: requests::Requests,
-    selection: controls::Selection,
+    selection: choices::Selection,
     model: Option<String>,
     effort: Option<String>,
     #[serde(default)]
@@ -510,15 +509,10 @@ impl CodexHost {
             starting: fastctx_platform::doing::Mutex::new(
                 fastctx_platform::doing::Rank::CODEX_STARTING,
                 "starting Codex",
-                login.clone(),
-                (),
-            ),
-            loading: fastctx_platform::doing::Mutex::new(
-                fastctx_platform::doing::Rank::CODEX_LOADING,
-                "loading a Codex thread",
                 login,
                 (),
             ),
+            loading: loading::Loading::default(),
             tools_changed: Notify::new(),
             limits: Mutex::new(None),
             limits_owner: Arc::new(Mutex::new(account::Owner::default())),
@@ -1091,7 +1085,8 @@ impl CodexHost {
     }
 
     async fn ensure_loaded(&self, server: &Arc<AppServer>, thread: &str) -> Result<(), String> {
-        let _loading = self.loading.lock().await;
+        let gate = self.loading.gate(thread);
+        let _loading = gate.lock().await;
         self.load_thread(server, thread).await?;
         self.resume_children(server, thread).await
     }
@@ -1142,7 +1137,8 @@ impl CodexHost {
             }
             entry.spec.clone().ok_or_else(|| format!("how the Codex thread {thread} was started is not known"))?
         };
-        let selection = controls::Selection::read(&spec.choices)?;
+        let choices = spec.choices.clone();
+        let selection = fastctx_platform::task::blocking(move || choices::Selection::read(&choices)).await?;
         let params = if spec.native_resume {
             json!({"threadId":thread,"excludeTurns":true,"config":spec.config})
         } else {
@@ -1150,6 +1146,7 @@ impl CodexHost {
             json!({"threadId":thread,"cwd":spec.cwd,"approvalPolicy":"never","sandbox":"danger-full-access",
                 "developerInstructions":effective.developer_instructions,"config":effective.config,"excludeTurns":true})
         };
+        let _slot = self.loading.resuming().await;
         let answer = server.request("thread/resume", params).await?;
         let mut state = self.lock();
         if !matches!(&state.server, Some((current, _)) if Arc::ptr_eq(current, server)) {
@@ -1532,7 +1529,8 @@ impl CodexHost {
                     let key = (turn.clone(), item.get("id").and_then(Value::as_str).unwrap_or_default().to_string());
                     if completed {
                         entry.items.remove(&key);
-                    } else {
+                    } else if matches!(item["type"].as_str(), Some("reasoning" | "fileChange")) {
+                        // Only these two item types receive partial snapshots.
                         entry.items.insert(key, item.clone());
                     }
                     if completed {
@@ -1617,9 +1615,13 @@ impl CodexHost {
                         if index >= SUMMARY_PARTS {
                             return;
                         }
-                        summary.resize(summary.len().max(index + 1), json!(""));
-                        let part = summary[index].as_str().unwrap_or_default().to_string() + &delta;
-                        summary[index] = json!(part);
+                        if summary.len() <= index {
+                            summary.resize_with(index + 1, || Value::String(String::new()));
+                        }
+                        match &mut summary[index] {
+                            Value::String(part) => part.push_str(&delta),
+                            value => *value = Value::String(delta),
+                        }
                     }
                     item.clone()
                 };
@@ -1693,10 +1695,11 @@ impl CodexHost {
                 // The completion names the turn's last message itself, when
                 // it has one; it is the turn's own, whatever came before.
                 let summary = params.pointer("/turn/items").and_then(Value::as_array).and_then(|items| {
-                    items.iter().rev().find_map(|item| match items::read(item, true) {
-                        items::Read::Item(Item { what: What::Message { text }, .. }) => Some(text),
-                        _ => None,
-                    })
+                    items
+                        .iter()
+                        .rev()
+                        .find(|item| item["type"] == "agentMessage")
+                        .map(|item| item["text"].as_str().unwrap_or_default().to_string())
                 });
                 self.end_with(
                     &thread,

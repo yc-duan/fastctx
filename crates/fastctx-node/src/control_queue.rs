@@ -182,9 +182,33 @@ fn control_key(row: &PendingControl) -> Result<fastctx_types::NoticeId, Failure>
     row.id.parse().map_err(|error| Failure::new(format!("invalid control identity: {error}")))
 }
 
+/// These choices only affect a later turn. Check access as for a wake,
+/// but never load a thread just to save its next settings.
+fn next_turn_only(node: &Node, id: &ResidentId, control: &Control) -> bool {
+    let model = matches!(control, Control::Model { .. });
+    let tier =
+        matches!(control, Control::Command { name, args, path: None } if name == "tier" && !args.trim().is_empty());
+    (model || tier)
+        && node.residents.about(id).is_some_and(|(about, _)| {
+            about.host.agent.as_str() == "codex" || (model && about.host.agent.as_str() == crate::antigravity::HOST)
+        })
+}
+
+async fn check_choice(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
+    let gate = node.residents.management(id)?;
+    let _reading = crate::gate_waits::shared(node, id, &gate).await?;
+    node.residents.active(id)?;
+    let (about, _) = node.residents.about(id).ok_or_else(crate::authorization::no_subject)?;
+    crate::lifecycle::wake::check(node, id, &about).await.map_err(crate::lifecycle::wake::WakeFailure::control)
+}
+
 /// The durable row stays Waiting while its host is being prepared. A restart
 /// must not confuse that phase with a control that might have executed.
 pub(crate) async fn prepare(node: &Arc<Node>, id: &ResidentId, row: &PendingControl) -> Result<(), Failure> {
+    // begin already recorded Running. No transient queue item on the fast path.
+    if next_turn_only(node, id, &row.control) {
+        return check_choice(node, id).await;
+    }
     let mut waiting = row.clone();
     waiting.state = ControlState::Waiting;
     storage::put(node, id, waiting).await?;
@@ -193,6 +217,11 @@ pub(crate) async fn prepare(node: &Arc<Node>, id: &ResidentId, row: &PendingCont
 }
 
 async fn ready(node: &Arc<Node>, id: &ResidentId, row: &PendingControl) -> Result<(), Failure> {
+    // A real queue entry can exist behind a long control or a deferred login.
+    if next_turn_only(node, id, &row.control) {
+        check_choice(node, id).await?;
+        return storage::running(node, id, &row.id).await;
+    }
     // A goal is the World's, kept here: setting it needs no host, asleep or
     // not there, and wakes none.
     if matches!(row.control, fastctx_types::session::control::Control::Goal { .. }) {

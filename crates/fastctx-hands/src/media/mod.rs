@@ -77,6 +77,9 @@ async fn page(
         let mut bytes = 0;
         let mut last = None;
         for &at in &window.samples {
+            if at >= until {
+                break;
+            }
             let Some((time, jpeg)) = sample::frame(path, track, at, &window.scale, &movie).await? else { break };
             if time >= until {
                 break;
@@ -85,6 +88,19 @@ async fn page(
                 if bytes + jpeg.len() > sample::PICTURES {
                     until = at;
                     break;
+                }
+                if window.audio.is_some() {
+                    // The WAV and the JPEGs share one MCP line. Bound the
+                    // remaining mono PCM by the actual frame sizes, leaving
+                    // room for its header, rounding and per-block padding.
+                    let room = crate::run::batch::ENCODED / 4 * 3 - 4096 - bytes - jpeg.len();
+                    let span = (room as u64 / 2) * 1_000_000 / u64::from(window.rate);
+                    let end = until.min(window.at.saturating_add(span));
+                    if at >= end || time >= end {
+                        until = if at > window.at { at } else { end };
+                        break;
+                    }
+                    until = end;
                 }
                 bytes += jpeg.len();
                 frames.push(Frame { timestamp_us: time, jpeg: STANDARD.encode(jpeg) });

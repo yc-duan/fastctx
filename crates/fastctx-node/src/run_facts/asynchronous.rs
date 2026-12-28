@@ -86,16 +86,11 @@ pub(crate) async fn receive(
     resident: ResidentId,
     update: JobFacts,
     sender: Option<crate::job_assets::remote::Sender>,
+    stamp: crate::letters::Stamp,
 ) -> io::Result<()> {
     work(node, move |node| {
-        storage::receive(node, &resident, &update)?;
-        if let Some(sender) = sender
-            && (update.finished_at.is_some() || update.output.is_some())
-            && let Some(capture) = storage::capture(node, &resident, &update)?
-        {
-            crate::job_assets::remote::remember(node, sender, capture)?;
-        }
-        Ok(())
+        let arrival = super::arrival::Arrival::new(node, &resident, &update, sender, stamp)?;
+        fastctx_storage::waited(|| storage::receive_with(node, &resident, &update, Some(arrival)))
     })
     .await
 }

@@ -103,10 +103,14 @@ pub fn check(script: &str) -> Result<(), Failure> {
 }
 
 /// Waits for `child` to end, at most `within`: past it, it is ended, and
-/// that is the error. Looked at often at first, as a parse takes
-/// milliseconds, then less often.
+/// that is the error. Use a process wait where timer resolution would
+/// otherwise add an entire scheduling tick to a short parse.
 fn ended_within(child: &mut std::process::Child, within: Duration) -> std::io::Result<std::process::ExitStatus> {
     let (began, mut pause) = (Instant::now(), Duration::from_millis(1));
+    #[cfg(windows)]
+    if let Ok(Some(identity)) = fastctx_platform::identity_of(child.id()) {
+        let _ = fastctx_platform::host_process::exited_within(&identity, within.saturating_sub(began.elapsed()));
+    }
     loop {
         let looked = child.try_wait();
         if let Err(error) = looked {

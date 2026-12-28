@@ -60,6 +60,9 @@ pub(super) fn ended(
         content: Some(content),
     };
     let measured = Measured { started: record.started_at, writes_bytes, output, notes };
-    metadata.put("facts-output", &measured)?;
+    // This is a cache of the closed file. The frame that publishes
+    // its fingerprint still commits durably before leaving this machine.
+    let keep = || metadata.put("facts-output", &measured);
+    if node.earlier.waits_for_disk("job_facts") { keep() } else { fastctx_storage::unwaited(keep) }?;
     Ok((measured.output, measured.notes))
 }

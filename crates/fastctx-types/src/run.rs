@@ -23,6 +23,15 @@ pub struct Capture {
     pub output: crate::session::Fingerprint,
 }
 
+/// Control messages for a closed, single-stream capture. A preview,
+/// even one that contains the complete output, is never a receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum OutputStep {
+    Read { held: bool },
+    Confirm,
+}
+
 /// A resident's request to run a bash script.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunRequest {

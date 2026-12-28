@@ -221,11 +221,15 @@ pub async fn control(node: &Arc<Node>, resident: &ResidentId, mut control: Contr
             done("Compaction started; its completion appears in the conversation.")
         }
         Control::Model { model, effort } => {
-            codex.select_model(&thread, model.clone(), effort.clone()).await.map_err(Failure::new)?;
-            // What the conversation starts again with, as a Claude one's,
-            // which its metadata says: what is given replaces, what is not
-            // stays (LL12, MM13).
-            crate::session_options::set_choice(node, resident, model, effort).await?;
+            let saved_effort = codex
+                .select_model(&thread, model.clone(), effort.clone(), about.model.clone())
+                .await
+                .map_err(Failure::new)?;
+            if let Some(model) = model {
+                crate::session_options::set_model(node, resident, model, saved_effort).await?;
+            } else {
+                crate::session_options::set_choice(node, resident, None, effort).await?;
+            }
             done("Selection saved for the next turn started through the World. The running turn keeps its settings.")
         }
         Control::Rename { name } => {

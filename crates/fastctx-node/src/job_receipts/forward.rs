@@ -72,6 +72,7 @@ async fn forward(node: &Arc<Node>) -> io::Result<bool> {
     let directories =
         task::spawn_blocking(move || world.book_directories("job-deliveries")).await.map_err(io::Error::other)??;
     let mut pending = false;
+    let mut slow = std::collections::HashSet::new();
     for directory in directories {
         let mut after = String::new();
         loop {
@@ -93,7 +94,7 @@ async fn forward(node: &Arc<Node>) -> io::Result<bool> {
                 if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')) {
                     continue;
                 }
-                match forward_one(node, &path).await {
+                match forward_one(node, &path, &mut slow).await {
                     Ok(done) => pending |= !done,
                     Err(error) => {
                         pending = true;
@@ -108,7 +109,15 @@ async fn forward(node: &Arc<Node>) -> io::Result<bool> {
 
 enum Prepared {
     Done(bool),
-    Send(Vec<u8>, Box<Sending>, Written),
+    Send(Vec<u8>, Box<Sending>, Written, Protocol),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Protocol {
+    Mail,
+    OnlineOrMail,
+    Call,
+    Legacy,
 }
 
 fn prepare(node: &Arc<Node>, path: &Path) -> io::Result<Prepared> {
@@ -137,25 +146,31 @@ fn prepare(node: &Arc<Node>, path: &Path) -> io::Result<Prepared> {
     if let Some(reason) = impossible {
         return obligations::finish_record(node, path, &bytes, Outcome::Impossible, &reason).map(Prepared::Done);
     }
-    Ok(Prepared::Send(bytes, Box::new(sending), destination))
+    let protocol = if sending.delivery.is_some()
+        && crate::control_posts::registered(node, path, &crate::control_letters::id(path, &bytes))?
+    {
+        // The registered exchange may already have a durable reply, even
+        // if its sender is now offline or has changed version.
+        Protocol::Mail
+    } else {
+        match crate::facts::receipt_protocol(node, &sending.acting, &destination) {
+            Some((true, true)) => Protocol::OnlineOrMail,
+            Some((true, false)) => Protocol::Call,
+            Some((false, _)) => Protocol::Legacy,
+            None => return Ok(Prepared::Done(false)),
+        }
+    };
+    Ok(Prepared::Send(bytes, Box::new(sending), destination, protocol))
 }
 
-async fn forward_one(node: &Arc<Node>, path: &Path) -> io::Result<bool> {
+async fn forward_one(node: &Arc<Node>, path: &Path, slow: &mut std::collections::HashSet<Written>) -> io::Result<bool> {
     let (working, reading) = (node.clone(), path.to_path_buf());
     let prepared = task::spawn_blocking(move || prepare(&working, &reading)).await.map_err(io::Error::other)??;
-    let (bytes, sending, destination) = match prepared {
+    let (bytes, sending, destination, protocol) = match prepared {
         Prepared::Done(done) => return Ok(done),
-        Prepared::Send(bytes, sending, destination) => (bytes, *sending, destination),
+        Prepared::Send(bytes, sending, destination, protocol) => (bytes, *sending, destination, protocol),
     };
-    let receipts = {
-        let (asking, destination) = (node.clone(), destination.clone());
-        task::blocking(move || crate::facts::completion_receipts(&asking, &destination)).await
-    };
-    if receipts.is_none() && sending.consumption.is_some() {
-        retry(node, path, "waiting for the owner's completion receipt capability".into()).await?;
-        return Ok(false);
-    }
-    if !receipts.unwrap_or(false) {
+    if protocol == Protocol::Legacy {
         let whole = sending
             .delivery
             .as_ref()
@@ -194,7 +209,11 @@ async fn forward_one(node: &Arc<Node>, path: &Path) -> io::Result<bool> {
             origin: sending.origin,
             through_exit: sending.through_exit,
         };
-        if crate::facts::control_letters(node, &destination) {
+        if protocol == Protocol::OnlineOrMail
+            && let Some(result) = super::online::deliver(node, slow, &sending.acting, &destination, &command).await
+        {
+            result
+        } else if matches!(protocol, Protocol::Mail | Protocol::OnlineOrMail) {
             let (working, posting, body) = (node.clone(), path.to_path_buf(), bytes.clone());
             let result = task::spawn_blocking(move || {
                 crate::control_posts::send(&working, &posting, &body, &sending.acting, &destination, command)

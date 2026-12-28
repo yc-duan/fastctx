@@ -31,6 +31,21 @@ impl CodexHost {
                 .all(|id| state.threads.get(id).is_some_and(super::children::idle))
     }
 
+    /// Only an ordinary workbench thread with settled tools can be
+    /// reused immediately. Never retain a family or a pending reconfigure.
+    pub fn ready_for_followup(&self, thread: &str) -> bool {
+        self.lock().threads.get(thread).is_some_and(|entry| {
+            entry.loaded
+                && entry.subscribed
+                && entry.tools_settled
+                && entry.tools_missing.is_none()
+                && entry.children.is_empty()
+                && !entry.configuration_changed
+                && entry.spec.as_ref().is_some_and(|spec| !spec.native_resume)
+                && super::children::idle(entry)
+        })
+    }
+
     pub fn subscribed(&self, thread: &str) -> bool {
         self.lock().threads.get(thread).is_some_and(|entry| entry.subscribed)
     }
@@ -43,7 +58,8 @@ impl CodexHost {
     /// connection unsubscribed but Codex still holds the runtime.
     pub async fn sleep(self: &Arc<Self>, thread: &str) -> Result<bool, String> {
         let server = self.server().await?;
-        let _loading = self.loading.lock().await;
+        let gate = self.loading.gate(thread);
+        let _loading = gate.lock().await;
         let family = {
             let mut state = self.lock();
             let family = super::children::family(&mut state, thread);
@@ -84,7 +100,8 @@ impl CodexHost {
     pub async fn delete(self: &Arc<Self>, thread: &str) -> Result<bool, Unconfirmed> {
         let not_done = |message: String| Unconfirmed { message, perhaps: false };
         let server = self.server().await.map_err(not_done)?;
-        let _loading = self.loading.lock().await;
+        let gate = self.loading.gate(thread);
+        let _loading = gate.lock().await;
         if self.lock().threads.get(thread).is_some_and(|entry| entry.turn.is_some() || entry.submitted) {
             return Err(not_done("this Codex thread is running a turn".into()));
         }
@@ -109,7 +126,8 @@ impl CodexHost {
     /// thread, and one archived before must not hold that deletion back.
     pub async fn archive(self: &Arc<Self>, thread: &str) -> Result<(), String> {
         let server = self.server().await?;
-        let _loading = self.loading.lock().await;
+        let gate = self.loading.gate(thread);
+        let _loading = gate.lock().await;
         match server.ask("thread/archive", json!({"threadId":thread})).await {
             Ok(_) => {}
             Err(unanswered) if unknown(&unanswered, thread) => {}
@@ -126,7 +144,8 @@ impl CodexHost {
     /// it is loaded again when it is next spoken to.
     pub async fn unarchive(self: &Arc<Self>, thread: &str) -> Result<(), String> {
         let server = self.server().await?;
-        let _loading = self.loading.lock().await;
+        let gate = self.loading.gate(thread);
+        let _loading = gate.lock().await;
         server.request("thread/unarchive", json!({"threadId":thread})).await?;
         Ok(())
     }

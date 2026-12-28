@@ -104,6 +104,22 @@ fn stamp(file: &Path) -> Option<(u64, Option<i128>, Option<String>)> {
     Some((metadata.len(), modified, number))
 }
 
+/// A tool collecting its context is not an edit. Skip publication only
+/// while the visible bytes, the editor's merge base and the receipt agree.
+/// A pending write must still take the normal recovery path.
+pub(super) fn published(file: &Path, opened: jiff::Timestamp, version: u32, text: &str) -> bool {
+    use fastctx_platform::disk;
+    let Some(written) = read_written(file) else { return false };
+    written.opened == opened
+        && written.version == version
+        && written.len == text.len() as u64
+        && matches!(disk::exists(intended_path(file)), Ok(false))
+        && stamp(file) == Some((written.len, written.modified, written.file))
+        && written.sha256 == digest(text.as_bytes())
+        && disk::read(file).is_ok_and(|current| current == text.as_bytes())
+        && disk::read(base_path(file)).is_ok_and(|base| base == text.as_bytes())
+}
+
 /// Writes `text` into `file` whole as `version` of the record of the project
 /// opened at `opened`, noted by the new file as it was before it moved into
 /// place. What it displaced, where that was not what stood there when it was
@@ -229,6 +245,12 @@ fn adopted(file: &Path) -> std::io::Result<bool> {
 /// knows of having written: one written by another program and not taken
 /// in yet is not written over.
 pub(super) fn unchanged(file: &Path) -> bool {
+    let gate = super::description::PUBLICATIONS.get(file);
+    let _publication = gate.lock();
+    unchanged_locked(file)
+}
+
+fn unchanged_locked(file: &Path) -> bool {
     if adopted(file).unwrap_or(false) {
         return true;
     }
@@ -287,12 +309,14 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
         }
         return Ok(());
     }
-    let (looked, checked) = (file.clone(), file.clone());
+    let looked = file.clone();
     let found = fastctx_platform::task::blocking(move || -> std::io::Result<Option<(Written, String, Vec<u8>)>> {
-        let Some(written) = read_written(&looked) else { return Ok(None) };
-        if unchanged(&checked) {
+        let gate = super::description::PUBLICATIONS.get(&looked);
+        let _publication = gate.lock();
+        if unchanged_locked(&looked) {
             return Ok(None);
         }
+        let Some(written) = read_written(&looked) else { return Ok(None) };
         let Some(bytes) = crate::replicas::files::settled(&looked, READ_MOST)? else { return Ok(None) };
         let base =
             String::from_utf8(fastctx_platform::disk::read(base_path(&looked))?).map_err(std::io::Error::other)?;
@@ -405,6 +429,12 @@ pub(crate) async fn take_in(node: &Arc<Node>, town: &TownName, answering: Answer
     // The file holds what was taken in, where it still holds what was read.
     let (world, target, read_bytes, kept) = (node.world.clone(), file.clone(), bytes.clone(), after.clone());
     let raced = fastctx_platform::task::blocking(move || -> std::io::Result<Option<PathBuf>> {
+        let gate = super::description::PUBLICATIONS.get(&target);
+        let _publication = gate.lock();
+        let Some(written) = read_written(&target) else { return Ok(None) };
+        if written.opened != opened.at || written.version > version {
+            return Ok(None);
+        }
         match crate::replicas::files::settled(&target, READ_MOST)? {
             Some(now) if now == read_bytes => {}
             _ => return Ok(None),

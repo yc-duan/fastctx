@@ -84,7 +84,16 @@ pub fn read(item: &Value, completed: bool) -> Read {
         "agentMessage" => What::Message { text: text(item, "text").unwrap_or_default() },
         // A reasoning item is shown by its summary; one without a summary is
         // still thinking that happened, as Claude's kept words are.
-        "reasoning" => What::Thinking { text: strings(item, "summary").join("\n\n"), duration_ms: None },
+        "reasoning" => What::Thinking {
+            text: item["summary"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            duration_ms: None,
+        },
         "plan" => What::Plan { text: text(item, "text").unwrap_or_default() },
         "contextCompaction" => What::Compaction,
         "commandExecution" => {

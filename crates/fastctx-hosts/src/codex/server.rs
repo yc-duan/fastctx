@@ -53,6 +53,7 @@ pub struct AppServer {
     ended: watch::Receiver<bool>,
     next: AtomicU64,
     pending: Arc<Mutex<Pending>>,
+    pub(super) readers: super::creative::Readers,
 }
 
 /// Why a request has no answer.
@@ -158,6 +159,7 @@ impl AppServer {
             ended: ending,
             next: AtomicU64::new(1),
             pending,
+            readers: Default::default(),
         });
         Ok((server, receiver))
     }

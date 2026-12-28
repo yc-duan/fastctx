@@ -38,13 +38,18 @@ fn dispatch_prefix(machine: &MachineName, job: &JobId, output: &str) -> String {
     prefix
 }
 
-fn keep_dispatched(node: &Node, resident: &ResidentId, dispatch: Dispatch) -> std::io::Result<()> {
+fn keep_dispatched(
+    node: &Node,
+    resident: &ResidentId,
+    dispatch: Dispatch,
+    receipt: Option<crate::run_receipts::Pair>,
+) -> std::io::Result<()> {
     let key = format!(
         "{}{}]",
         dispatch_prefix(&dispatch.machine, &dispatch.job, &dispatch.output),
         serde_json::to_string(&dispatch.to.hub)?
     );
-    records::put(&node.world.conversation(resident), records::DISPATCHED, key, &dispatch)
+    records::put(&node.world.conversation(resident), records::DISPATCHED, key, &dispatch, receipt)
 }
 
 /// Residents being born here, with whom they work for: their host
@@ -171,7 +176,7 @@ fn running_key(kept: &Elsewhere) -> String {
 }
 
 fn left_running(node: &Node, resident: &ResidentId, kept: &Elsewhere) -> std::io::Result<()> {
-    records::put(&node.world.conversation(resident), records::RUNNING, running_key(kept), kept)
+    records::put(&node.world.conversation(resident), records::RUNNING, running_key(kept), kept, None)
 }
 
 /// An authenticated completion removes its matching remote-running record,
@@ -277,6 +282,7 @@ pub(crate) async fn run(
     request: RunRequest,
     to: &Written,
 ) -> Result<RunReply, Failure> {
+    let mut phase = std::time::Instant::now();
     let (working, id) = (node.clone(), resident.clone());
     let acting = task::spawn_blocking(move || {
         records::available(&working.world.conversation(&id)).map_err(|error| Failure::not_run(error.to_string()))?;
@@ -318,6 +324,8 @@ pub(crate) async fn run(
         .await
         .map_err(|error| Failure::not_run(error.to_string()))?
         .map_err(|error| Failure::not_run(error.to_string()))?;
+    fastctx_platform::readings::timing("run.remote.prepare").record(phase.elapsed());
+    phase = std::time::Instant::now();
     let answer = node.call(&acting, to, Purpose::Hands, call);
     tokio::pin!(answer);
     let (mut told, mut stopping) = (false, false);
@@ -367,6 +375,8 @@ pub(crate) async fn run(
             node.log.line(format_args!("keeping the stopped run's answer on {}: {error}", to.name));
         }
     }
+    fastctx_platform::readings::timing("run.remote.roundtrip").record(phase.elapsed());
+    phase = std::time::Instant::now();
     let reply = match answered {
         Ok(Ok(RemoteReply::Run(reply))) => *reply,
         Ok(Ok(_)) => return Err(Failure::new(format!("{} answered something other than a run", to.name))),
@@ -388,8 +398,10 @@ pub(crate) async fn run(
     let (working, resident, to, kept_for) = (node.clone(), resident.clone(), to.clone(), here.clone());
     let kept = task::spawn_blocking(move || {
         let node = &working;
-        crate::run_receipts::remember(node, &here, &reply).map_err(|error| Failure::new(error.to_string()))?;
-        if let Some(consumed) = &reply.consumed {
+        // A reply that consumed earlier completions keeps the original
+        // ordering: record its receipt before applying any of its children.
+        let receipt = if let Some(consumed) = &reply.consumed {
+            crate::run_receipts::remember(node, &here, &reply).map_err(|error| Failure::new(error.to_string()))?;
             crate::job_receipts::apply_consumed(&directory, consumed)
                 .map_err(|error| Failure::new(error.to_string()))?;
             if consumed.iter().any(|id| !id.as_str().starts_with("letter-")) {
@@ -405,7 +417,10 @@ pub(crate) async fn run(
                         .map_err(|error| Failure::new(error.to_string()))?;
                 }
             }
-        }
+            None
+        } else {
+            crate::run_receipts::pair(node, &here, &reply).map_err(|error| Failure::new(error.to_string()))?
+        };
         if reply.state != RunState::Running {
             keep_dispatched(
                 node,
@@ -417,6 +432,7 @@ pub(crate) async fn run(
                     to: to.clone(),
                     town,
                 },
+                receipt,
             )
             .map_err(|error| {
                 Failure::new(format!(
@@ -449,6 +465,7 @@ pub(crate) async fn run(
     })
     .await
     .map_err(|error| Failure::new(error.to_string()))?;
+    fastctx_platform::readings::timing("run.remote.record").record(phase.elapsed());
     if kept.is_ok()
         && let Some(at) = words_at
     {

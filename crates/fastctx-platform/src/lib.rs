@@ -43,6 +43,7 @@ pub mod ipc;
 pub mod job_membership;
 pub mod lab;
 pub mod lasting;
+pub mod leases;
 pub mod legacy_text;
 pub mod limits;
 pub mod local_path;

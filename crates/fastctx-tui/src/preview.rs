@@ -353,6 +353,8 @@ fn nodes(now: Timestamp) -> NodesReply {
         memory_folders: false,
         collaboration_tree: false,
         timeline_reads: false,
+        control_reads: false,
+        compact_jobs: false,
         file_changes: false,
         timeline_usage: false,
         computer_use: false,

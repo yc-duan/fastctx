@@ -1,4 +1,4 @@
-"""Verify an npm publishing fix against the original full CI run and its artifacts."""
+"""Prepare npm distribution from an existing verified release build."""
 
 import ast
 import hashlib
@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from npm_release import publication_tag
 from package import VERSION
 
 PREFIX = 'ci/distribution/'
@@ -45,14 +46,29 @@ def npm_build_inputs(revision):
     return ast.dump(tree)
 
 
+def selecting_beta(source, head):
+    """Allow only the opt-in for the exact version already built."""
+    before = git('show', f'{source}:Cargo.toml')
+    after = git('show', f'{head}:Cargo.toml')
+    if before == after:
+        return False
+    proposed, count = re.subn(rb'^npm-beta = "[^"\r\n]*"$', f'npm-beta = "{VERSION}"'.encode(),
+                              before, flags=re.MULTILINE)
+    if count != 1 or proposed != after or publication_tag() != 'beta':
+        raise ValueError('Only the npm opt-in for this beta may change in Cargo.toml')
+    return True
+
+
 def verify_inputs(source, head):
     if git('rev-parse', 'HEAD').decode().strip() != head:
         raise ValueError('Checkout does not match the requested commit')
     subprocess.run(['git', 'merge-base', '--is-ancestor', source, head], check=True)
     changed = git('diff', '--name-only', '--no-renames', '-z', source, head).decode().split('\0')
-    extra = set(filter(None, changed)) - {NPM, WORKFLOW, 'packages/README.md', 'scripts/reuse_distribution.py'}
+    extra = set(filter(None, changed)) - {NPM, WORKFLOW, 'Cargo.toml', 'packages/README.md',
+                                         'scripts/reuse_distribution.py'}
     if extra or build_jobs(source) != build_jobs(head) or npm_build_inputs(source) != npm_build_inputs(head):
-        raise ValueError(f'Build inputs changed. Run full CI on a normal ci/ branch. {sorted(extra)}')
+        raise ValueError(f'The signed artifacts do not cover these build changes: {sorted(extra)}')
+    return selecting_beta(source, head)
 
 
 def api(path):
@@ -83,6 +99,19 @@ def download(repo, artifact, destination):
                     print(hashlib.file_digest(src, 'sha256').hexdigest(), member.filename, flush=True)
 
 
+def prepare_npm(destination):
+    # This is the same packager as the manifest job. It reads the release
+    # archives and the signed Windows ARM64 command, without rebuilding them.
+    subprocess.run([sys.executable, 'scripts/npm_bundle.py', '--assets', destination / 'release',
+                    '--windows-arm', destination / 'windows-arm-command',
+                    '--notices', 'dist/THIRD_PARTY_LICENSES.md', '--output', destination], check=True)
+    packages = destination / 'npm-packages'
+    (destination / 'npm').rename(packages)
+    for path in sorted(packages.glob('*.tgz')):
+        with path.open('rb') as file:
+            print(hashlib.file_digest(file, 'sha256').hexdigest(), path.name, flush=True)
+
+
 def main(destination):
     branch = os.environ['GITHUB_REF_NAME']
     repo = os.environ['GITHUB_REPOSITORY']
@@ -101,12 +130,17 @@ def main(destination):
     success = {job['name'] for job in jobs['jobs'] if job['conclusion'] == 'success'}
     if not {'sync-architecture', 'notices', 'sign-kernels', 'manifest'} <= success:
         raise ValueError('The source run did not complete the full build')
-    verify_inputs(source, os.environ['GITHUB_SHA'])
+    opt_in = verify_inputs(source, os.environ['GITHUB_SHA'])
     print('Verified build inputs against', run['html_url'], source, flush=True)
     artifacts = api(route + '/artifacts?per_page=100')['artifacts']
+    if opt_in and any(entry['name'] == 'npm-packages' for entry in artifacts):
+        raise ValueError('Do not replace existing npm packages')
     destination.mkdir()
-    for name in ('release', 'npm-packages'):
-        artifact, = [entry for entry in artifacts if entry['name'] == name and not entry['expired']]
+    for name in ('release', 'windows-arm-command' if opt_in else 'npm-packages'):
+        found = [entry for entry in artifacts if entry['name'] == name and not entry['expired']]
+        if len(found) != 1:
+            raise ValueError(f'Expected one unexpired {name} artifact from run {requested}')
+        artifact = found[0]
         if artifact['workflow_run']['id'] != run['id'] or artifact['workflow_run']['head_sha'] != source:
             raise ValueError('Artifact is from a different build')
         download(repo, artifact, destination)
@@ -114,6 +148,8 @@ def main(destination):
     manifest = json.loads((release / 'latest.json').read_bytes())
     if manifest['version'] != VERSION or not (release / 'SHA256SUMS').is_file():
         raise ValueError('Release files do not match the selected version')
+    if opt_in:
+        prepare_npm(destination)
 
 
 if __name__ == '__main__':

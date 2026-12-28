@@ -153,13 +153,28 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         }
         // A conversation of this machine is reached only by whom it works
         // for, as from another machine (`admission::local`).
-        let (working, peer) = (node.clone(), hello.peer.clone());
-        let (call, admission) = fastctx_platform::task::spawn_blocking(move || {
-            let admission = crate::admission::local::admit(&working, &peer, &call);
+        let (call, admission) = if matches!(
+            &call,
+            Call::Machines { probe: true, .. }
+                | Call::Run { .. }
+                | Call::Collect { .. }
+                | Call::Taken { .. }
+                | Call::StoreRunFacts { .. }
+                | Call::JobChanged { .. }
+        ) {
+            // These local tool and supervisor envelopes have no attachment
+            // inheritance or caller lookup. Keep the same admission check.
+            let admission = crate::admission::local::admit(node, &hello.peer, &call);
             (call, admission)
-        })
-        .await
-        .map_err(std::io::Error::other)?;
+        } else {
+            let (working, peer) = (node.clone(), hello.peer.clone());
+            fastctx_platform::task::spawn_blocking(move || {
+                let admission = crate::admission::local::admit(&working, &peer, &call);
+                (call, admission)
+            })
+            .await
+            .map_err(std::io::Error::other)?
+        };
         if let Err(failure) = admission {
             writer.send(&json(&NodeFrame::Reply { id, reply: Err(failure) })).await?;
             writer.drain().await?;
@@ -979,9 +994,8 @@ async fn collect_own(
     if let Err(failure) = crate::codex::native_context::observe(node, &resident).await {
         node.log.line(format_args!("{resident}: reading its host's context: {}", failure.message));
     }
-    {
-        // What the host heard of its context is taken in by one answer at a
-        // time, in the order the host told it.
+    if node.residents.about(&resident).is_some_and(|(about, _)| about.host.agent.as_str() == "claude") {
+        // Only the Claude plugin has a context receipt to read from disk.
         let collecting = (!held).then(|| crate::context::collecting(node, &resident));
         let _collecting = match &collecting {
             Some(collecting) => Some(collecting.lock().await),
@@ -1326,10 +1340,12 @@ async fn taken(
                 )
             };
             if !at_once {
-                return confirm();
+                return confirm().map(drop);
             }
-            fastctx_storage::unwaited(confirm)?;
-            crate::records::settle(&directory)
+            if !fastctx_storage::unwaited(confirm)? {
+                crate::records::settle(&directory)?;
+            }
+            Ok(())
         })
         .await
         .map_err(|error| Failure::new(error.to_string()))?
@@ -1548,7 +1564,11 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 None => crate::antigravity::calls::run_call(node, &resident, &request).await?,
             };
             let reply = run(node, resident.clone(), town, request, target, call_id.as_deref()).await?;
-            crate::attachment_files::job_picture::remember(&resident, &reply);
+            crate::attachment_files::job_picture::remember(
+                &Address { machine: node.machine(), resident },
+                call_id.as_deref(),
+                &reply,
+            );
             Ok(Reply::Run(reply))
         }
         Call::StoreRunFacts { resident, call_id, facts } => {
@@ -2242,6 +2262,7 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
             let admitted = Call::Timeline { machine: machine.clone(), request: request.clone() };
             users_voice(node, peer)?;
             let resident = request.resident().clone();
+            let viewed_at = *node.views.borrow();
             let captured = if let Some(machine) = machine.as_ref() {
                 tokio::time::timeout(
                     std::time::Duration::from_millis(5),
@@ -2258,6 +2279,9 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                     users_voice(node, peer).and_then(|()| crate::admission::local::admit(node, peer, &admitted))
                 })
                 .await;
+            if let (Ok(page), Some(source)) = (&page, &machine) {
+                crate::attachment_files::viewed::note(node, source, &resident, viewed_at, page).await;
+            }
             match (&page, machine, captured) {
                 (Ok(page), Some(machine), Some(captured)) => {
                     crate::timeline::last_page::keep(node, machine, captured, page.clone());
@@ -2821,6 +2845,7 @@ async fn run(
     target: Option<crate::reach::Written>,
     call_id: Option<&str>,
 ) -> Result<RunReply, Failure> {
+    let phase = std::time::Instant::now();
     request.call_id = call_id.map(str::to_owned);
     request.turn = node.residents.now(&resident).and_then(|now| now.turn);
     request.attachments = crate::attachments::requested::for_script(
@@ -2836,6 +2861,7 @@ async fn run(
             .await
             .map_err(|error| Failure::not_run(format!("recording tool call facts: {error}")))?;
     }
+    fastctx_platform::readings::timing("run.source.prepare").record(phase.elapsed());
     let result = run_started(node, resident.clone(), town, request, goes_to, target, call_id).await;
     // The session is told what became of the script, not of its record.
     if let Err(failure) = &result
@@ -2882,6 +2908,19 @@ async fn run_started(
             node.jobs.run(node, owner.into(), town.clone(), request, None, true, None, listening).await?.0
         }
     };
+    let phase = std::time::Instant::now();
+    let reply = if resident.agent().as_str().starts_with("codex")
+        && fastctx_hands::run::batch::oversized(&reply.output.pieces)
+    {
+        fastctx_platform::task::blocking(move || {
+            let mut reply = reply;
+            fastctx_hands::run::batch::adapt(&mut reply);
+            reply
+        })
+        .await
+    } else {
+        reply
+    };
     if let Some(id) = call_id {
         let kept = if let Some(facts) = &reply.run {
             crate::run_facts::keep_reply(node, &resident, id, facts).await
@@ -2916,6 +2955,7 @@ async fn run_started(
     })
     .await?;
     node.shown_changed();
+    fastctx_platform::readings::timing("run.source.record").record(phase.elapsed());
     Ok(reply)
 }
 

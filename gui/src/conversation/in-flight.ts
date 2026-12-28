@@ -18,7 +18,7 @@ export function sameSend(local: Heard, text: string, files: Heard["attached"]): 
 /** A reread and a partial revision must claim exactly the same bubbles.
  * Reserve identified deliveries before matching any unnamed copies, and
  * never let two identical sends disappear on a single receipt. */
-export function stillSending(previous: readonly Entry[], current: readonly Entry[]): Heard[] {
+export function stillSending(previous: readonly Entry[], current: readonly Entry[], claimed: (sent: Heard, echo: Heard) => void): Heard[] {
   const pending = previous.filter((entry): entry is Heard => entry.kind === "heard" && !!entry.sending);
   if (!pending.length) return [];
   const known = new Set(previous.filter((entry) => entry.kind === "heard").map((entry) => entry.key));
@@ -44,6 +44,7 @@ export function stillSending(previous: readonly Entry[], current: readonly Entry
     const group = byText.get(normalized(entry.text));
     const match = group?.find((one) => !used.has(one) && !(entry.delivery && one.delivery) && sameSend(entry, one.text, one.attached));
     if (!match) return true;
+    claimed(entry, match);
     used.add(match);
     return false;
   });

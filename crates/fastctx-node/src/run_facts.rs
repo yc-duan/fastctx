@@ -14,6 +14,7 @@ mod frame_queue;
 mod frames;
 mod journal;
 mod log;
+pub(crate) mod log_copy;
 mod measurements;
 mod migrate;
 #[cfg(feature = "storage-drill")]
@@ -35,6 +36,7 @@ pub(crate) mod writing;
 pub(crate) use steps::tell as tell_step;
 pub(crate) use storage::{changed_since, evidence, job_updates, observations, pending_machines, stamp, version};
 mod acceptance;
+mod arrival;
 mod asynchronous;
 pub(crate) use asynchronous::{begin_for, failed_for, keep_for, keep_reply, legacy_reply, receive, record_failure};
 pub(crate) use updates::job as update_job;
@@ -71,7 +73,7 @@ pub(crate) fn visits(record: &Path) -> io::Result<Vec<(fastctx_types::MachineNam
 /// The most bytes of changes' rows one run keeps with the conversation.
 const RUN_INLINE: u64 = 256 * 1024;
 
-pub(crate) fn assemble(reply: &RunReply, record: &Path) -> io::Result<RunFacts> {
+pub(crate) fn assemble(reply: &RunReply, record: &Path, job: &fastctx_types::run::JobRecord) -> io::Result<RunFacts> {
     let cut = reply.output.sampled.is_some()
         || reply
             .output
@@ -93,24 +95,30 @@ pub(crate) fn assemble(reply: &RunReply, record: &Path) -> io::Result<RunFacts> 
     let (steps, folded_steps) = step_view::read(record)?;
     Ok(RunFacts {
         folded_steps,
-        turn: fastctx_hands::run::record::read(record)?.turn,
+        turn: job.turn.clone(),
         record: Some(record.to_string_lossy().into_owned()),
         machine: reply.machine.clone(),
         state: reply.state.clone(),
         job: Some(reply.job.clone()),
-        output: Some(OutputRef {
-            policy: Some(fastctx_hands::lines::output_policy()),
-            content: if fastctx_hands::run::record::read(record)?.output_ended_at.is_some() {
-                Some(fastctx_hands::files::content_fingerprint(Path::new(&reply.output.log))?)
-            } else {
-                None
-            },
-            machine: reply.machine.clone(),
-            path: reply.output.log.clone(),
-            bytes: reply.output.bytes,
-            lines: reply.output.lines,
-            cut,
-        }),
+        // An ended, uncut answer is self-contained. Do not reread and hash a
+        // potentially large log just to discard its output reference.
+        output: if !cut && matches!(reply.state, fastctx_types::run::RunState::Ended { .. }) {
+            None
+        } else {
+            Some(OutputRef {
+                policy: Some(fastctx_hands::lines::output_policy()),
+                content: if job.output_ended_at.is_some() {
+                    Some(fastctx_hands::files::content_fingerprint(Path::new(&reply.output.log))?)
+                } else {
+                    None
+                },
+                machine: reply.machine.clone(),
+                path: reply.output.log.clone(),
+                bytes: reply.output.bytes,
+                lines: reply.output.lines,
+                cut,
+            })
+        },
         visited: reply.visited.clone(),
         writes,
         spans,

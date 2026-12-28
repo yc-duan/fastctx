@@ -3,6 +3,8 @@
 //! inputs through the read subset of its executor protocol.
 
 mod reader;
+mod slots;
+pub(super) use slots::Readers;
 
 use super::{CodexHost, server::AppServer};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -10,7 +12,6 @@ use fastctx_platform::sync::Mutex;
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::OnceCell;
 
@@ -24,34 +25,7 @@ pub(super) struct Inputs {
 
 struct Mount {
     files: reader::Files,
-    listener: tokio::task::JoinHandle<()>,
-    _slot: Slot,
-}
-
-impl Drop for Mount {
-    fn drop(&mut self) {
-        self.listener.abort();
-    }
-}
-
-// environment/add replaces by name. Reuse the names (but never a server,
-// credential, file name or open handle) to bound the app-server registry.
-static OCCUPIED: AtomicU64 = AtomicU64::new(0);
-struct Slot(u32);
-
-impl Slot {
-    fn take() -> Result<Slot, String> {
-        OCCUPIED
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| (used != u64::MAX).then(|| used | (used + 1)))
-            .map(|used| Self(used.trailing_ones()))
-            .map_err(|_| "too many turns are using media references at once".to_string())
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        OCCUPIED.fetch_and(!(1 << self.0), Ordering::Release);
-    }
+    _slot: slots::Slot,
 }
 
 fn random() -> Result<String, String> {
@@ -62,15 +36,18 @@ fn random() -> Result<String, String> {
 
 impl Mount {
     async fn attach(server: &AppServer, thread: &str, turn: &str) -> Result<Self, String> {
-        let slot = Slot::take()?;
-        let id = format!("fastctx-media-{}-{}", server.pid(), slot.0);
+        let slot = server.readers.take()?;
+        let id = format!("fastctx-media-{}-{}", server.pid(), slot.index);
         let token = random()?;
         let files = Arc::new(Mutex::new(HashMap::new()));
         let listener =
             tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.map_err(|e| e.to_string())?;
         let url = format!("ws://{}", listener.local_addr().map_err(|e| e.to_string())?);
-        let task = fastctx_platform::task::spawn(reader::serve(listener, token.clone(), files.clone()));
-        let mount = Self { files, listener: task, _slot: slot };
+        let endpoint = slots::Endpoint(fastctx_platform::task::spawn(reader::serve(
+            listener,
+            token.clone(),
+            Arc::downgrade(&files),
+        )));
         server
             .request(
                 "environment/add",
@@ -80,6 +57,8 @@ impl Mount {
             )
             .await
             .map_err(|_| "this Codex app-server could not register a private media reader; check the CLI version")?;
+        server.readers.register(&slot, endpoint);
+        let mount = Self { files, _slot: slot };
         // Establish the connection, including bearer authentication, before
         // changing the turn. Never fall back to a local execution environment.
         let info = server

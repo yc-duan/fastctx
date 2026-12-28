@@ -90,7 +90,7 @@
   color: var(--text-2);
   line-height: 1.65;
   overflow-wrap: anywhere;
-  text-wrap: pretty;
+  text-wrap: balance;
   user-select: text;
 }
 
@@ -145,6 +145,16 @@
   animation: news-arrive var(--slow) var(--fold-easing) both;
   transform-box: fill-box;
   transform-origin: center;
+}
+
+:root:not([data-reduced]) .news-page[aria-hidden="false"] .news-plane {
+  animation: news-lift var(--slow) var(--fold-easing) both;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes news-lift {
+  from { opacity: 0; transform: translate(-48px, 17px) rotate(9deg); }
 }
 
 @keyframes news-arrive {

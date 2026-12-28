@@ -71,6 +71,27 @@ struct Line {
     media: Option<tokio::sync::OwnedSemaphorePermit>,
 }
 
+/// A single oversized line closes the host's transport for every later
+/// tool call. Check the actual escaped JSON, not the text/token estimate.
+/// An undelivered answer must not acknowledge its attached messages.
+fn encode(message: &serde_json::Value, limit: usize) -> (String, bool) {
+    let text = message.to_string();
+    if text.len() < limit {
+        return (text, true);
+    }
+    let id = &message["id"];
+    let failure = crate::error_response(
+        id,
+        -32603,
+        "Reply too large for the host. The action may have completed. Check its output before retrying; request fewer files at a time.",
+    ).to_string();
+    if failure.len() < limit {
+        (failure, false)
+    } else {
+        (crate::error_response(&serde_json::Value::Null, -32600, "Request id too large").to_string(), false)
+    }
+}
+
 impl Output {
     /// Starts the writer; the returned task ends once every `Output` is
     /// dropped and every line is written.
@@ -126,6 +147,7 @@ impl Output {
         message: serde_json::Value,
         mut answer: crate::answer::Answer,
         media: Option<tokio::sync::OwnedSemaphorePermit>,
+        codex: bool,
     ) -> Result<(), String> {
         // Obtain a queue slot before making the second, serialized copy.
         let slot = self.sender.reserve().await.map_err(|error| error.to_string())?;
@@ -133,16 +155,17 @@ impl Output {
         answer.content.clear();
         answer.facts = None;
         answer.source = None;
-        let text = message.to_string();
+        let (text, delivered) = encode(&message, if codex { 8 << 20 } else { 16 << 20 });
         drop(message);
         let (written, receipt) = oneshot::channel();
-        slot.send(Line { text, receipt: Some(written), answer: Some(answer), media });
+        slot.send(Line { text, receipt: Some(written), answer: delivered.then_some(answer), media });
         receipt.await.map_err(|error| error.to_string())?
     }
 
     pub async fn send(&self, message: &serde_json::Value) {
         if let Ok(slot) = self.sender.reserve().await {
-            slot.send(Line { text: message.to_string(), receipt: None, answer: None, media: None });
+            let (text, _) = encode(message, 8 << 20);
+            slot.send(Line { text, receipt: None, answer: None, media: None });
         }
     }
 

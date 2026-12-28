@@ -2,13 +2,14 @@
 //! The existing terminal job-facts letter creates the durable work. Files
 //! stay pinned until the receiving scope acknowledges a verified archive.
 
+mod compact;
 mod queue;
 mod receive;
 mod request;
 mod send;
 mod store;
-pub(crate) use queue::{remember, start};
-pub(crate) use send::serve;
+pub(crate) use queue::{remember_in, start};
+pub(crate) use send::{serve, serve_compact};
 
 use crate::Node;
 use fastctx_net::{
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
+const SMALL: u64 = 32 * 1024;
 const PIECE: u64 = 1024 * 1024;
 const HEADER_LIMIT: u64 = 16 * 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(120);

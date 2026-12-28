@@ -263,7 +263,6 @@ impl<R: Read> Lines<R> {
                     b'\n' => self.end_line(true)?,
                     0x1b => {
                         self.string_start = self.position() - 1;
-                        self.string_start = self.position() - 1;
                         self.state = State::Escape;
                     }
                     _ => {

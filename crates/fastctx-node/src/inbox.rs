@@ -29,7 +29,7 @@ use fastctx_hands::run::record;
 use fastctx_types::layout::ConversationDir;
 use fastctx_types::residents::{Notice, Owing, Pending, PendingState};
 use fastctx_types::run::JobRecord;
-use fastctx_types::{JobId, MachineName, NoticeId};
+use fastctx_types::{Address, JobId, MachineName, NoticeId};
 
 use crate::Node;
 use crate::speech::{Owed, tell};
@@ -459,10 +459,6 @@ pub fn owe_job(record_path: &Path) -> io::Result<JobRecord> {
 pub async fn tell_if_ended(node: &Arc<Node>, record_path: &Path, record: &JobRecord) -> io::Result<()> {
     crate::job_accounts::seen(node, record_path, record);
     let Some(owner) = record.owner.resident() else { return Ok(()) };
-    if record.end.is_none() {
-        crate::job_watch::restore(node, record_path, record).await?;
-        return Ok(());
-    };
     // Its facts reach its call before its end is told: a node that stopped
     // part way through a page of them makes the rest again from the job's
     // journal (`run_facts`), and one with nothing new costs a read.
@@ -470,8 +466,26 @@ pub async fn tell_if_ended(node: &Arc<Node>, record_path: &Path, record: &JobRec
         let (noting, path) = (node.clone(), record_path.to_path_buf());
         let noted = fastctx_platform::task::spawn_blocking(move || crate::run_facts::update_job(&noting, &path)).await;
         if let Err(error) = noted.map_err(io::Error::other).and_then(|noted| noted) {
+            if record.end.is_none() {
+                return Err(error);
+            }
             node.log.line(format_args!("bringing the facts of job {} up to date: {error}", record.id));
         }
+    }
+    notify_owner(node, record_path, record, owner).await
+}
+
+/// A supervisor report already advanced the journal and its durable
+/// cursor. Recovery and a newly owed completion use `tell_if_ended`.
+pub(crate) async fn tell_after_facts(node: &Arc<Node>, record_path: &Path, record: &JobRecord) -> io::Result<()> {
+    crate::job_accounts::seen(node, record_path, record);
+    let Some(owner) = record.owner.resident() else { return Ok(()) };
+    notify_owner(node, record_path, record, owner).await
+}
+
+async fn notify_owner(node: &Arc<Node>, record_path: &Path, record: &JobRecord, owner: &Address) -> io::Result<()> {
+    if record.end.is_none() {
+        return crate::job_watch::restore(node, record_path, record);
     }
     let _delivery = node.job_ends.lock(record_path).await;
     let (checking, path, ended) = (node.clone(), record_path.to_path_buf(), record.clone());

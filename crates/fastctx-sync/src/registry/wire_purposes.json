@@ -1416,6 +1416,13 @@
   },
   {
     "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "ShortOutput",
+    "purpose": "AssetSync",
+    "capability": "compact_jobs",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
     "variant": "Media",
     "purpose": "Observation",
     "capability": "read_media",

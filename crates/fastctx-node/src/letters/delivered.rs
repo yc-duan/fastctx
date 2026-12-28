@@ -87,24 +87,37 @@ impl Handoff {
             .map_err(io::Error::other)
     }
 
-    /// Keeps that the letter was handed over; `received`, where it came as
-    /// a letter, is what settles the receipt once acknowledged.
+    pub(crate) fn stamp(&self, received: Option<&receipts::Reference>) -> Stamp {
+        Stamp { key: self.key.clone(), received: received.cloned() }
+    }
+
     pub async fn finish(&self, received: Option<&receipts::Reference>) -> io::Result<()> {
-        let key = self.key.clone();
-        let received = received.cloned();
-        self.database
-            .write(key.bytes() + 8, move |connection| {
-                receipts::put(
-                    connection,
-                    &key,
-                    b"accepted",
-                    KEEP,
-                    false,
-                    received.as_ref(),
-                    jiff::Timestamp::now().as_millisecond(),
-                )
-            })
-            .await
-            .map_err(io::Error::other)
+        let stamp = self.stamp(received);
+        self.database.write(stamp.bytes(), move |db| stamp.record(db)).await.map_err(io::Error::other)
+    }
+}
+
+/// The business receipt, optionally installed together with the change
+/// that accepts the letter. The handoff owner keeps its gate until commit.
+pub(crate) struct Stamp {
+    key: Key,
+    received: Option<receipts::Reference>,
+}
+
+impl Stamp {
+    pub(crate) fn bytes(&self) -> usize {
+        self.key.bytes() + 8 + self.received.as_ref().map_or(0, |r| r.authority.len() + 16)
+    }
+
+    pub(crate) fn record(&self, db: &fastctx_storage::rusqlite::Connection) -> fastctx_storage::Result<()> {
+        receipts::put(
+            db,
+            &self.key,
+            b"accepted",
+            KEEP,
+            false,
+            self.received.as_ref(),
+            jiff::Timestamp::now().as_millisecond(),
+        )
     }
 }

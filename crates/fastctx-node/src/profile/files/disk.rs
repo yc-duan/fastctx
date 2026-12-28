@@ -58,7 +58,9 @@ impl State {
             if let Some(dir) = file.parent() {
                 fastctx_platform::ensure_private_dir(dir)?;
             }
-            fastctx_platform::publish(&file, &bytes, fastctx_platform::Permissions::Private)
+            // Command completion also checks folders with no edits. The
+            // baseline need not be replaced and synced on every pass.
+            fastctx_platform::publish_changed(&file, &bytes, fastctx_platform::Permissions::Private).map(drop)
         })
         .await
     }

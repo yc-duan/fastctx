@@ -1,4 +1,5 @@
 import { sameEvent } from "./event-identity";
+import { HeardPages } from "./heard-pages";
 import { imageGeneration } from "./generated/result";
 import { recorded } from "./visual/evidence";
 // A conversation as its page holds it (`world-gui.md`, 对话: 很长的对话). The
@@ -204,6 +205,22 @@ export class Conversation {
   private parts: Held[];
   private generation = 0;
   private receivedPage = false;
+  private openingTurn: { id: string; since: number | null } | null = null;
+
+  /** The directory already knows the active turn before the watch opens.
+   * Use it for presentation and targeted stop only, never as a delivery
+   * receipt or as evidence that a history item is missing. */
+  listedTurn(id: string, since: string): boolean {
+    if (this.toldNow() || this.openingTurn?.id === id || this.endedTurns.has(id) || this.live.turnEnded(id)) return false;
+    const at = Date.parse(since);
+    this.openingTurn = { id, since: Number.isFinite(at) ? at : null };
+    return true;
+  }
+
+  private listed() {
+    const turn = this.openingTurn;
+    return turn && !this.endedTurns.has(turn.id) && !this.live.turnEnded(turn.id) ? turn : null;
+  }
 
   /** An empty conversation and a pending first page need different presentations. */
   get openingPage(): boolean {
@@ -241,6 +258,12 @@ export class Conversation {
    *  yet (`ahead`): shown until it does, and again over the latest part
    *  folded anew meanwhile. */
   private aheadEvents: SessionEvent[] = [];
+  /** A stream can begin with a delta. Its first token orders the paragraph;
+   * its last token, not the first, determines when the draft goes stale. */
+  private readonly lastGrowth = new WeakMap<SessionEvent, number>();
+  private freshAhead(event: SessionEvent, now: number): boolean {
+    return now - (this.lastGrowth.get(event) ?? Date.parse(event.at)) < AHEAD_FOR_MS;
+  }
   /** The items, by turn and id, whose ending the timeline recorded: what
    *  comes of one as it happens after that is late, and not shown. */
   private recordedItems = new Set<string>();
@@ -437,7 +460,7 @@ export class Conversation {
     const claimed = this.compactions.claimed(this.aheadEvents);
     this.aheadEvents = this.aheadEvents.filter((event) => {
       const item = itemOf(event);
-      return now - Date.parse(event.at) < AHEAD_FOR_MS && !!item && !inPart.has(item) && !claimed.has(item) && this.stillAhead(event);
+      return this.freshAhead(event, now) && !!item && !inPart.has(item) && !claimed.has(item) && this.stillAhead(event);
     });
     this.claimOrphans(span.events);
     tail.lateAll(this.aheadEvents, previousEntries);
@@ -550,7 +573,7 @@ export class Conversation {
           !this.recordedItems.has(itemOf(event) ?? "") &&
           !claimed.has(itemOf(event) ?? "") &&
           this.stillAhead(event) &&
-          (!this.endedTurns.has(turnOf(event) ?? "") || now - Date.parse(event.at) < AHEAD_FOR_MS),
+          (!this.endedTurns.has(turnOf(event) ?? "") || this.freshAhead(event, now)),
       );
     }
     const dropped = ahead > 0 && this.aheadEvents.length < ahead;
@@ -627,6 +650,7 @@ export class Conversation {
     // of it now, which ends what that shows still under way while no turn
     // runs (as a watch opened anew reads it, `openReplica`).
     if (part === this.tail) this.reahead(previousEntries);
+    else this.receiptsOf(part);
     const now = this.toldNow();
     if (part === this.tail && now) part.fold.now(now.busy, now.turn, now.kept, now.halted);
   }
@@ -719,14 +743,16 @@ export class Conversation {
     }
     this.live.late(event);
     // Kept as one growth for each item's part, so a long answer is shown
-    // again whole however many pieces it came in, others between them or
-    // not; kept as of its latest piece.
+    // again whole however many pieces it came in, without moving its
+    // beginning past a user message that interrupted it.
     if (event.event === "grew") {
       for (let at = this.aheadEvents.length - 1; at >= 0; at -= 1) {
         const held = this.aheadEvents[at]!;
         if (itemOf(held) !== item) continue;
         if (held.event === "grew" && held.part === event.part) {
-          this.aheadEvents[at] = { ...held, at: event.at, text: held.text + event.text };
+          const joined = { ...held, text: held.text + event.text };
+          this.lastGrowth.set(joined, Date.parse(event.at));
+          this.aheadEvents[at] = joined;
           return;
         }
         break;
@@ -1206,6 +1232,7 @@ export class Conversation {
       // What the parts after it hold of its runs is told to it, and what it
       // holds of earlier parts' runs to them.
       this.relate(made);
+      this.receiptsOf(made);
       for (const event of fresh.events) this.route(event);
       // The page was read as the timeline stood when it was asked for:
       // records that came since stand over what it brought.
@@ -1430,7 +1457,7 @@ export class Conversation {
    *  A fork's record begins with what it carried over: from the part that
    *  holds the point it was made at, the card there stands for all before. */
   blocks(): Block[] {
-    const running = this.live.runningTurn();
+    const running = this.runningTurn();
     const version = `${this.structure}|${this.parts.map((part) => part.fold.clock).join(",")}|${running ?? ""}`;
     if (this.cache?.version === version) return this.cache.blocks;
     const blocks = this.laidOut();
@@ -1443,6 +1470,7 @@ export class Conversation {
     const blocks: Block[] = [];
     if (this.replica) {
       let earlier: Held | null = null;
+      const words = this.parts.length > 1 ? new HeardPages() : null;
       for (const part of this.parts) {
         const span = this.spans.get(part);
         if (!span) continue;
@@ -1466,6 +1494,7 @@ export class Conversation {
         const later = this.parts[this.parts.indexOf(part) + 1];
         const cut = !span.last && !span.joined && !!later && member(span.events[span.events.length - 1]);
         for (const [at, block] of own.entries()) {
+          if (words?.repeated(block)) continue;
           if (block.kind === "activity-group" && ((within && at === 0) || (cut && at === own.length - 1))) {
             blocks.push({ ...block, partialBefore: within && at === 0, partialAfter: cut && at === own.length - 1 });
           } else blocks.push(block);
@@ -1819,15 +1848,16 @@ export class Conversation {
     return this.live.waiting();
   }
   busy(): boolean {
-    return this.live.busy();
+    return this.live.busy() || !!this.listed();
   }
   /** No turn runs, the World says: nothing shown is under way any more. */
   noTurnRuns(): void {
+    this.openingTurn = null;
     this.live.noTurnRuns();
   }
   /** The user asked what runs to stop: it shows stopped at once. */
   halt(): void {
-    this.live.halt();
+    this.live.halt(this.listed()?.id);
   }
   /** The stop did not reach the agent: it shows going on again. */
   unhalt(): void {
@@ -1837,7 +1867,7 @@ export class Conversation {
     return this.live.halting();
   }
   turning(): boolean {
-    return this.live.turning();
+    return this.live.turning() || !!this.listed();
   }
   /** The start the first words kept wait on, as its machine tells it. */
   starting(): StartShown | null {
@@ -1845,7 +1875,7 @@ export class Conversation {
   }
   /** The turn shown under way, the latest to begin; null when none is. */
   runningTurn(): string | null {
-    return this.live.runningTurn();
+    return this.live.runningTurn() ?? this.listed()?.id ?? null;
   }
   /** The words on their way a stop pressed now is for (`Fold.coming`). */
   coming(keys?: readonly string[]): { keys: string[]; words: string[]; unnamed: number } {
@@ -1860,7 +1890,7 @@ export class Conversation {
     return this.live.haltedUnnamed();
   }
   turnBegan(): number | null {
-    return this.live.turnBegan();
+    return this.live.turnBegan() ?? this.listed()?.since ?? null;
   }
   moving(): boolean {
     return this.live.moving();
@@ -1897,11 +1927,23 @@ export class Conversation {
   sent(key: string, state: SendState): void {
     this.live.sent(key, state);
   }
+  private receiptsOf(earlier: Held): void {
+    if (!this.live.entries.some((entry) => entry.kind === "heard" && entry.sending && entry.delivery)) return;
+    const ids = new Set<string>();
+    for (const entry of earlier.fold.entries) {
+      if (entry.kind === "heard" && !entry.sending && entry.delivery) ids.add(entry.delivery);
+    }
+    this.live.receivedEarlier(ids);
+  }
   named(key: string, delivery: string | null): void {
-    this.live.named(key, delivery);
+    const recorded = !!delivery && this.parts.some((part) => part !== this.tail && part.fold.entries.some(
+      (entry) => entry.kind === "heard" && !entry.sending && entry.delivery === delivery,
+    ));
+    this.live.named(key, delivery, recorded);
   }
   /** What its machine holds of it now (`Fold.now`). */
   now(busy: boolean, turn: string | null, kept: KeptWords[], halted: string | null = null): void {
+    this.openingTurn = null;
     this.nowTold = { busy, turn, kept, halted };
     this.nowBroken = false;
     this.live.now(busy, turn, kept, halted);
