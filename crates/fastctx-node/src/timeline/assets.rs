@@ -512,6 +512,9 @@ pub(crate) fn checkpoint_of(resident: &str) -> String {
 /// account on a network this machine's assets are on: a conversation
 /// several accounts share alike has none yet.
 pub(super) fn placed(node: &Node, about: &About) -> Result<Option<Placed>, Failure> {
+    if !about.world_managed() {
+        return Ok(None);
+    }
     let Some(account) = crate::placement::account(node, &about.acting, None)? else { return Ok(None) };
     let Some(network) = crate::assets::membership::network(node, &account.hub) else { return Ok(None) };
     // The machine it was born on stays its place however it moves: a moved

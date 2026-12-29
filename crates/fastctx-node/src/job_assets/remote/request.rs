@@ -9,6 +9,9 @@ use fastctx_types::{
 };
 
 pub(super) async fn collect(node: &Arc<Node>, transfer: &Transfer, retry: bool) -> bool {
+    if node.residents.about(&transfer.capture.resident).is_none_or(|(about, _)| !about.world_managed()) {
+        return unavailable(node, transfer, "the conversation is opened outside Fastctx and has no asset archive");
+    }
     let from = &transfer.sender;
     let who = &from.account;
     let Some(link) = node.link_of(&who.hub) else { return false };

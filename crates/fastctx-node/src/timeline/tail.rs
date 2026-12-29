@@ -1943,7 +1943,7 @@ pub(super) fn register_check(node: &Arc<Node>) {
         Box::pin(async move {
             let Some(node) = node else { return Outcome::Failed("the node is stopping".into()) };
             let Ok(resident) = taken.unit.parse::<ResidentId>() else { return Outcome::Done };
-            if node.residents.about(&resident).is_none() {
+            if node.residents.about(&resident).is_none_or(|(about, _)| !about.world_managed()) {
                 return Outcome::Done;
             }
             // How long it waited since it was asked for: one late takes half
@@ -2130,6 +2130,9 @@ async fn followed_record(
 /// keeps when it was asked for and when it is due, however often it is
 /// asked again, each start of the node asking (codex-e024d399 #4).
 pub(super) fn check_wanted(node: &Arc<Node>, resident: &ResidentId) {
+    if node.residents.about(resident).is_some_and(|(about, _)| !about.world_managed()) {
+        return;
+    }
     {
         let mut asked = CHECK_ASKED.lock();
         if asked.get(resident).is_some_and(|at| at.elapsed() < LONG_WITHIN) {
@@ -2181,7 +2184,7 @@ pub(super) async fn check_stale(node: &Arc<Node>) {
     let here: Vec<ResidentId> = node
         .residents
         .everyone()
-        .filter(|record| record.here && record.removed.is_none())
+        .filter(|record| record.here && record.removed.is_none() && record.about.world_managed())
         .map(|record| record.id)
         .collect();
     for resident in here {
@@ -2199,7 +2202,7 @@ pub(super) async fn check_stale(node: &Arc<Node>) {
 }
 
 async fn run(node: &Arc<Node>, resident: &ResidentId) -> Outcome {
-    if node.residents.about(resident).is_none() {
+    if node.residents.about(resident).is_none_or(|(about, _)| !about.world_managed()) {
         return Outcome::Done;
     }
     if let Some(rest) = resting(node, resident) {

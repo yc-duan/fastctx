@@ -12,6 +12,18 @@ use std::{collections::HashSet, io, time::Duration};
 
 const FAMILY: &str = "collect-output";
 const PARALLEL: usize = 3;
+/// Cap durable queue retries at 15 minutes so offline peers do not churn SQLite every ~30s.
+const LONGEST_RETRY: Duration = Duration::from_secs(15 * 60);
+
+fn retry_wait(failures: u32) -> Duration {
+    let ceiling_secs = 2_u64
+        .saturating_mul(1_u64 << failures.saturating_sub(1).min(10))
+        .min(LONGEST_RETRY.as_secs());
+    let floor_ms = (ceiling_secs * 500).max(2_000);
+    let span_ms = (ceiling_secs * 1_000).saturating_sub(floor_ms).max(1);
+    let jitter_ms = (Timestamp::now().as_nanosecond().unsigned_abs() as u64) % span_ms;
+    Duration::from_millis(floor_ms + jitter_ms)
+}
 
 #[derive(Deserialize, Serialize)]
 struct Pending {
@@ -76,7 +88,7 @@ pub(crate) fn start(node: &Arc<Node>) {
                                     continue;
                                 }
                                 if let Ok(wait) = Duration::try_from(task.due.duration_since(Timestamp::now())) {
-                                    pause = Some(wait.min(fastctx_net::again::LONGEST));
+                                    pause = Some(wait.min(LONGEST_RETRY));
                                     break;
                                 }
                                 active.insert(key.clone());
@@ -123,7 +135,7 @@ async fn run(node: Arc<Node>, key: String, mut task: Pending, recover: bool) -> 
                 rows.delete(FAMILY, &id)?;
             } else if rows.exists(FAMILY, &id)? {
                 task.failures = task.failures.saturating_add(1);
-                let wait = fastctx_net::again::backoff(task.failures).max(Duration::from_secs(2));
+                let wait = retry_wait(task.failures);
                 task.due = Timestamp::now() + wait;
                 rows.put_ordered(FAMILY, &id, &task, task.due)?;
             }
@@ -132,4 +144,19 @@ async fn run(node: Arc<Node>, key: String, mut task: Pending, recover: bool) -> 
     })
     .await;
     (key, saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_wait_grows_exponentially_and_caps_at_longest_retry() {
+        let first = retry_wait(1);
+        assert_eq!(first, Duration::from_secs(2));
+        let later = retry_wait(8);
+        assert!(later >= Duration::from_secs(128) && later <= Duration::from_secs(256));
+        let capped = retry_wait(10_000);
+        assert!(capped >= LONGEST_RETRY / 2 && capped <= LONGEST_RETRY);
+    }
 }

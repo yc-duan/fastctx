@@ -471,6 +471,9 @@ fn expire_one(node: &Arc<Node>, path: &Path, now: i64, kept_for: i64) -> io::Res
     // copy until that conversation's machine took it whole.
     let kept = if crate::job_assets::lives_here(node, &job) {
         crate::job_assets::whole_here(node, &job)
+            || job.owner.resident().is_some_and(|address| {
+                node.residents.about(&address.resident).is_some_and(|(about, _)| !about.world_managed())
+            })
     } else {
         crate::job_metadata::exists(&path.with_extension("collected"))?
     };

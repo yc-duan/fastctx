@@ -287,6 +287,10 @@ fn length_of(path: &str) -> Result<Option<u64>, String> {
 /// Checkpoint this pass and report whether both streams are complete.
 fn write_job(node: &Arc<Node>, home: &Home, job: &JobRecord, homes: &mut Homes) -> Result<bool, String> {
     let Some(kept) = node.assets.as_ref() else { return Ok(true) };
+    let Home::Conversation(resident) = home;
+    if node.residents.about(resident).is_some_and(|(about, _)| !about.world_managed()) {
+        return Ok(true);
+    }
     let library = &kept.library;
     let error = |error: fastctx_content::Error| error.to_string();
     let Some((scope, holding)) = writable(node, library, home, homes)? else { return Ok(false) };
