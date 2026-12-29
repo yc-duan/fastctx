@@ -56,9 +56,8 @@ pub fn who(
     town: Option<&TownName>,
 ) -> io::Result<WhoReply> {
     let mut residents = Vec::new();
-    // How often each conversation's actions were written, read once for all.
-    let versions = crate::residents::activity::actions_versions(world).unwrap_or(None);
     let mut seen = std::collections::HashSet::new();
+    let mut eligible = Vec::new();
     for resident in everyone {
         seen.insert(resident.id.as_str().to_string());
         if town.is_some_and(|town| resident.town.as_ref() != Some(town)) {
@@ -69,6 +68,16 @@ pub fn who(
         if !all && (!resident.here || resident.now.as_ref().is_some_and(|now| now.activity != Activity::Busy)) {
             continue;
         }
+        eligible.push(resident);
+    }
+    // How often each eligible conversation's actions were written, looked up by primary key.
+    let versions = if eligible.is_empty() {
+        Some(HashMap::new())
+    } else {
+        crate::residents::activity::actions_versions(world, eligible.iter().map(|resident| resident.id.as_str()))
+            .unwrap_or(None)
+    };
+    for resident in eligible {
         let last_action = last_action_known(world, &resident.id, versions.as_ref())?;
         // A conversation the World started is listed from its first words on;
         // a session the user opened elsewhere once it has done something here.

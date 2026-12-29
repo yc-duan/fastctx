@@ -270,21 +270,32 @@ pub(crate) fn recent_actions(directory: &ConversationDir, limit: usize) -> io::R
         Ok((actions, count as usize))
     })
 }
-/// How many times each conversation of `world` had its actions written, by
-/// its key, in one read for them all (`actions_version`, of one); none where
-/// its records are not open. A conversation never written is not in it.
-pub(crate) fn actions_versions(
+/// How many times each requested conversation of `world` had its actions
+/// written, looked up by primary key `(conversation, 'actions')` so per-job
+/// record families never cause a full table scan (`actions_version`, of one).
+/// None where its records are not open; a conversation never written is omitted.
+pub(crate) fn actions_versions<'a>(
     world: &fastctx_types::layout::WorldDir,
+    conversations: impl IntoIterator<Item = &'a str>,
 ) -> io::Result<Option<std::collections::HashMap<String, u64>>> {
     let Some(database) = crate::record_database::opened(world) else { return Ok(None) };
+    let requested: Vec<String> = conversations.into_iter().map(str::to_owned).collect();
+    if requested.is_empty() {
+        return Ok(Some(std::collections::HashMap::new()));
+    }
     database
         .read_now(|connection| {
             let mut query = connection.prepare_cached(
-                "SELECT conversation, version FROM conversation_record_versions WHERE family='actions'",
+                "SELECT version FROM conversation_record_versions WHERE conversation=?1 AND family='actions'",
             )?;
-            let versions = query
-                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64)))?
-                .collect::<Result<std::collections::HashMap<_, _>, _>>()?;
+            let mut versions = std::collections::HashMap::with_capacity(requested.len());
+            for conversation in &requested {
+                if let Some(version) =
+                    query.query_row([conversation.as_str()], |row| row.get::<_, i64>(0)).optional()?
+                {
+                    versions.insert(conversation.clone(), version as u64);
+                }
+            }
             Ok(versions)
         })
         .map(Some)
