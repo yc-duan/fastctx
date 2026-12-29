@@ -36,14 +36,23 @@ pub(super) async fn collect(node: &Arc<Node>, transfer: &Transfer, retry: bool) 
     if !transfer.valid(node, &link) {
         return false;
     }
-    let compact =
-        if facts.compact_jobs { super::compact::collect(node, &link, &name, transfer, retry).await } else { None };
+    let unmanaged =
+        node.residents.about(&transfer.capture.resident).is_some_and(|(about, _)| !about.world_managed());
+    let compact = if !unmanaged && facts.compact_jobs {
+        super::compact::collect(node, &link, &name, transfer, retry).await
+    } else {
+        None
+    };
     let result = match compact {
         Some(result) => result,
         None if transfer.valid(node, &link) => {
             let call = RemoteCall::CollectOutput { capture: Box::new(transfer.capture.clone()), step: None };
-            let feed = super::receive::feed(node.clone(), link.clone(), transfer.clone());
-            fastctx_platform::readings::counter("jobs.output.streamed").add(1);
+            let feed = if unmanaged {
+                super::receive::release_unmanaged(node.clone(), link.clone(), transfer.clone())
+            } else {
+                fastctx_platform::readings::counter("jobs.output.streamed").add(1);
+                super::receive::feed(node.clone(), link.clone(), transfer.clone())
+            };
             link.call_with_stream(&name, &who.account, Purpose::Hands, call, feed).await
         }
         None => return false,
@@ -75,7 +84,8 @@ pub(super) async fn collect(node: &Arc<Node>, transfer: &Transfer, retry: bool) 
         }
         return false;
     }
-    fastctx_platform::readings::counter("jobs.output.collected").add(1);
+    fastctx_platform::readings::counter(if unmanaged { "jobs.output.receipt_only" } else { "jobs.output.collected" })
+        .add(1);
     true
 }
 

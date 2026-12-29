@@ -759,7 +759,7 @@ async fn host(node: &Arc<Node>, about: &About, measured: &Measured) -> Result<()
             crate::antigravity::forget(node, &about.id);
         }
         "codex" => {
-            if about.session.is_none() {
+            if !about.world_managed() || about.session.is_none() {
                 return Ok(());
             }
             // Codex deletes a thread whole or not at all; a failure that may
