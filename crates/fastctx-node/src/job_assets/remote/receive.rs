@@ -1,7 +1,7 @@
 //! The reader validates the executor and original scope throughout the
 //! transfer. A stream interruption leaves an unacknowledged prefix.
 
-use super::{Arc, Header, Link, Node, PIECE, Receipt, Stream, Transfer, WAIT, store::Archive};
+use super::{Arc, Header, Link, Node, PIECE, Positions, Receipt, Stream, Transfer, WAIT, store::Archive};
 use fastctx_net::link::Feed;
 use fastctx_platform::task::blocking;
 use sha2::{Digest, Sha256};
@@ -21,6 +21,49 @@ pub(super) fn feed(node: Arc<Node>, link: Arc<Link>, transfer: Transfer) -> Feed
             result
         })
     })
+}
+
+pub(super) fn release_unmanaged(node: Arc<Node>, link: Arc<Link>, transfer: Transfer) -> Feed {
+    Box::new(move |stream| {
+        Box::pin(async move {
+            let result = release(node.clone(), link, transfer.clone(), stream).await;
+            if node.said.changed(
+                &transfer.capture.resident,
+                "output-receipt",
+                result.as_ref().err().map(String::as_str),
+            ) && let Err(why) = &result
+            {
+                node.log.line(format_args!("releasing output of {}: {why}", transfer.capture.job));
+            }
+            result
+        })
+    })
+}
+
+/// Acknowledge a completed job of an external (`!world_managed`) conversation
+/// without transferring bytes or opening an asset archive, so the executor can
+/// mark `.collected` and expire its local files under normal retention.
+async fn release(node: Arc<Node>, link: Arc<Link>, transfer: Transfer, mut stream: Stream) -> Result<(), String> {
+    let size: u64 = tokio::time::timeout(WAIT, stream.hear()).await.map_err(|_| "missing job header")??;
+    if size > super::HEADER_LIMIT {
+        return Err("the job header is too large".into());
+    }
+    let header: Header = serde_json::from_slice(&bytes(&mut stream, size).await?).map_err(|e| e.to_string())?;
+    validate(&node, &link, &transfer, &header)?;
+    if node.residents.about(&transfer.capture.resident).is_none_or(|(about, _)| about.world_managed()) {
+        return Err("the conversation is now managed; retrying full output collection".into());
+    }
+    let capture = &transfer.capture;
+    let positions =
+        Positions { output: capture.output.size, stderr: header.stderr.as_ref().map_or(0, |value| value.size) };
+    stream.say(&positions).await?;
+    if !transfer.valid(&node, &link) {
+        return Err("output access was withdrawn".into());
+    }
+    let receipt = Receipt::new(capture, header.stderr);
+    stream.say(&receipt).await?;
+    let _ = tokio::time::timeout(WAIT, stream.closed()).await;
+    Ok(())
 }
 
 async fn bytes(stream: &mut Stream, count: u64) -> Result<Vec<u8>, String> {

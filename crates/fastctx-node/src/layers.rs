@@ -124,6 +124,7 @@ pub(crate) fn bring_in(node: &Arc<Node>, resident: &ResidentId) -> Result<(), Fa
     }
     crate::logins::workbench::may_start(node, &about.acting, "codex", about.home.as_deref())?;
     node.residents.set_native_resumed(&node.world, resident).map_err(|error| Failure::new(error.to_string()))?;
+    crate::timeline::described(node, resident);
     node.shown_changed();
     Ok(())
 }

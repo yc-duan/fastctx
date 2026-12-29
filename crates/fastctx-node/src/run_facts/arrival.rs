@@ -26,15 +26,13 @@ impl Arrival {
         stamp: Stamp,
     ) -> io::Result<Self> {
         let mut bytes = stamp.bytes();
-        let managed = node.residents.about(id).is_some_and(|(about, _)| about.world_managed());
-        let collection = if managed
-            && let Some(sender) = sender.filter(|_| update.finished_at.is_some() || update.output.is_some())
-        {
-            bytes += fastctx_types::json_size(&(&sender, id, &update.call_id, &update.job))? + 1024;
-            Some((id.clone(), sender, node.collect_output.clone()))
-        } else {
-            None
-        };
+        let collection =
+            if let Some(sender) = sender.filter(|_| update.finished_at.is_some() || update.output.is_some()) {
+                bytes += fastctx_types::json_size(&(&sender, id, &update.call_id, &update.job))? + 1024;
+                Some((id.clone(), sender, node.collect_output.clone()))
+            } else {
+                None
+            };
         Ok(Self { stamp, bytes, collection })
     }
 
