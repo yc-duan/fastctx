@@ -170,6 +170,27 @@ pub(super) fn candidates(
     if let Some(origin) = origin {
         return Ok(vec![node.world.job_record(&node.names(), origin.town.as_ref(), owner, job)]);
     }
+    if let fastctx_types::run::JobOwner::Resident(address) = owner {
+        let names = node.names();
+        let file = format!("{job}.json");
+        let mut seen = BTreeSet::new();
+        let mut paths = Vec::new();
+        let mut push_dir = |dir: PathBuf| {
+            let path = dir.join(&file);
+            if seen.insert(path.clone()) {
+                paths.push(path);
+            }
+        };
+        for dir in node.world.job_directories(&names, address)? {
+            push_dir(dir);
+        }
+        for room in node.world.rooms(&names, address) {
+            for old in crate::retention::entries(&room.path().join("legacy"))? {
+                push_dir(old.join("jobs"));
+            }
+        }
+        return Ok(paths);
+    }
     let mut paths = Vec::new();
     for parent in node.world.job_parents()? {
         for directory in crate::retention::entries(&parent)? {
