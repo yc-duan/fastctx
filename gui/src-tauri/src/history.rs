@@ -1,13 +1,13 @@
 //! Project and conversation history, including direct hub access on phones.
 
 use crate::Shell;
+use crate::port::ipc::Channel;
 use fastctx_types::history::{Catalog, Document, HistoryCall, HistoryReply, HistoryRevision, Scope};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
-use tauri::ipc::Channel;
 
 #[fastctx_gui_command::command]
-pub(crate) async fn history_list(shell: tauri::State<'_, Shell>, scope: Scope) -> Result<Catalog, String> {
+pub(crate) async fn history_list(shell: crate::port::State<'_, Shell>, scope: Scope) -> Result<Catalog, String> {
     match shell.world().history(HistoryCall::List { scope }).await.map_err(|error| error.to_string())? {
         HistoryReply::Catalog { catalog } => Ok(catalog),
         _ => Err("the history catalog was not returned".into()),
@@ -16,7 +16,7 @@ pub(crate) async fn history_list(shell: tauri::State<'_, Shell>, scope: Scope) -
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_read(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     scope: Scope,
     name: String,
     version: Option<u64>,
@@ -29,7 +29,7 @@ pub(crate) async fn history_read(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_save(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     scope: Scope,
     name: String,
     text: String,
@@ -40,7 +40,7 @@ pub(crate) async fn history_save(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_retire(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     scope: Scope,
     name: String,
     expected: u64,
@@ -50,7 +50,7 @@ pub(crate) async fn history_retire(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_restore(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     scope: Scope,
     name: String,
     version: u64,
@@ -60,7 +60,7 @@ pub(crate) async fn history_restore(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_delete(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     scope: Scope,
     name: String,
     expected: u64,
@@ -84,7 +84,7 @@ pub enum Piece {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     scope: Scope,
     pieces: Channel<crate::watch_delivery::Push>,
 ) -> Result<u64, String> {

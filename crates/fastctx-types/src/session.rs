@@ -30,6 +30,8 @@ pub mod generated;
 pub mod held;
 pub use held::Fingerprint;
 pub mod images;
+mod output_limit;
+pub use output_limit::OutputItemLimit;
 pub mod patch;
 pub use details::*;
 mod host;

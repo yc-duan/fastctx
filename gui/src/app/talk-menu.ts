@@ -14,6 +14,7 @@ import type { ResidentNow } from "../world/world";
 import { layerOpened, type Layer } from "./back";
 import type { TalkActs } from "./talk-acts";
 import type { TalkMenuWords } from "./talk-menu-words";
+import { singleColumn } from "./viewport";
 import { stepped } from "./menu-keys";
 import type { IdleCompaction } from "../world/logins";
 import { TalkIdleSheet } from "./talk-idle-sheet";
@@ -240,7 +241,7 @@ export class TalkMenu {
           // On a phone the head has no room for finding or for the choice
           // of view: they are here.
           // A phone shows one conversation at a time.
-          ...(this.options.beside && !this.opened.how.shown && !narrow.matches ? [item("beside", "split", words.beside, false), rule] : []),
+          ...(this.options.beside && !this.opened.how.shown && !singleColumn.matches ? [item("beside", "split", words.beside, false), rule] : []),
           ...((narrow.matches || this.opened.how.folded) && (this.opened.how.find || this.opened.how.steps || this.opened.how.panel)
             ? [
                 ...(this.opened.how.panel ? [item("panel", "panel", words.panel, false)] : []),

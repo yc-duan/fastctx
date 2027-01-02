@@ -833,8 +833,13 @@ pub async fn message(
         Some(machine) => machine,
         None => locate(node, &from, &to).await?,
     };
+    let original = Address { machine: machine.name.clone(), resident: to.clone() };
+    let machine = crate::relocation::destination(node, &choices.acting, &to, &machine).await?;
+    if from == to && node.is_here(&machine) {
+        return Err(Failure::not_run("a conversation does not speak to itself"));
+    }
     let to = Address { machine: machine.name.clone(), resident: to };
-    let acting = match crate::collab::asked_account(node, &from, &to).await? {
+    let acting = match crate::collab::asked_account(node, &from, &original).await? {
         Some(account) if node.serves(&choices.acting, &account.hub, &account.account) => {
             Acting::one(account.hub, account.account)
         }
@@ -885,6 +890,10 @@ pub async fn talk_from(
         Some(machine) => machine,
         None => locate(node, &from, &to).await?,
     };
+    let machine = crate::relocation::destination(node, &acting, &to, &machine).await?;
+    if from == to && node.is_here(&machine) {
+        return Err(Failure::not_run("a conversation does not speak to itself"));
+    }
     let to = Address { machine: machine.name.clone(), resident: to };
     deliver(node, from, to, machine, text, acting, turn, at, "talk").await
 }

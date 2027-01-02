@@ -1,0 +1,92 @@
+html[data-fastctx-client="studio"] body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: var(--body-size) / var(--leading-ui) var(--font-reading);
+}
+html[data-fastctx-client="studio"] .shell {
+  --sidebar: clamp(232px, 24vw, 292px);
+}
+/* VS Code injects its own colors and outlines into all webviews. A
+   keyboard focus ring belongs on a button, not on an editable field. */
+html[data-fastctx-client="studio"] :is(a, button, [tabindex]):focus:not(:focus-visible),
+html[data-fastctx-client="studio"] :is(
+  input:not([type]), input[type="text"], input[type="search"], input[type="password"],
+  input[type="number"], input[type="url"], input[type="time"], textarea, [contenteditable]
+):focus {
+  outline: 0;
+}
+/* The webview gives every code element a padded chip. Let the surrounding
+   row paint the entire diff and let component styles override this reset. */
+:where(html[data-fastctx-client="studio"]) body code {
+  background: none;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+}
+html[data-fastctx-client="studio"] .prose :is(code, kbd, samp):not(pre *) {
+  color: inherit;
+  background: none;
+  font: inherit;
+}
+.studio-excerpt .sheet-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio-excerpt .excerpt-content {
+  max-height: 48dvh;
+  min-width: 0;
+  overflow-y: auto;
+  margin-bottom: var(--space-3);
+  user-select: text;
+}
+
+.studio-excerpt .excerpt-path {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-ui);
+  color: var(--text-2);
+}
+
+.studio-excerpt .excerpt-path:has(+ pre:not([hidden])) {
+  margin-bottom: var(--space-2);
+}
+
+.studio-excerpt pre {
+  margin: 0;
+  padding: var(--space-3);
+  background: var(--field);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 4;
+  font: var(--size-code) / var(--leading-code) var(--font-code);
+}
+.studio-path {
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.studio-path p {
+  margin: 0 0 8px;
+}
+.studio-error {
+  max-width: min(420px, 90vw);
+  margin: auto;
+  padding: var(--space-5, 24px);
+  border: 0;
+  border-radius: 16px;
+  color: var(--text);
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.studio-error p {
+  color: var(--text-2);
+}
+.studio-error button {
+  color: var(--accent);
+}
+.studio-error::backdrop {
+  background: var(--scrim);
+}

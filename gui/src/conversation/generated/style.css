@@ -1,4 +1,4 @@
-.made-sound, .made-picture {
+.made-sound {
   width: min(100%, 465px);
   margin: var(--space-2) 0;
   color: var(--text-2);
@@ -6,36 +6,13 @@
   line-height: var(--leading-ui);
 }
 
-.made-picture {
-  width: fit-content;
-  max-width: 100%;
-  margin-block: 0;
-}
-
-.made-picture .group-head {
-  margin-bottom: var(--space-1);
-  font-size: var(--body-size);
-}
-
-.made-picture img {
-  display: block;
-  border-radius: var(--radius-m);
-  max-width: min(100%, 520px);
-  max-height: min(64vh, 540px);
-  object-fit: contain;
-  cursor: zoom-in;
-}
-.made-picture img:not([src]) { width: 310px; height: 210px; background: var(--fill); }
-.made-picture figcaption, .made-name, .made-line, .made-save {
+.made-name, .made-line, .made-save {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
-.made-picture figcaption { margin-top: var(--space-2); }
-.made-picture figcaption > svg { flex: none; }
-.made-picture figcaption .made-path { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.made-again {
+.made-sound .made-again {
   margin-left: auto;
   padding-inline: 5px;
   min-height: 38px;
@@ -43,11 +20,11 @@
   border-radius: var(--radius-s);
   color: var(--accent-bright);
 }
-.made-again:hover { background: var(--accent-wash); }
+.made-sound .made-again:hover { background: var(--accent-wash); }
 .conversation-page:not(.can-reuse) .made-again { display: none; }
-@media (pointer: coarse) { .made-again { min-height: 44px; } }
-.made-picture a, .made-name a { text-decoration: none; }
-.made-picture a:hover, .made-name a:hover { text-decoration: underline; }
+@media (pointer: coarse) { .made-sound .made-again { min-height: 44px; } }
+.made-name a { text-decoration: none; }
+.made-name a:hover { text-decoration: underline; }
 
 .made-sound {
   box-sizing: border-box;

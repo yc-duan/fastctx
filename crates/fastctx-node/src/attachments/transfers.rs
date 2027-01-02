@@ -45,10 +45,14 @@ pub(crate) async fn run(
     let acting = Acting::one(key.account.hub.clone(), account.clone());
     match transfer.change {
         Change::Attach { home, target, operation, composer } => {
-            if !here || view.admits(from, account, &home, Purpose::Agents).is_err() {
+            let mut machine = Written { name: home, hub: Some(link.hub_name()) };
+            if let UploadTarget::Resident { resident } = target.conversation_target() {
+                machine = crate::relocation::destination(node, &acting, resident, &machine).await?;
+            }
+            let view = crate::authorization::current_view(link)?;
+            if !here || view.admits(from, account, &machine.name, Purpose::Agents).is_err() {
                 return Err(Failure::refused("choose a file and conversation available to this account"));
             }
-            let machine = Written { name: home, hub: Some(link.hub_name()) };
             let uploaded = sent::reuse(node, from, &acting, &machine, *target, file, operation, composer).await?;
             Ok(Answer::Attached {
                 attachment: Box::new(uploaded.attachment),
@@ -56,20 +60,7 @@ pub(crate) async fn run(
             })
         }
         Change::Move => {
-            let lock = receive(node, &acting, &file).await?;
-            let moved = files::update(link, &key, |prior| {
-                let mut latest = prior.ok_or("the original has been deleted")?;
-                if latest.file != file.file || latest.computer != file.computer {
-                    return Err("the original moved elsewhere during transfer".into());
-                }
-                latest.computer = transfer.computer.clone();
-                latest.name = node.machine();
-                Ok(Some(latest))
-            })
-            .await;
-            moved.map_err(failure)?;
-            registration::confirmed(node, &key).await;
-            drop(lock);
+            take(node, link, &acting, &file, &transfer.computer, None).await?;
             let (version, file) = files::get(link, &key).await.map_err(failure)?;
             let entry = version.zip(file).map(|(version, file)| Box::new(Entry { version, file }));
             Ok(Answer::Changed { entry })
@@ -77,9 +68,52 @@ pub(crate) async fn run(
     }
 }
 
+/// A login packet is an alternate source of the same immutable bytes.
+/// The storage computer and the account ledger still decide the move.
+#[cfg(target_os = "linux")]
+pub(crate) async fn carried(node: &Arc<Node>, link: &Arc<Link>, file: File, source: PathBuf) -> Result<(), Failure> {
+    let view = link.view();
+    let me = view
+        .me()
+        .filter(|m| storage::owned(m, &file.original.account.account))
+        .ok_or_else(|| Failure::refused("not this file's owner"))?;
+    take(node, link, &Acting::Here, &file, &storage::id(me), Some(source)).await
+}
+
+async fn take(
+    node: &Arc<Node>,
+    link: &Arc<Link>,
+    acting: &Acting,
+    file: &File,
+    computer: &str,
+    payload: Option<PathBuf>,
+) -> Result<(), Failure> {
+    let key = &file.original;
+    let lock = receive(node, acting, file, payload).await?;
+    files::update(link, key, |prior| {
+        let mut latest = prior.ok_or("the original has been deleted")?;
+        if latest.file != file.file || latest.computer != file.computer {
+            return Err("the original moved elsewhere during transfer".into());
+        }
+        latest.computer = computer.to_owned();
+        latest.name = node.machine();
+        Ok(Some(latest))
+    })
+    .await
+    .map_err(failure)?;
+    registration::confirmed(node, key).await;
+    drop(lock);
+    Ok(())
+}
+
 /// Resume the transfer at the last byte written. The incremental digest
 /// covers both the previous prefix and the arriving suffix.
-async fn receive(node: &Arc<Node>, acting: &Acting, file: &File) -> Result<FileLock, Failure> {
+async fn receive(
+    node: &Arc<Node>,
+    acting: &Acting,
+    file: &File,
+    payload: Option<PathBuf>,
+) -> Result<FileLock, Failure> {
     let (working, mut destination) = (node.clone(), file.download());
     let (lock, arriving) = fastctx_platform::task::blocking(move || {
         let key = destination.original.as_deref().expect("stored file");
@@ -101,6 +135,24 @@ async fn receive(node: &Arc<Node>, acting: &Acting, file: &File) -> Result<FileL
     })
     .await?;
     let Some(mut incoming) = arriving else { return Ok(lock) };
+    if let Some(payload) = payload {
+        fastctx_platform::task::blocking(move || {
+            use std::io::Seek as _;
+            let mut input = fastctx_platform::disk::open_regular(&payload).map_err(failure)?;
+            input.seek(std::io::SeekFrom::Start(incoming.received)).map_err(failure)?;
+            let mut buffer = vec![0; UPLOAD_CHUNK];
+            loop {
+                let size = input.read(&mut buffer).map_err(failure)?;
+                if size == 0 {
+                    break;
+                }
+                incoming.write(&buffer[..size])?;
+            }
+            incoming.finish()
+        })
+        .await?;
+        return Ok(lock);
+    }
     if incoming.received < file.file.size {
         let range = FileRange::Range { offset: incoming.received, bytes: file.file.size - incoming.received };
         let mut parts =

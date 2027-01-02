@@ -23,6 +23,23 @@ impl Link {
 }
 
 impl Link {
+    /// A read-only lookup for a legacy file whose original conversation
+    /// was deleted. The receiver still checks the exact pinned receipt.
+    pub async fn inherited_at(
+        &self,
+        account: &AccountName,
+        original: &fastctx_types::Address,
+    ) -> Result<Option<fastctx_types::MachineName>, String> {
+        if !self.view_current() || !self.view().login_transfer {
+            return Ok(None);
+        }
+        let request = Question::LocateInherited { account: account.clone(), original: original.clone() };
+        match self.inner.ask(request).await? {
+            Told::InheritedAt { machine } => Ok(machine),
+            _ => Err("unexpected answer to an inherited file lookup".into()),
+        }
+    }
+
     /// Resolve record authority independently of the possibly stale activity feed.
     pub async fn record_actor(
         &self,

@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub(crate) struct Listing(Mutex<Option<(String, Arc<history::Inventory>)>>);
 
 #[fastctx_gui_command::command]
-pub(crate) async fn retained_jobs_close(index: tauri::State<'_, Listing>, listing: String) -> Result<(), String> {
+pub(crate) async fn retained_jobs_close(index: crate::port::State<'_, Listing>, listing: String) -> Result<(), String> {
     let mut held = index.0.lock();
     if held.as_ref().is_some_and(|(id, _)| id == &listing) {
         let old = held.take();
@@ -31,7 +31,7 @@ pub(crate) struct Page {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn retained_jobs(
-    index: tauri::State<'_, Listing>,
+    index: crate::port::State<'_, Listing>,
     offset: Option<usize>,
     listing: Option<String>,
 ) -> Result<Page, String> {
@@ -71,8 +71,8 @@ pub(crate) async fn retained_output(selector: String) -> Result<history::Preview
 
 #[fastctx_gui_command::command]
 pub(crate) async fn export_retained_output(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
     selector: String,
 ) -> Result<Option<bool>, String> {
     let job = tokio::task::spawn_blocking(move || history::local_job(&selector).map_err(|e| e.to_string()))

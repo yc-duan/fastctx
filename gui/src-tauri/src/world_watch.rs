@@ -7,14 +7,17 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
+use crate::port::ipc::Channel;
 use fastctx_types::world::WorldNow;
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 use crate::Shell;
 
 #[fastctx_gui_command::command]
-pub(crate) async fn world_now(shell: tauri::State<'_, Shell>, known: Option<Vec<String>>) -> Result<WorldNow, String> {
+pub(crate) async fn world_now(
+    shell: crate::port::State<'_, Shell>,
+    known: Option<Vec<String>>,
+) -> Result<WorldNow, String> {
     shell.world().world_now_known(known.unwrap_or_default()).await.map_err(|error| error.to_string())
 }
 
@@ -58,7 +61,7 @@ fn told(last: &mut Option<serde_json::Value>, seen: fastctx_client::world_now::S
 /// first.
 #[fastctx_gui_command::command]
 pub(crate) async fn world_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     pieces: Channel<crate::watch_delivery::Push>,
     known: Option<Vec<String>>,
 ) -> Result<u64, String> {

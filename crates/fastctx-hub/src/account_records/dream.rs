@@ -88,6 +88,23 @@ impl Access<'_> {
                     state.finish(End::Interrupted, now);
                 }
                 match command {
+                    Update::Relocate { runner: mut moved } => {
+                        if state.active.is_some()
+                            || state.runner.via.is_some()
+                            || moved.via.is_some()
+                            || moved.host != state.runner.host
+                            || moved.model != state.runner.model
+                            || moved.effort != state.runner.effort
+                            || moved.machine != *self.from
+                        {
+                            return Err("only an idle, private Dream assignment may move to this computer".into());
+                        }
+                        super::assignment::assign(self.hub, directory, self.account, &mut moved)?;
+                        if moved.machine != *self.from {
+                            return Err("Dream belongs to another computer".into());
+                        }
+                        state.runner = moved;
+                    }
                     Update::Manage { change } => match change {
                         Change::Configure { .. } => unreachable!(),
                         Change::Enable { on } => {

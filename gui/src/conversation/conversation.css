@@ -450,6 +450,7 @@
 }
 
 .note.wrong {
+  overflow-wrap: anywhere;
   color: var(--wrong);
 }
 
@@ -2439,7 +2440,7 @@ a.bubble-file:hover {
    size that keeps browsers from zooming into it. Which device the user's
    own words came from is for a wider screen. */
 @media (max-width: 600px) {
-  .transcript {
+  :where(html:not([data-fastctx-client="studio"])) .transcript {
     --body-size: var(--size-under);
     --size-text: var(--body-size);
     --size-fine: calc(var(--body-size) - 2px);

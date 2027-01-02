@@ -1,0 +1,23 @@
+{
+  "virtual": "Chat and selected text are available. Only local files and folders can be added by path.",
+  "cmd.show": "Open Fastctx",
+  "cmd.new": "New Conversation",
+  "cmd.conversations": "Show Conversations",
+  "cmd.selection": "Add Selection to Fastctx Draft",
+  "cmd.addPath": "Add Path to Fastctx Draft",
+  "cmd.currentFile": "Add File Path to Fastctx Draft",
+  "cmd.reconnect": "Reconnect to Fastctx",
+  "lang": "Language used in the Fastctx workbench and sidebar.",
+  "theme": "Fastctx appearance. Auto follows the editor's color theme.",
+  "key": "Send with Enter, or require Ctrl+Enter (⌘+Enter on macOS). Shift+Enter inserts a line.",
+  "cmd.openWorkbench": "Open Workbench",
+  "cmd.login": "Sign In or Join a Network",
+  "cmd.agents": "Manage Agent Logins",
+  "cmd.machines": "Show Machines",
+  "cmd.projects": "Show Projects",
+  "cmd.preferences": "Open Fastctx Settings",
+  "cmd.openInEditor": "Open in Editor",
+  "textSize": "Fastctx text size in pixels.",
+  "motion": "Motion in Fastctx. System follows the operating system’s reduced motion preference.",
+  "notifications": "Show Fastctx notifications in VS Code."
+}

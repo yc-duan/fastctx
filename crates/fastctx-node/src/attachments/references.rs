@@ -43,12 +43,14 @@ pub(crate) fn preview(node: &Node, wanted: &Attachment) -> Result<fastctx_types:
 /// and those forked from them in turn: a fork of a fork holds what it
 /// inherited as its parent did.
 fn forks_of(node: &Node, conversation: &fastctx_types::Address) -> Vec<ResidentId> {
-    if !node.is_me(&conversation.machine) {
+    if !crate::relocation::attachments::held(node, conversation) {
         return Vec::new();
     }
     let mut children: std::collections::HashMap<ResidentId, Vec<ResidentId>> = std::collections::HashMap::new();
     for one in node.residents.everyone() {
-        if let Some(source) = one.about.forked_from.as_ref().filter(|source| node.is_me(&source.machine)) {
+        if let Some(source) =
+            one.about.forked_from.as_ref().filter(|source| crate::relocation::attachments::held(node, source))
+        {
             children.entry(source.resident.clone()).or_default().push(one.id);
         }
     }
@@ -77,7 +79,7 @@ pub(crate) fn hand_previews(node: &Node, parent: &ResidentId) {
         return;
     }
     let Ok(listed) = listed(node, parent) else { return };
-    for file in listed.iter().filter(|file| !node.is_me(&file.owner.machine)) {
+    for file in listed.iter().filter(|file| !crate::relocation::attachments::held(node, &file.owner)) {
         for fork in &forks {
             if matches!(super::index::reference(&node.world.conversation(fork), file), Ok(Some(_))) {
                 copy_preview(node, parent, fork, file);
@@ -180,9 +182,11 @@ pub(super) fn keep_inherited(
     }
     super::index::inherit(&node.world.conversation(parent), &node.world.conversation(child), retained)
         .map_err(failure)?;
+    #[cfg(target_os = "linux")]
+    crate::login_transfer::inherit(node, parent, child, retained).map_err(failure)?;
     // The small picture of one kept elsewhere goes with it, so the fork shows
     // it after the conversation it came from is deleted.
-    for file in retained.iter().filter(|file| !node.is_me(&file.owner.machine)) {
+    for file in retained.iter().filter(|file| !crate::relocation::attachments::held(node, &file.owner)) {
         copy_preview(node, parent, child, file);
     }
     Ok(())

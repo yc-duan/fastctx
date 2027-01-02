@@ -215,6 +215,7 @@ pub(crate) fn told(answer: &Result<Told, String>) -> &'static str {
         Told::Entries { .. } => "told/entries",
         Told::HubMove { .. } => "told/hub_move",
         Told::HubIdentity { .. } => "told/hub_identity",
+        Told::InheritedAt { .. } => "told/inherited_at",
     }
 }
 

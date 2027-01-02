@@ -19,7 +19,7 @@
 
 mod aliases;
 pub(crate) use aliases::{ExchangeBatch, of_resident as exchange_directories, resident_of_session};
-mod assisting_place;
+pub(crate) mod assisting_place;
 pub(crate) mod calls;
 mod catalog;
 pub(crate) mod channel;

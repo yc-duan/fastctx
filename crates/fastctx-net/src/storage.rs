@@ -11,8 +11,12 @@ pub const OLD: &str = "update the hub to use account storage settings";
 
 /// A membership key is never inherited by another machine with a similar name.
 pub fn id(member: &Member) -> String {
+    device_id(&member.key)
+}
+
+pub fn device_id(key: &crate::sign::PublicKey) -> String {
     use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(member.key.as_bytes())
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.as_bytes())
 }
 
 pub fn owned(member: &Member, account: &AccountName) -> bool {
@@ -171,6 +175,13 @@ pub async fn answer(link: &Link, account: &AccountName, request: Request) -> Res
     })
 }
 
+/// The selected computer and the on-demand connection used to reach it.
+/// This does not grant access: each call still checks the current roster.
+pub struct UploadRoute {
+    pub computer: MachineName,
+    _demand: Option<crate::link::Demand>,
+}
+
 /// Choose the storage computer before consuming the first byte. On a mixed
 /// network keep the earlier upload protocol unless both ends can reserve
 /// and commit a managed file. Never silently override a chosen destination.
@@ -179,7 +190,7 @@ pub async fn route(
     account: &AccountName,
     home: &MachineName,
     preferred: Option<&MachineName>,
-) -> Result<Option<MachineName>, String> {
+) -> Result<Option<UploadRoute>, String> {
     let view = link.view();
     if !view.storage || !view.logged_in(&view.me, account) {
         return Ok(None);
@@ -199,6 +210,9 @@ pub async fn route(
         }
         _ => destination(&view, account, &policy, &view.me)?,
     };
+    // Facts is a short request. Its completion must not close the very
+    // connection the following file stream is about to use.
+    let demand = link.file_demand(&target);
     for machine in [home, &target] {
         if view.is_me(machine) {
             continue;
@@ -215,7 +229,7 @@ pub async fn route(
             break;
         }
     }
-    Ok(Some(target))
+    Ok(Some(UploadRoute { computer: target, _demand: demand }))
 }
 
 async fn available(link: &Link, account: &AccountName, machine: &MachineName) -> Result<bool, String> {
@@ -226,6 +240,24 @@ async fn available(link: &Link, account: &AccountName, machine: &MachineName) ->
         Ok(Ok(_)) => Ok(false),
         Ok(Err(error)) => Err(error.message),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// A new attempt with the same operation can recover a lost response,
+/// but will not change an access decision or decode a newer protocol.
+pub fn upload_failure(error: crate::link::CallFailure) -> fastctx_types::ipc::Failure {
+    use crate::link::CallFailure;
+    use fastctx_types::ipc::Failure;
+    let reason = format!("upload: {error}");
+    match error {
+        CallFailure::NotConnected { .. } | CallFailure::Unreachable { .. } | CallFailure::Unknown { .. } => {
+            Failure::unanswered(reason)
+        }
+        CallFailure::Unreadable { .. } => Failure::new(reason),
+        CallFailure::NotAllowed { .. }
+        | CallFailure::Refused { .. }
+        | CallFailure::NotMember { .. }
+        | CallFailure::Offline { .. } => Failure::not_run(reason),
     }
 }
 

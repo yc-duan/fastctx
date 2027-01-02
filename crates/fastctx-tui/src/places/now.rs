@@ -238,7 +238,7 @@ impl NowPage {
         match &event.what {
             SinceKind::TurnEnded { resident, end, .. } => {
                 let said = end.last_message.as_deref().map(text::first_line).filter(|said| !said.is_empty());
-                let reason = end.reason.as_deref().map(text::first_line);
+                let reason = words.turn_reason(end);
                 match &end.how {
                     TurnHow::Completed => (words.now_turn_done(&who(resident), said.as_deref()), Role::Text),
                     TurnHow::Failed => (words.now_turn_failed(&who(resident), reason.as_deref()), Role::Wrong),

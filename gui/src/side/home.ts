@@ -1,6 +1,7 @@
 // The conversation's tools share one work surface. Overview and focus
 // change the layout of the same pages, never their data subscriptions.
 import { ActsMenu } from "../app/acts-menu";
+import { inEditor } from "../world/editor";
 import { arrive } from "../app/arrive";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -127,7 +128,7 @@ export class SideHome implements SidePage {
     const section = target.closest<HTMLElement>(".sh-card");
     const id = section?.dataset.of as Card | undefined;
     const pull = this.seams.pull;
-    const canPull = id && id !== "goal" && section && pull && !section.classList.contains("sh-away") && !this.element.closest(".sp-over");
+    const canPull = id && id !== "goal" && section && pull && !section.classList.contains("sh-away") && (inEditor() || !this.element.closest(".sp-over"));
     this.menu ??= new ActsMenu();
     cardMenu(this.menu, [event.clientX, event.clientY], this.words, {
       card: id, pull: canPull ? () => pull(id, section.getBoundingClientRect()) : undefined,

@@ -46,7 +46,7 @@
 
 /* Where there is no keyboard, its keys are not offered. */
 @media (hover: none) and (pointer: coarse) {
-  .st-tab[data-tab="keys"] {
+  html:not([data-fastctx-client="studio"]) .st-tab[data-tab="keys"] {
     display: none;
   }
 }
@@ -1282,7 +1282,7 @@ a.details-job {
 
 /* A screen with no keyboard of its own has no use for its shortcuts. */
 @media (hover: none) and (pointer: coarse) {
-  .settings-keys {
+  html:not([data-fastctx-client="studio"]) .settings-keys {
     display: none;
   }
 }
@@ -1396,7 +1396,7 @@ a.details-job {
     min-height: 44px;
   }
 
-  .settings-device .sd-act .text-button {
+  html:not([data-fastctx-client="studio"]) .settings-device .sd-act .text-button {
     height: 44px;
     padding: 0 var(--space-3);
     margin-right: calc(-1 * var(--space-3));

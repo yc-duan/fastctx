@@ -6,6 +6,7 @@ import { transferText, type AttachWords, type Attached } from "./attach";
 import { picture, type SelectedFile, type Progress } from "../world/page-upload";
 import type { Attachment } from "../world/attachments";
 import type { ComposerAttachmentAdded, ComposerUpdated } from "../world/composer";
+import { receivedFile } from "../world/editor";
 import { viewAttached } from "./attached-pictures";
 import { AttachmentRows, type AttachmentRow } from "./attachment-rows";
 
@@ -90,7 +91,7 @@ export class NodeTray {
   get uploading(): boolean { return this.items().some((item) => item.state !== "ready"); }
   addStored(picked:PickedFile):void {
     const {name,size,media_type}=picked.entry.file.file;
-    this.start(name,size,media_type.startsWith("image/")||IMAGE.test(name),null,()=>this.session.attachStored(picked,this.document));
+    this.start(name,size,media_type.startsWith("image/"),null,()=>this.session.attachStored(picked,this.document));
   }
 
   addFiles(files: Iterable<SelectedFile>): void {
@@ -170,7 +171,7 @@ export class NodeTray {
       // both the receipt and the result of attaching it to the draft.
       if ("attachment" in added) {
         upload.attachment = added.attachment.id;
-        if (!this.closed && !upload.removed && upload.image && this.pictures) {
+        if (!this.closed && !upload.removed && upload.image && added.attachment.media_type.startsWith("image/") && this.pictures) {
           // The tray revokes its URL when the draft leaves. Give the page
           // a separate URL for the same Blob, without rereading its bytes.
           const local = upload.file ?? (upload.preview?.startsWith("data:") ? upload.preview : null);
@@ -259,14 +260,15 @@ export class NodeTray {
       ...(draft?.attachments ?? []).map((one): AttachmentRow => {
         const own = local.get(one.id);
         const removing = own?.removed || this.removing.has(one.id);
-        return { key: own?.key ?? one.id, name: one.name, image: one.media_type.startsWith("image/") || IMAGE.test(one.name),
+        return { key: own?.key ?? one.id, name: one.name, image: one.media_type.startsWith("image/"),
           preview: own?.preview ?? null, digest: one.sha256,
-          open: open(own?.file ?? this.session.getFile(one.id)) ?? (this.openText && one.media_type.startsWith("text/plain") ? () => this.openText!(one) : undefined),
+          open: receivedFile(one) ?? open(own?.file ?? this.session.getFile(one.id)) ??
+            (this.openText && one.media_type.startsWith("text/plain") ? () => this.openText!(one) : undefined),
           state: removing ? "sending" : "ready", fact: removing ? this.words.removing : this.words.size(one.size), remove: own?.key ?? one.id };
       }),
       ...(draft?.uploads ?? []).map((one): AttachmentRow => {
         const own = local.get(one.id);
-        return { key: own?.key ?? one.id, name: one.file.name, image: one.file.media_type.startsWith("image/") || IMAGE.test(one.file.name),
+        return { key: own?.key ?? one.id, name: one.file.name, image: one.file.media_type.startsWith("image/"),
           preview: own?.preview ?? null, open: open(own?.file), ...uploading(own, one.error), remove: own?.key ?? one.id };
       }),
       ...[...this.uploads.values()].filter((one) => !one.settled && (!one.attachment || !visible.has(one.attachment))).map((one): AttachmentRow => ({

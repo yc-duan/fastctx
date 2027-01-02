@@ -111,22 +111,7 @@ fn ask_inner(
     preparing: bool,
 ) -> Result<Told, String> {
     let actor = account.clone();
-    let conversation = {
-        let store = hub.store();
-        let directory = &store.book.directory;
-        if !(directory.logged_in(asker, &account)
-            || directory.same(asker, &conversation.machine) && directory.may_act_for(&account, asker))
-        {
-            return Err(format!("{asker} is not logged in to the account {account}"));
-        }
-        let home = directory
-            .member(&conversation.machine)
-            .filter(|member| member.is_machine())
-            .ok_or_else(|| format!("there is no machine named {} on the hub", conversation.machine))?;
-        Address { machine: home.name.clone(), resident: conversation.resident }
-    };
-    let ownership = ownership::resolve(hub, &actor, &conversation);
-    let conversation = ownership.as_ref().map_or(conversation, |owner| owner.address.clone());
+    let (conversation, ownership) = ownership::destination(hub, asker, &actor, &conversation)?;
     if preparing && (ownership.is_none() || !hub.store().book.directory.same(asker, &conversation.machine)) {
         return Err("only the runtime host prepares a registered conversation's deletion".into());
     }
@@ -143,6 +128,15 @@ fn ask_inner(
         let mut store = hub.edit_store();
         if ownership.as_ref().is_some_and(|owner| !crate::owned_records::allows(&store.book.directory, &actor, owner)) {
             return Err("this account no longer owns that conversation".into());
+        }
+        if let Some(arrival) = ownership.as_ref().and_then(|owner| owner.arrival.as_ref())
+            && store
+                .book
+                .directory
+                .member(&conversation.machine)
+                .is_none_or(|m| fastctx_net::storage::id(m) != arrival.device)
+        {
+            return Err("the receiving device changed before deletion".into());
         }
         let by_home = !preparing && store.book.directory.same(asker, &conversation.machine);
         // The device the conversation lives on now, by its key.

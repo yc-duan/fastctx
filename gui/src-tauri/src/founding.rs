@@ -22,11 +22,11 @@ pub struct Address {
 }
 
 /// This computer's IPv4 addresses, the physical ones with a gateway first.
-#[tauri::command]
+#[crate::port::command]
 pub(crate) async fn here_addresses() -> Result<Vec<Address>, String> {
     // Asking the system for its interfaces can take a while: never on the
     // window's own thread.
-    tauri::async_runtime::spawn_blocking(addresses).await.map_err(|error| error.to_string())?
+    crate::port::async_runtime::spawn_blocking(addresses).await.map_err(|error| error.to_string())?
 }
 
 fn addresses() -> Result<Vec<Address>, String> {
@@ -53,7 +53,7 @@ fn addresses() -> Result<Vec<Address>, String> {
 #[fastctx_gui_command::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn create_world(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     name: String,
     admin: String,
     password: String,
@@ -73,12 +73,12 @@ pub(crate) async fn create_world(
     let first = *public.first().ok_or("give at least one address other computers reach this one at")?;
     let dir = {
         let (name, admin, password, public) = (name.clone(), admin.clone(), password.clone(), public.clone());
-        tauri::async_runtime::spawn_blocking(move || found(&name, &admin, &password, &public))
+        crate::port::async_runtime::spawn_blocking(move || found(&name, &admin, &password, &public))
             .await
             .map_err(|error| error.to_string())??
     };
     let places = crate::setup::places()?;
-    let kept = tauri::async_runtime::spawn_blocking(move || {
+    let kept = crate::port::async_runtime::spawn_blocking(move || {
         #[cfg(windows)]
         let (kept, node_kept) =
             fastctx_install::service::keep_local_network(&places, &dir).map_err(|error| error.to_string())?;

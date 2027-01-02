@@ -16,7 +16,10 @@ const GROUPS: &[(&str, &[&str])] = &[
         "Projects, notes, skills and the account's settings",
         &["project", "history", "memory", "skill", "profile", "mcp"],
     ),
-    ("Agents and their logins", &["agent", "logins", "week", "pause", "unpause", "apply", "unapply", "move-login"]),
+    (
+        "Agents and their logins",
+        &["agent", "logins", "week", "pause", "unpause", "apply", "unapply", "move-login", "migrate-login"],
+    ),
     (
         "Machines, networks and accounts",
         &[

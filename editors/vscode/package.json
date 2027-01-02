@@ -1,0 +1,300 @@
+{
+  "name": "fastctx",
+  "displayName": "Fastctx",
+  "version": "0.1.39",
+  "publisher": "Fastctx",
+  "description": "Use Fastctx conversations, projects, machines and agents alongside your code.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yc-duan/fastctx.git",
+    "directory": "editors/vscode"
+  },
+  "homepage": "https://github.com/yc-duan/fastctx",
+  "bugs": {
+    "url": "https://github.com/yc-duan/fastctx/issues"
+  },
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.106.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "fastctx",
+    "codex",
+    "claude",
+    "agents"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "%virtual%"
+    }
+  },
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "fastctx",
+          "title": "Fastctx",
+          "icon": "media/orbit.svg"
+        }
+      ]
+    },
+    "views": {
+      "fastctx": [
+        {
+          "id": "fastctx.workbench",
+          "name": "Fastctx",
+          "type": "webview",
+          "icon": "media/orbit.svg",
+          "contextualTitle": "Fastctx"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "fastctx.show",
+        "title": "%cmd.show%",
+        "category": "Fastctx",
+        "icon": {
+          "light": "media/orbit-light.svg",
+          "dark": "media/orbit.svg"
+        }
+      },
+      {
+        "command": "fastctx.new",
+        "title": "%cmd.new%",
+        "category": "Fastctx",
+        "icon": "$(add)"
+      },
+      {
+        "command": "fastctx.conversations",
+        "title": "%cmd.conversations%",
+        "category": "Fastctx",
+        "icon": "$(history)"
+      },
+      {
+        "command": "fastctx.selection",
+        "title": "%cmd.selection%",
+        "category": "Fastctx",
+        "icon": "$(comment-add)"
+      },
+      {
+        "command": "fastctx.currentFile",
+        "title": "%cmd.currentFile%",
+        "category": "Fastctx",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "fastctx.addPath",
+        "title": "%cmd.addPath%",
+        "category": "Fastctx",
+        "icon": "$(comment-add)"
+      },
+      {
+        "command": "fastctx.reconnect",
+        "title": "%cmd.reconnect%",
+        "category": "Fastctx",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "fastctx.openWorkbench",
+        "title": "%cmd.openWorkbench%",
+        "category": "Fastctx",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "fastctx.openInEditor",
+        "title": "%cmd.openInEditor%",
+        "category": "Fastctx",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "fastctx.login",
+        "title": "%cmd.login%",
+        "category": "Fastctx"
+      },
+      {
+        "command": "fastctx.agents",
+        "title": "%cmd.agents%",
+        "category": "Fastctx"
+      },
+      {
+        "command": "fastctx.machines",
+        "title": "%cmd.machines%",
+        "category": "Fastctx"
+      },
+      {
+        "command": "fastctx.projects",
+        "title": "%cmd.projects%",
+        "category": "Fastctx"
+      },
+      {
+        "command": "fastctx.preferences",
+        "title": "%cmd.preferences%",
+        "category": "Fastctx"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "fastctx.openInEditor",
+          "when": "view == fastctx.workbench",
+          "group": "navigation@3"
+        },
+        {
+          "command": "fastctx.conversations",
+          "when": "view == fastctx.workbench",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fastctx.new",
+          "when": "view == fastctx.workbench",
+          "group": "navigation@2"
+        },
+        {
+          "command": "fastctx.reconnect",
+          "when": "view == fastctx.workbench",
+          "group": "fastctx"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "fastctx.selection",
+          "when": "editorHasSelection && editorTextFocus && isWorkspaceTrusted",
+          "group": "1_modification@35"
+        },
+        {
+          "command": "fastctx.currentFile",
+          "when": "!editorHasSelection && resourceScheme == file && isWorkspaceTrusted",
+          "group": "1_modification@36"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "fastctx.addPath",
+          "when": "resourceScheme == file && isWorkspaceTrusted",
+          "group": "5_cutcopypaste@90"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "fastctx.addPath",
+          "when": "false"
+        },
+        {
+          "command": "fastctx.selection",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "fastctx.currentFile",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "fastctx.openInEditor",
+          "when": "false"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "fastctx.show",
+          "when": "isWorkspaceTrusted",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Fastctx",
+      "properties": {
+        "fastctx.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "zh",
+            "en"
+          ],
+          "default": "auto",
+          "scope": "application",
+          "description": "%lang%"
+        },
+        "fastctx.theme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "warm-white",
+            "warm-black",
+            "ink-black"
+          ],
+          "default": "auto",
+          "scope": "application",
+          "description": "%theme%"
+        },
+        "fastctx.sendKey": {
+          "type": "string",
+          "enum": [
+            "enter",
+            "modified"
+          ],
+          "default": "enter",
+          "scope": "application",
+          "description": "%key%"
+        },
+        "fastctx.textSize": {
+          "type": "number",
+          "enum": [
+            15,
+            16,
+            17,
+            18
+          ],
+          "default": 16,
+          "scope": "application",
+          "description": "%textSize%"
+        },
+        "fastctx.motion": {
+          "type": "string",
+          "enum": [
+            "always",
+            "system",
+            "off"
+          ],
+          "default": "always",
+          "scope": "application",
+          "description": "%motion%"
+        },
+        "fastctx.notifications": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "%notifications%"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "node scripts/clean.mjs && tsc && node scripts/webview.mjs",
+    "package": "vsce package --no-dependencies --pre-release"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "@types/vscode": "1.106.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.9.3"
+  },
+  "fastctxRelease": "1.0.1-beta.39",
+  "activationEvents": [
+    "onWebviewPanel:fastctx.studio"
+  ]
+}

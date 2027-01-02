@@ -696,6 +696,10 @@ pub struct Release {
     pub next: u64,
     pub head: Bytes,
     pub signature: Bytes,
+    /// For device-held streams only: the successor signs the same
+    /// checkpoint after it has independently verified the entire history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<Bytes>,
 }
 
 /// Where a listing of what a machine may hold goes on from: the place, in

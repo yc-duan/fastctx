@@ -19,13 +19,17 @@ use sha2::{Digest, Sha256};
 /// What the local settings say where the login accepted.
 const ACCEPTED: &str = "{\n  \"skipDangerousModePermissionPrompt\": true\n}\n";
 
+pub(crate) fn directory(world: &Path, home: &Path) -> PathBuf {
+    let key = Sha256::digest(home.to_string_lossy().as_bytes());
+    world.join("claude-assisting").join(hex(&key[..8]))
+}
+
 /// The directory an assisting session of the login `env` names (its
 /// `CLAUDE_CONFIG_DIR`, or the default home) starts in, its local settings
 /// brought in line with the login's word first.
 pub(super) fn place(world: &Path, env: &[(OsString, OsString)], user_home: &Path) -> io::Result<PathBuf> {
     let home = crate::homes::claude_default(env, user_home);
-    let key = Sha256::digest(home.to_string_lossy().as_bytes());
-    let directory = world.join("claude-assisting").join(hex(&key[..8]));
+    let directory = directory(world, &home);
     let settings = directory.join(".claude").join("settings.local.json");
     let accepted = match fastctx_platform::disk::read(home.join("settings.json")) {
         Ok(bytes) => fastctx_install::claude::consent::accepted(Some(&bytes)).unwrap_or(false),

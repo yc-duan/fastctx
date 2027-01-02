@@ -268,7 +268,7 @@ pub(super) fn read(node: &Node) -> io::Result<Kept> {
 /// Refuses a record grown past its bounds. One past them already, as an
 /// earlier version may have kept it, is still read and still changed: only
 /// what makes it larger is refused.
-fn bounded(kept: &Kept, prior: &Kept) -> io::Result<()> {
+pub(super) fn bounded(kept: &Kept, prior: &Kept) -> io::Result<()> {
     let logins = |kept: &Kept| {
         kept.codex.logins.len()
             + kept.claude.logins.len()

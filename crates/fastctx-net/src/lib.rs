@@ -39,6 +39,7 @@ pub mod lines_read;
 pub mod link;
 pub mod listen;
 pub mod login;
+pub mod login_transfer;
 pub mod machine_presence;
 pub mod mcp_remote;
 pub mod mcp_test;

@@ -13,7 +13,7 @@ use crate::Shell;
 /// typed machine name. There is no command field or arbitrary executable.
 #[fastctx_gui_command::command]
 pub(crate) async fn check_run(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     target: fastctx_types::MachineName,
 ) -> Result<fastctx_install::check_run::Report, String> {
     let program = shell.connection.local_program()?;
@@ -29,7 +29,7 @@ pub(crate) struct DoctorReadings {
 }
 
 #[fastctx_gui_command::command]
-pub(crate) async fn doctor_readings(shell: tauri::State<'_, Shell>) -> Result<DoctorReadings, String> {
+pub(crate) async fn doctor_readings(shell: crate::port::State<'_, Shell>) -> Result<DoctorReadings, String> {
     let world = shell.connection.local_world()?;
     match world.call(Call::DoctorReadings).await.map_err(|error| error.to_string())?.0 {
         Reply::DoctorReadings { readings, health, scenes } => {

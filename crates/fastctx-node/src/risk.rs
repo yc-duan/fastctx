@@ -27,7 +27,7 @@
 //! A holder of the machine may turn this automatic part off for a login
 //! (`auto`): an event on it is still kept, and nothing is done for it.
 
-mod archive;
+pub(crate) mod archive;
 mod asking;
 mod auto;
 mod hands;
@@ -41,6 +41,8 @@ mod sidecar;
 mod stops;
 mod subjects;
 mod told;
+#[cfg(target_os = "linux")]
+pub(crate) mod transfer;
 
 pub(crate) use hands::{answer, answer_auto, ask, ask_auto, pauses_seen, pauses_seen_by};
 pub(crate) use observe::{Report as RefusedTurn, refused as observed_refusal, watch as observe};

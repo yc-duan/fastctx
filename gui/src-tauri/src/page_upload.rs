@@ -4,6 +4,7 @@
 
 mod document;
 
+use crate::port::ipc::Channel;
 use crate::{NotSaid, Shell};
 use fastctx_client::World;
 use fastctx_platform::sync::Mutex;
@@ -17,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::time::Duration;
-use tauri::ipc::{Channel, InvokeBody};
+#[cfg(not(fastctx_editor))]
+use tauri::ipc::InvokeBody;
 use tokio::{
     io::{AsyncRead, AsyncWriteExt},
     sync::oneshot,
@@ -89,9 +91,10 @@ fn failed(message: impl ToString) -> NotSaid {
 
 /// Raw bytes on desktop. Android's JSON transport uses a bounded base64
 /// string to avoid allocating one JSON value per byte of the slice.
+#[cfg(not(fastctx_editor))]
 #[fastctx_gui_command::command]
 pub(crate) async fn upload_slice(
-    uploads: tauri::State<'_, Uploads>,
+    uploads: crate::port::State<'_, Uploads>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<(), String> {
     use base64::Engine as _;
@@ -112,6 +115,26 @@ pub(crate) async fn upload_slice(
             }
             _ => Err("invalid file slice".into()),
         },
+        _ => Err("invalid file slice".into()),
+    };
+    waiting.send(bytes).map_err(|_| "the upload has ended".to_string())
+}
+
+#[cfg(fastctx_editor)]
+#[crate::port::command]
+pub(crate) fn upload_slice(
+    uploads: crate::port::State<'_, Uploads>,
+    ticket: u32,
+    data: Option<String>,
+    error: Option<String>,
+) -> Result<(), String> {
+    use base64::Engine as _;
+    let waiting = uploads.waiting.lock().remove(&ticket).ok_or("the upload is no longer waiting")?;
+    let bytes = match (data, error) {
+        (_, Some(why)) => Err(why),
+        (Some(data), _) if data.len() <= SLICE.div_ceil(3) * 4 => {
+            base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())
+        }
         _ => Err("invalid file slice".into()),
     };
     waiting.send(bytes).map_err(|_| "the upload has ended".to_string())
@@ -211,8 +234,8 @@ impl Drop for Running<'_> {
 
 /// Stop only the attempt named by this page. The completion of another
 /// attempt using the same durable operation is independent.
-#[tauri::command]
-pub(crate) fn cancel_upload(uploads: tauri::State<'_, Uploads>, attempt: String) {
+#[crate::port::command]
+pub(crate) fn cancel_upload(uploads: crate::port::State<'_, Uploads>, attempt: String) {
     if let Some(stop) = uploads.running.lock().remove(&attempt) {
         let _ = stop.send(());
     }
@@ -220,8 +243,8 @@ pub(crate) fn cancel_upload(uploads: tauri::State<'_, Uploads>, attempt: String)
 
 #[fastctx_gui_command::command]
 pub(crate) async fn upload_file(
-    shell: tauri::State<'_, Shell>,
-    uploads: tauri::State<'_, Uploads>,
+    shell: crate::port::State<'_, Shell>,
+    uploads: crate::port::State<'_, Uploads>,
     file: File,
     take: Channel<Read>,
 ) -> Result<Received, NotSaid> {
@@ -251,7 +274,7 @@ pub(crate) async fn upload_file(
             file.media_type.clone()
         };
         let description = UploadFile { name: file.name.clone(), media_type, size: file.size, sha256 };
-        let mut again = fastctx_client::Again::default();
+        let mut again = crate::uploading::Retries::default();
         loop {
             let result = if let Some(body) = &single {
                 file.send(&world, description.clone(), body.as_slice()).await
@@ -270,8 +293,7 @@ pub(crate) async fn upload_file(
                     if error.again
                         && matches!(file.destination, Destination::New { target: UploadTarget::Sent { .. } }) =>
                 {
-                    again.broke(error.message);
-                    again.pause(&world, file.machine.as_ref()).await;
+                    again.pause(&world, file.machine.as_ref(), error.message).await?;
                 }
                 other => return other,
             }

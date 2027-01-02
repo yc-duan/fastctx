@@ -12,6 +12,7 @@ mod memories;
 mod plain;
 mod preferences;
 mod publication;
+pub(crate) mod residence;
 pub(crate) mod revisions;
 pub(crate) mod staged;
 pub(crate) mod storage;
@@ -146,7 +147,7 @@ pub(crate) async fn ask_as(
     request: Request,
     access: Option<crate::owned_records::Access>,
 ) -> Result<Told, String> {
-    asked_of(hub, from, member_key, account, opened, request, access, false).await
+    asked_of(hub, from, member_key, account, opened, request, access, Authority::Caller).await
 }
 
 /// Deletes, as the hub itself, the record `kind` `key` of `account` as
@@ -163,7 +164,13 @@ pub(crate) async fn erase(
     if !matches!(&request, Request::Read { .. } | Request::Delete { .. }) {
         return Err("the hub only reads and deletes records itself".into());
     }
-    asked_of(hub, by.0, by.1, account, opened, request, None, true).await
+    asked_of(hub, by.0, by.1, account, opened, request, None, Authority::Erasing).await
+}
+
+enum Authority {
+    Caller,
+    Erasing,
+    Moving(Box<residence::Permit>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -175,9 +182,10 @@ async fn asked_of(
     opened: Timestamp,
     request: Request,
     access: Option<crate::owned_records::Access>,
-    by_hub: bool,
+    authority: Authority,
 ) -> Result<Told, String> {
     request.validate()?;
+    let by_hub = matches!(authority, Authority::Erasing);
     let slot = hub.account_records.account(&account, opened);
     let mut records = slot.records.clone().lock_owned().await;
     let hub = hub.clone();
@@ -187,9 +195,15 @@ async fn asked_of(
         if by_hub {
             hub.account_records.reopen(&account, opened, &slot, &mut records).map_err(|error| error.to_string())?;
         }
-        if !by_hub {
-            permitted(&hub, &hub.store(), &from, &member_key, &account, opened, access.as_ref())?;
-        }
+        let moving = if let Authority::Moving(permit) = &authority {
+            permit.check_request(&hub.store(), &from, &member_key, &account, opened, &request)?;
+            Some(permit.as_ref())
+        } else {
+            if !by_hub {
+                permitted(&hub, &hub.store(), &from, &member_key, &account, opened, access.as_ref())?;
+            }
+            None
+        };
         for metadata in crate::skill_storage::recover(&slot, &mut records)? {
             tell(&hub, &account, opened, &metadata);
         }
@@ -688,6 +702,7 @@ async fn asked_of(
                     record: &record,
                     previous: previous.as_ref(),
                     by_hub,
+                    moving,
                 };
                 write.check(&hub.store())?;
                 let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;

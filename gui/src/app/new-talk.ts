@@ -32,6 +32,7 @@ import { pickStored } from "../storage/picker";
 import type { AskData, PickedFile } from "../world/storage";
 import { authors, remembered, remember, type NewDraft } from "./new-drafts";
 import { NewStage } from "./new-stage";
+import type { OpeningDraft, OpeningOffer } from "./opening-draft";
 import { openingMessage, unconfirmed } from "../conversation/opening";
 import { NewAgents, type Option, type Line } from "./new-agents";
 import { NewUploads } from "./new-uploads";
@@ -76,6 +77,7 @@ import type { Store } from "./store";
 import type { FocusWords, NewTalkWords } from "./words";
 import { composing } from "../typing";
 import { sends } from "../send-key";
+import { insertExcerpt } from "../conversation/composer/excerpt";
 import { limitComposerInput } from "../conversation/composer/limit";
 import { attachText, showTextNotice } from "../conversation/text-attachment";
 import { enText, zhText } from "../conversation/text-words";
@@ -416,6 +418,74 @@ export class NewTalk {
     this.models.dispose();
     this.tray?.close();
     this.fitter?.stop();
+  }
+
+  addExcerpt(text: string): boolean {
+    return this.shown && !this.retired && !this.busy && insertExcerpt(this.input, text);
+  }
+
+  /** A fresh conversation is local to its window until the first send. */
+  offerOpening(): OpeningOffer {
+    const world = this.options.store.world.peek();
+    if (!this.shown || !world || !this.draft.matches(world)) return null;
+    if (this.busy) return "busy";
+    if (this.tray?.count) return "attachments";
+    if (this.empty && !this.pinned && this.town === this.draft.town) return null;
+    return {
+      key: this.draft.key, text: this.input.value, pick: this.pick, model: this.model, effort: this.effort,
+      focus: structuredClone(this.focus), privateChat: this.privateChat, town: this.town, mcpOff: [...this.mcpOff],
+    };
+  }
+
+  async takeOpening(words: OpeningDraft): Promise<boolean> {
+    if (this.draft.key !== words.key || !(await this.choices.ready(words.pick, words.model))) return false;
+    const world = this.options.store.world.peek();
+    if (!this.shown || this.retired || !world || !this.draft.matches(world) ||
+        !this.empty || this.pinned || this.town !== this.draft.town || this.opened) return false;
+    const login = this.draft.login;
+    if (words.town && (!login || !authors(world, words.town).some((one) => sameLogin(one, login)))) return false;
+    const selected = this.choices.lookup(words.pick);
+    if (words.pick && (!selected || !this.choices.startable(selected.option, selected.line))) return false;
+    if (words.model) {
+      const model = this.choices.modelsOf(selected?.option ?? null).find((one) => one.model === words.model);
+      if (!model || (words.effort && !model.reasoning_efforts.some((item) => item.effort === words.effort))) return false;
+    }
+    const places = this.focusPlaces(selected?.option ?? null);
+    if (words.focus.machines.some((machine) => !places.some((place) => place.written === machine.machine))) return false;
+    if (!this.draft.keep(words.text)) return false;
+    this.pick = words.pick;
+    this.model = words.model;
+    this.effort = words.effort;
+    this.chosenHere = !!words.model;
+    this.town = words.town;
+    this.focus = words.focus;
+    this.focusTouched = true;
+    this.focusPanel.set(this.focus);
+    this.privateChat = words.privateChat;
+    this.mcpOff = words.mcpOff;
+    this.input.value = words.text;
+    this.input.dispatchEvent(new Event("input"));
+    this.pinned = !!words.pick;
+    this.draw();
+    this.input.focus({ preventScroll: true });
+    return this.input.value === words.text;
+  }
+
+  releaseOpening(words: OpeningDraft): void {
+    if (JSON.stringify(this.offerOpening()) !== JSON.stringify(words)) return;
+    this.input.value = "";
+    this.input.dispatchEvent(new Event("input"));
+    this.town = this.draft.town;
+    this.focusTouched = false;
+    this.focusFrom = null;
+    this.mcpOff = [];
+    this.privateChat = false;
+    this.chosenHere = false;
+    this.draw();
+  }
+
+  openingNotice(message: string): void {
+    showTextNotice(this.textNote, message);
   }
 
   get empty(): boolean {
@@ -832,9 +902,8 @@ ${words.assistantWorks(option.assistant.owner ?? "")}` : said,
 
   /** The machines its account may use: where it lives and those the
    *  account may work on; for an assisting agent, the account's own. */
-  private focusPlaces(): FocusPlace[] {
+  private focusPlaces(option = this.chosenOption()): FocusPlace[] {
     const world = this.options.store.world.peek();
-    const option = this.chosenOption();
     const login = this.options.draft.login;
     const lives = this.lives(world, option);
     const machines = option?.assistant ? (login ? filePlaces(world, login) : []) : lives ? workPlaces(world, lives, login) : [];

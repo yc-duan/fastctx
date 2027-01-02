@@ -72,6 +72,7 @@ pub(crate) fn answer(node: &Arc<Node>, request: Request) -> io::Result<Response>
                 yielding: node.handoff.yielding(),
                 bridge: node.renewal.bridge,
                 supervised: node.supervised,
+                window: !node.supervised && node.lifetime.starter.as_ref().is_some_and(|s| s.window),
             },
         },
         Action::Yield => {

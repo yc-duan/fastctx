@@ -187,7 +187,7 @@ pub(super) async fn reconcile(node: &Arc<Node>, id: &ResidentId) -> Result<(), F
                     stop.kind,
                     fastctx_types::turn_evidence::StopKind::UserStopped
                         | fastctx_types::turn_evidence::StopKind::ContextWindowExceeded
-                )
+                ) || policy::oversized_output(&goal, stop)
             }) {
                 // The host can take a minute. Do not hold either gate while it
                 // answers or replay the retry checkpoint after that wait.

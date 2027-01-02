@@ -1,0 +1,134 @@
+/* A narrow desktop pane can still hand a card to a native editor tab. */
+html[data-fastctx-client="studio"] .sp-over .sh-pull:not([hidden]) {
+  display: grid;
+}
+
+html[data-fastctx-client="studio"] .sp-over .sh-mark {
+  width: 32px;
+}
+
+.sf-root .studio-folder {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  white-space: nowrap;
+  padding: var(--space-1);
+  min-height: 36px;
+  color: var(--text-2);
+}
+
+.sf-root .studio-folder > :is(b, bdi) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sf-root .studio-folder > span {
+  direction: ltr;
+}
+
+.sf-root .studio-folder > bdi {
+  grid-column: 2 / -1;
+  color: var(--text-3);
+  direction: rtl;
+}
+
+.sf-root .studio-folder:hover {
+  color: var(--text);
+  background: var(--fill-strong);
+}
+
+/* The host owns the split. Keep one reading surface in the side bar even
+   when maximized. Extra width should make its contents easier to read. */
+html[data-placement="sidebar"] .sp-corner-bar > :not(.sp-toggle) {
+  display: none;
+}
+
+@media (min-width: 360px) {
+  html[data-placement="sidebar"] .sp-host:not(.sp-visible) > .sp-corner-bar {
+    display: flex;
+    top: var(--space-1);
+    right: var(--space-2);
+    height: var(--touch-target);
+  }
+}
+
+html[data-fastctx-client="studio"] .turn-changed .cf-row {
+  gap: var(--space-3);
+}
+
+html[data-fastctx-client="studio"] .turn-changed .cf-where {
+  flex: none;
+  max-width: 22%;
+}
+
+@media (min-width: 370px) and (max-width: 480px) {
+  html[data-fastctx-client="studio"] .composer-chip > .chip-effort:not(.chip-tier) {
+    display: block;
+    flex: none;
+    max-width: 40%;
+  }
+}
+
+/* A desktop webview may advertise a coarse pointer. Keep the desktop
+   button metrics until the first real touch, without shrinking the type. */
+@media (max-width: 480px) {
+  html[data-fastctx-client="studio"]:not([data-input="touch"]) :is(
+    .page-head .icon-button, .page-head button.composer-context, .sp-toggle,
+    .composer-tools .icon-button, .composer-action
+  ) {
+    min-width: 32px;
+    width: 32px;
+    min-height: 32px;
+    height: 32px;
+  }
+
+  html[data-fastctx-client="studio"] .composer-tools {
+    gap: 2px;
+  }
+}
+
+@media (max-width: 360px) {
+  html[data-fastctx-client="studio"] {
+    --gutter-wide: clamp(var(--space-2), 3.5vw, var(--space-3));
+  }
+  html[data-fastctx-client="studio"] .page-head {
+    gap: var(--space-1);
+    padding-inline-start: var(--space-2);
+  }
+  html[data-fastctx-client="studio"] .page-head-actions {
+    gap: 0;
+  }
+  html[data-fastctx-client="studio"] .composer {
+    padding-inline: var(--space-3) var(--space-2);
+  }
+  html[data-fastctx-client="studio"] .composer-row {
+    gap: var(--space-1);
+  }
+  html[data-fastctx-client="studio"] .composer-chip {
+    min-width: 0;
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+  html[data-fastctx-client="studio"] .composer-note:empty {
+    display: none;
+  }
+  html[data-fastctx-client="studio"] .turn-changed :is(.cf-row, .tc-fold) {
+    padding-inline: var(--space-2);
+    gap: var(--space-2);
+  }
+  html[data-fastctx-client="studio"] .turn-changed .cf-act {
+    margin-inline: -3px;
+  }
+  html[data-fastctx-client="studio"] .tc-said {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 300px) {
+  html[data-fastctx-client="studio"] .turn-changed .cf-folder {
+    display: none;
+  }
+  html[data-fastctx-client="studio"] .turn-changed .cf-file:only-child .cf-figures {
+    display: none;
+  }
+}

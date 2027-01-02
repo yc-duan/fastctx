@@ -74,6 +74,8 @@ fn keep_marker(place: &Path, acting: &Acting) -> Result<(), Failure> {
 /// Old original holders delete whole guest rooms. Only shared remote originals require this version check.
 pub(crate) async fn ensure_holders(node: &Arc<Node>, id: &ResidentId) -> Result<(), Failure> {
     let Some((about, _)) = node.residents.about(id) else { return Ok(()) };
+    #[cfg(target_os = "linux")]
+    crate::login_transfer::keep_readers(node, id).await?;
     let (working, resident) = (node.clone(), id.clone());
     let (files, used) = fastctx_platform::task::spawn_blocking(move || {
         let files = super::references::listed(&working, &resident)?;
@@ -84,7 +86,10 @@ pub(crate) async fn ensure_holders(node: &Arc<Node>, id: &ResidentId) -> Result<
     .map_err(failed)??;
     let mut checked = Vec::new();
     for (file, used) in files.into_iter().zip(used) {
-        if file.original.is_some() || !used || node.is_me(&file.owner.machine) || checked.contains(&file.owner.machine)
+        if file.original.is_some()
+            || !used
+            || crate::relocation::attachments::held(node, &file.owner)
+            || checked.contains(&file.owner.machine)
         {
             continue;
         }
@@ -206,7 +211,7 @@ fn releasing_now(node: &Node, id: &ResidentId) -> Result<Vec<Address>, Failure> 
     for file in super::references::listed(node, id)? {
         let owner = file.conversation();
         if owner.resident != *id
-            && node.is_me(&owner.machine)
+            && crate::relocation::attachments::held(node, owner)
             && fastctx_platform::disk::exists(node.world.conversation(&owner.resident).path().join(RETAINED))
                 .map_err(failed)?
             && !owners.contains(owner)

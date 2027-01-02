@@ -422,15 +422,11 @@ fn parse_pending(directory: &ConversationDir, path: &Path, bytes: &[u8]) -> io::
     // Before durable handovers the inbox contained Delivery directly.
     let delivery: fastctx_types::residents::Delivery = serde_json::from_value(value).map_err(io::Error::other)?;
     let (readers, working) = match &delivery.notice {
-        Notice::Question { .. }
-        | Notice::Words { goal_report: Some(_), .. }
-        | Notice::Words { goal_question: Some(_), .. } => (Vec::new(), false),
+        notice if notice.owes_no_answer() => (Vec::new(), false),
         Notice::Words { from: fastctx_types::session::Speaker::Resident { address }, .. } => {
             (vec![address.clone()], false)
         }
-        Notice::Words { from: fastctx_types::session::Speaker::User { .. }, .. } | Notice::Sentinel { .. } => {
-            (Vec::new(), false)
-        }
+        Notice::Words { from: fastctx_types::session::Speaker::User { .. }, .. } => (Vec::new(), false),
         _ => (Vec::new(), true),
     };
     let about: fastctx_types::residents::About =

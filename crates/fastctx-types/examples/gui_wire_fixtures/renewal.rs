@@ -24,6 +24,7 @@ pub fn fixtures() -> Fixtures {
         yielding: false,
         bridge: true,
         supervised: false,
+        window: false,
     };
     let phases = [
         Phase::Staged,
@@ -60,7 +61,11 @@ pub fn fixtures() -> Fixtures {
                     legacy_unapply: true,
                     error: None,
                 }],
-                node: (phase != Phase::AwaitingLegacyExit).then(|| node.clone()),
+                node: (phase != Phase::AwaitingLegacyExit).then(|| Running {
+                    window: phase == Phase::Complete,
+                    bridge: phase != Phase::Complete,
+                    ..node.clone()
+                }),
                 mismatch: (phase == Phase::AwaitingLegacyExit).then(|| mismatch.clone()),
                 pending: (phase != Phase::Complete).then(|| build.clone()),
                 error: (phase == Phase::Failed).then(|| "a staged file is locked".into()),

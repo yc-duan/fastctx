@@ -15,6 +15,9 @@ use super::Error;
 /// at `world` is settled; why not otherwise (`fastctx_node::login_moves`,
 /// read here by the phase alone).
 pub fn settled(world: &Path) -> Result<(), Error> {
+    if world.join("login-transfer.pending").try_exists().map_err(|error| Error::Io(error.to_string()))? {
+        return Err(Error::Io("a cross-machine login transfer is unfinished; run fastctx migrate-login status".into()));
+    }
     #[derive(serde::Deserialize)]
     struct Phase {
         phase: String,

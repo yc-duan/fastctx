@@ -2,6 +2,7 @@
 // intrinsic measurement changes. A drag writes one card and no preferences
 // until release. Manual heights do not feed back into the auto allocator.
 import { touchHandled } from "../app/press";
+import { inEditor } from "../world/editor";
 import { cancelHandoff } from "../scroll-handoff";
 import { rememberCards, restoreCards, type CardPlace } from "./card-place";
 import type { OverviewCard } from "./overview-card";
@@ -47,6 +48,8 @@ function intrinsic(card: OverviewCard): number {
     return heading && text ? heading.offsetHeight + text.offsetHeight + 28 : Infinity;
   }
   if (card.id === "files") {
+    // A short change list is not the height of the directory browser.
+    if (inEditor() && page.querySelector(".sf-folders:not([hidden])")) return Infinity;
     const rows = page.querySelector(".cf-files")?.childElementCount;
     return rows ? 52 + rows * 44 : Infinity;
   }
@@ -83,6 +86,8 @@ export class CardSizes {
     this.observer.observe(stack);
     for (const card of cards.values()) {
       this.observer.observe(card.top);
+      const folders = inEditor() && card.content.querySelector(".sf-folders");
+      if (folders) this.observer.observe(folders);
       for (const measure of card.body.querySelectorAll(".sh-open, .pb-sheet, .pb-head, .roster-track, .roster-controls")) {
         this.observer.observe(measure);
       }

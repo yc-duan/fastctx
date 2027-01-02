@@ -135,8 +135,8 @@ export class TextViewer {
       if (onShade(this.element, event)) this.close();
     });
     this.element.addEventListener("keydown", (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
-        event.preventDefault(); this.search.focus();
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
+        event.preventDefault(); event.stopPropagation(); this.search.focus();
       }
     });
   }

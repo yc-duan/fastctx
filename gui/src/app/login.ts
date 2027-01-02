@@ -10,6 +10,9 @@
 // much to become one. Once in, the page only confirms it; on a World just
 // made another device can be added at once.
 
+import { inEditor } from "../world/editor";
+import { t } from "../labels";
+import { afterClose } from "./editor-settings";
 import { hostOf, withPort } from "./address";
 import { glyph } from "../conversation/glyphs";
 import { joining, localHub, scanFromComputer, serverHub } from "./login-art";
@@ -535,7 +538,10 @@ export class LoginPage implements Page {
     const done = this.done!;
     const wanting = this.wanting();
     const kept = this.done?.kept;
+    const windowOnly = inEditor() && !kept && document.documentElement.dataset.editorLife === "window";
     const slips = [
+      windowOnly ? `<div class="welcome-slip"><span>${afterClose(false)}</span>
+        <button class="text-button keep-now" type="button">${t("允许后台运行", "Run in background")}</button></div>` : "",
       wanting.kept === "command" && kept?.kind === "command"
         ? `<div class="welcome-slip"><span>${escape(words.keptCommand)}</span><pre class="welcome-command">${escape(kept.command)}</pre></div>`
         : wanting.kept

@@ -6,7 +6,7 @@
 /// node coming as the World's watch reconnects.
 #[fastctx_gui_command::command]
 pub async fn restart_local_service() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| {
+    crate::port::async_runtime::spawn_blocking(|| {
         let root = fastctx_platform::fastctx_root().map_err(|error| format!("locating the World: {error}"))?;
         let service = fastctx_install::service::Service::new(
             fastctx_install::service::Kind::Node,

@@ -3,6 +3,8 @@
 //! leave a child inside a nonbreakaway ancestor job after a successful
 //! breakaway from an inner job.
 
+pub(crate) mod windows;
+
 use std::io;
 
 use fastctx_types::node_lifetime::{NodeLifetime, NodeStarter};

@@ -2,12 +2,12 @@
 
 import hashlib
 import json
-import os
 import subprocess
 import time
 from pathlib import Path
 
-from package import VERSION
+from editor_package import ASSETS
+from package import VERSION, require_release_tag
 
 TITLE = f'Fastctx {VERSION}'
 TAG = f'v{VERSION}'
@@ -68,13 +68,14 @@ def read_back(files, *, uploaded_to=None):
 
 
 def publish(directory):
-    if os.environ.get('GITHUB_REF') != f'refs/tags/{TAG}':
-        raise ValueError('The tag must match the workspace version')
+    require_release_tag()
     manifest = json.loads((directory / 'latest.json').read_bytes())
     if manifest['version'] != VERSION:
         raise ValueError('The manifest belongs to another version')
     files = {path.name: digest(path) for path in directory.iterdir() if path.is_file()}
-    required = {'latest.json', 'SHA256SUMS'}
+    if {name for name in files if name.lower().endswith('.vsix')} != set(ASSETS.values()):
+        raise ValueError(f'Expected all platform-specific editor packages for {VERSION}')
+    required = {'latest.json', 'SHA256SUMS', *ASSETS.values()}
     for section in ('fastctx', 'platforms'):
         required.update(item['url'].rsplit('/', 1)[-1] for item in manifest[section].values())
     sums = (directory / 'SHA256SUMS').read_text(encoding='utf-8').splitlines()

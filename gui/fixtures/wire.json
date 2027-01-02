@@ -12640,6 +12640,12 @@
               "machine": "desktop",
               "residents": [
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -12996,6 +13002,12 @@
                   "removed": null
                 },
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -13127,6 +13139,12 @@
               "machine": "laptop",
               "residents": [
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -14258,6 +14276,12 @@
               "machine": "desktop",
               "residents": [
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -14614,6 +14638,12 @@
                   "removed": null
                 },
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -14745,6 +14775,12 @@
               "machine": "laptop",
               "residents": [
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -14875,6 +14911,12 @@
               "machine": "desktop",
               "residents": [
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -15231,6 +15273,12 @@
                   "removed": null
                 },
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -15362,6 +15410,12 @@
               "machine": "laptop",
               "residents": [
                 {
+                  "former_hosts": {
+                    "hub": "w-0123456789abcdef",
+                    "names": [
+                      "previous"
+                    ]
+                  },
                   "entered_at": "2026-10-04T12:06:07Z",
                   "about": {
                     "private_chat": true,
@@ -15516,15 +15570,12 @@
               "token": "node-created"
             },
             "starter": {
+              "window": true,
               "process": {
                 "pid": 122,
                 "token": "serve-created"
               },
-              "session": {
-                "agent": "codex",
-                "client": "codex-fixture",
-                "version": "fixture-version"
-              }
+              "session": null
             },
             "supervised": false,
             "windows_job": {
@@ -26638,8 +26689,9 @@
             "token": "process-instance"
           },
           "yielding": false,
-          "bridge": true,
-          "supervised": false
+          "bridge": false,
+          "supervised": false,
+          "window": true
         },
         "mismatch": null,
         "pending": null,

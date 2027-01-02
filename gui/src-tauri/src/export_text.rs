@@ -6,6 +6,7 @@ use fastctx_platform::sync::Mutex;
 use std::collections::HashMap;
 use std::io::Write;
 use std::time::{Duration, Instant};
+#[cfg(not(fastctx_editor))]
 use tauri::Manager as _;
 use tempfile::NamedTempFile;
 
@@ -26,7 +27,8 @@ struct Draft {
 
 impl Exports {
     /// A webview may be closed before it can discard a partial export.
-    pub(crate) fn reap(app: &tauri::AppHandle) {
+    #[cfg(not(fastctx_editor))]
+    pub(crate) fn reap(app: &crate::port::AppHandle) {
         let Some(exports) = app.try_state::<Self>() else { return };
         let mut drafts = exports.drafts.lock();
         exports.generation.fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -35,7 +37,7 @@ impl Exports {
         // On Android the first directory lookup calls back into the UI
         // thread, which is still inside the page-load notification here.
         let app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || {
+        crate::port::async_runtime::spawn_blocking(move || {
             drop(expired);
             if let Ok(cache) = app.path().app_cache_dir() {
                 left_behind(&cache.join("exports"));
@@ -51,8 +53,8 @@ impl Exports {
 /// Begin a file, or extend it at the position of the last successful write.
 #[fastctx_gui_command::command]
 pub(crate) async fn write_export(
-    app: tauri::AppHandle,
-    exports: tauri::State<'_, Exports>,
+    app: crate::port::AppHandle,
+    exports: crate::port::State<'_, Exports>,
     id: Option<u32>,
     offset: u64,
     text: String,
@@ -63,7 +65,7 @@ pub(crate) async fn write_export(
         let mut draft = match existing {
             Some(draft) => draft,
             None => {
-                let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("exports");
+                let dir = crate::port::cache(&app)?.join("exports");
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 left_behind(&dir);
                 let file = tempfile::Builder::new()
@@ -108,9 +110,9 @@ pub(crate) async fn write_export(
 /// Drop an interrupted export or save it once its final length is known.
 #[fastctx_gui_command::command]
 pub(crate) async fn export_text(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    exports: tauri::State<'_, Exports>,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
+    exports: crate::port::State<'_, Exports>,
     id: u32,
     size: u64,
     suggested_name: Option<String>,

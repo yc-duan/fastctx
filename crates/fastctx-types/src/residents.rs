@@ -272,14 +272,18 @@ impl Notice {
             )
     }
 
-    /// Whether the turn that reads it owes its sender no answer: a
-    /// colleague's question, report or what it told on its way, and a
-    /// sentinel's finding.
+    /// A result or progress report can wake its recipient, but is not
+    /// another request. Inheriting the previous audience here would make
+    /// two conversations that once exchanged requests answer forever.
     pub fn owes_no_answer(&self) -> bool {
         self.is_question()
             || matches!(
                 self,
-                Self::Sentinel { .. } | Self::Words { goal_report: Some(_), .. } | Self::Words { told: Some(_), .. }
+                Self::Answer { .. }
+                    | Self::Health { .. }
+                    | Self::Sentinel { .. }
+                    | Self::Words { goal_report: Some(_), .. }
+                    | Self::Words { told: Some(_), .. }
             )
     }
 
@@ -777,6 +781,15 @@ pub struct Pending {
     /// written have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<jiff::Timestamp>,
+}
+
+impl Pending {
+    /// Older inboxes and in-flight handovers can already contain inherited
+    /// readers. Recheck each input, not the whole turn: a real request in
+    /// the same batch still owns its reply.
+    pub fn reply_to(&self) -> &[Address] {
+        if self.delivery.notice.owes_no_answer() { &[] } else { &self.readers }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

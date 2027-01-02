@@ -28,6 +28,16 @@ Choose a **1.x** build on [GitHub Releases](https://github.com/yc-duan/fastctx/r
 | Linux x86_64 | `.AppImage` or `.deb` |
 | Android | `_arm64-v8a.apk` for most 64-bit Arm phones, `_universal.apk` if unsure |
 
+### VS Code
+
+On desktop VS Code 1.106 or later, install just the extension. **No separate Fastctx app or CLI is required.** Search Extensions for `@id:Fastctx.fastctx` and select the pre-release. For offline installation, choose the GitHub release’s `.vsix` for your local OS and CPU, then **Install from VSIX…**.
+
+In a trusted workspace, click the **Fastctx** icon in a file's title bar or run **Fastctx: Open Fastctx**. Connect an agent or join your network in the sidebar. Drag to resize it, or use **Open in Editor** in its title bar to open the current page in an editor tab. Both use the same Fastctx interface.
+
+Opening a VS Code folder never selects a Fastctx project or limits a conversation to that folder. Choose projects and machines in Fastctx as usual. Right-click an Explorer path or a selection in the editor to review it before adding it to a draft. Nothing is sent automatically. File links open in VS Code. Remote snapshots are read-only. Recorded changes and a local Git comparison against HEAD are separate actions.
+
+An existing local node keeps its original lifetime. A node started for the editor exits when idle after the last window closes. To keep it available to your phone, choose **Run in background** in local settings. The computer hosting an agent still needs its official program and a login. [Extension guide](editors/vscode/README.md)
+
 ### Terminal and servers
 
 The terminal UI (TUI) works on its own. To install via npm, use Node.js 18 or later and keep optional dependencies enabled. Windows, macOS and Linux support both x64 and ARM64.
@@ -185,6 +195,7 @@ Press `↑` to read conversation history. Select a command and press `Enter`. Us
 | Inspect the queue or changes | `fastctx conversation queue codex-72bc@builder --json` · `fastctx conversation files codex-72bc@builder` |
 | Read the plan and its version | `fastctx plan read codex-72bc@builder --json` |
 | Search memories | `fastctx memory search bookmarks` |
+| [Move one Workbench login between Linux computers](docs/migrate-login.md) | `fastctx migrate-login move --help` |
 | Save a diagnostic report | `fastctx doctor report --out report.json` |
 
 Substitute your own machine names, IDs and paths. If delivery is uncertain, check the conversation first. To retry, keep the same computer, message and file order and use the `--request-id` from the warning.

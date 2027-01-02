@@ -12,7 +12,7 @@ use crate::Shell;
 /// account `account_name`, its super administrator.
 #[fastctx_gui_command::command]
 pub(crate) async fn hub_move(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub_name: Option<String>,
     account_name: String,
     request: HubMoveRequest,
@@ -27,9 +27,9 @@ pub(crate) async fn hub_move(
 /// runs `hub arrive`, as a person would at a terminal.
 #[cfg(desktop)]
 #[fastctx_gui_command::command]
-pub(crate) async fn arrive_hub(shell: tauri::State<'_, Shell>) -> Result<(), String> {
+pub(crate) async fn arrive_hub(shell: crate::port::State<'_, Shell>) -> Result<(), String> {
     let program = shell.connection.local_program()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::port::async_runtime::spawn_blocking(move || {
         let mut command = std::process::Command::new(program);
         command
             .args(["hub", "arrive"])

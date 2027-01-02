@@ -5,6 +5,7 @@
 // automatic updates on, bringing it here at once and installing it once
 // nothing here is under way.
 
+import { inEditor } from "../world/editor";
 import { followState, UPDATE, type Following } from "../world/topics";
 import { signal, type Signal } from "./signals";
 import { compareVersions, majorOf, type FailureReason, type Fetching, type Manifest, type UpdateSeam, type UpdateSettings, type UpdateStage, type UpdateState } from "../world/updates";
@@ -220,6 +221,8 @@ export class Updates {
    *  itself, a release never passes the hubs' major version; one asked
    *  from elsewhere is taken as an automatic update is. */
   private refresh(): void {
+    // VS Code updates the extension. Never drive another application’s updater.
+    if (inEditor()) return;
     const state = this.state.peek();
     const offered = state ? this.offerOf(state) : null;
     this.offered.set(offered);

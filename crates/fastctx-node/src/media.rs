@@ -90,7 +90,11 @@ pub(crate) async fn read(
                 fastctx_net::storage::files::locate(&link, &mut receipt).await?;
                 hub = Some(link.hub_name());
             }
-            let machine = Written { name: receipt.owner.machine.clone(), hub };
+            let machine = if hub.is_some() {
+                Written { name: receipt.owner.machine.clone(), hub }
+            } else {
+                crate::relocation::attachments::holder(node, &acting, &receipt.owner).await?
+            };
             (machine, Input::Upload { receipt: Box::new(receipt) })
         }
     };

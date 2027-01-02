@@ -244,7 +244,7 @@ async fn receive_here_locked(
         return crate::lifecycle::refused::reject(node, to, &delivery.id, error).await;
     }
 
-    let working = matches!(owed, Owed::Working);
+    let working = matches!(owed, Owed::Working) && !delivery.notice.owes_no_answer();
     let readers = match owed {
         Owed::Speaker(address) => vec![address],
         Owed::Working => Vec::new(),
@@ -935,24 +935,32 @@ async fn submit_thread(
                 output: told::told(&only.delivery.notice, Some(&node.machine())),
             }
         }
-        batch if batch.iter().any(|kept| matches!(kept.delivery.notice, Notice::Attached { .. })) => Input::Messages(
-            batch
-                .iter()
-                .map(|kept| {
-                    let images = match &kept.delivery.notice {
-                        Notice::Attached { message, .. } => message
-                            .attachments
-                            .iter()
-                            .filter(|attachment| attachment.is_image() && node.is_me(&attachment.owner.machine))
-                            .map(|attachment| attachment.path.clone())
-                            .collect(),
-                        _ => Vec::new(),
-                    };
-                    let text = told::told(&kept.delivery.notice, Some(&node.machine()));
-                    fastctx_hosts::codex::InputMessage { text, images }
-                })
-                .collect(),
-        ),
+        batch if batch.iter().any(|kept| matches!(kept.delivery.notice, Notice::Attached { .. })) => {
+            let mut messages = Vec::with_capacity(batch.len());
+            for kept in batch {
+                let mut images = Vec::new();
+                if let Notice::Attached { message, .. } = &kept.delivery.notice {
+                    for attachment in message.attachments.iter().filter(|file| file.is_image()) {
+                        if node.is_me(&attachment.owner.machine) {
+                            images.push(attachment.path.clone());
+                        } else if crate::relocation::attachments::held(node, &attachment.owner) {
+                            // Retain the immutable receipt in the ledger. A
+                            // relocated file's path is derived here, never
+                            // opened at its old absolute spelling.
+                            let (receiving, receipt) = (node.clone(), attachment.clone());
+                            let (current, _) = fastctx_platform::task::blocking(move || {
+                                crate::attachments::verified_original(&receiving, &receipt, &Default::default())
+                            })
+                            .await?;
+                            images.push(current);
+                        }
+                    }
+                }
+                let text = told::told(&kept.delivery.notice, Some(&node.machine()));
+                messages.push(fastctx_hosts::codex::InputMessage { text, images });
+            }
+            Input::Messages(messages)
+        }
         batch => {
             let here = node.machine();
             Input::Text(batch.iter().map(|kept| said(&kept.delivery.notice, &here)).collect::<Vec<_>>().join("\n\n"))
@@ -1126,7 +1134,7 @@ async fn bind_receipt(
     })
     .await
     .map_err(|error| Failure::new(error.to_string()))?;
-    let readers: Vec<Address> = handover.inputs.iter().flat_map(|input| input.readers.iter().cloned()).collect();
+    let readers: Vec<Address> = handover.inputs.iter().flat_map(Pending::reply_to).cloned().collect();
     if crate::delivery::terminal_header(directory, turn)
         .await
         .map_err(|error| Failure::new(error.to_string()))?

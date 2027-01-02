@@ -107,7 +107,6 @@
   font-variant-numeric: tabular-nums;
   text-align: end;
 }
-.cl-pixels:focus-within { outline: 1px solid var(--accent); outline-offset: -1px; }
 .cl-reset:disabled { color: var(--text-3); }
 .card-layout .sheet-go { margin-left: auto; }
 

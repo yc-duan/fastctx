@@ -329,6 +329,9 @@ pub enum RemoteCall {
     },
     /// What that machine's node keeps of its agents' logins.
     AgentLogins,
+    MigrateLogin {
+        request: Box<crate::login_migration::Command>,
+    },
     /// Scan that machine for its agents, or stop the searches of its
     /// chosen folders; only for the machine's owner.
     ScanAgents {
@@ -857,6 +860,7 @@ impl RemoteCall {
             | RemoteCall::Copies { .. }
             | RemoteCall::Homes { .. }
             | RemoteCall::ScanAgents { .. }
+            | RemoteCall::MigrateLogin { .. }
             | RemoteCall::AddAgentLogin { .. }
             | RemoteCall::AgentFolder { .. }
             | RemoteCall::SetAgentTitle { .. }
@@ -1021,6 +1025,7 @@ pub enum RemoteReply {
     AgentCalls(Box<crate::usage_calls::UsageCallsPage>),
     AgentChangePreview(Box<crate::logins::ChangePreview>),
     AgentLoginChanged(Box<crate::logins::LoginChange>),
+    LoginMigration(Box<crate::login_migration::Progress>),
     AgentSignIn(crate::sign_in::SignIn),
     FileRead {
         result: crate::file_read::FileReadResult,
@@ -1131,6 +1136,7 @@ impl RemoteCall {
             | Self::RiskPause { .. }
             | Self::RiskAuto { .. }
             | Self::SetIdleCompaction { .. }
+            | Self::MigrateLogin { .. }
             | Self::SignInAgentLogin { .. } => Some(Purpose::ExecutionControl),
             Self::AddAgentLogin { .. }
             | Self::AgentActivity { .. }
@@ -1233,7 +1239,7 @@ impl RemoteReply {
             Self::ShortOutput { .. } => Some(Purpose::AssetSync),
             Self::Media { .. } => Some(Purpose::Observation),
             Self::Storage { .. } => Some(Purpose::AssetSync),
-            Self::GoalReviewed { .. } => Some(Purpose::ExecutionControl),
+            Self::LoginMigration(_) | Self::GoalReviewed { .. } => Some(Purpose::ExecutionControl),
             Self::MemorySource { .. } => Some(Purpose::Observation),
             Self::Timeline { .. } | Self::Topics { .. } => Some(Purpose::Observation),
             Self::Checks(_) => Some(Purpose::Observation),

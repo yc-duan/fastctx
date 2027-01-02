@@ -28,24 +28,9 @@ struct Asked {
 /// taking the catalog writer. No lock or account condition is added here.
 fn check(hub: &Arc<Hub>, asked: &Asked) -> Result<String, String> {
     let origin = crate::origin::Origin { name: asked.from.clone(), key: asked.key };
-    let conversation = {
-        let store = hub.store();
-        let directory = &store.book.directory;
-        origin.check(directory)?;
-        if !(directory.logged_in(&asked.from, &asked.account)
-            || directory.same(&asked.from, &asked.conversation.machine)
-                && directory.may_act_for(&asked.account, &asked.from))
-        {
-            return Err(format!("{} is not logged in to the account {}", asked.from, asked.account));
-        }
-        let home = directory
-            .member(&asked.conversation.machine)
-            .filter(|member| member.is_machine())
-            .ok_or_else(|| format!("there is no machine named {} on the hub", asked.conversation.machine))?;
-        Address { machine: home.name.clone(), resident: asked.conversation.resident.clone() }
-    };
-    let ownership = super::ownership::resolve(hub, &asked.account, &conversation);
-    let conversation = ownership.as_ref().map_or(conversation, |owner| owner.address.clone());
+    origin.check(&hub.store().book.directory)?;
+    let (conversation, ownership) =
+        super::ownership::destination(hub, &asked.from, &asked.account, &asked.conversation)?;
     let account = ownership.as_ref().map_or(&asked.account, |owner| &owner.account);
     if ownership.is_none() && crate::afoot::owned_by(hub, &conversation, account) == Some(false) {
         return Err(format!(

@@ -17,6 +17,7 @@ export interface RunningNode {
   yielding: boolean;
   bridge: boolean;
   supervised: boolean;
+  window?: boolean;
 }
 export type RenewalPhase = "staged" | "preparing" | "waiting_for_idle" | "awaiting_administrator"
   | "awaiting_legacy_exit" | "updating_guardian" | "returning_to_service" | "complete" | "failed";

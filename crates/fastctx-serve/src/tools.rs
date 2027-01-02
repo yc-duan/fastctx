@@ -128,7 +128,7 @@ fn run_definition(writes_off: bool, woken: bool, codex: bool, machines: Option<&
     let writing = if writes_off { "" } else { RUN_WRITING };
     let held = if woken { RUN_COMMANDS_HELD } else { "" };
     let ends = if woken { RUN_ENDS_WOKEN } else { RUN_ENDS_ASKED };
-    let exec = if codex { RUN_EXEC } else { "" };
+    let exec = if codex { fastctx_hosts::codex::SCRIPT_OUTPUT } else { "" };
     let paths = run_paths(writes_off);
     let images = if codex && machines.is_some_and(|m| m.media) {
         "- Files on other machines are not local image paths. For image edits, show the references with fastctx view and image(block), then use the recent images in the conversation.\n"
@@ -182,19 +182,6 @@ const RUN_SHELL_REST: &str = "\
 - Use the machine's scratch directory for temporary files. Missing paths arrive with the first reply. Files persist across calls until the conversation is deleted.
 - Keep dependent commands in one script. Independent calls may run concurrently. Programs can return images via kitty or iTerm2.
 - `wait` limits how long the call waits, not the job's runtime. A longer job continues in the background. The reply lists its ID and output path. Set `wait` to 0 for immediate background execution.
-";
-
-/// Codex's Code Mode hands a nested call's whole answer to the script, but
-/// the model sees only what the script prints, cut at the script's
-/// `max_output_tokens` (10,000 by default, counted as UTF-8 bytes / 4). Only
-/// the script's first-line pragma raises it: no setting or tool definition
-/// can. 60,000 holds an answer of `window::BUDGET` units with what a script
-/// adds around it; what it prints is recorded under the global tool output
-/// limit that apply writes for the same budget (`world-view.md`). It leads
-/// the description: a model writing the script reads the tool from its top.
-const RUN_EXEC: &str = "\
-In Code Mode, begin every `exec` script with `// @exec: {\"max_output_tokens\": 60000}` on its own first line. Put other settings like `yield_time_ms` in that JSON. Only printed results are visible, up to this limit.
-
 ";
 
 const RUN_ENDS_WOKEN: &str = "\

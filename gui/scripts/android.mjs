@@ -65,7 +65,11 @@ let task = originalTask.replace(/fun assemble\(\) \{[\s\S]*?\n    fun runTauriCl
 task = task.replace(/val args = listOf\([^\n]*\);/, `val args = listOf("""${cli}""", "android", "android-studio-script");`);
 if (!task.includes(cli)) throw new Error("Tauri Android build task template changed");
 if (task !== originalTask) writeFileSync(taskFile, task);
-cpSync(path.join(gui, "src-tauri/android"), path.join(generated, "app/src/main"), { recursive: true });
+const main = path.join(generated, "app/src/main");
+cpSync(path.join(gui, "src-tauri/android"), main, { recursive: true });
+// A fresh init seeds the launcher with Tauri's artwork. Replace it on
+// every preparation, including when Gradle reuses an existing project.
+cpSync(path.join(gui, "src-tauri/icons/android"), path.join(main, "res"), { recursive: true });
 const gradle = path.join(generated, "app/build.gradle.kts");
 let build = readFileSync(gradle, "utf8");
 const dependency = '    implementation("com.journeyapps:zxing-android-embedded:4.3.0")';

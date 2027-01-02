@@ -19,6 +19,17 @@ use serde_json::Value;
 /// key the user's own environment sets is not seen; Claude Code's sessions
 /// would use it before any of these.
 pub fn identity(configured: Option<&OsStr>, secure: Option<&OsStr>) -> Fact<Identity> {
+    read_identity(configured, secure, true)
+}
+
+/// A move must not mistake the name left in the account cache for a
+/// portable sign-in. In particular, system keyring entries stay behind.
+#[cfg(target_os = "linux")]
+pub fn portable(configured: Option<&OsStr>, directory: &Path) -> Fact<Identity> {
+    read_identity(configured, Some(directory.as_os_str()), false)
+}
+
+fn read_identity(configured: Option<&OsStr>, secure: Option<&OsStr>, keyring: bool) -> Fact<Identity> {
     let home = match user_home() {
         Ok(home) => home,
         Err(error) => return Fact::failed(format!("finding the home directory: {error}")),
@@ -63,7 +74,7 @@ pub fn identity(configured: Option<&OsStr>, secure: Option<&OsStr>) -> Fact<Iden
     // Credentials the system's keyring keeps leave none in the file, and the
     // account stays in the state file until logging out takes both away.
     let kept_elsewhere = oauth.is_null() && account.is_object() && text(&state["primaryApiKey"]).is_none();
-    if (inference && text(&oauth["accessToken"]).is_some()) || kept_elsewhere {
+    if (inference && text(&oauth["accessToken"]).is_some()) || (keyring && kept_elsewhere) {
         return Fact::known(Identity {
             logged_in: true,
             method: Some("claude.ai".to_owned()),

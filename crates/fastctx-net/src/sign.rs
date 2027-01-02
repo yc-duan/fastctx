@@ -58,6 +58,21 @@ pub enum Domain {
     /// A device letting a stream it orders go to another machine (sync v2
     /// design §28.10).
     AssetRelease,
+    /// A stopped login's transfer to a particular device.
+    LoginTransfer,
+    /// The destination's terminal decision for that exact transfer.
+    LoginReceipt,
+    /// An existing conversation, moving under one approved login ticket.
+    LoginResidence,
+    /// Mutual authentication of a single TLS connection carrying a sealed login.
+    LoginCourier,
+    /// Local maintenance across a service restart, not a network credential.
+    LoginIntent,
+    /// Former locations of one installed conversation on this device.
+    LoginArrival,
+    /// The two ends of a device-held stream agree on its complete prefix.
+    StreamDeparture,
+    StreamArrival,
     /// A machine's word, to itself, on an entry of a project's ledger it
     /// took from the hub's projection for the account it reads the project
     /// as (design §28.58): what it keeps of it is checked as a ledger it
@@ -80,6 +95,14 @@ impl Domain {
             Domain::AssetHub => "fastctx-asset/hub/v1",
             Domain::ShareCleared => "fastctx-share/cleared/v1",
             Domain::AssetRelease => "fastctx-asset/release/v1",
+            Domain::LoginTransfer => "fastctx-login/transfer/v1",
+            Domain::LoginReceipt => "fastctx-login/receipt/v1",
+            Domain::LoginResidence => "fastctx-login/residence/v1",
+            Domain::LoginCourier => "fastctx-login/courier/v1",
+            Domain::LoginIntent => "fastctx-login/intent/v1",
+            Domain::LoginArrival => "fastctx-login/arrival/v1",
+            Domain::StreamDeparture => "fastctx-asset/departure/v1",
+            Domain::StreamArrival => "fastctx-asset/arrival/v1",
             Domain::LedgerKept => "fastctx-ledger/kept/v1",
         }
     }

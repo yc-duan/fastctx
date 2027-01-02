@@ -144,6 +144,9 @@ pub fn pending(record: &Record) -> bool {
 /// The record of a move not settled, if any; a record that cannot be read
 /// counts as one.
 pub fn unsettled(world: &Path) -> Option<String> {
+    if fastctx_platform::disk::exists(world.join("login-transfer.pending")).unwrap_or(true) {
+        return Some("a cross-machine login transfer needs attention; run fastctx migrate-login status".into());
+    }
     match records(world) {
         Ok(records) => records.into_iter().find(|(_, record)| !record.phase.settled()).map(|(path, record)| {
             format!(

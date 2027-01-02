@@ -4,7 +4,6 @@ import argparse
 import base64
 import hashlib
 import json
-import os
 import re
 import subprocess
 import tarfile
@@ -14,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from package import LEGAL, NPM_BETA, ROOT, TARGETS, VERSION, npm_readme
+from package import LEGAL, NPM_BETA, ROOT, TARGETS, VERSION, npm_readme, require_release_tag
 
 REGISTRY = 'https://registry.npmjs.org'
 ROOTS = ('codex-fastctx', 'fastctx')
@@ -156,16 +155,19 @@ def pending(ready):
 
 
 def publish(ready):
-    if os.environ.get('GITHUB_REF') != f'refs/tags/v{VERSION}':
-        raise ValueError('npm publication requires the matching version tag')
+    require_release_tag()
     tag = publication_tag()
-    for name, latest in pending(ready).items():
+    # Check the newest platform grant on the first upload. No launcher
+    # should reference a package that has not become visible.
+    todo = pending(ready)
+    for name in sorted(todo, key=lambda name: (name in ROOTS, name != '@fastctx/linux-arm64')):
+        latest = todo[name]
         path, digest = ready[name]
         subprocess.run(['npm', 'publish', str(path.resolve()), '--registry', REGISTRY,
                         '--access', 'public', '--tag', tag, '--ignore-scripts'], check=True)
         # npm can accept an upload minutes before the public registry serves it.
         # Retry only the read before either launcher can depend on this version.
-        for attempt in range(25):
+        for attempt in range(48):
             if attempt:
                 time.sleep(min(2 * attempt, 15))
             visible, after = check(name, digest, tag)

@@ -196,6 +196,11 @@ async fn run(
     mut consumed: watch::Receiver<Option<u64>>,
     incoming: mpsc::Receiver<documents::Incoming>,
 ) -> Result<(), Failure> {
+    if matches!(peer, Peer::Command { resident: None, session: None })
+        && let Some(at) = &mut request.machine
+    {
+        *at = crate::relocation::destination(node, &fastctx_types::access::Acting::Here, &request.resident, at).await?;
+    }
     let acting = crate::around::acting_of(node, &watcher(node, peer, &request)?);
     let held = request.held.take();
     // Building a cold history on disk can take longer than opening the

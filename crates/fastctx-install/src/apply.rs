@@ -45,6 +45,8 @@ mod refresh;
 mod settle;
 mod state;
 mod tools;
+#[cfg(target_os = "linux")]
+pub mod transfer;
 mod withdrawn;
 pub use agents::{
     agent_apply_expecting, agent_connected, agent_fingerprint, agent_integrations, agent_preview, agent_refresh,

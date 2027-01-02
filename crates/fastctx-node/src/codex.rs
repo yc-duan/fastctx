@@ -534,6 +534,34 @@ async fn refresh_spec_as(node: &Arc<Node>, id: &ResidentId, settled: bool) -> Re
     Ok(())
 }
 
+/// Startup skips archived residents and cannot prepare a borrowed thread
+/// before its opener uses the receiving machine. Rebuild the launch settings
+/// on the first authorized action, without opening or replacing the thread.
+/// The caller holds the resident gate and has settled its account view.
+pub(crate) async fn ensure_adopted(
+    node: &Arc<Node>,
+    about: &fastctx_types::residents::About,
+    host: &fastctx_hosts::codex::CodexHost,
+    thread: &str,
+) -> Result<(), fastctx_types::ipc::Failure> {
+    if host.holds(thread) {
+        return Ok(());
+    }
+    if !about.world_managed() || about.session.as_deref() != Some(thread) {
+        return Err(fastctx_types::ipc::Failure::not_run("this thread is not held by this workbench"));
+    }
+    node.residents.active(&about.id)?;
+    if about.native_resumed {
+        host.adopt(thread, native::spec(node, about));
+    } else {
+        refresh_spec_settled(node, &about.id).await?;
+    }
+    if !host.holds(thread) {
+        return Err(fastctx_types::ipc::Failure::not_run("the workbench login changed during thread preparation"));
+    }
+    Ok(())
+}
+
 /// The resident `id` is the thread `thread` now: what was reported of the
 /// thread before goes to it, in order, before anything reported after.
 pub async fn claim(node: &Arc<Node>, thread: &str, _id: &ResidentId) {

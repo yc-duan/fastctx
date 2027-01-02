@@ -28,8 +28,14 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
   const token = tokens[index];
   const path = filePathOf(token.attrGet("href") ?? "");
   if (path) {
+    const target = /(?:#L(\d+)(?:-L?(\d+))?|\.[^\\/:.]+:(\d+)(?::(\d+))?)$/.exec(token.attrGet("href") ?? "");
     token.attrSet("href", "#");
     token.attrSet("data-file", path);
+    if (target) {
+      token.attrSet("data-file-line", target[1] ?? target[3]!);
+      if (target[2]) token.attrSet("data-file-last", target[2]);
+      if (target[4]) token.attrSet("data-file-column", target[4]);
+    }
   } else {
     token.attrSet("target", "_blank");
     token.attrSet("rel", "noreferrer noopener");

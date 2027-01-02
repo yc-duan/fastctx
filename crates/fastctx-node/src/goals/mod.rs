@@ -91,7 +91,9 @@ impl Services {
 
 pub(crate) fn same(node: &Node, first: &Address, second: &Address) -> bool {
     first.resident == second.resident
-        && (first.machine == second.machine || node.names().names_of(&first.machine).contains(&second.machine))
+        && (first.machine == second.machine
+            || node.names().names_of(&first.machine).contains(&second.machine)
+            || (crate::relocation::here(node, first) && crate::relocation::here(node, second)))
 }
 
 pub(crate) fn start(node: &Arc<Node>) {

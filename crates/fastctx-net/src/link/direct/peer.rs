@@ -151,6 +151,10 @@ impl PeerConn {
         *self.ms.lock()
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.closed.borrow().is_none()
+    }
+
     /// Ends the link, saying why.
     pub fn close(&self, reason: String) {
         self.closed.send_if_modified(|closed| {
@@ -319,8 +323,10 @@ pub(super) async fn keep(
         let started = Instant::now();
         let why = match dial(&inner, &peer, &at).await {
             Ok((conn, socket, frames, address, route)) => {
+                if !inner.direct_up(&conn, Some(&needed)) {
+                    return;
+                }
                 inner.node.log(format!("a direct link with {peer} is up, to {address} {route}"));
-                inner.direct_up(&conn);
                 let mut down = Down::new(&inner, &conn);
                 let (reason, moved) = serve(inner.clone(), conn.clone(), socket, frames, Some(&mut network)).await;
                 down.reason = reason.clone();
@@ -405,7 +411,7 @@ pub(super) async fn taken(
 ) {
     let (conn, frames) = PeerConn::new(name.clone(), key, false, Vec::new(), cancels);
     inner.node.log(format!("a direct link from {name} came in from {from}"));
-    inner.direct_up(&conn);
+    inner.direct_up(&conn, None);
     let mut down = Down::new(&inner, &conn);
     // The machine that dialled keeps the link and dials again, so a change
     // in this machine's network does not end it here; its silence does.
@@ -440,8 +446,16 @@ impl Drop for Down<'_> {
 }
 
 impl Inner {
-    fn direct_up(&self, conn: &Arc<PeerConn>) {
+    fn direct_up(&self, conn: &Arc<PeerConn>, dialer: Option<&Arc<tokio::sync::Notify>>) -> bool {
         let older = {
+            // Cancellation can race the last poll of a handshake. Only the
+            // current keeper can publish a dialed connection for this peer.
+            let keepers = dialer.map(|_| self.direct.keepers.lock());
+            if let (Some(keepers), Some(dialer)) = (&keepers, dialer)
+                && keepers.get(&conn.name).is_none_or(|keeper| !Arc::ptr_eq(&keeper.needed, dialer))
+            {
+                return false;
+            }
             let mut links = self.direct.links.lock();
             let ends = links.entry(conn.name.clone()).or_default();
             let end = if conn.dialed { &mut ends.dialed } else { &mut ends.taken };
@@ -457,6 +471,7 @@ impl Inner {
         if let Some(member) = self.view().member(&conn.name).filter(|member| member.name != conn.name) {
             conn.close(format!("{} is named {} now", conn.name, member.name));
         }
+        true
     }
 
     fn direct_down(&self, conn: &Arc<PeerConn>, reason: &str) {

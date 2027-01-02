@@ -1,5 +1,82 @@
 [
   {
+    "type": "crates/fastctx-net/src/wire.rs::Question",
+    "variant": "LocateInherited",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Told",
+    "variant": "InheritedAt",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "MigrateLogin",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Reply",
+    "variant": "LoginMigration",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteCall",
+    "variant": "MigrateLogin",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/remote.rs::RemoteReply",
+    "variant": "LoginMigration",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-types/src/remote.rs"
+  },
+  {
+    "type": "crates/fastctx-types/src/calls.rs::Call",
+    "variant": "AcceptLogin",
+    "purpose": "ExecutionControl",
+    "capability": "node_ipc",
+    "mapping": "crates/fastctx-types/src/calls.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Question",
+    "variant": "ReceiveResident",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Question",
+    "variant": "ResumeResident",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Question",
+    "variant": "CheckLogin",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
+    "type": "crates/fastctx-net/src/wire.rs::Question",
+    "variant": "TransferLogin",
+    "purpose": "ExecutionControl",
+    "capability": "login_transfer",
+    "mapping": "crates/fastctx-net/src/wire.rs"
+  },
+  {
     "type": "crates/fastctx-types/src/sync/transfer.rs::Message",
     "variant": "Acknowledge",
     "purpose": "AssetSync",

@@ -23,7 +23,7 @@ fn agent(name: String) -> Result<fastctx_types::AgentName, String> {
 /// agents' logins; nothing is started to read it.
 #[fastctx_gui_command::command]
 pub(crate) async fn agent_logins(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: Option<String>,
     at_once: Option<bool>,
 ) -> Result<WorldLogins, String> {
@@ -39,7 +39,7 @@ pub(crate) async fn agent_logins(
 /// searches.
 #[fastctx_gui_command::command]
 pub(crate) async fn scan_agents(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     stop: bool,
 ) -> Result<MachineLogins, String> {
@@ -49,7 +49,7 @@ pub(crate) async fn scan_agents(
 /// Takes up a directory on a machine as a candidate login.
 #[fastctx_gui_command::command]
 pub(crate) async fn add_agent_login(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -65,7 +65,7 @@ pub(crate) async fn add_agent_login(
 /// searches it.
 #[fastctx_gui_command::command]
 pub(crate) async fn agent_folder(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     dir: PathBuf,
     change: FolderChange,
@@ -77,7 +77,7 @@ pub(crate) async fn agent_folder(
 /// change; with `take_back`, rewriting what the user changed of them too.
 #[fastctx_gui_command::command]
 pub(crate) async fn preview_agent_change(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -105,7 +105,7 @@ pub(crate) async fn preview_agent_change(
 #[fastctx_gui_command::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn change_agent_login(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -135,7 +135,7 @@ pub(crate) async fn change_agent_login(
 /// draw, which a page of a release before does not ask for.
 #[fastctx_gui_command::command]
 pub(crate) async fn agent_usage(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -152,7 +152,7 @@ pub(crate) async fn agent_usage(
 /// Request records as this caller may see them.
 #[fastctx_gui_command::command]
 pub(crate) async fn agent_calls(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -164,7 +164,7 @@ pub(crate) async fn agent_calls(
 /// One bounded part, subject to the same permissions as the visible table.
 #[fastctx_gui_command::command]
 pub(crate) async fn agent_calls_csv(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -178,7 +178,7 @@ pub(crate) async fn agent_calls_csv(
 /// Reads a login's limits afresh on its machine.
 #[fastctx_gui_command::command]
 pub(crate) async fn read_agent_limits(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -194,7 +194,7 @@ pub(crate) async fn read_agent_limits(
 /// machine (`fastctx_types::sign_in`).
 #[fastctx_gui_command::command]
 pub(crate) async fn sign_in_agent_login(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -212,7 +212,7 @@ pub(crate) async fn sign_in_agent_login(
 /// figure may stand from it, in percent either way.
 #[fastctx_gui_command::command]
 pub(crate) async fn set_agent_week(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -232,7 +232,7 @@ pub(crate) async fn set_agent_week(
 #[fastctx_gui_command::command]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reset_agent_usage(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -252,7 +252,7 @@ pub(crate) async fn reset_agent_usage(
 /// Changes the models a Claude Code login offers, for everyone who uses it.
 #[fastctx_gui_command::command]
 pub(crate) async fn change_agent_models(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -269,7 +269,7 @@ pub(crate) async fn change_agent_models(
 /// asking alone.
 #[fastctx_gui_command::command]
 pub(crate) async fn set_idle_compaction(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -285,7 +285,7 @@ pub(crate) async fn set_idle_compaction(
 /// Turns naming new Codex conversations in a login on or off.
 #[fastctx_gui_command::command]
 pub(crate) async fn set_agent_title(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,

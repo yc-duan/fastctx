@@ -44,6 +44,7 @@ mod letters;
 mod owned_plans;
 mod owned_records;
 mod posting;
+pub mod residence;
 mod topic_history;
 mod view_index;
 pub use posting::{Posted, Posting};
@@ -97,6 +98,7 @@ pub use afoot::Elsewhere;
 pub use asset_lines::{AssetLine, Given, LINES_AT_ONCE, PutAsked};
 pub use assets::{Incoming, Outgoing};
 pub use direct::DataWay;
+pub(crate) use direct::Demand;
 pub use ledger::{Page, PageItem};
 use state::{Counter, LettersFile};
 pub use state::{Membership, NetDir};
@@ -838,6 +840,11 @@ impl Link {
         self.inner.direct.seen()
     }
 
+    /// Hold a phone's demand across a file's routing checks and transfer.
+    pub(crate) fn file_demand(&self, peer: &MachineName) -> Option<Demand> {
+        self.inner.demand(peer)
+    }
+
     /// Whether this machine listens for direct connections now, and why not
     /// when it should; `None` when it does not allow them.
     pub fn listening(&self) -> Option<Result<(), String>> {
@@ -894,6 +901,21 @@ impl Link {
     /// The hub's short name, as the hub last said it.
     pub fn hub_name(&self) -> fastctx_types::HubName {
         self.inner.view().hub_name.clone()
+    }
+
+    /// An offline maintenance step follows this read immediately. Do not
+    /// use the coalesced disk cache from before a recent grant change.
+    #[cfg(target_os = "linux")]
+    pub async fn checkpoint_view(&self) -> Result<(), String> {
+        self.refresh().await?;
+        let inner = self.inner.clone();
+        fastctx_platform::task::blocking(move || {
+            if inner.connection().is_none_or(|c| inner.view_synced.load(Ordering::Acquire) != c.generation) {
+                return Err("the directory connection changed".to_string());
+            }
+            state::write(&inner.dir.view(), &*inner.view()).map_err(|e| e.to_string())
+        })
+        .await
     }
 
     /// Asks the hub for this machine's view again.
@@ -1049,6 +1071,50 @@ impl Link {
     /// most `wire::MAX_CONTROL_FRAME`.
     pub fn letter_size(&self, to: &MachineName, account: &AccountName, letter: &Letter) -> usize {
         self.inner.letter_size(to, account, letter)
+    }
+
+    pub async fn receive_resident(
+        &self,
+        offer: Signed,
+        appointment: Signed,
+        streams: Vec<(String, fastctx_types::assets::Release)>,
+    ) -> Result<(), String> {
+        if !self.view_current() || !self.view().login_transfer {
+            return Err("login handoff requires an updated hub".into());
+        }
+        let question =
+            Question::ReceiveResident { offer: Box::new(offer), appointment: Box::new(appointment), streams };
+        match self.inner.ask(question).await? {
+            Told::Done => Ok(()),
+            _ => Err("unexpected response to a conversation handoff".into()),
+        }
+    }
+
+    /// A read-only pre-installation check against live account generations,
+    /// guest residence and grant policy. No login files go through this call.
+    pub async fn check_login(&self, offer: Signed, home: std::path::PathBuf, rooms: Vec<Signed>) -> Result<(), String> {
+        if !self.view_current() || !self.view().login_transfer {
+            return Err("connect to a hub that supports login transfers first".into());
+        }
+        match self.inner.ask(Question::CheckLogin { offer: Box::new(offer), home, rooms }).await? {
+            Told::Done => Ok(()),
+            _ => Err("the hub did not confirm the proposed handoff".into()),
+        }
+    }
+
+    /// Move only the grants named by the signed export. Read back the
+    /// directory even on retry: a previous answer may have been lost.
+    pub async fn transfer_login(&self, offer: Signed, home: std::path::PathBuf) -> Result<(), String> {
+        if !self.view_current() || !self.view().login_transfer {
+            return Err("connect to a hub that supports login transfers first".into());
+        }
+        match self.inner.ask(Question::TransferLogin { offer: Box::new(offer), home }).await? {
+            Told::Done => {
+                self.inner.refresh().await?;
+                Ok(())
+            }
+            _ => Err("the hub did not acknowledge the login transfer".into()),
+        }
     }
 
     /// Makes `change` as `account`, which must be logged in here, and takes

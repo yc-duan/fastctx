@@ -35,7 +35,7 @@ body {
    what stands on it is carried there as the sidebar slides over it
    (`carry.ts`). */
 @media (min-width: 761px) {
-  html:not(.on-desk) .shell {
+  html:not(.on-desk) .shell:not(.with-drawer) {
     transition:
       grid-template-columns var(--glide) var(--glide-easing),
       --grip-ink var(--hover) var(--ease);
@@ -45,22 +45,22 @@ body {
     transition: --grip-ink var(--hover) var(--ease);
   }
 
-  .shell > .sidebar-frame {
+  .shell:not(.with-drawer) > .sidebar-frame {
     z-index: 2;
     display: flex;
     justify-content: flex-end;
   }
 
-  .shell > .sidebar-frame > .sidebar {
+  .shell:not(.with-drawer) > .sidebar-frame > .sidebar {
     flex: none;
   }
 
-  html.on-desk .shell > .sidebar-frame {
+  html.on-desk .shell:not(.with-drawer) > .sidebar-frame {
     width: var(--sidebar);
     transition: translate var(--glide) var(--glide-easing);
   }
 
-  html.on-desk .shell.folded > .sidebar-frame {
+  html.on-desk .shell.folded:not(.with-drawer) > .sidebar-frame {
     translate: -100% 0;
   }
 
@@ -108,10 +108,8 @@ body {
   --grip-ink: 1;
 }
 
-@media (max-width: 760px) {
-  .shell-grip {
-    display: none;
-  }
+.shell.with-drawer > .shell-grip {
+  display: none;
 }
 
 /* While a line is dragged, the pointer is the line's wherever it goes, and
@@ -951,58 +949,53 @@ html.gripping-y * {
   height: var(--safe-bottom);
 }
 
-@media (max-width: 760px) {
-  .shell,
-  .shell.folded {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* One layout for a narrow window and a workbench hosted in a side bar. */
+.shell.with-drawer {
+  grid-template-columns: minmax(0, 1fr);
+}
 
-  .sidebar-frame {
-    position: fixed;
-    z-index: 20;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(88vw, 344px);
-    --slide: -102%;
-    translate: var(--slide) var(--lift);
-    transition: --slide var(--fold) var(--fold-easing);
-    box-shadow: var(--shadow-pop);
-  }
+.shell.with-drawer > .sidebar-frame {
+  position: fixed;
+  z-index: 20;
+  inset: 0 auto 0 0;
+  width: min(88vw, 344px);
+  --slide: -102%;
+  translate: var(--slide) var(--lift);
+  transition: --slide var(--fold) var(--fold-easing);
+  box-shadow: var(--shadow-pop);
+}
 
-  .sidebar-frame::after {
-    display: none;
-  }
+.shell.with-drawer > .sidebar-frame::after {
+  display: none;
+}
 
-  .shell.drawer-open .sidebar-frame {
-    --slide: 0%;
-  }
+.shell.with-drawer.drawer-open > .sidebar-frame {
+  --slide: 0%;
+}
 
-  .sidebar {
-    width: 100%;
-  }
+.shell.with-drawer .sidebar {
+  width: 100%;
+}
 
-  .scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 19;
-    background: var(--scrim);
-    --shown: 0;
+.shell.with-drawer > .scrim {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  background: var(--scrim);
+  --shown: 0;
   opacity: var(--shown);
-    pointer-events: none;
-    transition: --shown var(--fold) var(--ease);
-  }
+  pointer-events: none;
+  transition: --shown var(--fold) var(--ease);
+}
 
-  .shell.drawer-open .scrim {
-    --shown: 1;
-    pointer-events: auto;
-  }
+.shell.with-drawer.drawer-open > .scrim {
+  --shown: 1;
+  pointer-events: auto;
+}
 
-  .menu-button {
-    display: grid;
-  }
-
+.shell.with-drawer .menu-button {
+  display: grid;
 }
 
 :root[data-reduced] .mark.mark-busy,

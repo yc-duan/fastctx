@@ -657,10 +657,9 @@
   color: var(--accent);
 }
 
-/* A conversation that could not begin: said under its first words, in the
-   colour of what went wrong, with the reason as it was given beneath, to be
-   read and copied. */
-.start-failed {
+/* Explain a failed start or turn in place. Keep the original diagnostic
+   available to read and copy, even in a narrow side bar. */
+.turn-problem {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-m);
   color: var(--text);
@@ -675,25 +674,26 @@
   color: var(--text-2);
 }
 
-.start-failed-said {
+.turn-problem-said {
   margin: 0;
+  text-wrap: balance;
   font-family: var(--font-emphasis);
   color: var(--wrong);
 }
 
-.start-failed-why,
-.start-failed details {
+.turn-problem-why,
+.turn-problem details {
   margin: var(--space-1) 0 0;
 }
 
-.start-failed summary {
+.turn-problem summary {
   width: fit-content;
   padding: var(--space-1) 0;
   color: var(--text-2);
   cursor: pointer;
 }
 
-.start-failed details p {
+.turn-problem details p {
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
 }
@@ -760,7 +760,7 @@
 }
 
 /* After what says how the turn ended, a little apart from it. */
-.block-ended > :is(.note, .turn-interrupted) + .turn-changed {
+.block-ended > :is(.note, .turn-interrupted, .turn-problem) + .turn-changed {
   margin-top: var(--space-3);
 }
 

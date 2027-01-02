@@ -6,11 +6,36 @@ use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
+use crate::port::ipc::Channel;
 use fastctx_client::World;
 use fastctx_types::attachments::{Attachment, UploadFile, UploadTarget};
 use sha2::{Digest, Sha256};
-use tauri::ipc::Channel;
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
+
+/// Only automatic file attempts are bounded. The user can still resume
+/// with the same operation; an uncertain receipt is not a new attachment.
+#[derive(Default)]
+pub(crate) struct Retries {
+    failures: u8,
+    backoff: fastctx_client::Again,
+}
+
+impl Retries {
+    pub(crate) async fn pause(
+        &mut self,
+        world: &World,
+        node: Option<&Written>,
+        reason: String,
+    ) -> Result<(), crate::NotSaid> {
+        self.failures += 1;
+        if self.failures >= 4 {
+            return Err(refused(format!("upload not confirmed after retries: {reason}")));
+        }
+        self.backoff.broke(reason);
+        self.backoff.pause(world, node).await;
+        Ok(())
+    }
+}
 
 /// Uploads the file at `path` on this computer; `sent` hears how many of
 /// its bytes have gone so far.
@@ -25,7 +50,7 @@ pub async fn from_path(
         path.file_name().map(|name| name.to_string_lossy().into_owned()).ok_or("an attachment has no file name")?;
     let (size, sha256) = digest(path).await.map_err(|error| format!("{}: {error}", path.display()))?;
     let upload = UploadFile { media_type: media_type_of(&name).to_string(), name, size, sha256 };
-    let mut again = fastctx_client::Again::default();
+    let mut again = Retries::default();
     loop {
         let file = tokio::fs::File::open(path).await.map_err(|error| format!("{}: {error}", path.display()))?;
         match world
@@ -34,8 +59,7 @@ pub async fn from_path(
         {
             Ok(attachment) => return Ok(attachment),
             Err(error) if matches!(target, UploadTarget::Sent { .. }) && World::unanswered(&error) => {
-                again.broke(error.to_string());
-                again.pause(world, node.as_ref()).await;
+                again.pause(world, node.as_ref(), error.to_string()).await.map_err(|failure| failure.message)?;
             }
             Err(error) => return Err(error.to_string()),
         }

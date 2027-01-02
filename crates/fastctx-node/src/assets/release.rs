@@ -202,6 +202,7 @@ fn package(
                 next,
                 head: head.to_vec().into(),
                 signature: signature.to_vec().into(),
+                accepted: None,
             },
             tail,
             objects,

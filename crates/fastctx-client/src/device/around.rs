@@ -122,6 +122,7 @@ impl Device {
         let logins = |session: &Session| -> Vec<AccountName> {
             session.link.view().me().map(|me| me.logins.iter().cloned().collect()).unwrap_or_default()
         };
+        reply.join_assignments();
         reply.mark_others(
             |account| {
                 sessions.iter().any(|session| {

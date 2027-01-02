@@ -169,9 +169,20 @@ fn pay_once<'a>(
                 .map(|account| fastctx_types::access::Acting::one(account.hub.clone(), account.account.clone()));
             let posting_account = account.as_ref().unwrap_or(&acting);
             let path = directory.outbox().join(format!("{}.json", answer.delivery.id));
+            // Keep the persisted addressee and delivery id. Resolve only
+            // the live route, before treating an old host as unreachable.
+            let destination = match crate::relocation::holder(node, posting_account, &answer.to).await {
+                Ok(machine) => machine,
+                Err(error) => {
+                    pending = true;
+                    let _ = crate::inbox::outgoing::retry(node, directory, &path, &error.message).await;
+                    continue;
+                }
+            };
+            let current =
+                fastctx_types::Address { machine: destination.name.clone(), resident: answer.to.resident.clone() };
             let impossible = {
-                let (asking, posting, to) =
-                    (node.clone(), posting_account.clone(), fastctx_types::access::Written::from(&answer.to.machine));
+                let (asking, posting, to) = (node.clone(), posting_account.clone(), destination.clone());
                 fastctx_platform::task::blocking(move || crate::obligations::impossible(&asking, &posting, &to)).await
             };
             match impossible {
@@ -189,10 +200,11 @@ fn pay_once<'a>(
                     continue;
                 }
             }
-            let landed = Box::pin(speech::tell(
+            let landed = Box::pin(speech::tell_at(
                 node,
-                account.as_ref().unwrap_or(&acting),
-                &answer.to,
+                posting_account,
+                &current,
+                &destination,
                 answer.delivery.id.clone(),
                 answer.delivery.notice.clone(),
                 owed,
@@ -227,7 +239,7 @@ fn pay_once<'a>(
                 let _ = crate::inbox::outgoing::retry(node, directory, &path, why).await;
             }
             if landed.is_err() || matches!(landed, Ok(fastctx_types::residents::Landed::Uncertain { .. })) {
-                if landed.is_err() && node.is_me(&answer.to.machine) && !node.residents.knows(&answer.to.resident) {
+                if landed.is_err() && node.is_here(&destination) && !node.residents.knows(&answer.to.resident) {
                     let about = node.world.conversation(&answer.to.resident).about();
                     match fastctx_platform::task::blocking(move || fastctx_platform::disk::exists(about)).await {
                         Ok(false) => {

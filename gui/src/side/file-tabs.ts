@@ -5,6 +5,7 @@
 // does the window its files' card stands in (`board/main.ts`), whose
 // reading is asked of the desk's window.
 
+import { nativeDocument, recordedChanges } from "../world/editor";
 import { split, type FileChange } from "../files/model";
 import { RecentFileViews } from "../files/recent";
 import { FileView, type FileLines, type ViewTab } from "../files/view";
@@ -62,6 +63,8 @@ export class FileTabs {
    *  does. False where there is no side to read it in. */
   open(machine: string, path: string, tab: ViewTab | null, outside?: (machine: string, path: string) => void): boolean {
     const { options } = this;
+    if (tab === "changes" && recordedChanges(machine, path, options.changes(machine, path))) return true;
+    if (nativeDocument({ kind: "file", machine, path })) return true;
     const side = options.side();
     if (!side || this.leaving) return false;
     const key = keyOf(machine, path);

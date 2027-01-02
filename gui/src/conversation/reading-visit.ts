@@ -1,3 +1,5 @@
+import { pageHidden } from "../world/visibility";
+
 // Scroll coordinates belong to the mounted DOM. Only a visible row is
 // reusable after the page leaves the desk or the WebView goes to sleep.
 export interface ReadingPlace { key: string; offset: number }
@@ -6,7 +8,7 @@ export class ReadingVisit {
   private pending = true;
   private parked = false;
   private covered = false;
-  private hidden = document.hidden;
+  private hidden = pageHidden();
   private closed = false;
   private queued = false;
   private saved: ReadingPlace | null = null;
@@ -17,6 +19,7 @@ export class ReadingVisit {
     private readonly draw: () => void,
   ) {
     document.addEventListener("visibilitychange", this.visibility);
+    document.addEventListener("fastctx-visibility", this.visibility);
     window.addEventListener("pagehide", this.hide);
     window.addEventListener("pageshow", this.visibility);
   }
@@ -27,7 +30,7 @@ export class ReadingVisit {
   };
 
   private visibility = (): void => {
-    this.hidden = document.hidden;
+    this.hidden = pageHidden();
     if (this.hidden) this.defer();
     else this.arrive();
   };
@@ -77,6 +80,7 @@ export class ReadingVisit {
   close(): void {
     this.closed = true;
     document.removeEventListener("visibilitychange", this.visibility);
+    document.removeEventListener("fastctx-visibility", this.visibility);
     window.removeEventListener("pageshow", this.visibility);
     window.removeEventListener("pagehide", this.hide);
   }

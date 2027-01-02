@@ -170,6 +170,17 @@ export class Desk implements Page {
     this.dropping();
   }
 
+  /** Returning to the conversation from an external command closes only
+   * an overlay, never a docked panel. */
+  uncover(): void {
+    this.frame.uncover();
+  }
+
+  /** The active pane is the recipient, including after a split or a fork. */
+  get recipient(): ConversationPage | null {
+    return this.away ? null : this.current()?.talk?.page ?? null;
+  }
+
   get title(): string {
     return this.current()?.talk?.title ?? "";
   }

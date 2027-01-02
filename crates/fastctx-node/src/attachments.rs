@@ -12,6 +12,7 @@ pub(crate) mod index;
 pub(crate) mod kept_here;
 pub(crate) mod lifetime;
 pub(crate) mod originals;
+mod receiving;
 mod references;
 mod registration;
 pub(crate) mod releases;
@@ -21,7 +22,6 @@ pub(crate) mod sent;
 pub(crate) mod transfers;
 pub(crate) use references::{Inherited, hand_previews, inherit_envelopes, preview};
 
-use fastctx_platform::sync::Mutex;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -290,31 +290,16 @@ async fn relay(
     }
     let resumes = composer.is_some() && resumes_there(node, &link, &machine, &account).await?;
     let size = file.size;
-    let source_error = Arc::new(Mutex::new(None));
-    let feeding_error = source_error.clone();
-    let feed: Feed = Box::new(move |stream| {
-        Box::pin(async move {
-            if let Err(reason) = forward(source, stream, size, resumes).await {
-                *feeding_error.lock() = Some(reason);
-            }
-            // Keep the destination's verified receipt or explicit failure authoritative.
-            Ok(())
-        })
-    });
+    let feed: Feed = Box::new(move |stream| Box::pin(forward(source, stream, size, resumes)));
     let upload = RemoteCall::Upload { target, file, composer, resumes };
     let answer = link.call_with_stream(&machine, &account, Purpose::Agents, upload, feed).await;
-    let result = match answer {
-        Ok(Ok(RemoteReply::Uploaded(attachment))) => return Ok(Uploaded { attachment, composer: None }),
-        Ok(Ok(RemoteReply::ComposerUploaded(result))) => {
-            return Ok(Uploaded { attachment: result.attachment, composer: Some(result.updated) });
+    match answer.map_err(fastctx_net::storage::upload_failure)? {
+        Ok(RemoteReply::Uploaded(attachment)) => Ok(Uploaded { attachment, composer: None }),
+        Ok(RemoteReply::ComposerUploaded(result)) => {
+            Ok(Uploaded { attachment: result.attachment, composer: Some(result.updated) })
         }
-        Ok(Ok(_)) => failure(format!("{machine} answered something other than an upload")),
-        Ok(Err(error)) => Failure { message: format!("on {machine}: {}", error.message), ..error },
-        Err(error) => broke(error),
-    };
-    match source_error.lock().take() {
-        Some(reason) => Err(Failure { message: format!("{}; source stream: {reason}", result.message), ..result }),
-        None => Err(result),
+        Ok(_) => Err(failure(format!("{machine} answered something other than an upload"))),
+        Err(error) => Err(Failure { message: format!("on {machine}: {}", error.message), ..error }),
     }
 }
 
@@ -341,7 +326,7 @@ async fn facts_of(
     machine: &MachineName,
     account: &fastctx_types::AccountName,
 ) -> Result<Option<fastctx_types::world::MachineFacts>, Failure> {
-    match crate::facts::declared(node, link, machine, account).await.map_err(broke)?? {
+    match crate::facts::declared(node, link, machine, account).await.map_err(fastctx_net::storage::upload_failure)?? {
         RemoteReply::Facts(facts) => Ok(Some(facts)),
         _ => Ok(None),
     }
@@ -557,7 +542,6 @@ pub async fn receive(
     }
     let place = using_target(node, &target).await.map(Arc::new);
     validate_file(&file)?;
-    let size = file.size;
     let (mut arriving, mut guard) = match arrival(node, from, &acting, target, file, composer.as_ref(), resumes).await?
     {
         Arrival::Ended(uploaded) => return Ok(uploaded),
@@ -565,27 +549,7 @@ pub async fn receive(
     };
     arriving.place = place;
     let result = async {
-        if resumes {
-            stream.say(&UploadStart { from: arriving.received }).await.map_err(broke)?;
-        }
-        let ((back, refused), taken) = stream
-            .take_writing(size - arriving.received, (arriving, None), |(arriving, refused), piece| {
-                arriving.write(piece).map_err(|error| {
-                    let message = error.message.clone();
-                    *refused = Some(error);
-                    message
-                })
-            })
-            .await
-            .map_err(failure)?;
-        arriving = back;
-        if let Err(why) = taken {
-            return Err(refused.unwrap_or_else(|| broke(why)));
-        }
-        let end: String = stream.hear_step("uploaded").await.map_err(broke)?;
-        if end != "uploaded" {
-            return Err(failure("the uploader did not end the file"));
-        }
+        let arriving = arriving.receive(&mut stream, resumes).await?;
         let uploaded = finish(arriving, guard.as_mut(), Some(stream.receipt_work())).await?;
         // The file is attached by now: a receipt that could not be said is a
         // broken connection, and the same operation asked again answers with
@@ -872,31 +836,11 @@ struct Arriving {
 }
 
 fn image_header_size(file: &UploadFile) -> u64 {
-    if file.media_type == "image/svg+xml" { 64 * 1024 } else { 16 }
+    fastctx_client::attachments::image::header_size(&file.media_type)
 }
 
 fn check_image(header: &[u8], media_type: &str) -> Result<(), Failure> {
-    let matches = if media_type == "image/svg+xml" {
-        let mut xml = quick_xml::Reader::from_reader(header);
-        loop {
-            match xml.read_event() {
-                Ok(quick_xml::events::Event::Start(tag) | quick_xml::events::Event::Empty(tag)) => {
-                    break tag.local_name().as_ref() == "svg";
-                }
-                Ok(
-                    quick_xml::events::Event::Decl(_)
-                    | quick_xml::events::Event::Comment(_)
-                    | quick_xml::events::Event::PI(_)
-                    | quick_xml::events::Event::DocType(_),
-                ) => {}
-                Ok(quick_xml::events::Event::Text(text)) if text.as_ref().chars().all(char::is_whitespace) => {}
-                _ => break false,
-            }
-        }
-    } else {
-        image::guess_format(header).is_ok_and(|format| format.to_mime_type() == media_type)
-    };
-    if !matches {
+    if !fastctx_client::attachments::image::matches(header, media_type) {
         return Err(failure("the attachment bytes do not match the declared image type"));
     }
     Ok(())
@@ -1070,7 +1014,7 @@ pub async fn resolve(node: &Arc<Node>, resident: &ResidentId, attachments: &[Att
     .map_err(failure)?
 }
 
-fn slot_name(attachment: &Attachment) -> Option<&str> {
+pub(crate) fn slot_name(attachment: &Attachment) -> Option<&str> {
     let name = Path::new(&attachment.path).parent()?.file_name()?.to_str()?;
     let id = attachment.id.as_str();
     (name == id || name.strip_prefix(id)?.strip_prefix('-')?.parse::<u32>().ok()? >= 2).then_some(name)
@@ -1087,7 +1031,7 @@ fn kept_here(node: &Node, resident: &ResidentId, attachment: &Attachment) -> Res
     if attachment.owner.resident != *resident {
         return Err(unknown());
     }
-    let placed = !node.is_me(&attachment.owner.machine);
+    let placed = !crate::relocation::attachments::held(node, &attachment.owner);
     // A work copy can occupy id-2 after an earlier copy changed. The path
     // supplies only a slot hint under this resident; stored equality below
     // still authenticates the whole receipt before any bytes are opened.

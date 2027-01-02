@@ -24,7 +24,11 @@ pub(crate) async fn fetch(node: &Arc<Node>, owner: &Address, acting: &Acting, id
         given(node, &owner.resident, &id).await?
     } else {
         let call = RemoteCall::GivenAttachment { resident: owner.resident.clone(), id: id.clone() };
-        match node.call(acting, &(&owner.machine).into(), Purpose::Agents, call).await.map_err(broke)?? {
+        match node
+            .call(acting, &(&owner.machine).into(), Purpose::Agents, call)
+            .await
+            .map_err(fastctx_net::storage::upload_failure)??
+        {
             RemoteReply::Uploaded(file) if file.id == id => file,
             _ => return Err(failure("the conversation did not return the requested attachment")),
         }

@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(target_os = "android"))]
 use std::path::Path;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(not(fastctx_editor), target_os = "linux"))]
 mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(all(not(fastctx_editor), target_os = "macos"))]
 mod macos;
-#[cfg(windows)]
+#[cfg(all(not(fastctx_editor), windows))]
 mod windows;
 
 #[derive(Serialize, Deserialize)]
@@ -20,8 +20,8 @@ pub enum Outcome {
 }
 
 pub async fn save(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
     path: String,
     suggested_name: String,
 ) -> Outcome {
@@ -32,8 +32,8 @@ pub async fn save(
 }
 
 async fn save_inner(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
     path: String,
     suggested_name: String,
 ) -> Result<Outcome, String> {
@@ -71,21 +71,21 @@ async fn save_inner(
 
 #[cfg(not(target_os = "android"))]
 pub(crate) async fn choose(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
     suggested_name: String,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    #[cfg(windows)]
+    #[cfg(all(not(fastctx_editor), windows))]
     let destination = {
         let _ = app;
         windows::choose(window, suggested_name).await?
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(all(not(fastctx_editor), target_os = "linux"))]
     let destination = {
         let _ = (app, window);
         linux::choose(suggested_name).await?
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(all(not(fastctx_editor), target_os = "macos"))]
     let destination = {
         let _ = window;
         macos::choose(app, suggested_name).await?
@@ -95,6 +95,10 @@ pub(crate) async fn choose(
         let _ = (app, window);
         return Err("save as is not supported on this platform".into());
     };
+    #[cfg(fastctx_editor)]
+    let destination = window.save(suggested_name).await?;
+    #[cfg(fastctx_editor)]
+    let _ = app;
     Ok(destination)
 }
 

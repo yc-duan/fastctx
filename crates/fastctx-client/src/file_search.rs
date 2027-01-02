@@ -54,7 +54,7 @@ impl World {
                 (searches.generation, searches.closed.subscribe())
             };
             let (reply, opened) = tokio::select! {
-                result = self.open_search(machine, scope.clone()) => result?,
+                result = self.open_search(machine.clone(), scope.clone()) => result?,
                 _ = closed.changed() => return Err(Error::Unexpected("the page owning this file search closed".into())),
             };
             let mut searches = self.searches.lock();
@@ -62,7 +62,7 @@ impl World {
                 return Err(Error::Unexpected("the page owning this file search closed".into()));
             }
             searches.held.insert(
-                (opened.machine.clone(), opened.search.clone()),
+                (machine.unwrap_or_else(|| opened.machine.clone()), opened.search.clone()),
                 Arc::new(Search {
                     scope,
                     closed: tokio::sync::watch::channel(false).0,
@@ -155,7 +155,7 @@ impl World {
             return Err(Error::Unexpected(format!("{reply:?}")));
         };
         let opened = Opened {
-            machine: selected.unwrap_or_else(|| reply.machine.clone().into()),
+            machine: Written { name: reply.machine.clone(), hub: selected.and_then(|at| at.hub) },
             search: search.clone(),
             _held: held,
         };

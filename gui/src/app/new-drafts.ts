@@ -130,8 +130,8 @@ export class NewDraft {
     this.sent = value;
   }
 
-  keep(value: string): void {
-    if (!this.retired) remember(TEXT + this.key, this.combine(value) || null);
+  keep(value: string): boolean {
+    return !this.retired && remember(TEXT + this.key, this.combine(value) || null);
   }
 
   finish(accepted: boolean, value: string): string {

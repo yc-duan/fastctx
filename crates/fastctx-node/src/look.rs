@@ -205,6 +205,7 @@ pub(crate) fn read_here(
         jobs.sort_by_key(|job| job.started_at);
         Ok(Some(Looked::Resident(Box::new(ResidentDetail {
             resident: ResidentNow {
+                former_hosts: None,
                 turn_queued: false,
                 team_goal: None,
                 opened_by: None,

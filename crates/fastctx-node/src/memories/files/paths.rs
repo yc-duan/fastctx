@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn owner_id(account: &AccountName, opened: Timestamp) -> String {
+pub(super) fn owner_id(account: &AccountName, opened: Timestamp) -> String {
     let digest = Sha256::digest(format!("{account}\n{}", opened.as_nanosecond()));
     format!("a-{:.24}", format!("{digest:x}"))
 }

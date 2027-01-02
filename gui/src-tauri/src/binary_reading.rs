@@ -3,11 +3,11 @@
 //! FileReadInfo, followed by that JSON and the file bytes. No base64 or
 //! second read is needed to keep the metadata and content together.
 
+use crate::port::ipc::Channel;
 use fastctx_client::World;
 use fastctx_client::file_read::Read;
 use fastctx_types::access::Written;
 use fastctx_types::file_read::{FileRange, ReadFileRequest};
-use tauri::ipc::Channel;
 
 use crate::held_reads::{ReadProgress, tell};
 
@@ -16,7 +16,7 @@ pub async fn read_binary(
     machine: Option<Written>,
     path: String,
     progress: Option<Channel<ReadProgress>>,
-) -> Result<tauri::ipc::Response, String> {
+) -> Result<crate::port::ipc::Response, String> {
     receive(world.read_file(machine, ReadFileRequest { path, range: FileRange::All }), progress, false).await
 }
 
@@ -24,22 +24,22 @@ pub async fn read_binary(
 /// Resolve the receipt at the source, just as when saving an original.
 #[fastctx_gui_command::command]
 pub(crate) async fn read_attachment_media(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     attachment: fastctx_types::attachments::AttachmentSource,
     read: Option<String>,
-    progress: Option<tauri::ipc::JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<tauri::ipc::Response, String> {
+    progress: Option<crate::port::ipc::JavaScriptChannelId>,
+    webview: crate::port::Webview,
+) -> Result<crate::port::ipc::Response, String> {
     let stream = shell.world().read_attachment(attachment);
     let reading = receive(stream, crate::held_reads::channel(&webview, progress), true);
     shell.held_reads.hold(read, reading).await.unwrap_or_else(|| Err(crate::held_reads::LET_GO.into()))
 }
 
-async fn receive(
+pub(crate) async fn receive(
     mut reading: fastctx_client::Reading,
     progress: Option<Channel<ReadProgress>>,
     media: bool,
-) -> Result<tauri::ipc::Response, String> {
+) -> Result<crate::port::ipc::Response, String> {
     tell(reading.progress(), progress);
     let mut bytes = Vec::new();
     let mut capacity = 0;
@@ -48,6 +48,9 @@ async fn receive(
             // The header, and room for all the file: again from the start
             // when the read starts over.
             Read::Opened(info) => {
+                if cfg!(fastctx_editor) && info.length > 64 << 20 {
+                    return Err("This file is too large to preview. Use Save As.".into());
+                }
                 if media
                     && (info.length > 64 * 1024 * 1024
                         || !info
@@ -80,5 +83,5 @@ async fn receive(
     if bytes.len() != capacity {
         return Err("The file's received length differs from its metadata".into());
     }
-    Ok(tauri::ipc::Response::new(bytes))
+    Ok(crate::port::ipc::Response::new(bytes))
 }

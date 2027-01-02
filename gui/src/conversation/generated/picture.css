@@ -1,0 +1,95 @@
+/* A print needs no surrounding card. Its caption sits on the same
+   baseline as other activity headings. */
+.made-result {
+  container-type: inline-size;
+  min-width: 0;
+  --expand: var(--expand-work);
+}
+.made-picture {
+  width: fit-content;
+  min-width: min(100%, 260px);
+  max-width: min(100%, 520px);
+  margin: 0;
+}
+.made-picture:not(:has(.made-open)) { width: 100%; }
+.made-picture figcaption, .made-working {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--text-2);
+}
+.made-picture .group-head { min-width: 0; width: auto; margin-right: auto; }
+.made-picture .group-time { white-space: nowrap; }
+.made-failed .group-title { color: var(--wrong); }
+.made-current {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-2);
+  min-height: var(--row-line);
+  font-size: var(--size-fine);
+}
+.made-current:hover, .pv-current:hover { color: var(--text-strong); text-decoration: underline; }
+.made-open {
+  display: block;
+  position: relative;
+  max-width: 100%;
+  border-radius: var(--radius-m);
+  overflow: hidden;
+  padding: 0;
+  margin-top: var(--space-1);
+  cursor: zoom-in;
+}
+.made-open img {
+  display: block;
+  max-width: 100%;
+  max-height: min(60dvh, 520px);
+  object-fit: contain;
+}
+.made-wait {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  font-size: var(--size-fine);
+  background: var(--fill);
+  width: min(100cqi, 360px);
+  height: min(62cqi, 226px);
+  padding: var(--space-3);
+}
+.made-open img:not([data-ready]), .made-open.visual-missed img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  visibility: hidden;
+}
+.made-open img:not([data-ready]) + .made-wait, .made-open.visual-missed .made-wait { display: flex; }
+.made-open.visual-missed { cursor: pointer; }
+.made-working { gap: var(--space-3); }
+.made-sketch { width: 72px; }
+@container (max-width: 280px) {
+  .made-picture:has(.made-current) .group-time { display: none; }
+  .made-picture figcaption { flex-wrap: wrap; }
+}
+@media (pointer: coarse) {
+  .made-current { min-height: 44px; }
+}
+:root:not([data-reduced]) .made-sketch .made-brush {
+  animation: made-paint var(--writing) var(--ease-in-out) infinite;
+}
+:root:not([data-reduced]) .made-sketch .made-stroke {
+  animation: made-line-drawn var(--writing) var(--ease-in-out) infinite;
+}
+@keyframes made-paint {
+  0%, 100% { translate: 0 0; }
+  28% { translate: -46px 18px; }
+  68% { translate: 6px 18px; }
+  82% { translate: 10px 4px; }
+}
+@keyframes made-line-drawn {
+  0%, 28% { clip-path: inset(0 88% 0 0); opacity: 1; }
+  68%, 82% { clip-path: inset(0); opacity: 1; }
+  100% { clip-path: inset(0); opacity: 0; }
+}

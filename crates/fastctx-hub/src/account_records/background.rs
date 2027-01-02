@@ -100,6 +100,7 @@ impl Access<'_> {
         super::memories::reader(directory, self.account, self.from)?;
         match kind {
             SETTINGS if matches!(key, "plan" | "goal") => {
+                let offer = body.get("login_handoff").cloned();
                 let mut settings: Settings = serde_json::from_value(body.take()).map_err(|e| e.to_string())?;
                 settings.runner.validate()?;
                 let before = self
@@ -110,7 +111,8 @@ impl Access<'_> {
                 if settings.on {
                     super::assignment::assign(self.hub, directory, self.account, &mut settings.runner)?;
                 } else {
-                    settings.runner = before.as_ref().ok_or("choose a workbench login first")?.runner.clone();
+                    let saved = &before.as_ref().ok_or("choose a workbench login first")?.runner;
+                    super::assignment::dormant(self, offer, saved, &mut settings.runner)?;
                 }
                 // A client changing only the login or the master switch
                 // must not silently start spending calls on artwork.

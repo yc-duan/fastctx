@@ -662,8 +662,9 @@ export class MachinesPage implements Page {
   /** Ctrl+F finds machines while the page is shown, the drawing, the list
    *  or the update view alike. */
   private readonly findKey = (event: KeyboardEvent) => {
-    if (!this.element.isConnected || this.findToggle.hidden || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || event.altKey) return;
+    if (event.defaultPrevented || !this.element.isConnected || this.findToggle.hidden || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || event.altKey || event.shiftKey) return;
     event.preventDefault();
+    event.stopPropagation();
     this.finder.show();
   };
 

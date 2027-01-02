@@ -75,6 +75,7 @@ pub mod timeline_copy;
 pub mod timeline_usage;
 mod topics;
 pub mod town;
+pub mod window;
 pub mod world;
 pub mod world_now;
 
@@ -373,9 +374,9 @@ impl Client {
         }
     }
 
-    /// The service can retire a temporary node after accepting a connection
-    /// but before answering Hello. Only retry introductions. No application
-    /// request has been sent yet.
+    /// Service handover and last-window exit can both retire a node after
+    /// accepting a connection but before answering Hello. Retry only the
+    /// introduction: no application request has been sent yet.
     async fn introduce(world: &WorldDir, peer: &Peer) -> Result<Self, ConnectError> {
         use std::io::ErrorKind;
         let started = tokio::time::Instant::now();
@@ -391,7 +392,7 @@ impl Client {
                                 | ErrorKind::UnexpectedEof
                         )
                         && started.elapsed() < SERVICE_RESTART
-                        && (world.node_service().exists() || successor_waiting(world)) =>
+                        && (window::temporary() || world.node_service().exists() || successor_waiting(world)) =>
                 {
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
@@ -824,6 +825,7 @@ fn start_node(
     environment.retain(|(name, _)| !name.eq_ignore_ascii_case("FASTCTX_HOME"));
     environment.push(("FASTCTX_HOME".into(), root.as_os_str().to_os_string()));
     let starter = fastctx_types::node_lifetime::NodeStarter {
+        window: window::temporary(),
         process: fastctx_platform::current_identity()?,
         session: match peer {
             Peer::Session { host } => Some(host.clone()),

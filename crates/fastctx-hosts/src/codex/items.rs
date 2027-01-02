@@ -222,17 +222,14 @@ pub fn read(item: &Value, completed: bool) -> Read {
                 "listAgents" => AgentAct::List,
                 _ => AgentAct::Message,
             };
-            let mut used = tool(
+            tool(
                 item,
                 &name,
                 None,
                 Does::Agent { act, agents: strings(item, "receiverThreadIds"), kind: None, task: text(item, "prompt") },
             )
-            .input(serde_json::json!({ "prompt": item.get("prompt"), "model": item.get("model") }));
-            if text(item, "status").as_deref() == Some("interrupted") {
-                used.tool.status = ToolStatus::Cut;
-            }
-            used.done()
+            .input(serde_json::json!({ "prompt": item.get("prompt"), "model": item.get("model") }))
+            .done()
         }
         "webSearch" => tool(item, "web_search", None, Does::Search { query: text(item, "query").unwrap_or_default() })
             .input(item.get("action").cloned().unwrap_or(Value::Null))
@@ -389,6 +386,7 @@ fn tool(item: &Value, name: &str, server: Option<String>, does: Does) -> Used {
         Some("inProgress" | "in_progress") => ToolStatus::Running,
         Some("failed") => ToolStatus::Failed,
         Some("declined") => ToolStatus::Declined,
+        Some("interrupted") => ToolStatus::Cut,
         Some("completed") | None => ToolStatus::Done,
         _ => ToolStatus::Unknown,
     };

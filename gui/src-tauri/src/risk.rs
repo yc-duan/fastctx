@@ -13,7 +13,7 @@ use crate::Shell;
 /// `by`: how each subject's use of the login stands then.
 #[fastctx_gui_command::command]
 pub(crate) async fn risk_pause(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -29,7 +29,7 @@ pub(crate) async fn risk_pause(
 /// as `by`.
 #[fastctx_gui_command::command]
 pub(crate) async fn risk_archive(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     resident: String,
     by: HubAccount,
@@ -43,7 +43,7 @@ pub(crate) async fn risk_archive(
 /// each with the conversations sealed in it, as `by`.
 #[fastctx_gui_command::command]
 pub(crate) async fn risk_events(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,
@@ -59,7 +59,7 @@ pub(crate) async fn risk_events(
 /// stands then.
 #[fastctx_gui_command::command]
 pub(crate) async fn risk_auto(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     agent_name: String,
     dir: PathBuf,

@@ -93,7 +93,13 @@ pub(crate) fn keep_if(
                 {
                     *job = None;
                 }
-                if prior.to != entry.to || prior.delivery.notice != notice || prior.owed != entry.owed {
+                // A result accepted before an upgrade may still carry the
+                // former automatic audience. It is the same delivery.
+                let reclassified = prior.owed == Owed::Working && entry.owed == Owed::Nobody && notice.owes_no_answer();
+                if prior.to != entry.to
+                    || prior.delivery.notice != notice
+                    || (prior.owed != entry.owed && !reclassified)
+                {
                     return Err(fastctx_storage::Error::new("the accepted letter changed under the same identity"));
                 }
             }

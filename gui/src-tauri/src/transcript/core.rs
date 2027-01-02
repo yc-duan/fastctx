@@ -65,20 +65,7 @@ impl Transcripts {
     }
 }
 
-/// The part a page holds, in place of all it held.
-#[derive(Clone, Serialize)]
-pub(crate) struct Window {
-    pub(crate) generation: u64,
-    /// Where its events begin, among all the shell holds.
-    start: usize,
-    /// How many turns come before it.
-    turns_before: usize,
-    events: Vec<Box<RawValue>>,
-    /// What its turns read of what came before them: the conversation's
-    /// title, its context, the model that answered last and the host's
-    /// agents, as they last stood before `start`.
-    carry: Vec<Box<RawValue>>,
-}
+pub(crate) use fastctx_panel::Window;
 
 /// A part a page asked for.
 #[derive(Serialize)]

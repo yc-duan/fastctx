@@ -20,6 +20,8 @@ mod persistence;
 mod publication;
 mod receipts;
 mod recovery;
+#[cfg(target_os = "linux")]
+pub(crate) use recovery::in_flight;
 pub(crate) mod returned;
 pub(crate) use persistence::SCHEMA;
 mod rejected;

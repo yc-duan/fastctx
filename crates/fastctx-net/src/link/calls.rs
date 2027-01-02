@@ -47,7 +47,17 @@ impl Via {
 
     /// Sends the call; one a person waits on (`soon`) goes ahead of letters
     /// and large answers. Whether it went that way.
-    fn send_call(&self, id: u64, message: Envelope, soon: bool) -> Result<bool, ()> {
+    fn send_call(&self, inner: &Inner, id: u64, message: Envelope, soon: bool) -> Result<bool, ()> {
+        // Register the waiter first, then check its exact generation. A
+        // writer may still accept frames after disconnect notified all
+        // previous waiters; no future notification would reach a late one.
+        match self {
+            Via::Peer(conn) if !conn.is_open() => return Err(()),
+            Via::Hub(conn) if inner.connection.lock().as_ref().is_none_or(|c| c.generation != conn.generation) => {
+                return Err(());
+            }
+            _ => {}
+        }
         match self {
             Via::Hub(connection) if soon => connection.up.send_soon(Up::Call { id, message }),
             Via::Hub(connection) => connection.up.send(Up::Call { id, message }).map(|()| false),
@@ -382,7 +392,8 @@ impl Inner {
         let mut waiting =
             Waiting { inner: self.clone(), id, via: via.clone(), answered: false, soon: false, sending, feeding: None };
         let result = async {
-            let Ok(went_soon) = via.send_call(id, message, soon) else {
+            let Ok(went_soon) = via.send_call(self, id, message, soon) else {
+                waiting.answered = true;
                 return Err(match via {
                     Via::Hub(_) => {
                         CallFailure::NotConnected { reason: "the connection to the hub just ended".to_string() }

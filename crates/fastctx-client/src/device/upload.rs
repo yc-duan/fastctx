@@ -5,14 +5,11 @@
 //! from what its destination holds: the reader gives the file whole, and
 //! what is held is skipped.
 
-use fastctx_platform::sync::Mutex;
 use fastctx_types::access::Written;
-use std::sync::Arc;
 
-use fastctx_net::link::Feed;
+use fastctx_net::{link::Feed, storage::upload_failure};
 use fastctx_types::MachineName;
 use fastctx_types::attachments::{UPLOAD_CHUNK, UploadFile, UploadStart, UploadTarget, Uploaded};
-use fastctx_types::ipc::Failure;
 use fastctx_types::remote::{RemoteCall, RemoteReply};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::sync::mpsc;
@@ -27,13 +24,10 @@ impl Device {
         machine: Option<Written>,
         file: UploadFile,
         composer: Option<fastctx_types::composer::UploadScope>,
-        mut source: impl AsyncRead + Unpin,
+        source: impl AsyncRead + Unpin,
     ) -> Result<Uploaded, Error> {
-        let machine = match &target {
-            UploadTarget::Sent { machine, .. } => machine.clone(),
-            UploadTarget::Resident { resident } => self.find(resident, machine).await?,
-            _ => machine.ok_or_else(|| failed("choose a machine for the attachment; a device has no local node"))?,
-        };
+        let (file, mut source) = crate::attachments::image::describe(file, source).await?;
+        let machine = self.upload_destination(&mut target, machine).await?;
         let session = self.reaching(&machine)?;
         let machine = machine.name;
         if let UploadTarget::Sent { machine: destination, .. } = &mut target {
@@ -53,8 +47,8 @@ impl Device {
             UploadTarget::Sent { files_on, .. } => files_on.as_ref().map(|at| &at.name),
             _ => None,
         };
-        let storage =
-            fastctx_net::storage::route(&session.link, &account, &machine, preferred).await.map_err(failed)?;
+        let route = fastctx_net::storage::route(&session.link, &account, &machine, preferred).await.map_err(failed)?;
+        let storage = route.as_ref().map(|route| &route.computer);
         if storage.is_none() && (!file.media_type.starts_with("image/") || preferred.is_some()) {
             match session.link.call(&machine, &account, fastctx_types::access::Purpose::Look, RemoteCall::Facts).await {
                 Ok(Ok(RemoteReply::Facts(facts))) if facts.attachment_places => {}
@@ -72,39 +66,31 @@ impl Device {
                 && resumes_there(&session, &machine).await?;
         let size = file.size;
         let (sender, mut receiver) = mpsc::channel::<Option<Vec<u8>>>(1);
-        let stream_error = Arc::new(Mutex::new(None));
-        let feeding_error = stream_error.clone();
         let feed: Feed = Box::new(move |mut stream| {
             Box::pin(async move {
-                let sending = async {
-                    let mut held = if resumes { stream.hear::<UploadStart>().await?.from } else { 0 };
-                    while let Some(bytes) = receiver.recv().await {
-                        match bytes {
-                            Some(bytes) => {
-                                let skipped = held.min(bytes.len() as u64);
-                                held -= skipped;
-                                if (skipped as usize) < bytes.len() {
-                                    stream.send(&bytes[skipped as usize..]).await?;
-                                }
-                            }
-                            None => {
-                                stream.say(&"uploaded").await?;
-                                return stream.finish().await;
+                let mut held = if resumes { stream.hear_step::<UploadStart>("upload offset").await?.from } else { 0 };
+                if held > size {
+                    return Err("the upload offset exceeds the size of the file".into());
+                }
+                while let Some(bytes) = receiver.recv().await {
+                    match bytes {
+                        Some(bytes) => {
+                            let skipped = held.min(bytes.len() as u64);
+                            held -= skipped;
+                            if (skipped as usize) < bytes.len() {
+                                stream.send(&bytes[skipped as usize..]).await?;
                             }
                         }
+                        None => {
+                            stream.say(&"uploaded").await?;
+                            return stream.finish().await;
+                        }
                     }
-                    Err("the uploader stopped before ending the file".to_string())
                 }
-                .await;
-                if let Err(error) = sending {
-                    *feeding_error.lock() = Some(error);
-                }
-                // The destination can reject the digest or run out of disk while
-                // the stream closes. Preserve that signed explanation.
-                Ok(())
+                Err("the uploader stopped before ending the file".to_string())
             })
         });
-        let destination = storage.as_ref().unwrap_or(&machine);
+        let destination = storage.unwrap_or(&machine);
         let remote = if storage.is_some() {
             let operation = match &target {
                 UploadTarget::Sent { operation, .. } => operation.clone(),
@@ -158,25 +144,9 @@ impl Device {
                 answer.await
             }
         };
-        let reply = match answered {
-            Ok(Ok(reply)) => reply,
-            error => {
-                // A refusal keeps what it says of itself; a call that got
-                // no answer is made again.
-                let failure = match error {
-                    Ok(Err(error)) => error,
-                    Err(error) => Failure::unanswered(error.to_string()),
-                    Ok(Ok(_)) => unreachable!(),
-                };
-                let failure = match stream_error.lock().take() {
-                    Some(error) => {
-                        Failure { message: format!("{}; source stream: {error}", failure.message), ..failure }
-                    }
-                    None => failure,
-                };
-                return Err(crate::CallError::Failed(failure).into());
-            }
-        };
+        // The control reply is authoritative. A broken feed still has to
+        // report its error so the link bounds the wait for that reply.
+        let reply = answered.map_err(upload_failure).and_then(|reply| reply).map_err(crate::CallError::Failed)?;
         let uploaded = match reply {
             RemoteReply::Uploaded(attachment) => Uploaded { attachment, composer: None },
             RemoteReply::ComposerUploaded(result) => {
@@ -198,7 +168,7 @@ impl Device {
         let view = session.link.view();
         let same_machine = view.same(&attachment.owner.machine, destination)
             && view.same(&attachment.conversation().machine, &machine)
-            && storage.as_ref().is_none_or(|_| {
+            && storage.is_none_or(|_| {
                 attachment.original.as_ref().is_some_and(|key| {
                     key.account.hub == session.link.membership().id && key.account.account == account
                 })
@@ -218,7 +188,7 @@ async fn resumes_there(session: &super::Session, machine: &MachineName) -> Resul
     match session.link.call(machine, &account, fastctx_types::access::Purpose::Look, RemoteCall::Facts).await {
         Ok(Ok(RemoteReply::Facts(facts))) => Ok(facts.upload_resumes),
         Ok(_) => Ok(false),
-        Err(error) => Err(crate::CallError::Failed(Failure::unanswered(error.to_string())).into()),
+        Err(error) => Err(crate::CallError::Failed(upload_failure(error)).into()),
     }
 }
 

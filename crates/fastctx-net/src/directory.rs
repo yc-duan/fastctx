@@ -881,6 +881,9 @@ pub struct View {
     /// Assistance edits can be bound to the grants the editor saw.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub assist_edits: bool,
+    /// The hub can rehome a login's existing grants and its signed device streams.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub login_transfer: bool,
     /// Codex weekly shares are enforced by the login's machine.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub codex_budgets: bool,
@@ -1168,6 +1171,7 @@ impl View {
             direct_links: false,
             assist_direct: false,
             assist_edits: false,
+            login_transfer: false,
             codex_budgets: false,
             automatic_memory: false,
             memory_files: false,

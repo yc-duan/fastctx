@@ -134,7 +134,7 @@ pub(super) async fn plan(node: &Arc<Node>, id: &ResidentId, gentle: bool) -> Res
     for resident in node.residents.everyone() {
         if let Origin::Colleague { asked_by, .. } = &resident.about.origin
             && asked_by.resident == *id
-            && here_named(node, &asked_by.machine)
+            && (here_named(node, &asked_by.machine) || crate::relocation::here(node, asked_by))
         {
             here(&mut plan, asked_by.clone(), resident.id, gentle, now);
         }
@@ -386,7 +386,9 @@ fn living_here(node: &Node, id: &ResidentId, colleague: &Address) -> Option<Addr
     match about.origin {
         Origin::Colleague { asked_by, .. }
             if asked_by.resident == *id
-                && (here_named(node, &asked_by.machine) || asked_by.machine == colleague.machine) =>
+                && (here_named(node, &asked_by.machine)
+                    || crate::relocation::here(node, &asked_by)
+                    || asked_by.machine == colleague.machine) =>
         {
             Some(asked_by)
         }

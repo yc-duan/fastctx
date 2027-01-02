@@ -23,6 +23,7 @@ pub async fn register(link: &Link, account: &AccountName, resident: &ResidentId)
             assisted: false,
             born_under: None,
             colleague: false,
+            file_parent: None,
         },
     )
     .await

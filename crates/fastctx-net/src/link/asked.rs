@@ -63,6 +63,11 @@ pub fn question_kind(question: &Question) -> &'static str {
             account_records::Request::ReleaseFile { .. } => "records.release_file",
         },
         Question::Manage { .. } => "manage",
+        Question::LocateInherited { .. } => "locate_inherited",
+        Question::CheckLogin { .. } => "check_login",
+        Question::TransferLogin { .. } => "transfer_login",
+        Question::ReceiveResident { .. } => "receive_resident",
+        Question::ResumeResident { .. } => "resume_resident",
         Question::Worked { .. } => "worked",
         Question::Listening { .. } => "listening",
         Question::SkillFiles { request, .. } => match request {

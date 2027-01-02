@@ -79,11 +79,21 @@ fn publish(node: &Node, state: &Open) {
     node.logins.workbench_told.0.store(Told::kept(state.told()), Ordering::Release);
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn open_count(node: &Node) -> Option<usize> {
+    let state = state(node);
+    state.seeded.then_some(state.dirs.len())
+}
+
 /// Whether the workbench is open in `agent`'s login `home`, its default one
 /// where none; before the logins it was open in are worked out, whether the
 /// account `acting` works for was on it.
 pub(crate) fn is_open(node: &Node, acting: &Acting, agent: &str, home: Option<&Path>) -> bool {
     if !super::WORKBENCH.contains(&agent) {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if home.is_some_and(|h| node.logins.transferring.lock().contains(h)) {
         return false;
     }
     let state = state(node);

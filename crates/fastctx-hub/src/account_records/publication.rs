@@ -5,8 +5,7 @@
 use super::{files, memories, permitted, preferences, storage};
 use crate::store::Snapshot;
 use fastctx_net::{authorization::Action, sign::PublicKey};
-use fastctx_types::{AccountName, MachineName, account_records::Record, background, history::Author};
-use jiff::Timestamp;
+use fastctx_types::{account_records::Record, background, history::Author};
 use std::ops::Deref;
 
 pub(super) struct Write<'a> {
@@ -19,6 +18,7 @@ pub(super) struct Write<'a> {
     pub record: &'a Record,
     pub previous: Option<&'a Record>,
     pub by_hub: bool,
+    pub moving: Option<&'a super::residence::Permit>,
 }
 
 impl Write<'_> {
@@ -32,6 +32,10 @@ impl Write<'_> {
         let files::Access { hub, from, account, opened, .. } = *self.files;
         if self.by_hub {
             return Ok(());
+        }
+        if let Some(permit) = self.moving {
+            permit.check_publication(store, from, self.member_key, account, opened, self.record, self.previous)?;
+            return registration(store, self.files, self.record, self.previous, true);
         }
         permitted(hub, store, from, self.member_key, account, opened, self.access)?;
         if let Some((author, submitted)) = self.history {
@@ -50,7 +54,7 @@ impl Write<'_> {
         let directory = &store.book.directory;
         match record.metadata.kind.as_str() {
             fastctx_types::owned_records::KIND if !record.metadata.deleted => {
-                registration(store, account, opened, from, record, self.previous)?;
+                registration(store, self.files, record, self.previous, false)?;
             }
             fastctx_types::storage::KIND => {
                 if !directory.logged_in(from, account) {
@@ -154,12 +158,12 @@ impl Write<'_> {
 
 fn registration(
     store: &Snapshot,
-    account: &AccountName,
-    opened: Timestamp,
-    from: &MachineName,
+    files: &files::Access<'_>,
     record: &Record,
     before: Option<&Record>,
+    moving: bool,
 ) -> Result<(), String> {
+    let files::Access { hub, from, account, opened, .. } = *files;
     let key = &record.metadata.key;
     let ownership: fastctx_types::owned_records::Conversation =
         serde_json::from_value(record.body.clone()).map_err(|error| error.to_string())?;
@@ -170,7 +174,20 @@ fn registration(
     {
         return Err("a host registers only its own conversation for its acting account".into());
     }
+    let inherits_files = || -> Result<bool, String> {
+        let Some(arrival) = &ownership.arrival else { return Ok(false) };
+        let Some(parent) = &arrival.file_parent else { return Ok(false) };
+        if !ownership.previous.is_empty() {
+            return Ok(false);
+        }
+        let expected =
+            crate::owned_records::from_parent(hub, store, account, opened, from, &ownership.address.resident, parent)?;
+        Ok(*arrival == expected)
+    };
     if before.is_none() {
+        if ownership.arrival.is_some() && !inherits_files()? {
+            return Err("a new conversation has not been transferred".into());
+        }
         // A permanently revoked grant cannot register an earlier birth.
         crate::owned_records::birth_kept(&store.book.directory, None, &ownership)?;
         let closed = crate::purges::closed(&store.book.purges);
@@ -201,7 +218,10 @@ fn registration(
         if moved && !previous.contains(&old.address.machine) {
             previous.push(old.address.machine.clone());
         }
-        if old.account != ownership.account
+        let changed = !moving && old.arrival != ownership.arrival;
+        if (changed && (old.arrival.is_some() || moved || !inherits_files()?))
+            || (!moving && moved && old.arrival.is_some())
+            || old.account != ownership.account
             || old.shared_on != ownership.shared_on
             || old.born_seal != ownership.born_seal
             || ownership.previous != previous

@@ -229,6 +229,13 @@ export class LongText implements OpenedText {
     this.wrapped?.settle();
     if (!this.viewport) return;
     const height = this.height();
+    if (this.scrolling) {
+      // A native horizontal scrollbar takes space below the track. Let
+      // short diffs grow by that space instead of clipping their last row.
+      this.viewport.element.style.minHeight = `${height}px`;
+      this.viewport.element.style.maxHeight = `${Math.round(this.layout.scroller.clientHeight * SCROLLING)}px`;
+      return;
+    }
     this.viewport.element.style.height = `${height}px`;
     this.box.style.height = `${height}px`;
   }

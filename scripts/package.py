@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import re
 import struct
 import sys
@@ -28,6 +29,14 @@ WORKSPACE = tomllib.loads((ROOT/'Cargo.toml').read_text(encoding='utf-8'))['work
 VERSION = WORKSPACE['package']['version']
 NPM_BETA = WORKSPACE.get('metadata', {}).get('distribution', {}).get('npm-beta')
 LEGAL = ['LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_LICENSES.md']
+
+
+def require_release_tag():
+    """All three publication commands require the same pushed project tag."""
+    if (os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('GITHUB_EVENT_NAME') != 'push'
+            or os.environ.get('GITHUB_REPOSITORY') != 'yc-duan/fastctx'
+            or os.environ.get('GITHUB_REF') != f'refs/tags/v{VERSION}'):
+        raise ValueError('Publication requires this repository and its matching version tag')
 
 
 def json_bytes(value):
@@ -130,7 +139,7 @@ def npm_readme():
     text = (ROOT / 'README.md').read_text(encoding='utf-8')
     text = re.sub(r'(src(?:set)?=")docs/', rf'\g<1>https://raw.githubusercontent.com/yc-duan/fastctx/v{VERSION}/docs/', text)
     text = re.sub(r'(href=")(README\.zh-CN\.md|LICENSE-APACHE)"', rf'\g<1>{link}/blob/v{VERSION}/\g<2>"', text)
-    text = re.sub(r'\]\(((?:crates|gui|dist)/[^)]+|NOTICE|LICENSE-APACHE)\)', rf']({link}/blob/v{VERSION}/\g<1>)', text)
+    text = re.sub(r'\]\(((?:crates|gui|dist|docs|editors)/[^)]+|NOTICE|LICENSE-APACHE)\)', rf']({link}/blob/v{VERSION}/\g<1>)', text)
     return text.encode()
 
 

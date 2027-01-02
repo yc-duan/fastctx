@@ -855,6 +855,35 @@ pub enum CallStatus {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Question {
+    /// Ask only for the current holder of a deleted parent's pinned files.
+    LocateInherited {
+        account: fastctx_types::AccountName,
+        original: fastctx_types::Address,
+    },
+    /// Verify a signed offer against the current catalog before the
+    /// receiver commits to installation. This cannot move any grant.
+    CheckLogin {
+        offer: Box<crate::sign::Signed>,
+        home: std::path::PathBuf,
+        rooms: Vec<crate::sign::Signed>,
+    },
+    /// Only the operator-approved handoff, not the files of the login.
+    TransferLogin {
+        offer: Box<crate::sign::Signed>,
+        home: std::path::PathBuf,
+    },
+    /// Transfer custody of an existing assisted room, not the right to act
+    /// for the account whose conversation it is.
+    ReceiveResident {
+        offer: Box<crate::sign::Signed>,
+        appointment: Box<crate::sign::Signed>,
+        streams: Vec<(String, fastctx_types::assets::Release)>,
+    },
+    /// A user is sending a turn to their own migrated conversation.
+    ResumeResident {
+        account: fastctx_types::AccountName,
+        address: fastctx_types::Address,
+    },
     /// The second version's asset sync (`fastctx_types::assets`), asked of
     /// a hub whose view declares `asset_sync`.
     Assets {
@@ -1398,6 +1427,9 @@ pub enum Change {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum Told {
+    InheritedAt {
+        machine: Option<fastctx_types::MachineName>,
+    },
     Assets {
         reply: fastctx_types::assets::Reply,
     },
@@ -1554,6 +1586,11 @@ impl Question {
         use fastctx_types::sync::transfer::Purpose;
         match self {
             Self::Assets { .. } => Some(Purpose::AssetSync),
+            Self::LocateInherited { .. }
+            | Self::CheckLogin { .. }
+            | Self::TransferLogin { .. }
+            | Self::ReceiveResident { .. }
+            | Self::ResumeResident { .. } => Some(Purpose::ExecutionControl),
             Self::AccountRecords { .. }
             | Self::Directory { .. }
             | Self::Forget { .. }
@@ -1684,7 +1721,7 @@ impl Told {
     pub fn told_purpose(&self) -> Option<fastctx_types::sync::transfer::Purpose> {
         use fastctx_types::sync::transfer::Purpose;
         match self {
-            Self::Accepted => Some(Purpose::ExecutionControl),
+            Self::Accepted | Self::InheritedAt { .. } => Some(Purpose::ExecutionControl),
             Self::Assets { .. } => Some(Purpose::AssetSync),
             Self::AccountRecords { .. }
             | Self::CollabWritten { .. }

@@ -6,7 +6,7 @@
 // browser.
 
 import { keep, knownMachines, recall, remember, unreachedOf } from "./answered";
-import { indexOf, pair } from "./world-index";
+import { indexOf, listedResident, pair } from "./world-index";
 import { inShell, watchWorld, worldNow, type WorldNow, type WorldPiece } from "../world/bridge";
 import { applyChange } from "../world/change";
 import { lendTitles } from "../world/names";
@@ -211,7 +211,7 @@ export function residentsOf(world: WorldNow | null, archived = false): ResidentN
 
 /** One resident as its machine answered for it, removed or not. */
 export function residentAt(world: WorldNow | null, address: Address): ResidentNow | null {
-  return world ? (indexOf(world).residents.get(pair(address.machine, address.resident)) ?? null) : null;
+  return world ? listedResident(world, pair(address.machine, address.resident)) : null;
 }
 
 /** Every job still running, on every machine that answered. */

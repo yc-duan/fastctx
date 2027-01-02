@@ -66,6 +66,8 @@ pub struct Running {
     /// is replaced. Its process is outside the old guardian's job.
     pub bridge: bool,
     pub supervised: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

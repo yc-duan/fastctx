@@ -20,6 +20,7 @@ mod preview;
 mod project_memory;
 #[cfg(feature = "replica")]
 pub mod replica;
+mod residence;
 mod skill_sources;
 mod store;
 mod sync_status;

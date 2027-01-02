@@ -1,7 +1,6 @@
-//! How much of a tool's answer a host puts before its model whole, in the
-//! units Codex counts (`window::units`). Codex and Claude Code show what the
-//! World's answer budget holds, the limits it raises in their settings
-//! making room for it; Antigravity shows a tool's text whole only up to
+//! How much a tool may return, in the units Codex counts (`window::units`).
+//! Codex Code Mode scripts can inspect the entire MCP reply; what they print
+//! for the model has a separate history limit. Antigravity shows text up to
 //! 10,000 bytes and cuts out the middle of a longer one, and shows its model
 //! an image of up to about 10,000 bytes (9,653 seen, 10,417 not, whatever
 //! its size in pixels, each image of an answer apart), saving a larger one

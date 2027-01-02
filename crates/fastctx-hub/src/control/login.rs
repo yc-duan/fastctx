@@ -115,33 +115,117 @@ pub(super) fn use_agent(
         if can_act(&store)? {
             return Ok(());
         }
-        let before = store.book.clone();
-        // A use kept from an ended assistance gives way to this one.
-        store.book.directory.acting.retain(|kept| !(kept.account == *account && kept.machine == *to));
-        store.book.directory.acting.push(std::sync::Arc::new(fastctx_net::directory::ActsFor {
-            machine: to.clone(),
-            account: account.clone(),
-            since: Timestamp::now(),
-        }));
-        let actor = fastctx_types::machine_log::Actor {
-            account: Some(account.clone()),
-            authenticated: true,
-            member: Some(message.from.clone()),
-            peer: None,
-        };
-        let action = fastctx_types::machine_log::Action::AllowActing { machine: to.clone(), agent, home };
-        if let Err(reason) = crate::machine_log::keep(
-            &mut store,
-            &before.directory,
-            actor,
-            action,
-            fastctx_types::machine_log::Outcome::Done,
-        ) {
-            store.book = before;
-            return Err(reason);
-        }
+        remember(&mut store, &message.from, to, account, agent, home)?;
     }
     hub.log.line(format_args!("{to} acts for {account} from now on: it used an agent there"));
     hub.changed();
+    Ok(())
+}
+
+/// The caller's own device is sending to a guest conversation that
+/// changed hosts. The same authorization and machine log as an Open,
+/// but never triggered by the transfer operator or a roster refresh.
+pub(super) fn resume(
+    hub: &Hub,
+    origin: &crate::origin::Origin,
+    generation: u64,
+    account: &fastctx_types::AccountName,
+    address: &fastctx_types::Address,
+) -> Result<fastctx_net::wire::Told, String> {
+    use fastctx_net::wire::Told;
+    let to = &address.machine;
+    let mut store = hub.edit_store();
+    let directory = &store.book.directory;
+    origin.check(directory)?;
+    if !directory.logged_in(&origin.name, account) {
+        return Err("only a signed-in device can use this conversation".into());
+    }
+    if directory.may_act_for(account, to) {
+        return Ok(Told::Done);
+    }
+    let member = directory.member(to).ok_or("missing destination")?;
+    if member.managed || member.name != *to || member.home.is_none() {
+        return Err("the destination is not a workbench computer".into());
+    }
+    {
+        let sessions = hub.sessions();
+        if !sessions.get(&origin.name).is_some_and(|s| s.generation == generation && s.key == origin.key)
+            || !sessions.get(to).is_some_and(|s| s.key == member.key && s.codex_budgets)
+        {
+            return Err("reconnect both computers before using the transferred login".into());
+        }
+    }
+    let opened = directory.account(account).ok_or("unknown account")?.opened;
+    let room = hub
+        .account_records
+        .owners
+        .lock()
+        .of_record(account, opened, fastctx_types::owned_records::KIND, address.resident.as_str())
+        .cloned()
+        .ok_or("the conversation is not registered")?;
+    if room.previous.is_empty()
+        || room.address != *address
+        || room.shared_on.is_some()
+        || room.birth.generation.is_some_and(|g| g != opened)
+        || crate::purges::deleting(&store.book.purges, account, opened, address.resident.as_str())
+    {
+        return Err("the registered conversation changed".into());
+    }
+    let agent = address.resident.agent();
+    let arrival = room.arrival.ok_or("the conversation has no approved handoff")?;
+    if arrival.file_parent.is_some() {
+        return Err("a file reference is not a workbench handoff".into());
+    }
+    let (device, operation) = (arrival.device, arrival.operation);
+    if device != fastctx_net::storage::id(member) || !fastctx_net::login_transfer::valid_operation(&operation) {
+        return Err("the receiving computer has changed".into());
+    }
+    let expected = std::path::Path::new("local-homes").join(format!("{agent}-{operation}"));
+    let found = directory
+        .assisting(account, to)
+        .find(|row| row.agent == agent && row.home.as_ref().is_some_and(|p| p.ends_with(&expected)))
+        .ok_or("the transferred login is not assisting this account")?;
+    let home = found.home.clone();
+    directory
+        .authorize(
+            account,
+            fastctx_net::authorization::Action::Login { machine: to, agent: Some(&agent), home: home.as_deref() },
+        )
+        .map_err(|e| e.to_string())?;
+    remember(&mut store, &origin.name, to, account, agent, home)?;
+    drop(store);
+    hub.changed();
+    Ok(Told::Done)
+}
+
+fn remember(
+    store: &mut crate::store::Store,
+    caller: &fastctx_types::MachineName,
+    to: &fastctx_types::MachineName,
+    account: &fastctx_types::AccountName,
+    agent: AgentName,
+    home: Option<std::path::PathBuf>,
+) -> Result<(), String> {
+    let before = store.book.clone();
+    // A use kept from an ended assistance gives way to this one.
+    store.book.directory.acting.retain(|kept| !(kept.account == *account && kept.machine == *to));
+    store.book.directory.acting.push(std::sync::Arc::new(fastctx_net::directory::ActsFor {
+        machine: to.clone(),
+        account: account.clone(),
+        since: Timestamp::now(),
+    }));
+    let actor = fastctx_types::machine_log::Actor {
+        account: Some(account.clone()),
+        authenticated: true,
+        member: Some(caller.clone()),
+        peer: None,
+    };
+    let action = fastctx_types::machine_log::Action::AllowActing { machine: to.clone(), agent, home };
+    if let Err(reason) =
+        crate::machine_log::keep(store, &before.directory, actor, action, fastctx_types::machine_log::Outcome::Done)
+    {
+        store.book = before;
+        return Err(reason);
+    }
     Ok(())
 }

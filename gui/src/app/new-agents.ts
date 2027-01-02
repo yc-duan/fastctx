@@ -60,6 +60,7 @@ export class NewAgents {
   ) {}
 
   leave(): void {
+    for (const done of this.waiters) done(true);
     this.askRound++;
     this.askingAll = false;
     this.view = null;
@@ -103,6 +104,29 @@ export class NewAgents {
   factsOf(option: Option | null): AgentFacts | null {
     if (!option) return null;
     return this.byLogin.get(option.key) ?? null;
+  }
+
+  private readonly waiters = new Set<(cancelled: boolean) => void>();
+
+  /** A freshly opened view can receive a draft before its first login
+   * snapshot. Wait for that choice, never substitute a different model. */
+  async ready(pick: string | null, model: string | null): Promise<boolean> {
+    const known = () => {
+      if (!pick) return true;
+      const facts = this.byLogin.get(pick);
+      return !!facts && (!model || facts.models.kind === "known");
+    };
+    if (known()) return true;
+    return new Promise((resolve) => {
+      const finish = (cancelled: boolean) => {
+        if (!cancelled && !known()) return;
+        clearTimeout(timer);
+        this.waiters.delete(finish);
+        resolve(!cancelled);
+      };
+      const timer = setTimeout(() => finish(true), 4000);
+      this.waiters.add(finish);
+    });
   }
 
   /** Asks every machine reached what agents it has, at once: one being
@@ -151,6 +175,7 @@ export class NewAgents {
           for (const login of asked.facts) this.byLogin.set(loginKey(name, login.agent, homeChoice(login)), login);
         }
         this.draw();
+        for (const done of this.waiters) done(false);
       });
   }
 

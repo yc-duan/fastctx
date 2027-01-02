@@ -5,6 +5,7 @@ use fastctx_types::NoticeId;
 use fastctx_types::agents::Fact;
 use fastctx_types::goals::runtime::{QuotaSource, Retry, Review, ReviewCause, Task, Verdict, WaitKey, Work};
 use fastctx_types::goals::{Goal, Status, Stop, StopKind};
+use fastctx_types::session::OutputItemLimit;
 use fastctx_types::turn_evidence::{
     Compacted, Liveness, Quota, StopKind as TurnStop, StopReason, TurnEvidence, WaitHandle,
 };
@@ -173,6 +174,21 @@ pub(super) fn failed(mut goal: Goal, stopped: StopReason, clock: &Clock, id: Not
     decision(goal, "retry_scheduled", reason)
 }
 
+/// A provider can reject a saved tool result even on a new turn. This
+/// refusal is not a full context window: compaction can resubmit it too.
+pub(super) fn oversized_output(goal: &Goal, stopped: &StopReason) -> bool {
+    stopped.kind == TurnStop::OtherError
+        && goal.resident.resident.agent().as_str() == "codex"
+        && stopped.message.as_deref().and_then(OutputItemLimit::from_message).is_some()
+}
+
+pub(super) fn output_blocked(mut goal: Goal) -> Decision {
+    goal.runtime.retry = None;
+    goal.runtime.compacted_after = None;
+    stop(&mut goal, Status::Blocked, StopKind::Context, words::OUTPUT_LIMIT.into());
+    decision(goal, "output_blocked", words::OUTPUT_LIMIT)
+}
+
 pub(super) fn host_refused(mut goal: Goal, reason: String) -> Decision {
     goal.runtime.retry = None;
     stop(&mut goal, Status::Blocked, StopKind::Assistance, reason.clone());
@@ -188,6 +204,9 @@ pub(super) fn retry_resumed(current: &Goal, clock: &Clock, id: NoticeId) -> Opti
     let retry = goal.runtime.retry.as_mut()?;
     retry.failures = 1;
     let stopped = retry.last.clone();
+    if oversized_output(&goal, &stopped) {
+        return Some(output_blocked(goal));
+    }
     work(&mut goal, id, after(clock.now, RETRY_SECONDS[0]), Task::Retry { stopped });
     Some(decision(goal, "retry_resumed", "The machine is back; retrying in five seconds."))
 }
@@ -225,6 +244,9 @@ pub(super) fn ended(
         goal.runtime.retry = None;
         stop(&mut goal, Status::Paused, StopKind::User, words::USER_STOPPED.into());
         return Some(decision(goal, "user_stopped", words::USER_STOPPED));
+    }
+    if oversized_output(&goal, stopped) {
+        return Some(output_blocked(goal));
     }
     if stopped.kind == TurnStop::ContextWindowExceeded {
         if goal.runtime.compacted_after.take().is_some() {

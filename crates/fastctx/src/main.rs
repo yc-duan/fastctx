@@ -31,6 +31,7 @@ mod hub_intake;
 mod hub_pace;
 mod hub_retire;
 mod hub_starts;
+mod migrate_login;
 mod move_login;
 
 mod background;
@@ -434,6 +435,10 @@ enum Command {
     /// Move a login's directory — Claude Code's or Codex's — to another
     /// disk, leaving a link where it was. The node stops while it moves.
     MoveLogin(move_login::MoveLoginArgs),
+    /// Migrate one workbench login and its conversations between two
+    /// private Linux computers. Use move from a third computer.
+    #[command(subcommand)]
+    MigrateLogin(migrate_login::Command),
     /// Bring this machine's World program up to the newest release on its
     /// channel, from GitHub or through the network; set how it updates.
     Update(self_update::UpdateArgs),
@@ -497,7 +502,11 @@ fn main() -> ExitCode {
         return finish(mcp_child::run(args).map(|()| ExitCode::SUCCESS));
     }
     let readonly_uninstall = std::env::args_os().skip(1).take(2).eq(["uninstall", "plan"]);
-    if !readonly_uninstall && let Err(error) = update::finalize() {
+    let login_maintenance = std::env::args_os().nth(1).is_some_and(|arg| arg == "migrate-login");
+    if !readonly_uninstall
+        && !login_maintenance
+        && let Err(error) = update::finalize()
+    {
         eprintln!("fastctx: {error:#}");
         return ExitCode::FAILURE;
     }
@@ -529,6 +538,7 @@ fn main() -> ExitCode {
             | Command::Renew(_)
             | Command::Service(_)
             | Command::MoveLogin(_)
+            | Command::MigrateLogin(_)
             | Command::Server(_)
             | Command::Hub(world::HubCommand::Serve { .. })
             | Command::Mcp(_)
@@ -679,6 +689,7 @@ fn main() -> ExitCode {
         Command::Accounts => world::accounts(),
         Command::Data(args) => data::run(args),
         Command::MoveLogin(args) => move_login::run(args),
+        Command::MigrateLogin(command) => migrate_login::run(command),
         Command::Update(args) => self_update::run(args),
         Command::Share(args) => world::share(args),
         Command::Assist(args) => world::assist(args),
@@ -841,6 +852,10 @@ fn node(
         }
         None => None,
     };
+    #[cfg(target_os = "linux")]
+    if supervision.is_none() && successor.is_none() && coordinator.is_none() {
+        fastctx_node::login_transfer::before_node(&root, &migrate_login::idle)?;
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .thread_name("fastctx-work")
         .thread_stack_size(fastctx_node::THREAD_STACK)

@@ -48,6 +48,7 @@ struct Told {
     account: AccountName,
     shared: bool,
     previous: Option<fastctx_types::MachineName>,
+    file_parent: Option<ResidentId>,
     /// Whether what it was born as was said: once it is born whole.
     born: bool,
 }
@@ -64,6 +65,40 @@ pub(crate) async fn register(
 
 /// Continues a handoff for the account selected before other logins arrived.
 pub(crate) async fn register_at(
+    node: &std::sync::Arc<Node>,
+    resident: &ResidentId,
+    acting: &Acting,
+    scope: &fastctx_types::access::HubAccount,
+) -> Result<(), fastctx_types::ipc::Failure> {
+    #[cfg(target_os = "linux")]
+    let staged = !node.logins.transferring.lock().is_empty();
+    #[cfg(target_os = "linux")]
+    if staged && node.residents.about(resident).is_some_and(|(about, _)| receiving(node, &about)) {
+        return Err(fastctx_types::ipc::Failure::not_run("the conversation is waiting for its signed handoff"));
+    }
+    announce(node, resident, acting, scope).await
+}
+
+/// An imported room can be visible to the replica worker before its
+/// handoff has committed. Its new address is published by the signed
+/// release, never by an ordinary startup registration.
+#[cfg(target_os = "linux")]
+pub(crate) fn receiving(node: &Node, about: &fastctx_types::residents::About) -> bool {
+    about.home.as_ref().is_some_and(|h| node.logins.transferring.lock().contains(h))
+}
+
+/// Complete the ordinary birth record after the hub accepted its location.
+#[cfg(target_os = "linux")]
+pub(crate) async fn received(
+    node: &std::sync::Arc<Node>,
+    about: &fastctx_types::residents::About,
+    ticket: &fastctx_net::login_transfer::Ticket,
+) -> Result<(), fastctx_types::ipc::Failure> {
+    let scope = fastctx_types::access::HubAccount { hub: ticket.hub.clone(), account: ticket.owner.clone() };
+    announce(node, &about.id, &about.acting, &scope).await
+}
+
+async fn announce(
     node: &std::sync::Arc<Node>,
     resident: &ResidentId,
     acting: &Acting,
@@ -98,6 +133,13 @@ pub(crate) async fn register_at(
     });
     let colleague =
         about.as_ref().is_some_and(|about| matches!(about.origin, fastctx_types::residents::Origin::Colleague { .. }));
+    #[cfg(target_os = "linux")]
+    let file_parent = crate::login_transfer::pin_parent(node, resident);
+    #[cfg(not(target_os = "linux"))]
+    let file_parent: Option<ResidentId> = None;
+    if file_parent.is_some() && !link.view().login_transfer {
+        return Err(fastctx_types::ipc::Failure::not_run("an updated hub is required to keep inherited files"));
+    }
     let key = (scope.hub.clone(), resident.clone());
     let told = match link.status() {
         fastctx_net::link::Status::Online { since, .. } => Some(Told {
@@ -105,6 +147,7 @@ pub(crate) async fn register_at(
             account: scope.account.clone(),
             shared,
             previous: previous.clone(),
+            file_parent: file_parent.clone(),
             born: born.is_some(),
         }),
         _ => None,
@@ -120,6 +163,7 @@ pub(crate) async fn register_at(
                 shared,
                 previous,
                 born_at,
+                file_parent,
                 generation: born.as_ref().map(|born| born.generation),
                 assisted: born.as_ref().is_some_and(|born| born.assisted),
                 born_under: born.and_then(|born| born.grant),

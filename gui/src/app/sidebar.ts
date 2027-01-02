@@ -17,6 +17,7 @@
 // the settings are at its foot.
 
 import { syncedOf } from "../world/sync";
+import { inEditor } from "../world/editor";
 import { syncRing } from "./sync-draw";
 import { glyph } from "../conversation/glyphs";
 import { HISTORY } from "./preview";
@@ -140,8 +141,8 @@ export class Sidebar {
     this.element.innerHTML = `
       <div class="sidebar-head">
         <button class="network-switch" type="button" aria-haspopup="menu">${mark()}<span class="network-name"></span>${glyph("chevron", 14)}</button>
-        <button class="icon-button sidebar-search" type="button" aria-label="${escape(words.search)}" aria-keyshortcuts="Control+k Meta+k" title="${escape(words.search)} Ctrl+K">${glyph("search", 18)}</button>
-        <button class="icon-button sidebar-fold" type="button" aria-label="${escape(words.foldSidebar)}" title="${escape(words.foldSidebar)} Ctrl+B">${glyph("sidebar", 18)}</button>
+        <button class="icon-button sidebar-search" type="button" aria-label="${escape(words.search)}"${inEditor() ? "" : ' aria-keyshortcuts="Control+k Meta+k"'} title="${escape(words.search)}${inEditor() ? "" : " Ctrl+K"}">${glyph("search", 18)}</button>
+        <button class="icon-button sidebar-fold" type="button" aria-label="${escape(words.foldSidebar)}" title="${escape(words.foldSidebar)}${inEditor() ? "" : " Ctrl+B"}">${glyph("sidebar", 18)}</button>
         <div class="network-pop" role="menu" aria-label="${escape(words.networks)}" hidden></div>
       </div>
       <div class="sidebar-places"></div>
@@ -412,7 +413,7 @@ export class Sidebar {
     // (`world-gui.md`, 界面的结构).
     const bench = talking
       ? `<section class="sidebar-group side-bench"><h2 class="side-group-title">${escape(words.workbench)}</h2><div class="side-places">
-          <button class="place home side-begin${beginning ? " current" : ""}" type="button" data-new-talk aria-label="${escape(words.newTalk)}" aria-keyshortcuts="Control+n Meta+n"${beginning ? ' aria-current="page"' : ""}><span class="place-mark">${glyph("plus", 18)}</span>${label(words.newTalk, words.brief.newTalk)}<kbd>Ctrl N</kbd></button>
+          <button class="place home side-begin${beginning ? " current" : ""}" type="button" data-new-talk aria-label="${escape(words.newTalk)}"${inEditor() ? "" : ' aria-keyshortcuts="Control+n Meta+n"'}${beginning ? ' aria-current="page"' : ""}><span class="place-mark">${glyph("plus", 18)}</span>${label(words.newTalk, words.brief.newTalk)}${inEditor() ? "" : "<kbd>Ctrl N</kbd>"}</button>
           ${top(link({ kind: "home" }), at(["home"]), knotMark(), words.world, waiting ? `<span class="count waiting"><span class="spoken">${escape(words.waiting)}</span>${waiting}</span>` : "")}
           ${top(link({ kind: "projects" }), at(["projects"]), glyph("folder", 18), words.allProjects)}
           ${HISTORY && loggedIn ? top(link({ kind: "feature", feature: "history" }), place.kind === "feature" && place.feature === "history" ? " current" : "", glyph("journal", 18), words.memory) : ""}

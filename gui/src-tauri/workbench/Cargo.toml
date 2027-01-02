@@ -1,0 +1,33 @@
+[package]
+name = "fastctx-workbench"
+description = "Native desktop editor frontend, using the graphical application's commands without its window runtime"
+version = "1.0.1-beta.39"
+edition = "2024"
+rust-version = "1.92"
+license = "Apache-2.0"
+publish = false
+
+[lints.clippy]
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
+await_holding_invalid_type = "deny"
+
+[dependencies]
+base64 = "0.22"
+fastctx-client = { path = "../../../crates/fastctx-client", features = ["replica"] }
+fastctx-gui-command = { path = "../command" }
+fastctx-hub = { path = "../../../crates/fastctx-hub" }
+fastctx-install = { path = "../../../crates/fastctx-install" }
+fastctx-net = { path = "../../../crates/fastctx-net" }
+fastctx-panel = { path = "../../../crates/fastctx-panel" }
+fastctx-platform = { path = "../../../crates/fastctx-platform" }
+fastctx-types = { path = "../../../crates/fastctx-types" }
+fastctx-update = { path = "../../../crates/fastctx-update" }
+flate2 = { version = "1.1.10", default-features = false, features = ["rust_backend"] }
+jiff = "0.2"
+russh = { version = "0.64.1", default-features = false, features = ["ring", "rsa", "flate2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "time", "io-std", "io-util"] }

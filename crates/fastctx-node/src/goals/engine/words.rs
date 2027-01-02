@@ -7,6 +7,8 @@ pub(super) const OPENED: &str = "The goal is on.";
 pub(super) const USER_STOPPED: &str = "The user stopped this turn; the goal is paused.";
 pub(super) const COMPACTED: &str =
     "The previous turn stopped because its context did not fit. The conversation has been compacted.";
+pub(super) const OUTPUT_LIMIT: &str =
+    "Codex rejected a tool result with too many parts. Edit the first affected question or start a new conversation.";
 pub(super) const CONTEXT_AGAIN: &str = "The first turn after compaction could not fit its context.";
 pub(super) const IDLE: &str =
     "The turn ended with no verified work to wake it; checking ten seconds of continuous idle.";

@@ -218,7 +218,7 @@ impl Request {
     }
 
     pub(super) fn on_executor(&self, node: &Node, cancel: &AtomicBool) -> Option<File> {
-        if !node.is_me(&self.machine) || self.digest.is_none() || node.is_me(&self.owner.machine) {
+        if !node.is_me(&self.machine) || self.digest.is_none() || crate::relocation::here(node, &self.owner) {
             return None;
         }
         self.local(node, cancel)?.ok()
@@ -246,22 +246,30 @@ impl Request {
         }
         // Without a per-frame or whole-capture fingerprint, use only the
         // immutable archived output of an ended, uncut historical call.
-        if !node.is_me(&self.machine) || (self.digest.is_none() && self.capture.is_none()) {
+        if !crate::relocation::executor(node, &self.owner, &self.machine)
+            || (self.digest.is_none() && self.capture.is_none())
+        {
             return None;
         }
-        let room = node.world.owner(&node.names(), &self.owner);
+        let room = if crate::relocation::here(node, &self.owner) {
+            node.world.conversation(&self.owner.resident)
+        } else {
+            node.world.owner(&node.names(), &self.owner)
+        };
         let path = room.job_record(&self.job);
         let _lease = crate::job_reader::hold(node, &path)?;
         let job = record::read(&path).ok()?;
         let owner = job.owner.resident()?;
         let output = room.job_output(&self.job);
         if owner.resident != self.owner.resident
-            || !(owner.machine == self.owner.machine || (node.is_me(&owner.machine) && node.is_me(&self.owner.machine)))
+            || !(owner.machine == self.owner.machine
+                || (crate::relocation::here(node, owner) && crate::relocation::here(node, &self.owner)))
             || job.id != self.job
-            || !node.is_me(&job.machine)
+            || !crate::relocation::executor(node, owner, &job.machine)
+            || (job.machine != self.machine && !(node.is_me(&job.machine) && node.is_me(&self.machine)))
             || job.call_id.as_deref() != Some(&self.call)
             || job.turn.as_deref() != Some(&self.turn)
-            || Path::new(&job.output) != output
+            || !crate::relocation::output(node, owner, &job.id, &job.machine, Path::new(&job.output), &output)
             || job.output_ended_at.is_none()
         {
             return None;

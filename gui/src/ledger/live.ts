@@ -145,8 +145,12 @@ export function netOf(world: WorldNow | null, seen: Seen, now: Date): Net {
     const present = new Set<string>();
     for (const [agent, side] of sidesOf(record)) {
       for (const [one, listed] of [...side.listed.map((one) => [one, true] as const), ...side.candidates.map((one) => [one, false] as const)]) {
-        if (!listed && one.integration !== "old" && (agent === "codex" || agent === "claude") &&
-          (one.integration === "absent" || (!record.scan && one.found === "default"))) continue;
+        // Other programs, including VS Code itself, may create an
+        // empty default home before the user asks to discover agents.
+        if (!listed && one.integration !== "old" && one.integration !== "in") {
+          if (!record.scan && one.found === "default") continue;
+          if (one.integration === "absent" && (agent === "codex" || agent === "claude")) continue;
+        }
         present.add(idOf(machine.written, agent, one.dir));
         // This week's figure where the login's usage was read; until then
         // what its owner expects, which the figure stands close to.

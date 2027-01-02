@@ -73,7 +73,8 @@ impl RemoteCall {
             | Self::Who { .. }
             | Self::WordsCame { .. }
             | Self::Write { .. } => Response::Answer,
-            Self::AddAgentLogin { .. }
+            Self::MigrateLogin { .. }
+            | Self::AddAgentLogin { .. }
             | Self::Ask { .. }
             | Self::ChangeAgentLogin { .. }
             | Self::SignInAgentLogin { .. }
@@ -218,7 +219,8 @@ impl Call {
             | Self::WatchMemory { .. }
             | Self::Who { .. }
             | Self::WorldNow { .. } => Response::Answer,
-            Self::AddAgentLogin { .. }
+            Self::MigrateLogin { .. }
+            | Self::AddAgentLogin { .. }
             | Self::Ask { .. }
             | Self::ChangeAgentLogin { .. }
             | Self::SignInAgentLogin { .. }
@@ -280,6 +282,7 @@ impl Call {
             | Self::WatchHistory { .. }
             | Self::WatchMany
             | Self::WatchTools { .. }
+            | Self::AcceptLogin { .. }
             | Self::WatchWorld { .. } => Response::Stream,
 
             Self::Account { change, .. } => match change {

@@ -10,7 +10,7 @@ pub struct Destination {
 
 #[fastctx_gui_command::command]
 pub async fn item_detail(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     address: Destination,
     turn: Option<String>,
     item: String,
@@ -22,7 +22,7 @@ pub async fn item_detail(
 /// own record when the reader opens it.
 #[fastctx_gui_command::command]
 pub async fn agent_activity(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     address: Destination,
     agent: String,
     window: Option<fastctx_types::session::AgentWindow>,

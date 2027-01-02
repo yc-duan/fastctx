@@ -28,7 +28,7 @@ fn stamped(name: &str) -> String {
 }
 
 /// The folder of what is kept aside for the copy `id`.
-fn folder(world: &WorldDir, id: &str) -> PathBuf {
+pub(crate) fn folder(world: &WorldDir, id: &str) -> PathBuf {
     let named: String = format!("{:x}", Sha256::digest(id.as_bytes())).chars().take(24).collect();
     world.path().join("unsaved").join(named)
 }

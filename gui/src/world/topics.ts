@@ -4,6 +4,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { inShell, unwatch } from "./bridge";
 import { Backoff } from "./backoff";
+import { pageHidden } from "./visibility";
 
 export const LOGINS = "logins";
 /** What this computer last heard of the other machines' agents and logins,
@@ -121,7 +122,7 @@ class Topics {
 
   private readonly onVisibility = () => {
     this.waiting?.abort();
-    if (!document.hidden) {
+    if (!pageHidden()) {
       this.supported = null;
       this.retryAt = 0;
       for (const reader of this.readers) { reader.fresh = true; reader.due = 0; }
@@ -139,7 +140,10 @@ class Topics {
 
   follow(name: string | null | (() => string | null), read: Read, every: Every): Following {
     const reader: Reader = { name: typeof name === "function" ? name : () => name, topic: null, read, every, due: 0, fresh: true, reading: false, again: false, notBefore: 0 };
-    if (!this.readers.size) document.addEventListener("visibilitychange", this.onVisibility);
+    if (!this.readers.size) {
+      document.addEventListener("visibilitychange", this.onVisibility);
+      document.addEventListener("fastctx-visibility", this.onVisibility);
+    }
     this.readers.add(reader);
     this.readersChanged = true;
     this.schedule();
@@ -148,6 +152,7 @@ class Topics {
         if (!this.readers.delete(reader)) return;
         if (!this.readers.size) {
           document.removeEventListener("visibilitychange", this.onVisibility);
+          document.removeEventListener("fastctx-visibility", this.onVisibility);
           this.revisions.clear();
           if (this.machine !== null) remote.delete(this.machine);
         }
@@ -182,7 +187,7 @@ class Topics {
   }
 
   private read(reader: Reader): void {
-    if (!this.readers.has(reader) || document.hidden) return;
+    if (!this.readers.has(reader) || pageHidden()) return;
     if (reader.reading) { reader.again = true; return; }
     // A walk or download can publish thousands of progress changes. Keep
     // the latest, including the final change before a writer stalls.
@@ -226,7 +231,7 @@ class Topics {
       if (this.supported === false) this.supported = null;
       this.waiting?.abort();
     }
-    if (document.hidden || !this.readers.size) return;
+    if (pageHidden() || !this.readers.size) return;
     const names = this.names();
     const now = Date.now();
     if (this.supported === false && names.length && now >= this.negotiateAt) this.supported = null;
@@ -244,13 +249,13 @@ class Topics {
   }
 
   private start(): void {
-    if (this.working || document.hidden || !this.readers.size || this.supported === false || this.retryAt > Date.now() || !this.names().length) return;
+    if (this.working || pageHidden() || !this.readers.size || this.supported === false || this.retryAt > Date.now() || !this.names().length) return;
     this.working = true;
     void this.loop().finally(() => { this.working = false; this.tick(); });
   }
 
   private async loop(): Promise<void> {
-    while (!document.hidden && this.readers.size && this.supported !== false) {
+    while (!pageHidden() && this.readers.size && this.supported !== false) {
       const names = this.names();
       if (!names.length) return;
       const readers = [...this.readers];

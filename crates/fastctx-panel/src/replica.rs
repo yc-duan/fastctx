@@ -13,7 +13,6 @@
 //! one ends, so that what one part shows as a group no neighbour shows the
 //! rest of as another.
 
-use crate::watch_delivery::Sender;
 use crate::{NotWatched, Piece};
 use fastctx_client::{CallError, Error, Watching, World};
 use fastctx_platform::sync::Mutex;
@@ -45,7 +44,7 @@ const QUIET_EVERY: Duration = Duration::from_secs(10);
 
 /// One event of the timeline as the page shows it.
 #[derive(Clone, Serialize)]
-pub(crate) struct Shown {
+pub struct Shown {
     /// The item it is, which names it for as long as the timeline holds it.
     pub key: String,
     pub place: TimelinePlace,
@@ -57,7 +56,7 @@ pub(crate) struct Shown {
 
 /// An event kept whole as an object, too large for a page.
 #[derive(Clone, Serialize)]
-pub(crate) struct Deferred {
+pub struct Deferred {
     pub bytes: u64,
     pub object: String,
 }
@@ -65,7 +64,7 @@ pub(crate) struct Deferred {
 /// A part of the timeline: its events in order, and where to read on from
 /// either way, none where the timeline ends.
 #[derive(Clone, Serialize)]
-pub(crate) struct Part {
+pub struct Part {
     pub generation: u64,
     pub events: Vec<Shown>,
     pub older: Option<TimelinePlace>,
@@ -84,7 +83,7 @@ pub(crate) struct Part {
 /// end of one.
 #[derive(Clone, Serialize)]
 #[serde(tag = "record", rename_all = "snake_case")]
-pub(crate) enum Record {
+pub enum Record {
     Is { shown: Shown },
     Gone { key: String },
 }
@@ -92,14 +91,14 @@ pub(crate) enum Record {
 /// Where a page of the timeline is read from.
 #[derive(Clone, serde::Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case")]
-pub(crate) enum From {
+pub enum From {
     Latest,
     Before { place: TimelinePlace },
     After { place: TimelinePlace },
 }
 
 /// What reads one conversation's timeline for a page.
-pub(crate) struct Reader {
+pub struct Reader {
     pub world: World,
     pub resident: ResidentId,
     pub machine: Option<Written>,
@@ -114,10 +113,10 @@ pub(crate) struct Reader {
     closing: tokio::sync::Notify,
 }
 
-pub(crate) type Shared = Arc<Reader>;
+pub type Shared = Arc<Reader>;
 
 /// A page read, and where the timeline stood as it was.
-pub(crate) struct Read {
+pub struct Read {
     pub part: Part,
     revision: Option<u64>,
     through: Option<u64>,
@@ -125,7 +124,7 @@ pub(crate) struct Read {
 
 /// The readers of the conversations a window watches, by the watch's id.
 #[derive(Clone, Default)]
-pub(crate) struct Readers(Arc<Mutex<HashMap<u64, Shared>>>);
+pub struct Readers(Arc<Mutex<HashMap<u64, Shared>>>);
 
 impl Readers {
     pub fn insert(&self, id: u64, reader: Shared) {
@@ -182,7 +181,7 @@ fn member(event: &SessionEvent) -> bool {
 
 /// The event `raw` shows, read as an event: none where this release does
 /// not know it.
-pub(crate) fn decoded(raw: &TimelineEvent) -> Option<(SessionEvent, Option<Deferred>)> {
+pub fn decoded(raw: &TimelineEvent) -> Option<(SessionEvent, Option<Deferred>)> {
     match &raw.shown {
         TimelineShown::Event { event } => Some((serde_json::from_value(event.clone()).ok()?, None)),
         TimelineShown::Oversized { bytes, slim, object } => {
@@ -390,7 +389,7 @@ impl Reader {
 }
 
 /// A display preview has no reader and cannot be used to follow a timeline.
-pub(crate) async fn preview(world: &World, machine: Written, resident: ResidentId) -> Option<Part> {
+pub async fn preview(world: &World, machine: Written, resident: ResidentId) -> Option<Part> {
     let page = world.timeline_preview(machine, resident).await?;
     let part = Reader::decode_page(0, page, true, false, true).ok()?.0.part;
     (!part.events.is_empty()).then_some(part)
@@ -398,7 +397,7 @@ pub(crate) async fn preview(world: &World, machine: Written, resident: ResidentI
 
 /// A conversation opened from the timeline: its latest part, and what
 /// follows it.
-pub(crate) struct Opened {
+pub struct Opened {
     pub reader: Shared,
     pub part: Part,
     revision: Option<u64>,
@@ -408,11 +407,7 @@ pub(crate) struct Opened {
 /// Opens the conversation on the latest part of its timeline; none where
 /// the machine asked reads no timeline by pages, an earlier release's, which
 /// is watched whole the older way.
-pub(crate) async fn open(
-    world: &World,
-    resident: ResidentId,
-    machine: Option<Written>,
-) -> Result<Option<Opened>, NotWatched> {
+pub async fn open(world: &World, resident: ResidentId, machine: Option<Written>) -> Result<Option<Opened>, NotWatched> {
     let reader = Reader::new(world.clone(), resident, machine);
     match reader.read(From::Latest).await {
         Ok(Read { part, revision, through }) => Ok(Some(Opened { reader, part, revision, through })),
@@ -424,7 +419,7 @@ pub(crate) async fn open(
 /// Follows an opened conversation until the page lets go: the records its
 /// timeline gains, and what the live watch tells that is no content.
 /// `again` when the page fell behind what was sent it and reads anew.
-pub(crate) async fn follow(opened: &Opened, again: bool, pieces: &Sender<Piece>) {
+pub async fn follow(opened: &Opened, again: bool, pieces: &(impl Fn(Piece) -> Result<(), ()> + Sync)) {
     let reader = &opened.reader;
     let (mut revision, mut through) = (opened.revision, opened.through);
     if again {
@@ -444,13 +439,16 @@ pub(crate) async fn follow(opened: &Opened, again: bool, pieces: &Sender<Piece>)
 
 /// The timeline is read anew: the page is given its latest part in place of
 /// all it holds. Where the timeline stands then; none once the page is gone.
-async fn reread(reader: &Shared, pieces: &Sender<Piece>) -> Option<(Option<u64>, Option<u64>)> {
+async fn reread(
+    reader: &Shared,
+    pieces: &(impl Fn(Piece) -> Result<(), ()> + Sync),
+) -> Option<(Option<u64>, Option<u64>)> {
     let mut wait = AGAIN_FIRST;
     loop {
         reader.generation.fetch_add(1, Ordering::AcqRel);
         match reader.read(From::Latest).await {
             Ok(Read { part, revision, through }) => {
-                pieces.send(Piece::Replica { part }).ok()?;
+                pieces(Piece::Replica { part }).ok()?;
                 return Some((revision, through));
             }
             Err(_) if reader.closed.load(Ordering::Acquire) => return None,
@@ -464,7 +462,12 @@ async fn reread(reader: &Shared, pieces: &Sender<Piece>) -> Option<(Option<u64>,
 
 /// Tells the page each record the timeline gains, in the order they were
 /// written, for as long as the page holds the conversation.
-async fn records(reader: &Shared, pieces: &Sender<Piece>, revision: &mut Option<u64>, through: &mut Option<u64>) {
+async fn records(
+    reader: &Shared,
+    pieces: &(impl Fn(Piece) -> Result<(), ()> + Sync),
+    revision: &mut Option<u64>,
+    through: &mut Option<u64>,
+) {
     let mut wait = AGAIN_FIRST;
     let mut preparing: Option<bool> = None;
     loop {
@@ -486,7 +489,7 @@ async fn records(reader: &Shared, pieces: &Sender<Piece>, revision: &mut Option<
             && preparing != Some(initializing)
         {
             preparing = Some(initializing);
-            if pieces.send(Piece::Preparing { preparing: initializing }).is_err() {
+            if pieces(Piece::Preparing { preparing: initializing }).is_err() {
                 return;
             }
         }
@@ -525,7 +528,7 @@ async fn records(reader: &Shared, pieces: &Sender<Piece>, revision: &mut Option<
                         }
                     }
                     if !told.is_empty()
-                        && pieces.send(Piece::Records { generation: reader.generation(), records: told }).is_err()
+                        && pieces(Piece::Records { generation: reader.generation(), records: told }).is_err()
                     {
                         return;
                     }
@@ -586,7 +589,7 @@ fn raw(event: &SessionEvent) -> Option<Box<RawValue>> {
 /// it is no content: whether it works now, the words kept on their way in,
 /// and the requests that wait. A watch that ends is opened again, quietly
 /// when the line holds; the page is told only when that takes long.
-async fn live(reader: &Shared, pieces: &Sender<Piece>) {
+async fn live(reader: &Shared, pieces: &(impl Fn(Piece) -> Result<(), ()> + Sync)) {
     let mut again = fastctx_client::Again::default();
     let mut quiet: Option<std::time::Instant> = None;
     let mut owed: Option<fastctx_client::Interruption> = None;
@@ -600,7 +603,7 @@ async fn live(reader: &Shared, pieces: &Sender<Piece>) {
                 opened = &mut opening => break opened,
                 () = &mut late, if owed.is_some() => {
                     let interruption = owed.take().expect("guarded");
-                    if pieces.send(Piece::interrupted(&interruption)).is_err() {
+                    if pieces(Piece::interrupted(&interruption)).is_err() {
                         return;
                     }
                 }
@@ -618,7 +621,7 @@ async fn live(reader: &Shared, pieces: &Sender<Piece>) {
             Err(error) => error,
         };
         if error.is_deleted() || error.is_refused() {
-            let _ = pieces.send(Piece::failed(&error));
+            let _ = pieces(Piece::failed(&error));
             return;
         }
         // A machine of an earlier release keeps no watch of this kind: the
@@ -632,7 +635,7 @@ async fn live(reader: &Shared, pieces: &Sender<Piece>) {
             owed = Some(interruption);
             continue;
         }
-        if pieces.send(Piece::interrupted(&interruption)).is_err() {
+        if pieces(Piece::interrupted(&interruption)).is_err() {
             return;
         }
         again.pause(&reader.world, reader.machine.as_ref()).await;
@@ -641,7 +644,7 @@ async fn live(reader: &Shared, pieces: &Sender<Piece>) {
 
 /// Tells the page what a live watch brings until it ends: why it ended;
 /// none once the page is gone.
-async fn told(mut watching: Watching, pieces: &Sender<Piece>) -> Option<Error> {
+async fn told(mut watching: Watching, pieces: &(impl Fn(Piece) -> Result<(), ()> + Sync)) -> Option<Error> {
     // The requests waiting come before the watch says it is registered.
     let mut waiting: Option<Vec<Box<RawValue>>> = Some(Vec::new());
     loop {
@@ -652,7 +655,7 @@ async fn told(mut watching: Watching, pieces: &Sender<Piece>) -> Option<Error> {
         };
         let sent = match next {
             Watched::Resumed => match waiting.take() {
-                Some(events) => pieces.send(Piece::Waiting { events }).and_then(|()| pieces.send(Piece::Resumed)),
+                Some(events) => pieces(Piece::Waiting { events }).and_then(|()| pieces(Piece::Resumed)),
                 None => Ok(()),
             },
             Watched::Live { event, .. } if waits(&event) => match (&mut waiting, raw(&event)) {
@@ -660,16 +663,16 @@ async fn told(mut watching: Watching, pieces: &Sender<Piece>) -> Option<Error> {
                     events.push(event);
                     Ok(())
                 }
-                (None, Some(event)) => pieces.send(Piece::Asked { event }),
+                (None, Some(event)) => pieces(Piece::Asked { event }),
                 (_, None) => Ok(()),
             },
             Watched::Now { busy, turn, kept, halted, computer_use, computer_revision } => {
-                pieces.send(Piece::Now { busy, turn, kept, halted, computer_use, computer_revision })
+                pieces(Piece::Now { busy, turn, kept, halted, computer_use, computer_revision })
             }
             // Shown as it happens, ahead of the timeline, which a host's
             // record and the source's ingestion bring seconds later.
             Watched::Live { event, .. } if shows(&event) => match raw(&event) {
-                Some(event) => pieces.send(Piece::Live { event }),
+                Some(event) => pieces(Piece::Live { event }),
                 None => Ok(()),
             },
             _ => Ok(()),

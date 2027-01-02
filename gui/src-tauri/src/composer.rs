@@ -1,5 +1,6 @@
 //! The shell exposes shared input without keeping a draft or releasing a queue itself.
 
+use crate::port::ipc::Channel;
 use fastctx_client::{World, composer::Composing};
 use fastctx_net::link::Status;
 use fastctx_types::ResidentId;
@@ -7,7 +8,6 @@ use fastctx_types::access::Written;
 use fastctx_types::attachments::Attachment;
 use fastctx_types::composer::{Composer, Mutation, Request, Target, Updated};
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 use crate::{Shell, machine, resident};
 
@@ -47,7 +47,7 @@ fn refused(message: String) -> crate::NotSaid {
 
 #[fastctx_gui_command::command]
 pub async fn composer_read(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
 ) -> Result<Updated, crate::NotSaid> {
@@ -60,7 +60,7 @@ pub async fn composer_read(
 
 #[fastctx_gui_command::command]
 pub async fn composer_update(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     mutation: Mutation,
@@ -74,7 +74,7 @@ pub async fn composer_update(
 
 #[fastctx_gui_command::command]
 pub async fn composer_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     pieces: Channel<crate::watch_delivery::Push>,
@@ -294,7 +294,7 @@ pub struct AttachmentAdded {
 #[fastctx_gui_command::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn composer_attach_path(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     operation_id: String,

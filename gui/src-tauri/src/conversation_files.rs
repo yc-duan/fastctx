@@ -56,7 +56,7 @@ pub(crate) struct FileChanges {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn conversation_files(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     after: String,
 ) -> Result<FileChanges, String> {

@@ -48,13 +48,16 @@ fn link(places: &Places) -> Result<(), String> {
 /// How soon the carried program is offered again while a renewal busy with
 /// a step of its own refuses it, and how far apart at most once it has for
 /// long: as long as the interface is open.
+#[cfg(not(fastctx_editor))]
 const TAKE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(not(fastctx_editor))]
 const TAKE_AGAIN_AT_MOST: std::time::Duration = std::time::Duration::from_secs(300);
 
 /// However this application was updated, the World program it carries
 /// replaces an older one in place by itself, nobody asked
 /// (`world-upgrade.md`, 换版不要人确认): once each time it opens, in the
 /// background. A failed renewal of that program is taken up again too.
+#[cfg(not(fastctx_editor))]
 pub fn take_carried() {
     static TAKING: std::sync::Once = std::sync::Once::new();
     TAKING.call_once(|| {
@@ -89,6 +92,7 @@ pub fn take_carried() {
 /// Whether the program this application carries is a later release than
 /// the World program in place, or the one a renewal left failed; never
 /// before a first placement, which opening the interface makes.
+#[cfg(not(fastctx_editor))]
 fn carried_newer() -> Result<bool, String> {
     let places = places()?;
     let installed = places.installed();

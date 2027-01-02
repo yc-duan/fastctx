@@ -1140,6 +1140,13 @@ pub(crate) fn ask_in(
             // to a machine of its own, logged in here (design §28.10).
             // Holding the stream is not enough.
             let me = directory.canonical(machine).to_string();
+            if let Some(given) = release.as_ref().filter(|r| r.accepted.is_some()) {
+                if adopt {
+                    return Err("adoption is not a release".into());
+                }
+                let descriptor = super::transfer::checkpoint(assets, directory, &kept, key, machine, &stream, given)?;
+                return Ok(Reply::Epoch { descriptor: word_of(&descriptor) });
+            }
             let released = match (release, adopt) {
                 (Some(given), _) => Some((
                     fastctx_content::v2::Release {

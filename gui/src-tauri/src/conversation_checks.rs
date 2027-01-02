@@ -4,6 +4,7 @@
 //! application's data, for the conversation bench to replay. Nothing of them
 //! leaves this computer.
 
+#[cfg(not(fastctx_editor))]
 use tauri::Manager;
 
 /// How many recordings are kept, and the most one may hold.
@@ -11,8 +12,12 @@ const KEPT: usize = 20;
 const BYTES_AT_MOST: usize = 4 * 1024 * 1024;
 
 /// Keeps `text` as the recording `name`, the oldest let go past `KEPT`.
-#[tauri::command]
-pub(crate) async fn conversation_check_keep(app: tauri::AppHandle, name: String, text: String) -> Result<(), String> {
+#[crate::port::command]
+pub(crate) async fn conversation_check_keep(
+    app: crate::port::AppHandle,
+    name: String,
+    text: String,
+) -> Result<(), String> {
     let named = !name.is_empty()
         && name.len() <= 160
         && name.ends_with(".jsonl")
@@ -23,12 +28,15 @@ pub(crate) async fn conversation_check_keep(app: tauri::AppHandle, name: String,
     if text.len() > BYTES_AT_MOST {
         return Err(format!("a recording holds at most {BYTES_AT_MOST} bytes"));
     }
+    #[cfg(fastctx_editor)]
+    let directory = crate::port::cache(&app)?.join("conversation-checks");
+    #[cfg(not(fastctx_editor))]
     let directory = app
         .path()
         .app_data_dir()
         .map_err(|error| format!("locating application data: {error}"))?
         .join("conversation-checks");
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+    crate::port::async_runtime::spawn_blocking(move || -> Result<(), String> {
         std::fs::create_dir_all(&directory).map_err(|error| format!("creating {}: {error}", directory.display()))?;
         std::fs::write(directory.join(&name), text).map_err(|error| format!("keeping {name}: {error}"))?;
         // Named from when they were made: the first in order are the oldest.

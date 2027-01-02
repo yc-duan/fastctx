@@ -8,6 +8,7 @@ import { onShade, watchShade } from "./shade-press";
 import { escape } from "../conversation/prose";
 import type { PaletteWords } from "./words";
 import { composing } from "../typing";
+import { inEditor } from "../world/editor";
 
 export interface PaletteItem {
   group: string;
@@ -106,7 +107,7 @@ export class Palette {
     });
     addEventListener("keydown", (event) => {
       // A managed machine's one page has nowhere else to go.
-      if (document.querySelector(".shell.alone")) return;
+      if (inEditor() || document.querySelector(".shell.alone")) return;
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (this.dialog.open && !leaving(this.dialog)) this.close();

@@ -18,10 +18,16 @@ pub(crate) fn begin(node: &Node, id: &ResidentId, session: &str) -> Result<(), F
 /// A recorded new session proves that continuation already happened, including
 /// when the node stopped before deleting the migration intent.
 pub(super) fn source(node: &Node, id: &ResidentId) -> Result<Option<String>, Failure> {
-    if crate::assists::host::kept(node, id)? != Some(true) {
+    let assisted = crate::assists::host::kept(node, id)? == Some(true);
+    let Some(session) = node.residents.about(id).and_then(|(about, _)| about.session) else { return Ok(None) };
+    // A transplanted session, including a personal one, must use this
+    // machine's settings rather than the old daemon's saved command.
+    if !assisted
+        && !fastctx_platform::disk::exists(node.world.conversation(id).path().join("login-arrival.json"))
+            .map_err(|e| Failure::new(e.to_string()))?
+    {
         return Ok(None);
     }
-    let Some(session) = node.residents.about(id).and_then(|(about, _)| about.session) else { return Ok(None) };
     let held = control::read::<String>(&path(node, id)).map_err(|error| Failure::new(error.to_string()))?;
     if let Some(source) = held {
         let same = source == session
@@ -32,6 +38,9 @@ pub(super) fn source(node: &Node, id: &ResidentId) -> Result<Option<String>, Fai
             return Ok(None);
         }
         return Ok(Some(if source.len() == 8 { session } else { source }));
+    }
+    if !assisted {
+        return Ok(None);
     }
     let host = control::host(&control::directory(node.world.path(), &session))
         .map_err(|error| Failure::new(error.to_string()))?;
@@ -98,7 +107,7 @@ pub(super) async fn continue_in(
         about.home.as_deref(),
         source,
         words,
-        "its original host predates isolation",
+        "its saved launch settings belong to an earlier host",
     )
     .await?;
     finished(node, id).map_err(|error| background::CommandFailure { message: error.message, started: true })?;

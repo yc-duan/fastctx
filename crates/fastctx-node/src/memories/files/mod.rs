@@ -3,6 +3,10 @@
 //! follow the personal archive and projects they have actually opened.
 
 mod access;
+#[cfg(target_os = "linux")]
+mod handoff;
+#[cfg(target_os = "linux")]
+pub(crate) use handoff::settled;
 mod disk;
 mod markdown;
 mod paths;

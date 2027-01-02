@@ -1,6 +1,9 @@
 //! What `fastctx w` reads: who is here, and what each is doing
 //! (`world-town.md`).
 
+mod residence;
+pub use residence::FormerHosts;
+
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
@@ -289,6 +292,9 @@ pub struct TeamGoal {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResidentNow {
+    /// Previous hosts of this resident, for navigating a visible family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub former_hosts: Option<Box<FormerHosts>>,
     /// Waiting for a turn slot, not for a user response or an input delivery.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turn_queued: bool,

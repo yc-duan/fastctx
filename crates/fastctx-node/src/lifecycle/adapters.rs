@@ -55,6 +55,7 @@ impl Adapter {
                 // Finding its host may read its host mode from its disk.
                 let (finding, host) = (node.clone(), about.clone());
                 let codex = fastctx_platform::task::blocking(move || finding.codex.of(&finding, &host)).await?;
+                crate::codex::ensure_adopted(node, about, &codex, session).await?;
                 codex.prepare(session).await.map_err(|error| Failure::new(error).into())
             }
             Self::Antigravity => {

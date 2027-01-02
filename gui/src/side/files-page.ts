@@ -2,6 +2,8 @@
 // A folded root is not read until it is opened.
 
 import { arrive } from "../app/arrive";
+import { t } from "../labels";
+import { editorHere, nativeDocument } from "../world/editor";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { figures, fileRow } from "../files/changed";
@@ -117,8 +119,7 @@ export class SideFiles implements SidePage {
     this.draw();
   }
 
-  // The overview and detached window own their heights. Switching views
-  // does not resize the card while a directory listing arrives.
+  // Let the container budget space for the browser before any listings arrive.
   private turnTo(shows: Shows): void {
     this.shows = shows;
     this.draw();
@@ -181,7 +182,9 @@ export class SideFiles implements SidePage {
     const machines = this.where?.machines.length ? this.where.machines.map((machine) => ({ name: machine.name, folders: machine.folders })) : [{ name: this.seams.machine, folders: [] as string[] }];
     // Machines it changed files on without being pointed at them.
     for (const file of this.files) if (!machines.some((machine) => machine.name === file.machine)) machines.push({ name: file.machine, folders: [] });
-    const sign = JSON.stringify([machines, list === null]);
+    const local = machines.findIndex((row) => editorHere(row.name));
+    if (local > 0) machines.unshift(...machines.splice(local, 1));
+    const sign = JSON.stringify([machines, list === null, local >= 0]);
     if (sign === this.planted) return;
     this.planted = sign;
     for (const { tree } of this.trees.values()) tree.leave();
@@ -205,6 +208,23 @@ export class SideFiles implements SidePage {
         const browse = this.seams.browse ? `<button class="icon-button sf-root-go" type="button" data-machine="${escape(machine.name)}" aria-label="${escape(words.side.browse)}" title="${escape(words.side.browse)}">${glyph("expand", 16)}</button>` : "";
         section.innerHTML = `<div class="sf-root-top"><button class="sf-root-head" type="button" aria-expanded="${!shut}"><span class="sh-turn">${glyph("chevron", 18)}</span>${glyph("machine", 16)}<b>${escape(machine.name)}</b><span><bdi></bdi></span></button>${browse}</div><div class="sh-fold${shut ? "" : " open"}"><div class="sh-fold-inner"></div></div>`;
         const going = section.querySelector<HTMLElement>(".sf-root-go");
+        if (editorHere(machine.name)) {
+          const link = section.querySelector<HTMLButtonElement>(".sf-root-head")!;
+          link.removeAttribute("aria-expanded");
+          link.classList.add("studio-folder");
+          link.title = root ?? machine.name;
+          link.innerHTML = `${glyph("folder", 16)}<b>${escape(machine.name)}</b>
+            <span>${t("在文件树中显示", "Show in Explorer")}</span>
+            ${root ? `<bdi>${escape(root)}</bdi>` : ""}`;
+          link.onclick = (event) => {
+            event.stopPropagation();
+            nativeDocument({ kind: "folder", machine: machine.name, path: root ?? "" });
+          };
+          if (going) going.dataset.folder = root ?? "";
+          section.querySelector(".sh-fold")?.remove();
+          holder.append(section);
+          continue;
+        }
         const tree = new FileTree({ words, list: list ? (path, cursor, live) => list(machine.name, path, cursor, live) : null, chosen: (path) => this.seams.open(machine.name, path, null), detail: this.seams.detail });
         tree.changed(this.files.filter((file) => file.machine === machine.name));
         section.querySelector(".sh-fold-inner")!.append(tree.element);

@@ -18,6 +18,7 @@
 import { talkLink } from "../app/places";
 import { invoke } from "@tauri-apps/api/core";
 import { inShell, onComputer } from "../world/bridge";
+import { inEditor } from "../world/editor";
 import type { Address } from "../world/wire";
 import type { Card } from "./shown";
 import type { PlanDraft } from "../plan/panel";
@@ -65,7 +66,7 @@ type Said =
   | { kind: "unwatch"; board: string; id: number }
   | { kind: "push"; board: string; id: number; args: unknown[] };
 
-const asked = new URLSearchParams(location.search);
+const asked = new URLSearchParams(document.documentElement.dataset.card ?? location.search);
 
 /** The one card this window holds of a conversation's side, where it is a
  *  board; none in the desk's own window. */
@@ -73,7 +74,15 @@ export const ONLY: Scope | null = SCOPES.find((scope) => scope === asked.get("bo
 /** This window is a board, with nothing of the desk beside it. */
 export const ALONE = ONLY !== null;
 
-const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("fastctx-side-board") : null;
+const channel = inEditor()
+  ? {
+      postMessage(value: string) { window.dispatchEvent(new CustomEvent("fastctx-say", { detail: value })); },
+      addEventListener(_name: string, read: (event: MessageEvent<string>) => void) {
+        window.addEventListener("fastctx-board", (event) =>
+          read(new MessageEvent("message", { data: (event as CustomEvent<string>).detail })));
+      },
+    }
+  : typeof BroadcastChannel === "function" ? new BroadcastChannel("fastctx-side-board") : null;
 
 /** Whether a card can be taken out of this window's side: in a browser,
  *  and in the app's shell on a computer, which opens the window itself

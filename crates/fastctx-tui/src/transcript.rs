@@ -219,6 +219,7 @@ enum Item {
     },
     Health {
         health: Health,
+        failed_turn: Option<String>,
     },
     /// Something the user asked of the conversation, as its node last told
     /// how it stands.
@@ -632,7 +633,7 @@ impl Transcript {
             Happened::DeliveryUncertain { .. } => {
                 self.push(Item::Uncertain);
             }
-            Happened::Health { health, .. } => self.health(health),
+            Happened::Health { health, turn } => self.health(health, turn),
             Happened::Changed { change: SessionChange::Metadata { metadata }, .. } => {
                 if let Some(row) = commands::told(&metadata) {
                     self.command(row);
@@ -650,9 +651,9 @@ impl Transcript {
                     self.push(Item::Sound { files, missing: sound.missing });
                 }
             }
-            Happened::Changed { change, .. } => {
+            Happened::Changed { change, turn } => {
                 if let Some(health) = change.health() {
-                    self.health(health);
+                    self.health(health, turn);
                 }
             }
         }
@@ -697,10 +698,12 @@ impl Transcript {
 
     /// Something of the session's own health, shown once however often the
     /// host repeats it in a row.
-    fn health(&mut self, health: Health) {
-        let repeat = matches!(self.items.last(), Some(Item::Health { health: last, .. }) if *last == health);
+    fn health(&mut self, health: Health, turn: Option<String>) {
+        let failed_turn = turn.filter(|_| health.kind == HealthKind::Error);
+        let repeat = matches!(self.items.last(), Some(Item::Health { health: last, failed_turn: own })
+            if *last == health && *own == failed_turn);
         if !repeat {
-            self.push(Item::Health { health });
+            self.push(Item::Health { health, failed_turn });
         }
     }
 
@@ -1363,7 +1366,7 @@ fn sent(ctx: &Ctx, state: &SendState, width: usize) -> Vec<Line<'static>> {
 /// how it ended, where it did not.
 fn ended(ctx: &Ctx, end: &TurnEnd, width: usize) -> Option<Line<'static>> {
     let words = &ctx.words;
-    let reason = end.reason.as_deref().map(text::first_line);
+    let reason = words.turn_reason(end);
     let (said, role) = match &end.how {
         TurnHow::Completed => (ended::line(ctx, end)?, Role::Faint),
         TurnHow::Failed => (words.turn_failed(reason.as_deref()), Role::Wrong),

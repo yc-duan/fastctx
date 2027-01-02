@@ -113,6 +113,15 @@ pub fn resident(node: &Node, looker: Looker, id: &ResidentId) -> bool {
 
 fn mark_openers(node: &Node, looker: Looker, residents: &mut [fastctx_types::town::ResidentNow]) {
     for resident in residents {
+        if let Some(old) = &resident.former_hosts
+            && match looker {
+                Looker::Asker(asker) => old.hub != asker.hub,
+                Looker::Here(Acting::Accounts { accounts }) => !accounts.iter().any(|a| old.hub == a.hub),
+                Looker::Here(Acting::Here) => false,
+            }
+        {
+            resident.former_hosts = None;
+        }
         resident.about.focus.machines.retain(|focused| match looker {
             Looker::Asker(asker) => node.link_of(&asker.hub).is_some_and(|link| {
                 focused.machine.hub.as_ref().is_none_or(|hub| *hub == link.hub_name())

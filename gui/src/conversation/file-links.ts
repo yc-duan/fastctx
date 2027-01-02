@@ -31,6 +31,8 @@ export interface FileLinkWords {
   fetchInterrupted(name: string): string;
 }
 
+import { nativeDocument } from "../world/editor";
+
 export interface FileLinkOptions {
   words: FileLinkWords;
   /** This computer. */
@@ -88,6 +90,10 @@ export class FileLinks {
       const attachment = this.attachmentOf(link);
       const machine = this.machineOf(link);
       const path = link.dataset.file!;
+      if (nativeDocument(attachment ? { kind: "attachment", source: attachment } : {
+        kind: "file", machine, path, line: Number(link.dataset.fileLine), last: Number(link.dataset.fileLast),
+        column: Number(link.dataset.fileColumn),
+      })) return;
       if (options.elsewhere?.(machine, path, attachment)) return;
       this.openOutside(machine, path, attachment, attachment ? (link.textContent?.trim() ?? null) : null);
     });

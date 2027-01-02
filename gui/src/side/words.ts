@@ -2,6 +2,7 @@
 // input, and the pages the panel holds.
 
 import { en, zh } from "../words";
+import { inEditor } from "../world/editor";
 import { enTeam, zhTeam, type TeamWords } from "../teams/words";
 import type { GoalStatus, NodeState, PausedBy } from "./types";
 
@@ -185,7 +186,7 @@ export const zhSide: SideWords = {
   syncFailed: "暂时无法同步",
   retry: "重试",
   home: {
-    name: "概览", none: "这段对话还没有可显示的内容", shows: "侧栏显示的内容", hidden: "卡片已隐藏", away: "在独立窗口",
+    name: "概览", none: "这段对话还没有可显示的内容", shows: "侧栏显示的内容", hidden: "卡片已隐藏", away: inEditor() ? "在标签页中" : "在独立窗口",
     focus: (name) => `单独查看${name}`, overview: "返回概览",
     layout: "侧栏布局", hint: "拖动卡片底边调高，布局在本机共用。",
     sizes: { auto: "自动", half: "半栏", full: "整栏" },
@@ -202,7 +203,9 @@ export const zhSide: SideWords = {
   dropHere: "分屏",
   more: "更多",
   docks: { right: "停靠右侧", bottom: "停靠底部", left: "停靠左侧" },
-  board: { out: "拉出为独立窗口", back: "放回侧栏", front: "切到它的窗口" },
+  board: inEditor()
+    ? { out: "在编辑区单独打开", back: "放回对话", front: "切到它的标签页" }
+    : { out: "拉出为独立窗口", back: "放回侧栏", front: "切到它的窗口" },
   dropHint: "拖入对话以分屏查看",
   planCount: (reached, stops) => `${reached}/${stops}`,
   sideTalk: "侧边对话",
@@ -293,7 +296,7 @@ export const enSide: SideWords = {
   syncFailed: "Sync interrupted",
   retry: "Retry",
   home: {
-    name: "Overview", none: "Nothing to show in this conversation yet", shows: "What the side shows", hidden: "Cards are hidden", away: "In its own window",
+    name: "Overview", none: "Nothing to show in this conversation yet", shows: "What the side shows", hidden: "Cards are hidden", away: inEditor() ? "In editor tab" : "In its own window",
     focus: (name) => `Focus on ${name}`, overview: "Back to overview",
     layout: "Panel layout", hint: "Drag a card’s bottom edge to resize it. All conversations on this device share this layout.",
     sizes: { auto: "Auto", half: "Half", full: "Full" },
@@ -310,7 +313,9 @@ export const enSide: SideWords = {
   dropHere: "Split view",
   more: "More",
   docks: { right: "On the right", bottom: "At the foot", left: "On the left" },
-  board: { out: "Pull out into its own window", back: "Put back into the side", front: "Go to its window" },
+  board: inEditor()
+    ? { out: "Open in its own editor tab", back: "Return to conversation", front: "Show editor tab" }
+    : { out: "Pull out into its own window", back: "Put back into the side", front: "Go to its window" },
   dropHint: "Drag a conversation here to split the view",
   planCount: (reached, stops) => `${reached}/${stops}`,
   sideTalk: "Side conversation",

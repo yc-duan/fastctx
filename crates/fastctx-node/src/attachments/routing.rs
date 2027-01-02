@@ -44,7 +44,7 @@ pub(super) async fn choose(
     else {
         return Ok(None);
     };
-    Ok(Some(Route { link, account, home, destination }))
+    Ok(Some(Route { link, account, home, destination: destination.computer }))
 }
 
 pub(super) async fn upload(
@@ -84,7 +84,7 @@ pub(super) async fn upload(
             feed,
         )
         .await
-        .map_err(broke)??;
+        .map_err(storage::upload_failure)??;
     let uploaded = match reply {
         RemoteReply::Uploaded(attachment) => Uploaded { attachment, composer: None },
         RemoteReply::ComposerUploaded(result) => {

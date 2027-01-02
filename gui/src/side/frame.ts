@@ -12,6 +12,7 @@
 // the side's "⋯" and its switch. It stays there as the side opens and folds
 // away, and is all that is left of the side while it is folded.
 
+import { singleColumn as OVER } from "../app/viewport";
 import { layerOpened, type Layer } from "../app/back";
 import { carries, carry, stopCarrying } from "../app/carry";
 import { give, glides, settle } from "../app/room";
@@ -25,8 +26,7 @@ import { followSide } from "./pull";
 import { cardNames } from "./shown";
 import type { SideWords } from "./words";
 
-/** Narrower than this, the side lies over the desk. */
-export const OVER = matchMedia("(max-width: 760px)");
+export { OVER };
 
 /** The share of the desk the side was dragged to, kept on this device. */
 const SHARE_KEPT = "side-share";

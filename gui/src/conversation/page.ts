@@ -31,6 +31,8 @@ import { fileRow, mentionAt, mentioned, type FileWords, type FoundFile } from ".
 import { FileLinks } from "./file-links";
 import { fileKind } from "./file-kind";
 import type { ViewTab } from "../files/view";
+import { inEditor, nativeDocument, recordedChanges } from "../world/editor";
+import { insertExcerpt } from "./composer/excerpt";
 import { FileTabs, type Reading } from "../side/file-tabs";
 import type { DiffLine, WriteFact } from "../world/run-facts";
 import { TalkChanges } from "./changed";
@@ -378,8 +380,9 @@ export class ConversationPage {
   /** Ctrl+F finds in the conversation while its page is shown and in
    *  focus on the desk. */
   private readonly findKey = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || !this.element.isConnected || !this.active || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || event.altKey) return;
+    if (event.defaultPrevented || !this.element.isConnected || !this.active || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || event.altKey || event.shiftKey) return;
     event.preventDefault();
+    event.stopPropagation();
     this.finder.show();
   };
 
@@ -570,8 +573,8 @@ export class ConversationPage {
     // The files it changed (`changed.ts`), read from its own calls: listed
     // under each turn's last words, and summed in its side.
     const fileWords = options.side?.files?.words;
-    if (options.side && fileWords) {
-      const self = options.side.self;
+    const self = options.side?.self;
+    if (self && fileWords) {
       const lines = options.lines;
       this.changes = new TalkChanges(options.conversation, {
         session: `${self.resident}@${self.machine}`,
@@ -597,7 +600,7 @@ export class ConversationPage {
       near: (gap, side, explicit, into) => void this.fillGap(gap, side, explicit, into),
       here: options.here,
       residentMachine: someone.machine,
-      residentAddress: options.side?.self,
+      residentAddress: self,
       agent: someone.agent,
       link: options.link,
       asks: controls && {
@@ -619,7 +622,7 @@ export class ConversationPage {
               words: fileWords,
               turn: (turn) => changes.turn(turn),
               last: () => changes.last(),
-              open: (machine, path) => void this.readFile(machine, path, null, "changes"),
+              open: (machine, path) => this.readFile(machine, path, null, "changes"),
             }
           : undefined,
       named: options.named,
@@ -751,6 +754,8 @@ export class ConversationPage {
         machine: someone.machine,
         machineFor,
         seams: options.pictures,
+        reference: this.reuse ? (blob) => this.reuse?.picture(blob) : undefined,
+        openCurrent: (machine, path) => this.openFile(machine, path),
         say: (text, detail) => this.say(text, detail ?? ""),
         broken,
       });
@@ -1191,8 +1196,9 @@ export class ConversationPage {
    *  new is the one already drawn. */
   private drawChanged(): void {
     const { changes, side } = this;
-    if (!changes || !side) return;
-    side.changed(changes.whole());
+    if (!changes) return;
+    const files = changes.whole();
+    side?.changed(files);
     this.fileTabs?.update();
     // Those of calls the page does not hold, as the machine it lives on
     // keeps them.
@@ -1416,6 +1422,7 @@ export class ConversationPage {
 
   /** Stops what the page keeps asking for. */
   leave(): void {
+    clearTimeout(this.draftRetry);
     phoneWide.removeEventListener("change", this.placeDial);
     clearTimeout(this.offersAgain);
     clearTimeout(this.stopWatch);
@@ -1481,11 +1488,20 @@ export class ConversationPage {
 
   /** Opens the shared input: the words typed here before it opened go into
    *  it, the queue and what is attached become the node's. */
-  private async share(open: () => Promise<ComposerSession>): Promise<void> {
+  private draftRetry?: number;
+  private async share(open: () => Promise<ComposerSession>, attempt = 0): Promise<void> {
     let session: ComposerSession;
     try {
       session = await open();
     } catch (error) {
+      if (this.left) return;
+      // An editor message must not be released through a local fallback
+      // while the shared queue is about to replace it.
+      if (inEditor()) {
+        this.say(this.options.words.english ? "Reconnecting the shared draft…" : "正在重连共享草稿…", whyOf(error));
+        this.draftRetry = window.setTimeout(() => void this.share(open, attempt + 1), Math.min(15000, 750 * 2 ** Math.min(attempt, 5)));
+        return;
+      }
       console.warn("the shared input could not be opened; this page keeps its own", error);
       this.openingComposer = false;
       this.tray?.resume();
@@ -1497,6 +1513,7 @@ export class ConversationPage {
       return;
     }
     this.session = session;
+    if (inEditor() && attempt) this.say("");
     this.openingComposer = false;
     const typed = this.input.value;
     const caret = this.input.selectionStart ?? typed.length;
@@ -1591,11 +1608,11 @@ export class ConversationPage {
     this.nodeQueue?.transfer();
     // The queue and what the agent heard come by two ways: words the agent
     // heard before the queue said they were going stand already.
-    if (this.joinedAt.has(id) && this.options.conversation.heardAlready(text, this.joinedAt.get(id) ?? null)) {
+    const shown = attachments.map(sendingFile);
+    if (this.joinedAt.has(id) && this.options.conversation.heardAlready(text, this.joinedAt.get(id) ?? null, shown)) {
       this.onTheirWay.set(id, "");
       return;
     }
-    const shown = attachments.map(sendingFile);
     this.onTheirWay.set(id, this.options.conversation.sending(text, this.options.here || null, shown));
   }
 
@@ -1767,6 +1784,12 @@ export class ConversationPage {
   private underWay(): boolean {
     const { conversation } = this.options;
     return conversation.busy() && (!conversation.halting() || this.stopOverdue);
+  }
+
+  /** Insert an explicitly chosen excerpt through the same input binding
+   * as typing. Never submit, replace an existing draft or press a key. */
+  addExcerpt(text: string): boolean {
+    return !this.left && !this.picked && insertExcerpt(this.input, text);
   }
 
   /** Puts words into the input as if typed, so the shared input has them. */
@@ -1973,6 +1996,10 @@ export class ConversationPage {
       return;
     }
     const session = this.session;
+    if (!session && this.openingComposer && (inEditor() || this.underWay() || this.released !== null) && text) {
+      this.say(this.options.words.english ? "The shared draft is still connecting. Your text is kept." : "共享草稿还在连接，输入已保留。");
+      return;
+    }
     const attached = !session && this.tray?.count ? this.tray.take() : { refs: [], shown: [] };
     if (!text && !attached.refs.length && !(session && this.nodeTray?.count)) {
       if (this.underWay()) this.stop();
@@ -2076,6 +2103,7 @@ export class ConversationPage {
    *  where it went there. A file the user sent is read where the World
    *  keeps it. */
   private openElsewhere(machine: MachineName, path: string, attachment: AttachmentSource | null): boolean {
+    if (nativeDocument(attachment ? { kind: "attachment", source: attachment } : { kind: "file", machine, path })) return true;
     const kind = fileKind(path);
     if (kind === "picture" && this.pictures) {
       this.pictures.showFile(machine, path);
@@ -2089,6 +2117,8 @@ export class ConversationPage {
    *  where the files stand in a window of their own, it opens there. False
    *  where there is no side to read it in. */
   private readFile(machine: MachineName, path: string, attachment: AttachmentSource | null, tab: ViewTab | null = null): boolean {
+    if (tab === "changes" && recordedChanges(machine, path, this.changes?.file(machine, path) ?? [])) return true;
+    if (nativeDocument(attachment ? { kind: "attachment", source: attachment } : { kind: "file", machine, path })) return true;
     const { side, fileTabs } = this;
     if (!side || !fileTabs) return false;
     if (fileTabs.turn(machine, path, tab)) return true;
@@ -3372,7 +3402,8 @@ export class ConversationPage {
     this.action.setAttribute("aria-label", label);
     this.action.title = label;
     this.action.classList.toggle("stop", stop);
-    this.action.disabled = (!typed && !stop) || !!(direct && (this.delivering || !direct.enabled()));
+    this.action.disabled = (!typed && !stop) || !!(direct && (this.delivering || !direct.enabled()))
+      || !!(inEditor() && typed && !this.session);
     if (held) this.action.setAttribute("aria-disabled", "true");
     else this.action.removeAttribute("aria-disabled");
   }

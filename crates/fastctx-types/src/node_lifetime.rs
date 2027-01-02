@@ -17,6 +17,9 @@ pub struct WindowsJob {
 /// an authorization to terminate or otherwise control that process.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeStarter {
+    /// An unsupervised node started solely for interactive editor windows.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
     pub process: ProcessIdentity,
     pub session: Option<crate::residents::Host>,
 }

@@ -63,6 +63,7 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
         writer.send(&json(&Welcome::Refused { reason, mismatch })).await?;
         return Ok(());
     }
+    let _window = node.windows.connected(&hello.peer);
     let welcome = Welcome::Accepted {
         goal_runtime: node.goals.available(),
         watch_many: true,
@@ -150,6 +151,14 @@ async fn converse(node: &Arc<Node>, connection: Connection) -> std::io::Result<(
                 }))
                 .await?;
             return writer.drain().await;
+        }
+        let mut call = call;
+        if matches!(&hello.peer, Peer::Command { resident: None, session: None })
+            && let Err(failure) = crate::relocation::user_call(node, &mut call).await
+        {
+            writer.send(&json(&NodeFrame::Reply { id, reply: Err(failure) })).await?;
+            writer.drain().await?;
+            continue;
         }
         // A conversation of this machine is reached only by whom it works
         // for, as from another machine (`admission::local`).
@@ -1920,6 +1929,27 @@ pub(crate) async fn handle(node: &Arc<Node>, peer: &Peer, call: Call) -> Result<
                 .map_err(|error| Failure::new(error.to_string()))?;
             Ok(Reply::DoctorCalls { calls: snapshot.calls, partial: snapshot.partial, next: snapshot.next })
         }
+        Call::MigrateLogin { machine, request } => {
+            let acting = crate::town::voice::acting(node, peer, crate::town::voice::Of::Machine(Some(&machine)))?;
+            crate::migration_control::forward(node, &acting, machine, request).await.map(Reply::LoginMigration)
+        }
+        Call::AcceptLogin { operation } => {
+            crate::town::voice::may(
+                node,
+                peer,
+                crate::town::voice::Of::Person("only the operator may accept a login"),
+            )?;
+            #[cfg(target_os = "linux")]
+            {
+                crate::login_transfer::activate(node, &operation).await.map_err(Failure::new)?;
+                Ok(Reply::Done)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = operation;
+                Err(Failure::refused("login transfer requires Linux"))
+            }
+        }
         Call::AdoptConversation { resident } => {
             crate::town::voice::may(node, peer, crate::town::voice::Of::Machine(None))?;
             crate::assets::takeover::adopt(node, &resident).map_err(Failure::new)?;
@@ -3050,6 +3080,8 @@ pub async fn who_here(
     })
     .await?;
     crate::goals::roster::attach(node, &mut reply.residents);
+    #[cfg(target_os = "linux")]
+    crate::login_transfer::mark_hosts(node, &mut reply.residents);
     let queued = crate::turn_slots::queued(node);
     for resident in &mut reply.residents {
         resident.turn_queued = resident.now.as_ref().is_some_and(|now| now.turn.is_none() && !now.waiting_for_user)
@@ -3369,6 +3401,7 @@ async fn who(
         .extend(fastctx_net::around::answers::collect(heard).into_iter().map(|answers| answers.who(since.is_some())));
     let mut reply =
         WorldWho { machine: here, scope, machines, you: None, history: None, others: Vec::new(), involved: Vec::new() };
+    reply.join_assignments();
     crate::who::mark_others(node, acting, &mut reply);
     if let Some(since) = since {
         reply.collect_history(since, town.clone());

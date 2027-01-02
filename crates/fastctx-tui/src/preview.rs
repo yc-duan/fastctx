@@ -55,6 +55,7 @@ fn resident(
     here_for: i64,
 ) -> ResidentNow {
     ResidentNow {
+        former_hosts: None,
         turn_queued: false,
         team_goal: None,
         entered_at: None,

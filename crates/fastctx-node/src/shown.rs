@@ -212,7 +212,7 @@ pub(crate) async fn now_known(node: &Arc<Node>, known: &[String]) -> Result<Worl
     let towns = crate::ledger::query::held(node).await?;
     let mut machines = vec![MachineWho::Answered { observation: None, reply: this(node).await? }];
     machines.extend(elsewhere(node));
-    let who = WorldWho {
+    let mut who = WorldWho {
         machine: here.clone(),
         scope: WhoScope::World { towns: towns.clone() },
         you: None,
@@ -221,6 +221,7 @@ pub(crate) async fn now_known(node: &Arc<Node>, known: &[String]) -> Result<Worl
         others: Vec::new(),
         involved: Vec::new(),
     };
+    who.join_assignments();
     let machine_presence = fastctx_net::machine_presence::of(&node.links(), &who, known);
     Ok(WorldNow { here, who, nodes: nodes(node), towns, accounts: crate::world::accounts(node), machine_presence })
 }

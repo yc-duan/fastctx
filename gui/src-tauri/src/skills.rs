@@ -13,7 +13,7 @@ fn names(hub: Option<String>, account: Option<String>) -> Result<(Option<HubName
 /// Atomic file-folder reads and edits; writes carry the revision from the editor's read.
 #[fastctx_gui_command::command]
 pub(crate) async fn skill_files(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     request: fastctx_types::skill_files::Request,
@@ -40,11 +40,11 @@ const BYTES_MOST: usize = 8 * fastctx_types::skill_files::ENCODED_LIMIT;
 /// are passed over, as they may lead out of the folder.
 #[fastctx_gui_command::command]
 pub(crate) async fn skill_folder_pick(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
 ) -> Result<Option<Picked>, String> {
     let Some(root) = crate::folder_picker::pick(app, window).await? else { return Ok(None) };
-    tauri::async_runtime::spawn_blocking(move || read_folder(&root).map(Some))
+    crate::port::async_runtime::spawn_blocking(move || read_folder(&root).map(Some))
         .await
         .map_err(|error| error.to_string())?
 }

@@ -1,6 +1,6 @@
 //! When the host reports a turn's end before flushing its last row,
 //! show the answer in place until that row gives it a permanent identity.
-use super::{Item, Laid, Prose, Timestamp, Transcript, TurnEnd, Use};
+use super::{Item, Laid, Prose, Timestamp, Transcript, TurnEnd, TurnHow, Use};
 
 const FROM_END: &str = "\0last-words";
 
@@ -46,6 +46,14 @@ impl Transcript {
                 laid: Laid::default(),
                 took: None,
             });
+        }
+        // Replace a matching live warning with the final diagnostic.
+        if end.how == TurnHow::Failed
+            && let Some(Item::Health { health, failed_turn: Some(own) }) = self.items.last()
+            && own == &turn
+            && end.reason.as_ref() == Some(&health.text)
+        {
+            self.items.pop();
         }
         self.push(Item::Ended { turn, end });
     }

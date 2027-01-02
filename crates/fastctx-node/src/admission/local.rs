@@ -30,9 +30,7 @@ pub fn admit(node: &Node, peer: &Peer, call: &Call) -> Result<(), Failure> {
         Call::ReadAttachment { attachment: fastctx_types::attachments::AttachmentSource::Upload(file), .. }
         | Call::AttachmentThumbnail {
             attachment: fastctx_types::attachments::AttachmentSource::Upload(file), ..
-        } if node.is_me(&file.conversation().machine) && !node.residents.knows(&file.conversation().resident) => {
-            crate::attachments::lifetime::reader(node, file)?
-        }
+        } => crate::relocation::attachments::reader(node, file)?,
         _ => None,
     };
     let Some(resident) = inheriting.as_ref().or_else(|| reached(node, call)) else { return Ok(()) };
@@ -153,11 +151,13 @@ fn reached<'a>(node: &Node, call: &'a Call) -> Option<&'a ResidentId> {
                 _ => None,
             }
         }
-        Call::AttachmentThumbnail { attachment, .. } if node.is_me(&attachment.thumbnail_owner().machine) => {
+        Call::AttachmentThumbnail { attachment, .. }
+            if crate::relocation::attachments::held(node, attachment.thumbnail_owner()) =>
+        {
             Some(&attachment.thumbnail_owner().resident)
         }
         Call::AttachmentThumbnail { attachment, .. } | Call::ReadAttachment { attachment, .. }
-            if node.is_me(&attachment.owner().machine) =>
+            if crate::relocation::attachments::held(node, attachment.owner()) =>
         {
             Some(&attachment.owner().resident)
         }

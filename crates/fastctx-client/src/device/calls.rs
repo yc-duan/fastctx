@@ -291,6 +291,7 @@ impl Device {
                 return Ok((Reply::CollabWritten { version }, here()));
             }
             Call::Forget { resident, machine } => {
+                let machine = self.destination(&resident, &machine).await?;
                 let how = self.forget_conversation(&resident, &machine).await?;
                 let address = Address { machine: machine.name.clone(), resident };
                 return Ok((Reply::Forgetting { resident: address, how }, machine.name));
@@ -534,15 +535,12 @@ impl Device {
             Call::Agents { machine, at_once } => {
                 return Ok((Reply::Agents(self.agents(machine, at_once).await?), here()));
             }
-            Call::AttachmentPlaces { target, machine, account: selected, preferred } => {
+            Call::AttachmentPlaces { mut target, machine, account: selected, preferred } => {
                 if machine.is_none() && matches!(target, fastctx_types::attachments::UploadTarget::New { .. }) {
                     let places = self.unattached_places(selected.as_ref(), preferred.as_ref())?;
                     return Ok((Reply::AttachmentPlaces(places), here()));
                 }
-                let machine = match &target {
-                    fastctx_types::attachments::UploadTarget::Sent { machine, .. } => machine.clone(),
-                    _ => machine.ok_or_else(|| failed("choose the conversation's machine"))?,
-                };
+                let machine = self.upload_destination(&mut target, machine).await?;
                 let session = self.reaching(&machine)?;
                 let account = match selected {
                     Some(selected)
@@ -901,8 +899,6 @@ impl Device {
         Ok((reply, machine))
     }
 
-    /// The machine the resident `resident` lives on: `machine` when given,
-    /// otherwise the one machine whose answer says so.
     /// Asks the hub of the machine the conversation of `resident` lives on
     /// to delete it everywhere. A device keeps nothing to ask later: not
     /// connected, it says so.
@@ -925,7 +921,7 @@ impl Device {
 
     pub(super) async fn find(&self, resident: &ResidentId, machine: Option<Written>) -> Result<Written, Error> {
         if let Some(machine) = machine {
-            return Ok(machine);
+            return self.destination(resident, &machine).await;
         }
         let looked = self.look(vec![resident.to_string()], None).await?;
         let mut machines = std::collections::BTreeSet::new();

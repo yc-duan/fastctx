@@ -28,6 +28,8 @@ pub(crate) mod served;
 mod session;
 pub(crate) mod standing;
 pub(crate) mod takeover;
+#[cfg(target_os = "linux")]
+pub(crate) mod transfer;
 pub(crate) mod undescribed;
 pub(crate) mod upkeep;
 mod vouch;

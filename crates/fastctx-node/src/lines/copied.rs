@@ -113,10 +113,14 @@ async fn read(
                         && record["call_id"].as_str() == Some(&wanted.call)
                         && record["turn"].as_str() == Some(&wanted.turn)
                         && record["owner"]["resident"].as_str() == id.as_ref().map(ResidentId::as_str)
-                        && record["owner"]["machine"]
-                            .as_str()
-                            .and_then(|s| s.parse().ok())
-                            .is_some_and(|owner| asking.is_me(&owner));
+                        && record["owner"]["machine"].as_str().and_then(|s| s.parse().ok()).is_some_and(|machine| {
+                            id.as_ref().is_some_and(|resident| {
+                                crate::relocation::here(
+                                    &asking,
+                                    &fastctx_types::Address { machine, resident: resident.clone() },
+                                )
+                            })
+                        });
                 }
                 same && (record["output"].as_str() == Some(&path) || record["stderr"].as_str() == Some(&path))
             })
@@ -222,7 +226,7 @@ async fn read(
             && let Some(owner) = record
                 .get("owner")
                 .and_then(|value| serde_json::from_value::<fastctx_types::Address>(value.clone()).ok())
-            && asking.is_me(&owner.machine)
+            && crate::relocation::here(&asking, &owner)
             && let Some(call) = record["call_id"].as_str()
             && let Some(executor) = record["machine"].as_str().and_then(|name| name.parse().ok())
             && crate::timeline::scope_of(&asking, &owner.resident).ok().flatten().is_some_and(|(_, name)| name == scope)

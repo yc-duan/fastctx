@@ -77,10 +77,14 @@ fn of(node: &Node, link: &Link, reply: &WhoReply) -> Afoot {
         let accounts = node.accounts_on(link, &resident.about.acting);
         working.insert(resident.about.id.clone(), accounts.clone());
         if !accounts.is_empty() {
+            let mut row = resident.clone().at_turn_grain();
+            if row.former_hosts.as_ref().is_some_and(|former| &former.hub != link.hub()) {
+                row.former_hosts = None;
+            }
             afoot.residents.insert(
                 resident.about.id.clone(),
                 AfootResident {
-                    resident: resident.clone().at_turn_grain(),
+                    resident: row,
                     accounts,
                     shared_on: crate::record_ownership::origin(node, &resident.about),
                     // The hub seals the birth itself.

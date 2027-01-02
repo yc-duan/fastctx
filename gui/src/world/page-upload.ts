@@ -66,7 +66,9 @@ export async function uploadFile(
 ): Promise<{ attachment: Attachment }> {
   const android = /Android/i.test(navigator.userAgent);
   const take = new Channel<Slice>();
+  let active = true;
   take.onmessage = async ({ ticket, offset, length, hashing }) => {
+    if (!active || signal?.aborted) return;
     if ("document" in source) {
       progress?.(offset + length, hashing);
       return;
@@ -81,7 +83,7 @@ export async function uploadFile(
         const bytes = new Uint8Array(await piece.arrayBuffer());
         await invoke("upload_slice", bytes, { headers: { ticket: String(ticket) } });
       }
-      progress?.(offset + length, hashing);
+      if (active && !signal?.aborted) progress?.(offset + length, hashing);
     } catch (error) {
       await invoke("upload_slice", { ticket, error: String(error) }).catch(() => {});
     }
@@ -106,6 +108,7 @@ export async function uploadFile(
       take,
     });
   } finally {
+    active = false;
     signal?.removeEventListener("abort", stop);
   }
 }

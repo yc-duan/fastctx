@@ -1239,6 +1239,11 @@ impl fastctx_net::link::Node for Handler {
                     RemoteCall::RiskEvents { agent, dir } => {
                         crate::risk::answer_events(&node, &asker, agent, dir).await
                     }
+                    RemoteCall::MigrateLogin { request } => {
+                        crate::migration_control::receive(&node, &link, &asker, *request)
+                            .await
+                            .map(RemoteReply::LoginMigration)
+                    }
                     call @ (RemoteCall::AgentLogins
                     | RemoteCall::ScanAgents { .. }
                     | RemoteCall::AddAgentLogin { .. }

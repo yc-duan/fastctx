@@ -15,7 +15,7 @@ fn deliveries(node: &Node, resident: &ResidentId, requester: &Address) -> io::Re
     let names = node.names();
     let matching = |input: fastctx_types::residents::Pending| {
         input
-            .readers
+            .reply_to()
             .iter()
             .any(|reader| super::identity::same(&names, reader, requester))
             .then(|| (input.delivery.id.to_string(), input.delivery.at))

@@ -1,5 +1,6 @@
 //! User-only line sources, owned by live connections and the holding file.
 
+mod arrived;
 pub(crate) mod copied;
 pub(crate) mod drill;
 mod projection;
@@ -143,7 +144,7 @@ pub(crate) async fn open(
             // belongs to the executor and is never opened on this machine.
             if remote.is_none() {
                 let owner = &archive.owner;
-                if !node.is_me(&owner.machine)
+                if !crate::relocation::here(node, owner)
                     || node.residents.is_deleting(&owner.resident)
                     || (node.is_me(&from)
                         && !crate::admission::seen::resident(
@@ -155,12 +156,18 @@ pub(crate) async fn open(
                     return Err(Failure::refused("this conversation is not available here"));
                 }
                 let executor = Written::from(archive.executor.clone());
-                let copy = copied::output(node, &executor, job, &path, Some(owner.resident.clone()))
-                    .await
-                    .filter(|copy| copy.whole)
-                    .ok_or_else(|| Failure::output_not_retained("the conversation has no complete copy of this job"))?;
-                let local = copy.file.path().to_string_lossy().into_owned();
-                return opened_here(node, from, Some((node.machine(), path)), local, decoding, Some(copy)).await;
+                let source = if let Some(journal) = arrived::find(node, archive, job, &path).await {
+                    Input::Arrived(journal)
+                } else {
+                    let copy = copied::output(node, &executor, job, &path, Some(owner.resident.clone()))
+                        .await
+                        .filter(|copy| copy.whole)
+                        .ok_or_else(|| {
+                            Failure::output_not_retained("the conversation has no complete copy of this job")
+                        })?;
+                    Input::Copy(copy)
+                };
+                return opened_here(node, from, Some((node.machine(), path)), decoding, source).await;
             }
         } else if remote.is_some() || gone(&path) {
             let executor = remote.clone().unwrap_or_else(|| node.machine().into());
@@ -168,8 +175,7 @@ pub(crate) async fn open(
                 && (copy.whole || !immutable)
                 && projection::matches(&decoding, &copy.notes)
             {
-                let local = copy.file.path().to_string_lossy().into_owned();
-                return opened_here(node, from, Some((executor.name, path)), local, decoding, Some(copy)).await;
+                return opened_here(node, from, Some((executor.name, path)), decoding, Input::Copy(copy)).await;
             }
         }
     }
@@ -178,7 +184,7 @@ pub(crate) async fn open(
         let (reply, lease) = fastctx_net::lines::open(link, machine.name, account, path, decoding).await?;
         return Ok((reply, Lease::Remote(lease)));
     }
-    opened_here(node, from, None, path, decoding, None).await
+    opened_here(node, from, None, decoding, Input::File(path)).await
 }
 
 /// Whether nothing is at `path` on this machine any more.
@@ -195,17 +201,27 @@ fn held_here(node: &Node, from: &MachineName, source: &str) -> bool {
     node.line_sources.0.lock().contains_key(&(from.clone(), source.to_string()))
 }
 
-/// Opens the line source at `path` on this machine: a file of its own, or a
+enum Input {
+    File(String),
+    Copy(copied::Copy),
+    Arrived(arrived::Journal),
+}
+
+/// Opens the line source on this machine: a file of its own, or a
 /// job's output written out from the copy here (`copy`) for the machine it
 /// ran on, at the path it has there (`standing_for`).
 async fn opened_here(
     node: &Arc<Node>,
     from: MachineName,
     standing_for: Option<(MachineName, String)>,
-    path: String,
     decoding: Decoding,
-    copy: Option<copied::Copy>,
+    input: Input,
 ) -> std::result::Result<(Reply, Lease), Failure> {
+    let (path, copy, arrived) = match input {
+        Input::File(path) => (fastctx_platform::local_path(&path).map_err(failed)?, None, None),
+        Input::Copy(copy) => (copy.file.path().to_path_buf(), Some(copy), None),
+        Input::Arrived(journal) => (journal.output.clone(), None, Some(journal)),
+    };
     let (copy, copy_whole, archived) = match copy {
         Some(copy) => (Some(copy.file), Some(copy.whole), copy.notes),
         None => (None, None, Vec::new()),
@@ -224,32 +240,36 @@ async fn opened_here(
     if policy.is_some_and(|policy| policy != fastctx_hands::lines::output_policy()) {
         return Err(failed("the output decoding changed since its history was read"));
     }
-    let path = fastctx_platform::local_path(&path).map_err(failed)?;
     if !path.is_absolute() {
         return Err(failed("the text path must be absolute"));
     }
-    if copy.is_none() {
+    if copy.is_none() && arrived.is_none() {
         crate::replicas::sync::repair_paths(node, std::slice::from_ref(&path)).await.map_err(failed)?;
     }
-    let (job_record, notes_record) = match &decoding {
-        // Written out from the copy here: no record of the job on this
-        // machine, and the file grows no more.
-        Decoding::Output { .. } if copy.is_some() => (None, None),
-        Decoding::Output { job, .. } => {
-            let found = crate::look::look_here(node, job.as_str()).await?.0;
-            let Some(fastctx_types::town::Looked::Job { record, .. }) = found else {
-                return Err(Failure::output_not_retained("the output job is no longer retained"));
-            };
-            let expected = PathBuf::from(&record.output);
-            if path != expected && record.stderr.as_ref().is_none_or(|stderr| std::path::Path::new(stderr) != path) {
-                return Err(failed("the path is not this job's output"));
+    let (job_record, notes_record) = if let Some(journal) = &arrived {
+        (Some(journal.record.clone()), journal.notes.then(|| journal.record.clone()))
+    } else {
+        match &decoding {
+            // Written out from the copy here: no record of the job on this
+            // machine, and the file grows no more.
+            Decoding::Output { .. } if copy.is_some() => (None, None),
+            Decoding::Output { job, .. } => {
+                let found = crate::look::look_here(node, job.as_str()).await?.0;
+                let Some(fastctx_types::town::Looked::Job { record, .. }) = found else {
+                    return Err(Failure::output_not_retained("the output job is no longer retained"));
+                };
+                let expected = PathBuf::from(&record.output);
+                if path != expected && record.stderr.as_ref().is_none_or(|stderr| std::path::Path::new(stderr) != path)
+                {
+                    return Err(failed("the path is not this job's output"));
+                }
+                let job_record = node.world.job_owner(&node.names(), &record.owner).job_record(&record.id);
+                let notes_record = (path == expected).then(|| job_record.clone());
+                (Some(job_record), notes_record)
             }
-            let job_record = node.world.job_owner(&node.names(), &record.owner).job_record(&record.id);
-            let notes_record = (path == expected).then(|| job_record.clone());
-            (Some(job_record), notes_record)
+            Decoding::File { .. } => (None, None),
+            Decoding::Immutable { .. } => unreachable!("unwrapped immutable decoding"),
         }
-        Decoding::File { .. } => (None, None),
-        Decoding::Immutable { .. } => unreachable!("unwrapped immutable decoding"),
     };
     let (events, event_rx) = tokio::sync::watch::channel(Ok(0u64));
     let notices = events.clone();

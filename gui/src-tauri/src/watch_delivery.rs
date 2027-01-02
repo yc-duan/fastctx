@@ -8,12 +8,12 @@
 mod mailbox;
 pub(crate) use mailbox::{Mailbox, Sender};
 
+use crate::port::ipc::Channel;
+use fastctx_platform::sync::Mutex;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use std::collections::HashMap;
 use std::sync::Arc;
-use fastctx_platform::sync::Mutex;
-use tauri::ipc::Channel;
 
 /// What a page stream's Channel carries.
 #[derive(Serialize)]
@@ -59,8 +59,12 @@ impl Deliveries {
 
 /// The page ran a stream's batches up to `through`; a stream whose close it
 /// took lets go of what reads it.
-#[tauri::command]
-pub(crate) async fn watch_delivery_ack(shell: tauri::State<'_, crate::Shell>, id: u64, through: u64) -> Result<(), String> {
+#[crate::port::command]
+pub(crate) async fn watch_delivery_ack(
+    shell: crate::port::State<'_, crate::Shell>,
+    id: u64,
+    through: u64,
+) -> Result<(), String> {
     let Some(mailbox) = shell.deliveries.get(id) else { return Ok(()) };
     if mailbox.acknowledge(through)? {
         shell.deliveries.close(id);
@@ -72,9 +76,9 @@ pub(crate) async fn watch_delivery_ack(shell: tauri::State<'_, crate::Shell>, id
 }
 
 /// The page missed a stream's batches after `through`: they go again.
-#[tauri::command]
+#[crate::port::command]
 pub(crate) async fn watch_delivery_resend(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     through: u64,
 ) -> Result<(), String> {

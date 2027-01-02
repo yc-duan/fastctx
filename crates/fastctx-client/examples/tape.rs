@@ -1,5 +1,5 @@
 //! Records what a conversation's page is given, as the application's shell
-//! gives it (`gui/src-tauri/src/replica.rs`): the latest part of its
+//! gives it (`crates/fastctx-panel/src/replica.rs`): the latest part of its
 //! timeline, each record the timeline gains, and what its live watch tells,
 //! one JSON line each with the milliseconds since the recording began. It
 //! only reads. The page's own fold can then be run over the recording

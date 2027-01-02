@@ -31,10 +31,10 @@ struct Record {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Kept {
+pub(super) struct Kept {
     of: HubAccount,
-    agent: AgentName,
-    dir: PathBuf,
+    pub(super) agent: AgentName,
+    pub(super) dir: PathBuf,
     setting: IdleCompaction,
 }
 
@@ -50,7 +50,7 @@ fn invalid(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("idle-compaction.json: {why}"))
 }
 
-fn read(world: &Path) -> io::Result<Vec<Kept>> {
+pub(super) fn read(world: &Path) -> io::Result<Vec<Kept>> {
     let bytes = match fastctx_platform::durable_file::read_bounded(&path(world), RECORD_BYTES as u32) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -61,6 +61,24 @@ fn read(world: &Path) -> io::Result<Vec<Kept>> {
         return Err(invalid(format!("version {} is not one this fastctx reads", record.version)));
     }
     Ok(record.settings)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn validate(settings: &[Kept]) -> io::Result<()> {
+    if settings.len() > MOST {
+        return Err(invalid("too many settings for the receiving machine".into()));
+    }
+    let bytes = serde_json::to_vec(&Record { version: VERSION, settings: settings.to_owned() })?;
+    if bytes.len() > RECORD_BYTES {
+        return Err(invalid("the combined settings are too large".into()));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn import(world: &Path, settings: Vec<Kept>) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&Record { version: VERSION, settings })?;
+    publish(&path(world), &bytes, Permissions::Private)
 }
 
 fn kept(node: &Node) -> io::Result<Arc<Vec<Kept>>> {

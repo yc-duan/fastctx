@@ -1,15 +1,15 @@
 {
-  "version": "1.0.1-beta.38",
+  "version": "1.0.1-beta.39",
   "pages": [
     {
-      "art": "speed",
+      "art": "editor",
       "zh": {
-        "title": "速度优化",
-        "body": "缩短了 Codex 唤醒、切换模型和调用工具的等待时间。图片优先从本机加载。"
+        "title": "在 VS Code 中继续对话",
+        "body": "只装 Fastctx 扩展，就能接入智能体、管理项目和继续对话。选中代码可加入草稿，点击改动可查看差异。"
       },
       "en": {
-        "title": "Speed improvements",
-        "body": "Codex resumes conversations, switches models, and runs tools faster. Images load from this device when available."
+        "title": "Continue in VS Code",
+        "body": "The Fastctx extension works without a separate app. Connect agents, manage projects and chat in VS Code. Add a selection to a draft or open a diff."
       }
     }
   ]

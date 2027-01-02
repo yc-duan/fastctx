@@ -7,7 +7,7 @@ use fastctx_types::activity_book::{BookAnswer, BookQuery};
 
 #[fastctx_gui_command::command]
 pub(crate) async fn book(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine: Option<String>,
     query: BookQuery,
 ) -> Result<BookAnswer, String> {

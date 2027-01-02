@@ -23,6 +23,34 @@ pub(super) fn resolve(hub: &Hub, actor: &AccountName, address: &Address) -> Opti
         .cloned()
 }
 
+/// A parent may remember a child at a host already removed from
+/// the network. Resolve only that account's conversation. The former
+/// machine is not its new host, nor can it speak for that host.
+pub(super) fn destination(
+    hub: &Hub,
+    asker: &MachineName,
+    actor: &AccountName,
+    requested: &Address,
+) -> Result<(Address, Option<Conversation>), String> {
+    let ownership = resolve(hub, actor, requested);
+    let store = hub.store();
+    let directory = &store.book.directory;
+    let home = ownership.as_ref().map_or(&requested.machine, |owner| &owner.address.machine);
+    if !(directory.logged_in(asker, actor) || directory.same(asker, home) && directory.may_act_for(actor, asker)) {
+        return Err(format!("{asker} is not logged in to the account {actor}"));
+    }
+    let member = directory
+        .member(home)
+        .filter(|member| member.is_machine())
+        .ok_or_else(|| format!("there is no machine named {home} on the hub"))?;
+    if let Some(arrival) = ownership.as_ref().and_then(|owner| owner.arrival.as_ref())
+        && arrival.device != fastctx_net::storage::id(member)
+    {
+        return Err("the conversation is not held by this device".into());
+    }
+    Ok((Address { machine: member.name.clone(), resident: requested.resident.clone() }, ownership))
+}
+
 pub(super) fn targets(
     store: &crate::store::Snapshot,
     forgetting: &Forgetting,

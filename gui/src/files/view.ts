@@ -11,6 +11,8 @@
 // One view serves everywhere a file is opened: beside a machine's folders,
 // and in a conversation's side over its parts.
 
+import { inEditor, nativeDocument, recordedChanges } from "../world/editor";
+import { t } from "../labels";
 import type { DiffRow } from "../conversation/diff";
 import { fileKind, leafOf } from "../conversation/file-kind";
 import { BookReader } from "./book-reader";
@@ -225,7 +227,15 @@ export class FileView {
     const target = event.target as HTMLElement;
     const { machine, path, seams } = this.options;
     const act = target.closest<HTMLElement>("[data-act]");
-    if (act?.dataset.act === "outside") return seams.outside?.(machine, path);
+    if (act?.dataset.act === "outside" || act?.dataset.act === "openNative") {
+      if (nativeDocument({ kind: "file", machine, path })) return;
+      return seams.outside?.(machine, path);
+    }
+    if (act?.dataset.act === "compare") {
+      const change = this.changes.find((step) => step.id === act.closest<HTMLElement>("[data-change]")?.dataset.change);
+      if (change) recordedChanges(machine, path, [change]);
+      return;
+    }
     const tab = target.closest<HTMLElement>("[data-tab]")?.dataset.tab as ViewTab | undefined;
     if (tab) {
       if (tab === this.tab) return;
@@ -295,6 +305,10 @@ export class FileView {
     const body = section.querySelector<HTMLElement>(".fx-change-body")!;
     const change = this.changes.find((at) => at.id === id);
     if (!change) return;
+    if (inEditor() && change.rows) {
+      body.innerHTML = `<button class="text-button" type="button" data-act="compare">${t("比较记录片段", "Compare recorded hunks")}</button>`;
+      return;
+    }
     const held = this.rows.get(id);
     const note = (text: string) => `<p class="fx-note">${escape(text)}</p>`;
     if (held === "reading") return;
@@ -326,6 +340,11 @@ export class FileView {
     const { words, machine, path, seams } = options;
     const { signal } = this.request;
     if (this.changes[0]?.how === "removed") return this.say(words.view.removed);
+    if (inEditor()) {
+      this.content.innerHTML = `<div class="studio-path"><button class="text-button" type="button" data-act="openNative">${t("在 VS Code 中打开", "Open in VS Code")}</button></div>`;
+      nativeDocument({ kind: "file", machine, path });
+      return;
+    }
     const kind = fileKind(path);
     if (kind === "picture") return this.picture();
     if (kind === "outside") return this.outside();

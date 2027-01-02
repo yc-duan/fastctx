@@ -89,17 +89,26 @@ export class AttachmentRows {
 
   private update(card: Card, row: AttachmentRow): void {
     for (const state of ["waiting", "sending", "ready", "failed"]) card.element.classList.toggle(state, row.state === state);
-    if (card.preview !== row.preview || card.image !== row.image) {
-      const picture = row.preview ? document.createElement("img") : document.createElement("span");
-      picture.className = row.preview ? "attach-thumb" : "attach-thumb attach-glyph";
+    const preview = row.image ? row.preview : null;
+    if (card.preview !== preview || card.image !== row.image) {
+      const picture = preview ? document.createElement("img") : document.createElement("span");
+      picture.className = preview ? "attach-thumb" : "attach-thumb attach-glyph";
       if (picture instanceof HTMLImageElement) {
         picture.addEventListener("load", () => this.sized(card));
-        picture.src = row.preview!;
+        picture.addEventListener("error", () => {
+          if (card.picture !== picture) return;
+          const mark = document.createElement("span");
+          mark.className = "attach-thumb attach-glyph";
+          mark.innerHTML = glyph("file", 18);
+          picture.replaceWith(mark);
+          card.picture = mark;
+        }, { once: true });
+        picture.src = preview!;
         picture.alt = row.name;
       } else picture.innerHTML = glyph(row.image ? "image" : "file", 18);
       card.picture.replaceWith(picture);
       card.picture = picture;
-      card.preview = row.preview;
+      card.preview = preview;
       card.image = row.image;
     }
     if (!!row.open !== (card.text instanceof HTMLButtonElement)) {

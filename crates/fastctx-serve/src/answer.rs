@@ -187,6 +187,7 @@ pub fn assemble(
     leading_notes: usize,
     messages: impl IntoIterator<Item = (NoticeId, String)>,
     allowance: Allowance,
+    print_budget: Option<usize>,
 ) -> io::Result<Vec<NoticeId>> {
     let Allowance { budget: whole, image, .. } = allowance;
     let cost = |content: &[Content]| cost_in(content, image);
@@ -199,10 +200,11 @@ pub fn assemble(
     let header = first_line_cost(&answer.content);
     // A cursor must never advance past a frame or a sound that was cut
     // to make room for a notice. Media pages reserve space for notices.
+    let body = cost(&answer.content);
     let minimum = if answer.content.iter().any(|b| matches!(b, Content::Sample { .. })) {
-        cost(&answer.content)
+        body
     } else {
-        cost(&answer.content).min(if header + note_cost <= whole { header + note_cost } else { note_cost })
+        body.min(if header + note_cost <= whole { header + note_cost } else { note_cost })
     };
     // The body may need one newline before whatever is delivered with it;
     // delivered texts end their own.
@@ -212,7 +214,11 @@ pub fn assemble(
     // Town notes share their acknowledgement, so they are shown together.
     if !notes.is_empty() {
         let text = ended(notes.join("\n"));
-        additions.extend(shorten_text(world, text, left)?);
+        // A Code Mode script can page through a long view. Context updates
+        // are acknowledged just once, so keep them (or a link to the full
+        // update) in the first print alongside the normal output window.
+        let available = print_budget.map_or(left, |limit| left.min(limit.saturating_sub(body.min(allowance.window))));
+        additions.extend(shorten_text(world, text, available)?);
         left -= cost(&additions);
     }
     let note_blocks = additions.len();
@@ -226,7 +232,17 @@ pub fn assemble(
         let text = ended(text);
         let size = units(&text);
         if size <= left {
-            additions.push(Content::Text(text));
+            // Each message already ends in a newline. Append consecutive
+            // messages as one text block: a burst of short deliveries can
+            // otherwise overflow the host's item limit well before its byte
+            // budget. Keep notes, output spans and individual receipts intact.
+            if !ids.is_empty()
+                && let Some(Content::Text(last)) = additions.last_mut()
+            {
+                last.push_str(&text);
+            } else {
+                additions.push(Content::Text(text));
+            }
             left -= size;
         } else if ids.is_empty() {
             let saved = Source::text(world, &text);
@@ -243,7 +259,7 @@ pub fn assemble(
         ids.push(id);
     }
     let budget = whole - SEPARATOR - cost(&additions);
-    if cost(&answer.content) > budget {
+    if body > budget {
         source.keep()?;
         answer.fit(budget, &source.note, image);
     }
@@ -359,6 +375,7 @@ mod tests {
             1,
             [(first.clone(), words.clone()), (second.clone(), next.clone())],
             Allowance::STANDARD,
+            None,
         )
         .unwrap();
         assert_eq!(ids, [first]);
@@ -376,7 +393,8 @@ mod tests {
 
         let mut reply = Answer::text("written".into(), false);
         assert_eq!(
-            assemble(&world, &mut reply, Vec::new(), 0, [(second.clone(), next.clone())], Allowance::STANDARD).unwrap(),
+            assemble(&world, &mut reply, Vec::new(), 0, [(second.clone(), next.clone())], Allowance::STANDARD, None)
+                .unwrap(),
             [second]
         );
         assert!(reply.content.contains(&Content::Text(format!("{next}\n"))));
@@ -385,7 +403,8 @@ mod tests {
         let id = NoticeId::try_from("huge").unwrap();
         let mut reply = Answer::text("written".into(), false);
         assert_eq!(
-            assemble(&world, &mut reply, Vec::new(), 0, [(id.clone(), huge.clone())], Allowance::STANDARD).unwrap(),
+            assemble(&world, &mut reply, Vec::new(), 0, [(id.clone(), huge.clone())], Allowance::STANDARD, None)
+                .unwrap(),
             [id]
         );
         assert!(cost(&reply.content) <= BUDGET);
@@ -403,7 +422,8 @@ mod tests {
                 vec![news.clone()],
                 1,
                 [(waiting, "still waiting".into())],
-                Allowance::STANDARD
+                Allowance::STANDARD,
+                None,
             )
             .unwrap()
             .is_empty()

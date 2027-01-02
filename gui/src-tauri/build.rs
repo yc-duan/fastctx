@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(fastctx_editor)");
     let attributes = tauri_build::Attributes::new()
         .plugin(
             "android-world",

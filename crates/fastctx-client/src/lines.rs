@@ -56,7 +56,7 @@ impl World {
         let mut destination = machine.clone();
         let archive = decoding.output().and_then(|(_, archive)| archive).and_then(|archive| {
             let selected = machine.as_ref()?;
-            (archive.executor == selected.name && archive.owner.machine != selected.name)
+            (archive.executor == selected.name)
                 .then(|| Written { name: archive.owner.machine.clone(), hub: selected.hub.clone() })
         });
         let mut direct = decoding.clone();
@@ -71,8 +71,18 @@ impl World {
             match self.connect_lines(machine.clone(), path.clone(), direct).await {
                 Ok(opened) => opened,
                 Err(original) => {
+                    let mut home = home;
+                    if let Some(device) = self.device()
+                        && let Some((_, Some(archive))) = decoding.output()
+                    {
+                        home = device.destination(&archive.owner.resident, &home).await?;
+                    }
+                    let opened = self.connect_lines(Some(home.clone()), path, decoding).await.map_err(|_| original)?;
+                    // The archive may now be on a different host. The
+                    // public handle stays with the original executor.
+                    home.name = opened.0.machine.clone();
                     destination = Some(home);
-                    self.connect_lines(destination.clone(), path, decoding).await.map_err(|_| original)?
+                    opened
                 }
             }
         } else {

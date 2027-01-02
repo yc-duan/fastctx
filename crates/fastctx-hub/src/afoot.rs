@@ -95,17 +95,39 @@ pub(crate) fn heard(
 /// says who holds it (`owned_records::born_on`). The account that opened it
 /// goes first among those it works for: it is who others are told opened it.
 fn born_keys(hub: &Hub, machine: &MachineName, residents: &mut [AfootResident]) {
-    if residents.iter().all(|resident| resident.shared_on.is_none()) {
+    if residents.iter().all(|resident| resident.shared_on.is_none() && resident.resident.former_hosts.is_none()) {
         return;
     }
     let store = hub.store();
     let directory = &store.book.directory;
     let owners = hub.account_records.owners.lock();
+    let device = std::sync::OnceLock::new();
     for resident in residents {
         resident.born_seal = None;
-        let Some(born) = resident.shared_on.clone() else { continue };
+        if resident.shared_on.is_none() && resident.resident.former_hosts.is_none() {
+            continue;
+        }
         let address = fastctx_types::Address { machine: machine.clone(), resident: resident.resident.about.id.clone() };
-        resident.born_seal = match owners.at(directory, &address) {
+        let record = owners.at(directory, &address);
+        // Do not forward a node's claimed aliases. Confirm the handoff,
+        // canonical host and device against the committed record here.
+        if resident.resident.former_hosts.take().is_some()
+            && let Some(owner) = record
+            && directory.same(&owner.address.machine, machine)
+            && let Some(arrival) = &owner.arrival
+            && arrival.file_parent.is_none()
+            && !owner.previous.is_empty()
+            && resident.accounts.contains(&owner.account)
+            && device.get_or_init(|| directory.member(machine).map(fastctx_net::storage::id)).as_ref()
+                == Some(&arrival.device)
+        {
+            resident.resident.former_hosts = Some(Box::new(fastctx_types::town::FormerHosts {
+                hub: store.hub.id.clone(),
+                names: owner.previous.clone(),
+            }));
+        }
+        let Some(born) = resident.shared_on.clone() else { continue };
+        resident.born_seal = match record {
             Some(conversation) => {
                 if let Some(at) = resident.accounts.iter().position(|account| *account == conversation.account) {
                     resident.accounts[..=at].rotate_right(1);

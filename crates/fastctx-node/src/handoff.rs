@@ -278,6 +278,15 @@ pub(crate) fn follow(node: Arc<Node>, supervision: Prepared) {
 /// as a kept one does, once idle, with nobody to tell.
 pub(crate) fn hand_over(node: Arc<Node>) {
     node.log.line("a service keeps this World's node now: handing the World over once idle");
+    retire(node);
+}
+
+pub(crate) fn close_editor(node: Arc<Node>) {
+    node.log.line("the last editor window closed; stopping when idle");
+    retire(node);
+}
+
+fn retire(node: Arc<Node>) {
     {
         let mut state = node.handoff.state.lock();
         state.maintenance = true;
@@ -349,5 +358,7 @@ async fn yield_when_idle(node: Arc<Node>, say: impl Fn(ServiceEvent)) {
     }
     node.log.line("idle: handing the World on to the successor");
     say(ServiceEvent::Yielded);
+    #[cfg(target_os = "linux")]
+    crate::login_transfer::managed::restart(&node);
     crate::ending::exit(0);
 }

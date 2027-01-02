@@ -179,7 +179,7 @@ fn admit_inner(
         RemoteCall::ReadMedia { input: fastctx_types::media::Input::Upload { receipt }, .. } => Some(&receipt.owner),
         _ => None,
     };
-    if reached.is_some_and(|owner| !node.is_me(&owner.machine)) {
+    if reached.is_some_and(|owner| !crate::relocation::attachments::held(node, owner)) {
         return Err(refuse("the attachment names a different holding machine".into()));
     }
     let view = crate::authorization::current_view(link)?;
@@ -299,8 +299,9 @@ fn admit_inner(
         | RemoteCall::AttachmentThumbnail {
             attachment: fastctx_types::attachments::AttachmentSource::Upload(file),
             ..
-        } if node.is_me(&file.conversation().machine) && !node.residents.knows(&file.conversation().resident) => {
-            crate::attachments::lifetime::reader(node, file)?
+        } => crate::relocation::attachments::reader(node, file)?,
+        RemoteCall::ReadMedia { input: fastctx_types::media::Input::Upload { receipt }, .. } => {
+            crate::relocation::attachments::reader(node, receipt)?
         }
         _ => None,
     };

@@ -3,6 +3,7 @@
 
 import { picture, type SelectedFile } from "../world/page-upload";
 import { leave } from "../app/leave";
+import { receivedFile } from "../world/editor";
 import { viewAttached } from "./attached-pictures";
 import { AttachmentRows } from "./attachment-rows";
 import type { TextWords } from "./text-words";
@@ -11,7 +12,7 @@ import type { PickedFile } from "../world/storage";
 
 /** Browser selections, native paths and existing originals all share
  *  the draft tray. Only the first two upload bytes. */
-export type NewFile = { kind:"path"; path:string } | {kind:"bytes"; file:SelectedFile};
+export type NewFile = ({ kind: "path"; path: string } | { kind: "bytes"; file: SelectedFile }) & { operation: string };
 export type AttachSource = NewFile | {kind:"stored"; picked:PickedFile; operation:string};
 
 export interface AttachWords {
@@ -23,6 +24,7 @@ export interface AttachWords {
   remove: string;
   preparing: string;
   sending: string;
+  confirming: string;
   /** An upload whose connection broke, waiting to go on from where it stopped. */
   resuming: string;
   removing: string;
@@ -99,7 +101,7 @@ export class AttachTray {
   addStored(picked:PickedFile):void {
     const {name,size,media_type}=picked.entry.file.file;
     if(this.items.some(item=>item.source?.kind==="stored"&&item.source.picked.entry.file.original.id===picked.entry.file.original.id))return;
-    this.add({name,size,image:media_type.startsWith("image/")||IMAGE.test(name),preview:null,
+    this.add({name,size,image:media_type.startsWith("image/"),preview:null,
       source:{kind:"stored",picked,operation:crypto.randomUUID()}});
   }
 
@@ -112,7 +114,7 @@ export class AttachTray {
         size: file.size,
         image,
         preview: image ? picture(file) : null,
-        source: { kind: "bytes", file },
+        source: { kind: "bytes", file, operation: crypto.randomUUID() },
       });
     }
   }
@@ -121,7 +123,7 @@ export class AttachTray {
   async addText(file: File): Promise<void> {
     serial += 1;
     const item: Attached = { key: `attach-${serial}`, name: file.name, size: file.size, image: false, preview: null,
-      source: { kind: "bytes", file }, state: this.deferred ? "waiting" : "sending", ref: null, why: null };
+      source: { kind: "bytes", file, operation: crypto.randomUUID() }, state: this.deferred ? "waiting" : "sending", ref: null, why: null };
     this.items.push(item);
     this.draw();
     if (this.deferred) return;
@@ -134,7 +136,7 @@ export class AttachTray {
     for (const path of paths) {
       const name = path.split(/[\\/]/).pop() ?? path;
       const image = IMAGE.test(name);
-      this.add({ name, size: null, image, preview: null, source: { kind: "path", path } });
+      this.add({ name, size: null, image, preview: null, source: { kind: "path", path, operation: crypto.randomUUID() } });
     }
   }
 
@@ -143,7 +145,7 @@ export class AttachTray {
   restore(kept: { name: string; size: number; media_type: string }[]): void {
     for (const ref of kept) {
       serial += 1;
-      const image = ref.media_type.startsWith("image/") || IMAGE.test(ref.name);
+      const image = ref.media_type.startsWith("image/");
       this.items.push({ key: `attach-${serial}`, name: ref.name, size: ref.size, image, preview: null, source: null, state: "ready", ref, why: null });
     }
     this.draw();
@@ -214,7 +216,7 @@ export class AttachTray {
     if (!this.deferred) return;
     for (const item of this.items) {
       item.state = "waiting";
-      if(item.source?.kind==="stored")item.source.operation=crypto.randomUUID();
+      if (item.source) item.source.operation = crypto.randomUUID();
       item.ref = null;
       item.why = null;
     }
@@ -281,6 +283,9 @@ export class AttachTray {
       .then((ref) => {
         if (item.state !== "sending") return;
         item.ref = ref;
+        if (ref && typeof ref === "object" && "media_type" in ref && typeof ref.media_type === "string") {
+          item.image = ref.media_type.startsWith("image/");
+        }
         item.state = "ready";
       })
       .catch((error: unknown) => {
@@ -322,7 +327,9 @@ export class AttachTray {
       const file = item.source?.kind === "bytes" ? item.source.file : null;
       return {
         key: item.key, name: item.name, image: item.image, preview: item.preview, state: item.state,
-        ...(file && !("document" in file) && file.type.startsWith("text/plain") ? { open: () => { void import("./text-preview").then(({ previewText }) => previewText(file, words.text)); } } : {}),
+        open: receivedFile(item.ref) ?? (file && !("document" in file) && file.type.startsWith("text/plain")
+          ? () => { void import("./text-preview").then(({ previewText }) => previewText(file, words.text)); }
+          : undefined),
         fact: item.state === "failed" ? words.failed(item.why ?? "")
           : item.state === "sending" ? transferText(words, this.hashing.has(item.key), this.sent.get(item.key) ?? 0, item.size)
           : item.size === null ? "" : words.size(item.size),
@@ -343,6 +350,8 @@ export function sizeOf(bytes: number, units: [string, string, string, string]): 
 
 export function transferText(words: AttachWords, hashing: boolean, sent: number, size: number | null): string {
   const status = hashing ? words.preparing : words.sending;
+  // Reading the final local slice does not confirm a remote commit.
+  if (size && sent >= size) return hashing ? words.preparing : words.confirming;
   if (!sent) return status;
   return `${status.replace(/…$/, "")} ${size ? Math.min(100, Math.floor(100 * sent / size)) + '%' : words.size(sent)}`;
 }

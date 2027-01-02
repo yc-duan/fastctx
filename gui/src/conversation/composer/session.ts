@@ -475,7 +475,9 @@ export class ComposerSession {
     // node does it once (`world-network.md`, 断开不是结束); an upload goes
     // on from what its machine already holds.
     for (const operation of this.operations.values()) {
-      if (operation.status === "failed" && operation.broken) void this.run(operation).catch(() => {});
+      // Uploads use a separate channel. Their original caller alone owns
+      // resumption, including after a lost draft subscription.
+      if (operation.change.do !== "upload" && operation.status === "failed" && operation.broken) void this.run(operation).catch(() => {});
     }
     for (const waiting of this.waiting.splice(0)) waiting.resolve();
     this.emit();
@@ -512,6 +514,14 @@ export class ComposerSession {
       } catch (error) {
         if (error instanceof Withdrawn) throw error;
         if (!operation.broken || this.closed || this.closing || forgotten()) throw error;
+        if (operation.change.do === "upload" && tries >= 4) {
+          // Keep the original upload ID for a deliberate retry. An unknown
+          // receipt is not permission to submit the file as a new upload.
+          operation.broken = false;
+          operation.error = new Error("upload not confirmed after retries: " + errorOf(error).message);
+          this.emit();
+          throw operation.error;
+        }
         if (this.connected) await wait(new Promise<void>((resolve) => after(tries + 1, resolve, this.machine)));
         await wait(this.untilConnected());
         if (forgotten()) throw error;
@@ -535,6 +545,7 @@ export class ComposerSession {
     for (const document of this.documents.keys()) document.setConnected(false);
     for (const operation of this.operations.values()) {
       if (!operation.flight) continue;
+      if (operation.change.do === "upload" && !this.closed && !this.closing) continue;
       operation.attempt += 1;
       operation.error = error ?? new Error("the composer connection broke before its operation was acknowledged");
       operation.status = "failed";
@@ -1052,7 +1063,7 @@ export class ComposerSession {
         if (operation.attempt !== attempt) return;
         operation.error = errorOf(error);
         operation.status = "failed";
-        operation.broken = unanswered(error) || !this.connected;
+        operation.broken = unanswered(error) || (!this.connected && operation.change.do !== "upload");
         reject(operation.error);
         if (!this.native) void this.transport.read().then((updated) => { this.receive(updated.composer); },
           (error: unknown) => { this.error = errorOf(error); this.emit(); });

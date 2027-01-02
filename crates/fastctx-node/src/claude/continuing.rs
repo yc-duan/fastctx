@@ -47,15 +47,16 @@ pub(super) async fn start(
         let (about, _) = node.residents.about(&resident).ok_or_else(|| unstarted(format!("{resident} was deleted")))?;
         let super::Command { program, env, .. } =
             super::command(&node, home.as_deref()).map_err(|failure| unstarted(failure.message))?;
-        // Where the session was opened, where Claude Code finds its record.
-        let cwd = super::resume_dir(&node, &source);
         let assisting = crate::assists::host::starting(&node, &resident, &about.acting)
             .map_err(|failure| unstarted(failure.message))?;
-        // An assisting one goes on where it was opened; its login's place
-        // says the login's word on running without approvals as it stands.
+        // Recreate the isolated working directory before resolving the recorded
+        // cwd. Otherwise the first wake after a move can silently fall back
+        // to the node's directory, where neither the transcript nor the
+        // login's local policy belongs.
         if assisting {
             super::assisting_dir(&node, &env).map_err(|failure| unstarted(failure.message))?;
         }
+        let cwd = super::resume_dir(&node, &source);
         let options = crate::session_options::read(&node, &resident).map_err(|failure| unstarted(failure.message))?;
         // Its settings name the conversation, as a new conversation's do.
         let mcp =

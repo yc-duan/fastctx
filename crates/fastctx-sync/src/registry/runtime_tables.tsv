@@ -61,3 +61,5 @@ beside	runtime.assets	crates/fastctx-node/src/timeline/world.rs
 # Which calls' runs' facts changed at which version, for the timeline to
 # give them again call by call (design §28.53).
 run_call_versions	runtime.assets	crates/fastctx-node/src/run_facts/sql.rs
+# Temporary per-query match positions and counts, local to one timeline reader.
+panel_matches	runtime.assets	crates/fastctx-panel/src/replica_search_index.rs

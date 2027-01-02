@@ -3,8 +3,8 @@
 
 use std::sync::atomic::Ordering;
 
+use crate::port::ipc::Channel;
 use fastctx_types::topics::{TopicsAsk, TopicsTold};
-use tauri::ipc::Channel;
 
 use crate::Shell;
 
@@ -39,13 +39,16 @@ impl Drop for Answering {
 /// With `machine`, the topics are that machine's.
 #[fastctx_gui_command::command]
 pub(crate) async fn world_topics(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     request: TopicsAsk,
     answer: Channel<Answer>,
     machine: Option<String>,
 ) -> Result<u64, String> {
     request.validate()?;
-    let machine = machine.map(|machine| fastctx_types::access::Written::parse(&machine)).transpose().map_err(|error| error.to_string())?;
+    let machine = machine
+        .map(|machine| fastctx_types::access::Written::parse(&machine))
+        .transpose()
+        .map_err(|error| error.to_string())?;
     let page = shell.page.load(Ordering::Relaxed);
     let id = shell.next.fetch_add(1, Ordering::Relaxed);
     let world = shell.world();

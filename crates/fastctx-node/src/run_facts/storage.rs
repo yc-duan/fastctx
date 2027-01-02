@@ -440,27 +440,47 @@ pub(crate) fn job_updates(directory: &ConversationDir, turn: Option<&str>) -> io
 /// completed history before any application deserialization.
 pub(crate) fn pending_machines(directory: &ConversationDir) -> io::Result<Vec<(MachineName, Option<jiff::Timestamp>)>> {
     let (database, conversation) = database(directory)?;
-    database.read_now(|db| {
-        for table in ["run_calls","run_jobs"] {
-            if db.query_row(&format!("SELECT call FROM {table} WHERE conversation=?1 AND NOT json_valid(body) LIMIT 1"),[&conversation],|row|row.get::<_,String>(0)).optional()?.is_some() {
-                return Err(fastctx_storage::Error::with_kind(fastctx_storage::ErrorKind::Corrupt,format!("conversation {conversation} has unreadable call metadata")));
-            }
+    database.read_now(|db| pending_in(db, &conversation)).map_err(io::Error::other)
+}
+
+pub(crate) fn pending_in(
+    db: &Connection,
+    conversation: &str,
+) -> StoredResult<Vec<(MachineName, Option<jiff::Timestamp>)>> {
+    for table in ["run_calls", "run_jobs"] {
+        if db
+            .query_row(
+                &format!("SELECT call FROM {table} WHERE conversation=?1 AND NOT json_valid(body) LIMIT 1"),
+                [&conversation],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .is_some()
+        {
+            return Err(fastctx_storage::Error::with_kind(
+                fastctx_storage::ErrorKind::Corrupt,
+                format!("conversation {conversation} has unreadable call metadata"),
+            ));
         }
-        let mut result=std::collections::BTreeMap::new();
-        let mut query=db.prepare_cached("SELECT json_extract(body,'$.facts.machine') FROM run_calls WHERE conversation=?1 AND json_valid(body) AND json_extract(body,'$.unavailable') IS NULL AND (json_extract(body,'$.facts.state.kind')='running' OR (json_extract(body,'$.facts.state.kind')='exited' AND json_extract(body,'$.facts.state.remaining')>0)) ORDER BY json_extract(body,'$.facts.machine'),call")?;
-        for machine in query.query_map([&conversation],|row|row.get::<_,String>(0))? {
-            let machine=machine?.parse::<MachineName>().map_err(|e|fastctx_storage::Error::new(e.to_string()))?;
-            result.entry(machine).or_insert(None);
-        }
-        let mut query=db.prepare_cached("SELECT j.machine,s.started FROM run_jobs j LEFT JOIN run_job_sources s ON s.conversation=j.conversation AND s.call=j.call AND s.machine=j.machine AND s.job=j.job WHERE j.conversation=?1 AND json_valid(j.body) AND (json_extract(j.body,'$.state.kind')='running' OR (json_extract(j.body,'$.state.kind')='exited' AND json_extract(j.body,'$.state.remaining')>0)) ORDER BY j.call,j.machine,j.job")?;
-        for row in query.query_map([&conversation],|row|Ok((row.get::<_,String>(0)?,row.get::<_,Option<String>>(1)?)))? {
-            let (machine,started)=row?;
-            let machine=machine.parse::<MachineName>().map_err(|e|fastctx_storage::Error::new(e.to_string()))?;
-            let started=started.map(|at|at.parse::<jiff::Timestamp>().map_err(|e|fastctx_storage::Error::new(e.to_string()))).transpose()?;
-            result.entry(machine).or_insert(started);
-        }
-        Ok(result.into_iter().collect())
-    }).map_err(io::Error::other)
+    }
+    let mut result = std::collections::BTreeMap::new();
+    let mut query=db.prepare_cached("SELECT json_extract(body,'$.facts.machine') FROM run_calls WHERE conversation=?1 AND json_valid(body) AND json_extract(body,'$.unavailable') IS NULL AND (json_extract(body,'$.facts.state.kind')='running' OR (json_extract(body,'$.facts.state.kind')='exited' AND json_extract(body,'$.facts.state.remaining')>0)) ORDER BY json_extract(body,'$.facts.machine'),call")?;
+    for machine in query.query_map([&conversation], |row| row.get::<_, String>(0))? {
+        let machine = machine?.parse::<MachineName>().map_err(|e| fastctx_storage::Error::new(e.to_string()))?;
+        result.entry(machine).or_insert(None);
+    }
+    let mut query=db.prepare_cached("SELECT j.machine,s.started FROM run_jobs j LEFT JOIN run_job_sources s ON s.conversation=j.conversation AND s.call=j.call AND s.machine=j.machine AND s.job=j.job WHERE j.conversation=?1 AND json_valid(j.body) AND (json_extract(j.body,'$.state.kind')='running' OR (json_extract(j.body,'$.state.kind')='exited' AND json_extract(j.body,'$.state.remaining')>0)) ORDER BY j.call,j.machine,j.job")?;
+    for row in
+        query.query_map([&conversation], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?
+    {
+        let (machine, started) = row?;
+        let machine = machine.parse::<MachineName>().map_err(|e| fastctx_storage::Error::new(e.to_string()))?;
+        let started = started
+            .map(|at| at.parse::<jiff::Timestamp>().map_err(|e| fastctx_storage::Error::new(e.to_string())))
+            .transpose()?;
+        result.entry(machine).or_insert(started);
+    }
+    Ok(result.into_iter().collect())
 }
 
 #[cfg(test)]

@@ -423,7 +423,7 @@ async fn finish_at(
         crate::delivery::local(&directory, move |directory| crate::delivery::handovers::for_turn(directory, &key))
             .await?;
     for handover in &accepted {
-        readers.extend(handover.inputs.iter().flat_map(|input| input.readers.iter().cloned()));
+        readers.extend(handover.inputs.iter().flat_map(Pending::reply_to).cloned());
     }
     let current = node.residents.now(id).is_some_and(|now| {
         now.turn.as_deref() == Some(turn)
@@ -632,7 +632,8 @@ pub async fn unresolved(
         .inputs
         .iter()
         .filter(|input| !accepted.contains(&input.delivery.id))
-        .flat_map(|input| input.readers.iter().cloned())
+        .flat_map(Pending::reply_to)
+        .cloned()
         .collect();
     let readers: Vec<Address> = readers.into_iter().collect();
     keep_answers(

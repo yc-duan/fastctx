@@ -7,7 +7,7 @@ use fastctx_types::{
 
 #[fastctx_gui_command::command]
 pub(crate) async fn conversation_desktop(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     request: Control,
 ) -> Result<Answer, String> {

@@ -104,7 +104,7 @@ export class Terminal {
       if (button) this.press(button.dataset.term!);
     });
     this.body.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         e.stopPropagation();
         this.output?.toggle(true);

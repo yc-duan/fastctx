@@ -57,7 +57,7 @@ interface Hello {
   outside: boolean;
 }
 
-const params = new URLSearchParams(location.search);
+const params = new URLSearchParams(document.documentElement.dataset.card ?? location.search);
 const english = (() => {
   const asked = params.get("lang");
   if (asked === "en" || asked === "zh") return asked === "en";

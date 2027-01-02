@@ -176,7 +176,7 @@ impl Direct {
     pub(crate) fn link(&self, peer: &MachineName) -> Option<Arc<PeerConn>> {
         let links = self.links.lock();
         let ends = links.get(peer)?;
-        ends.dialed.clone().or_else(|| ends.taken.clone())
+        ends.dialed.iter().chain(&ends.taken).find(|conn| conn.is_open()).cloned()
     }
 
     /// This machine's links as the interfaces show them.
@@ -360,6 +360,9 @@ impl Inner {
 
     fn follow_keepers(self: &Arc<Self>, view: &View) {
         let mut wanted = self.wanted_links(view);
+        // Serialize the phone's demand snapshot with installing or retiring
+        // its dialers. A last release must not tear down a newer request.
+        let mut keepers = self.direct.keepers.lock();
         // A phone links on demand: only with machines it has calls to.
         if !self.kind.is_computer() {
             let demand = self.direct.demand.lock();
@@ -373,7 +376,6 @@ impl Inner {
                 }
             }
         }
-        let mut keepers = self.direct.keepers.lock();
         let gone: Vec<MachineName> = keepers
             .iter()
             .filter(|(peer, keeper)| wanted.get(*peer) != Some(&keeper.at))

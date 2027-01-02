@@ -39,6 +39,22 @@ impl Release {
 }
 
 impl Access<'_> {
+    /// File uses retain their original receipt. They follow a transferred
+    /// conversation only through that opener's authoritative record and
+    /// only to the exact device the handoff named.
+    fn host(&self, directory: &fastctx_net::directory::Directory, address: &fastctx_types::Address) -> MachineName {
+        let owners = self.hub.account_records.owners.lock();
+        if let Some(room) =
+            owners.of_record(self.account, self.opened, fastctx_types::owned_records::KIND, address.resident.as_str())
+            && room.previous.iter().any(|old| directory.same(old, &address.machine))
+            && let Some(arrival) = &room.arrival
+            && directory.member(&room.address.machine).is_some_and(|m| fastctx_net::storage::id(m) == arrival.device)
+        {
+            return room.address.machine.clone();
+        }
+        address.machine.clone()
+    }
+
     pub fn signed_in(&self) -> Result<(), String> {
         if !self.hub.store().book.directory.logged_in(self.from, self.account) {
             return Err(DENIED.into());
@@ -66,7 +82,11 @@ impl Access<'_> {
         }
         let file = self.decode(&record.metadata.key, &record.body)?;
         let store = self.hub.store();
-        if !file.uses.iter().any(|u| store.book.directory.same(&u.conversation.machine, self.from)) {
+        if !file
+            .uses
+            .iter()
+            .any(|u| store.book.directory.same(&self.host(&store.book.directory, &u.conversation), self.from))
+        {
             return Err(DENIED.into());
         }
         Ok(())
@@ -194,7 +214,8 @@ impl Access<'_> {
         let record = storage::read(&self.slot.path(&kind, &key))?;
         let mut file = self.decode(&key, &record.body)?;
         file.check(&original)?;
-        let release = Release { conversation: reference.conversation.machine.clone(), computer: file.computer.clone() };
+        let conversation = self.host(&self.hub.store().book.directory, &reference.conversation);
+        let release = Release { conversation, computer: file.computer.clone() };
         release.check(&self.hub.store().book.directory, self.account, self.from)?;
         let Some(at) = file.uses.iter().position(|u| u == &reference) else { return Ok(None) };
         file.uses.remove(at);

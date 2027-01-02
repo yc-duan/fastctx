@@ -155,6 +155,7 @@ export class ProjectForm {
   }
 
   close(): void {
+    this.picker.close();
     if (!this.busy && this.dialog.open) leave(this.dialog, () => this.dialog.close(), { as: "sheet-leaving", moving: this.body });
   }
 
@@ -213,8 +214,10 @@ export class ProjectForm {
    *  name until the user names it otherwise. */
   private choosePlace(machine: string): void {
     const named = this.places.filter((place) => place.machine === machine);
+    const login = this.login;
     this.picker.open({
       machine,
+      local: () => this.dialog.open && this.login === login && this.allowed().some((one) => one.here && one.name === machine),
       folders: (path, cursor) => this.options.folders(machine, path, cursor),
       marks: named.map((place) => ({ name: place.what || folderName(place.path), path: place.path })),
       start: named.at(-1)?.path ?? null,

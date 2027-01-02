@@ -1,10 +1,10 @@
 //! Stage the ZIP locally. Preparation shares the window's cancellation
 //! registry, while the native destination picker owns the final decision.
 
+use crate::port::ipc::Channel;
 use fastctx_client::archive::{self, Source};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
-use tauri::{Manager as _, ipc::Channel};
 
 use crate::{Shell, save_as::Outcome};
 
@@ -17,9 +17,9 @@ pub(crate) enum Update {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn export_archive(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    shell: tauri::State<'_, Shell>,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
+    shell: crate::port::State<'_, Shell>,
     source: Source,
     progress: Channel<Update>,
 ) -> Result<Outcome, String> {
@@ -27,7 +27,7 @@ pub(crate) async fn export_archive(
     let id = shell.next.fetch_add(1, Ordering::Relaxed);
     let world = shell.world();
     let filename = source.filename();
-    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("exports");
+    let dir = crate::port::cache(&app)?.join("exports");
     let (done, reply) = tokio::sync::oneshot::channel();
     let channel = progress.clone();
     shell.follow(page, id, async move {

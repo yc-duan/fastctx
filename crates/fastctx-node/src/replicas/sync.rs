@@ -118,6 +118,11 @@ pub(crate) async fn all(node: &Arc<Node>, link: &Arc<Link>) -> Result<(), String
     let mut newly_refused: std::collections::BTreeMap<String, (usize, ResidentId)> = Default::default();
     for resident in node.residents.everyone().filter(|resident| resident.removed.is_none()) {
         here.insert(resident.id.clone());
+        #[cfg(target_os = "linux")]
+        if crate::record_ownership::receiving(node, &resident.about) {
+            unasked.insert(resident.id.clone());
+            continue;
+        }
         if refused_lately(&resident.id) {
             unasked.insert(resident.id.clone());
             continue;

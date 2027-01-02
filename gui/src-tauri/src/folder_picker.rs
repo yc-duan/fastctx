@@ -2,29 +2,37 @@
 
 use std::path::PathBuf;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(not(fastctx_editor), target_os = "linux"))]
 mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(all(not(fastctx_editor), target_os = "macos"))]
 mod macos;
-#[cfg(windows)]
+#[cfg(all(not(fastctx_editor), windows))]
 mod windows;
 
-pub async fn pick(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
+pub async fn pick(app: crate::port::AppHandle, window: crate::port::WebviewWindow) -> Result<Option<PathBuf>, String> {
     Ok(select(app, window, true).await?.into_iter().next())
 }
 
-async fn select(_app: tauri::AppHandle, _window: tauri::WebviewWindow, _folder: bool) -> Result<Vec<PathBuf>, String> {
-    #[cfg(windows)]
+async fn select(
+    _app: crate::port::AppHandle,
+    _window: crate::port::WebviewWindow,
+    _folder: bool,
+) -> Result<Vec<PathBuf>, String> {
+    #[cfg(all(not(fastctx_editor), windows))]
     {
         windows::pick(_window, _folder).await
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(not(fastctx_editor), target_os = "linux"))]
     {
         linux::pick(_folder).await
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(all(not(fastctx_editor), target_os = "macos"))]
     {
         macos::pick(_app, _folder).await
+    }
+    #[cfg(fastctx_editor)]
+    {
+        _window.pick(_folder).await
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
@@ -49,9 +57,9 @@ pub(crate) struct Selected {
 #[cfg(desktop)]
 #[fastctx_gui_command::command]
 pub(crate) async fn pick_attachments(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    shell: tauri::State<'_, crate::Shell>,
+    app: crate::port::AppHandle,
+    window: crate::port::WebviewWindow,
+    shell: crate::port::State<'_, crate::Shell>,
 ) -> Result<Vec<Selected>, String> {
     let paths = select(app, window, false).await?;
     let world = shell.world();

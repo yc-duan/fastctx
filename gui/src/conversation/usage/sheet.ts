@@ -76,7 +76,7 @@ export class UsageSheet {
     this.search.addEventListener("compositionend", () => this.queueFilter());
     dialog.addEventListener("keydown", event => {
       if (this.pane !== "tools" || event.isComposing) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") {
         event.preventDefault(); event.stopPropagation();
         this.showFilter();
       } else if (!this.filter.hidden && event.key === "Escape") {

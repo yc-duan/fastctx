@@ -9,6 +9,8 @@ use std::{
     path::Path,
 };
 
+#[cfg(target_os = "linux")]
+pub mod batch;
 mod directories;
 use directories::prepare;
 

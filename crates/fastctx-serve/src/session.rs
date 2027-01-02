@@ -635,7 +635,7 @@ impl Session {
     }
 
     /// What the resident is told of where it lives, and words waiting for
-    /// it, ride along with its answer, each in a block of its own
+    /// it, ride along with its answer, separated from the command output
     /// (`world-colleagues.md`, 话怎样送到居民眼前; `world-projects.md`).
     async fn add_waiting_words(&self, whereabouts: &Whereabouts, answer: &mut Answer, meta: Option<&Value>) {
         self.add_waiting_words_about(whereabouts, None, answer, meta, None).await;
@@ -671,7 +671,16 @@ impl Session {
                 let here = whereabouts.machine.as_ref();
                 let messages = notices.into_iter().map(|delivery| (delivery.id, told::told(&delivery.notice, here)));
                 let allowance = self.allowance(meta);
-                let ids = match answer::assemble(&self.world, answer, notes, leading_notes, messages, allowance) {
+                let print_budget = (self.woken() && self.codex(meta)).then_some(fastctx_hosts::codex::PRINT_UNITS);
+                let ids = match answer::assemble(
+                    &self.world,
+                    answer,
+                    notes,
+                    leading_notes,
+                    messages,
+                    allowance,
+                    print_budget,
+                ) {
                     Ok(ids) => ids,
                     Err(error) => {
                         answer.follow(format!("=== could not prepare words for you: {error} ==="));

@@ -17,6 +17,7 @@ pub(crate) struct Index {
     conversations: BTreeMap<Identity, Arc<Conversation>>,
     residents: BTreeMap<String, BTreeSet<Identity>>,
     addresses: BTreeMap<(MachineName, fastctx_types::ResidentId), BTreeSet<Identity>>,
+    inherited: BTreeMap<Address, BTreeSet<Identity>>,
     accounts: BTreeMap<AccountName, BTreeSet<Identity>>,
     machines: BTreeMap<MachineName, BTreeSet<Identity>>,
     /// The hub's bodies, which know the conversations described into one.
@@ -90,6 +91,14 @@ impl Index {
     pub(crate) fn take(&mut self, account: &AccountName, opened: Timestamp, key: &str, body: Option<Conversation>) {
         let identity = (account.clone(), opened, key.to_string());
         if let Some(previous) = self.conversations.remove(&identity) {
+            for original in previous.inherited() {
+                if let Some(keys) = self.inherited.get_mut(original) {
+                    keys.remove(&identity);
+                    if keys.is_empty() {
+                        self.inherited.remove(original);
+                    }
+                }
+            }
             if let Some(keys) = self.residents.get_mut(key) {
                 keys.remove(&identity);
                 if keys.is_empty() {
@@ -115,6 +124,9 @@ impl Index {
                     .or_default()
                     .insert(identity.clone());
             }
+            for original in body.inherited() {
+                self.inherited.entry(original.clone()).or_default().insert(identity.clone());
+            }
             self.accounts.entry(account.clone()).or_default().insert(identity.clone());
             if let Some(machine) = &body.shared_on {
                 self.machines.entry(machine.clone()).or_default().insert(identity.clone());
@@ -122,6 +134,33 @@ impl Index {
             self.residents.entry(key.into()).or_default().insert(identity.clone());
             self.conversations.insert(identity, Arc::new(body));
         }
+    }
+
+    /// An inherited file never resurrects its source conversation. The
+    /// route exists only while a readable fork still holds the release.
+    pub(super) fn inherited(
+        &self,
+        directory: &Indexed<'_>,
+        account: &AccountName,
+        original: &Address,
+    ) -> Result<Option<MachineName>, String> {
+        let mut found = None;
+        for identity in self.inherited.get(original).into_iter().flatten() {
+            let Some(room) = self.conversations.get(identity) else { continue };
+            if !self.reads(directory, account, identity, room) {
+                continue;
+            }
+            let Some(arrival) = &room.arrival else { continue };
+            let Some(member) = directory.member(&room.address.machine) else { continue };
+            if fastctx_net::storage::id(member) != arrival.device {
+                continue;
+            }
+            if found.as_ref().is_some_and(|name| *name != member.name) {
+                return Err("the original has ambiguous surviving holders".into());
+            }
+            found = Some(member.name.clone());
+        }
+        Ok(found)
     }
 
     /// Visible records sharing one short id. A caller must still distinguish

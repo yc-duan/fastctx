@@ -74,9 +74,13 @@ export interface ProblemWords {
   busyNow: string;
   /** A conversation asked of a login the workbench is not open in. */
   workbenchClosed: string;
+  uploadUnconfirmed: string;
+  unreadableFile: string;
 }
 
 export const zhProblems: ProblemWords = {
+  uploadUnconfirmed: "上传未确认，请重试",
+  unreadableFile: "无法读取文件，请重新选择",
   wrongPassword: "账号或密码不正确",
   tooManyTries: "尝试次数过多，请稍后再试",
   locked: "该账号已被锁定，请联系管理员",
@@ -128,6 +132,8 @@ export const zhProblems: ProblemWords = {
 };
 
 export const enProblems: ProblemWords = {
+  uploadUnconfirmed: "Upload unconfirmed. Retry",
+  unreadableFile: "Select the file again",
   wrongPassword: "Wrong account or password",
   tooManyTries: "Too many attempts. Try again later",
   locked: "This account is locked. Contact the administrator",
@@ -179,6 +185,8 @@ export const enProblems: ProblemWords = {
 };
 
 const KNOWN: [RegExp, keyof ProblemWords][] = [
+  [/upload not confirmed after retries/, "uploadUnconfirmed"],
+  [/reading upload source:|document provider|document's size changed|selected file changed|file picker stopped responding|Select the document again/i, "unreadableFile"],
   [/no answer came within two minutes|No confirmation of (?:opening the conversation|reading the draft|updating the composer|sending the message|stopping the turn) within /, "unanswered"],
   [/that queued message is being delivered/, "alreadyGoing"],
   [/the draft was sent from another device|this draft was already sent/, "sentElsewhere"],

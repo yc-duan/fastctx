@@ -195,7 +195,7 @@ pub(crate) async fn here(
                         if node.is_me(&address.machine) {
                             branch(&node, &address.resident, &acting, deadline).await
                         } else {
-                            let mut machine = Written::from(&address.machine);
+                            let mut machine = crate::relocation::holder(&node, &acting, &address).await?;
                             if let Some(account) = crate::collab::asked_account(&node, &parent, &address).await? {
                                 machine.hub = node.link_of(&account.hub).map(|link| link.hub_name());
                                 let acting = Acting::one(account.hub, account.account);
@@ -292,6 +292,13 @@ pub(super) async fn asked(
         {
             continue;
         }
+        // One co-moving child must not appear both at its recorded
+        // address and at the current address reported by born_here.
+        let address = if crate::relocation::here(node, &address) {
+            Address { machine: node.machine(), resident: address.resident }
+        } else {
+            address
+        };
         found.insert(address, what);
     }
     Ok(found)
@@ -366,7 +373,7 @@ pub(super) fn born_here(node: &Node, owner: &Address, acting: &Acting) -> BTreeM
     for resident in node.residents.everyone() {
         if let Origin::Colleague { asked_by, label } = &resident.about.origin
             && asked_by.resident == owner.resident
-            && node.is_me(&asked_by.machine)
+            && crate::relocation::here(node, asked_by)
             && visible(node, acting, &resident.id).is_ok()
         {
             found.insert(Address { machine: node.machine(), resident: resident.id }, label.clone());

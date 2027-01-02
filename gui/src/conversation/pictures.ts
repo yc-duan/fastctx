@@ -11,6 +11,7 @@
 // while the page is open, its bar saying how it comes.
 
 import { SentImages } from "./sent-images";
+import { PrintActions } from "./generated/viewer";
 import { Previews, nearFirst, previewSide } from "./visual/previews";
 import { album, unavailable } from "./visual/strip";
 import { onShade, watchShade } from "../app/shade-press";
@@ -32,6 +33,8 @@ export interface PictureWords {
   previous: string;
   next: string;
   copyImage: string;
+  reference: string;
+  openCurrent: string;
   saveAs: string;
   copyPath: string;
   reveal: string;
@@ -88,6 +91,8 @@ export interface PicturesOptions {
    *  its words are in says; absent where it says nothing. */
   machineFor?: ((element: HTMLElement, path: string) => MachineName | null) | undefined;
   seams: PictureSeams;
+  reference?: ((blob: Blob) => void) | undefined;
+  openCurrent?: (machine: MachineName, path: string) => void;
   /** A line beside the composer; `detail`, the original of a failure, on
    *  hover. */
   say(text: string, detail?: string): void;
@@ -100,6 +105,8 @@ export interface PicturesOptions {
 export interface Picture extends PictureSource {
   source: string;
   generatedWidth?: number | undefined;
+  /** Where a generated result was saved. Not a source for image reads. */
+  saved?: string | undefined;
 }
 
 
@@ -152,7 +159,9 @@ export class Pictures {
         else this.watching.observe(image);
       }
       // One whose bytes the page already held may have come before this looked.
-      for (const image of within.querySelectorAll<HTMLImageElement>(".bubble-picture.waiting > img[src]")) if (image.complete) pictureCame(image);
+      for (const image of within.querySelectorAll<HTMLImageElement>(".bubble-picture.waiting > img[src], img[data-generated][src]:not([data-ready])")) {
+        if (image.complete && image.naturalWidth) pictureCame(image);
+      }
     };
     this.arriving = new MutationObserver((changes) => {
       const added = new Set<ParentNode>();
@@ -181,12 +190,6 @@ export class Pictures {
       const image = event.target;
       if (image instanceof HTMLImageElement && image.matches("img[data-picture]")) unavailable(image, this.options.words.failed(""));
     }, true);
-    root.addEventListener("keydown", (event) => {
-      if ((event.key === "Enter" || event.key === " ") && event.target instanceof HTMLImageElement && event.target.hasAttribute("data-generated")) {
-        event.preventDefault();
-        event.target.click();
-      }
-    });
     root.addEventListener("click", (event) => {
       const target = event.target as Element;
       const selected = album(target);
@@ -212,8 +215,9 @@ export class Pictures {
         });
         return;
       }
-      const image = target.closest<HTMLImageElement>("img[data-picture]");
-      if (!image || !image.src) return;
+      const print = target.closest<HTMLButtonElement>(".made-open");
+      const image = print?.querySelector<HTMLImageElement>("img[data-generated]") ?? target.closest<HTMLImageElement>("img[data-picture]");
+      if (!image || (!image.src && !(print && image.dataset.attachment))) return;
       event.preventDefault();
       this.open(image);
     });
@@ -225,6 +229,7 @@ export class Pictures {
     return {
       source: element.src,
       generatedWidth: element.hasAttribute("data-generated") ? element.naturalWidth : undefined,
+      saved: element.dataset.saved,
       name: element.alt || kept?.name || element.dataset.path?.split(/[\\/]/).pop() || "",
       machine: attachment?.owner.machine ?? element.dataset.machine ?? (element.dataset.path ? this.options.machineFor?.(element, element.dataset.path) : null) ?? this.options.machine,
       path: kept?.path ?? element.dataset.path ?? null,
@@ -344,7 +349,15 @@ export class Pictures {
       this.options,
       () => {
         this.viewer = null;
-        image.focus({ preventScroll: true });
+        const print = image.closest<HTMLButtonElement>(".made-open");
+        (print ?? image).focus({ preventScroll: true });
+        if (print?.isConnected && image.dataset.attachment && print.classList.contains("visual-missed")) {
+          print.classList.remove("visual-missed");
+          print.removeAttribute("title");
+          delete image.dataset.ready;
+          image.removeAttribute("src");
+          this.watching.observe(image);
+        }
       },
     );
   }
@@ -375,6 +388,7 @@ class PictureViewer {
   private readonly stage: PictureStage;
   private readonly image: HTMLImageElement;
   private readonly copy: HTMLButtonElement | null;
+  private readonly prints?: PrintActions;
   private resolution = -1;
   private index: number;
   /** Which picture the loads under way are for: one that comes back after
@@ -419,6 +433,9 @@ class PictureViewer {
     </div>`;
     this.image = this.element.querySelector(".pv-image")!;
     this.copy = this.element.querySelector("[data-pv=copy-image]");
+    if (pictures.some(p => p.generatedWidth !== undefined)) {
+      this.prints = new PrintActions(this.element, options, () => this.close());
+    }
     this.stage = new PictureStage(this.element, this.image, (step) => this.go(step), () => this.closer());
     this.note = this.element.querySelector(".pv-note")!;
     // How long it has been broken is as of when the pointer comes to it.
@@ -494,7 +511,10 @@ class PictureViewer {
     this.resolution = -1;
     this.waiting(shown);
     if (this.copy) this.copy.disabled = true;
-    this.element.querySelector(".pv-name")!.textContent = picture.name;
+    const name = this.element.querySelector<HTMLElement>(".pv-name")!;
+    name.textContent = picture.name;
+    name.hidden = !!(picture.saved && this.options.openCurrent);
+    this.prints?.select(picture);
     this.element.querySelector(".pv-counter")!.textContent = this.pictures.length > 1 ? this.options.words.counter(this.index + 1, this.pictures.length) : "";
     this.element.querySelector<HTMLElement>(".pv-previous")!.hidden = this.index === 0;
     this.element.querySelector<HTMLElement>(".pv-next")!.hidden = this.index === this.pictures.length - 1;
@@ -541,7 +561,7 @@ class PictureViewer {
 
   // Arrival and decode order can differ. Never paint a previous page or
   // replace the original with a late preview of the same picture.
-  private place(source: string, shown: number, tier: keyof typeof quality, screen = 0): void {
+  private place(source: string, shown: number, tier: keyof typeof quality, screen = 0, original?: Blob): void {
     const stale = () => shown !== this.shown || quality[tier] <= this.resolution;
     if (!source || stale()) return;
     const probe = new Image();
@@ -553,6 +573,7 @@ class PictureViewer {
       this.image.src = source;
       this.image.dataset.natural = String(probe.naturalWidth);
       if (this.copy) this.copy.disabled = false;
+      if (original) this.prints?.decoded(original);
       // A remote sender may have left only a small preview here.
       const longer = Math.max(probe.naturalWidth, probe.naturalHeight);
       if (screen > PREVIEW && longer <= PREVIEW) this.whole(longer);
@@ -579,12 +600,15 @@ class PictureViewer {
         // no URL that none would let go.
         if (shown !== this.shown || !this.element.isConnected) return;
         this.original = URL.createObjectURL(blob);
-        this.place(this.original, shown, "original");
+        this.place(this.original, shown, "original", 0, blob);
       },
       // An account an agent assists may not read the original itself;
       // the screen-sized one stays.
       (error: unknown) => {
-        if (shown === this.shown) this.original = null;
+        if (shown === this.shown) {
+          this.original = null;
+          this.prints?.failed();
+        }
         this.waiting(shown, error);
       },
     );

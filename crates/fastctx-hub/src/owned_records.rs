@@ -1,12 +1,14 @@
 //! Resource-level record access keeps the reader separate from the opener.
 
 pub(crate) mod deletion;
+mod file_routes;
 pub(crate) mod hints;
 pub(crate) mod index;
 mod plans;
 mod projection;
 pub(crate) mod record_deletions;
 mod registration;
+pub(crate) use file_routes::from_parent;
 pub(crate) use registration::birth_kept;
 pub(crate) use registration::identity as conversation_identity;
 mod replicas;
@@ -162,6 +164,24 @@ fn acts_for(hub: &Hub, from: &MachineName, key: &PublicKey, account: &AccountNam
     Ok(())
 }
 
+/// Look up an attachment route without returning the fork or its records.
+pub(crate) fn inherited(
+    hub: &Hub,
+    from: &MachineName,
+    key: &PublicKey,
+    account: &AccountName,
+    original: &Address,
+) -> Result<Told, String> {
+    let store = hub.store();
+    let directory = store.indexed();
+    directory.authorize(account, Action::ActFor(from)).map_err(|e| e.to_string())?;
+    if directory.member(from).is_none_or(|m| m.key != *key) {
+        return Err("the file reader's device was replaced".into());
+    }
+    let machine = hub.account_records.owners.lock().inherited(&directory, account, original)?;
+    Ok(Told::InheritedAt { machine })
+}
+
 /// Answers a question about conversation records as it comes from a member:
 /// what asks for work is submitted, under `named` when the question came
 /// with a name; the rest is answered where it stands.
@@ -193,10 +213,21 @@ pub(crate) async fn ask(
 ) -> Result<Told, String> {
     acts_for(hub, &from, &key, &account)?;
     let mut response = match request {
-        Request::Register { resident, shared, previous, born_at, generation, assisted, born_under, colleague } => {
+        Request::Register {
+            resident,
+            shared,
+            previous,
+            born_at,
+            generation,
+            assisted,
+            born_under,
+            colleague,
+            file_parent,
+        } => {
             let birth = registration::Birth { at: born_at, generation, assisted, under: born_under, colleague };
             let conversation =
-                registration::register(hub, &from, &key, &account, resident, shared, previous, birth).await?;
+                registration::register(hub, &from, &key, &account, resident, shared, previous, birth, file_parent)
+                    .await?;
             Response::Conversation { conversation: Box::new(conversation) }
         }
         Request::PrepareDeletion { conversation } => {
@@ -441,7 +472,7 @@ pub(crate) fn notify(hub: &Hub, conversation: &Conversation) {
 /// An account-record hint was queued with the creation under the same
 /// storage gate. Moves and deletions still need the anonymous invalidation,
 /// including for readers who can no longer be told the record's name.
-fn invalidate_catalogs(hub: &Hub, conversation: &Conversation, birth: bool) {
+pub(crate) fn invalidate_catalogs(hub: &Hub, conversation: &Conversation, birth: bool) {
     let recipients: Vec<_> = {
         let store = hub.store();
         let directory = store.indexed();

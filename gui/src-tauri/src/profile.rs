@@ -14,7 +14,7 @@ fn named(hub: Option<String>, account: Option<String>) -> Result<(Option<HubName
 
 #[fastctx_gui_command::command]
 pub(crate) async fn profile_read(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
 ) -> Result<ProfileView, String> {
@@ -24,7 +24,7 @@ pub(crate) async fn profile_read(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn profile_write(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     profile: Profile,
@@ -35,7 +35,7 @@ pub(crate) async fn profile_write(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn mcp(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     mcp: McpCall,
@@ -47,7 +47,7 @@ pub(crate) async fn mcp(
 /// Reads or changes only this account's Claude subagents over a profile version.
 #[fastctx_gui_command::command]
 pub(crate) async fn profile_subagents(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     operation: fastctx_types::profile::SubagentOperation,

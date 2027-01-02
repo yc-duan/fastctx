@@ -7,7 +7,7 @@ use std::time::Duration;
 
 #[fastctx_gui_command::command]
 pub(crate) async fn conversation_usage(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     query: Query,
 ) -> Result<Reading, String> {

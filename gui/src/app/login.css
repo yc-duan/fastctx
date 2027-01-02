@@ -173,7 +173,7 @@
 .scan-form .welcome-foot > span:empty { display: none; }
 .login-page :is(.login-form,.code-form) { max-width: 460px; margin: auto; }
 
-@container network-entry (min-width: 670px) {
+@container network-entry (min-width: 760px) {
   .login-page[data-login="choose"] .welcome:has(.welcome-way:nth-child(3)) {
     --board: min(var(--column), 100% - 2 * var(--gutter));
   }
@@ -181,7 +181,7 @@
     grid-template-columns: repeat(3,minmax(0,1fr));
   }
 }
-@container network-entry (max-width: 669px) {
+@container network-entry (max-width: 759px) {
   .login-page .welcome-ways { grid-template-columns: minmax(0,1fr); gap: var(--space-3); }
   .login-page .welcome-way {
     grid-template-columns: min(26%, 120px) minmax(0,1fr) auto;

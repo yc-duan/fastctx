@@ -5,7 +5,7 @@
 //! the way it left; its directory is set aside whole until the operator
 //! removes it, and the machine keeps which export left and when.
 use super::super::{bundle, schema};
-use fastctx_platform::{disk, owned_directory};
+use fastctx_platform::{disk, durable_file::sync_directory, owned_directory};
 use fastctx_storage::{
     Error, Result,
     rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior},
@@ -23,26 +23,96 @@ pub(crate) fn release(root: &Path, conversation: &str, fingerprint: &str) -> io:
     let world = WorldDir::under(&root);
     let _owner = fastctx_platform::FileLock::try_acquire(&world.node_lock())?
         .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "stop the node before letting a conversation go"))?;
-    // Sealed, by any way that keeps it: not moved, looked at holding the lock.
-    crate::risk::not_moved_sealed(&world, conversation)?;
+    let directory = super::directory(world.path(), conversation).map_err(io::Error::other)?;
+    release_locked(&world, conversation, fingerprint, directory.path(), &_owner)
+}
+
+pub(crate) fn release_locked(
+    world: &WorldDir,
+    conversation: &str,
+    fingerprint: &str,
+    output: &Path,
+    _owner: &fastctx_platform::FileLock,
+) -> io::Result<PathBuf> {
+    crate::risk::not_moved_sealed(world, conversation)?;
     if !world.kept()?.iter().any(|kept| kept.name == conversation) {
         return Err(io::Error::new(io::ErrorKind::NotFound, "the conversation is not kept on this node"));
     }
     let directory = super::directory(world.path(), conversation).map_err(io::Error::other)?;
-    let kept = let_go(&world, directory.path(), conversation, fingerprint).map_err(io::Error::other)?;
-    // The session registrations of the machine lead into the directory.
+    // Ensure the archive is on the same, durable mount before letting
+    // records go. Never replace another operation's destination.
+    fastctx_platform::durable_file::prepare_directory(&world.released())?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if disk::metadata(directory.path())?.dev() != disk::metadata(world.released())?.dev() {
+            return Err(io::Error::other("the release archive must be on the conversation's filesystem"));
+        }
+    }
+    let kept = let_go(world, output, conversation, fingerprint).map_err(io::Error::other)?;
+    if kept.parent() != Some(world.released().as_path()) {
+        return Err(io::Error::other("the release journal does not name this archive"));
+    }
+    // A retry must not unregister a session of a different login that
+    // has since acquired this name. Only unlink the old directory entry.
+    let registrations = fastctx_hosts::claude::exchange::sessions(world.path());
     for exchange in crate::retention::entries(&directory.path().join("claude"))? {
         let Some(session) = exchange.file_name() else { continue };
-        let registration = fastctx_hosts::claude::exchange::sessions(world.path()).join(session);
+        let registration = registrations.join(session);
         match disk::symlink_metadata(&registration) {
-            Ok(metadata) if owned_directory::is_link(&metadata) => owned_directory::delete(&registration)?,
+            Ok(metadata) if owned_directory::is_link(&metadata) => {
+                let original = disk::symlink_metadata(&exchange)?;
+                if !original.is_dir() || owned_directory::is_link(&original) {
+                    continue;
+                }
+                let target = match disk::canonicalize(&registration) {
+                    Ok(path) => path,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                };
+                if target != disk::canonicalize(&exchange)? {
+                    continue;
+                }
+                #[cfg(windows)]
+                disk::remove_dir(&registration)?;
+                #[cfg(not(windows))]
+                disk::remove_file(&registration)?;
+            }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
     }
-    disk::create_dir_all(world.released())?;
+    if disk::is_dir(&registrations) {
+        sync_directory(&registrations)?;
+    }
+    #[cfg(target_os = "linux")]
+    owned_directory::move_new(directory.path(), &kept)?;
+    #[cfg(not(target_os = "linux"))]
     owned_directory::move_to(directory.path(), &kept)?;
+    sync_directory(&world.released())?;
+    sync_directory(&world.conversations())?;
+    Ok(kept)
+}
+
+/// A display status can also include a later rejected import. Recovery
+/// must consult the actual release row and prove there is no new arrival
+/// or live record, rather than inferring custody from the last status.
+#[cfg(target_os = "linux")]
+pub(crate) fn archived(
+    world: &WorldDir,
+    conversation: &str,
+    fingerprint: &str,
+    owner: &fastctx_platform::FileLock,
+) -> Result<PathBuf> {
+    let db = super::exporting::snapshot(world, owner)?;
+    let kept = unfinished(&db, conversation, fingerprint, &schema::tables(&db)?)?
+        .ok_or_else(|| Error::new("the prior release is not current"))?;
+    if kept.parent() != Some(world.released().as_path()) || !disk::symlink_metadata(&kept)?.is_dir() {
+        return Err(Error::new("the release archive is unavailable"));
+    }
+    sync_directory(&world.released())?;
+    sync_directory(&world.conversations())?;
     Ok(kept)
 }
 

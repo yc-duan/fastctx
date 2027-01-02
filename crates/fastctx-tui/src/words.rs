@@ -6,7 +6,7 @@
 //! without the other in view.
 
 use fastctx_types::NameProblem;
-use fastctx_types::session::HealthKind;
+use fastctx_types::session::{HealthKind, OutputItemLimit, TurnEnd, TurnHow};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -691,6 +691,20 @@ impl Words {
 
     pub(crate) fn tool_cut(&self) -> &'static str {
         self.pick("本轮结束时仍在运行", "still running when the turn ended")
+    }
+
+    /// Parse the complete provider envelope before shortening it for a single line.
+    pub(crate) fn turn_reason(&self, end: &TurnEnd) -> Option<String> {
+        let reason = end.reason.as_deref()?;
+        if end.how == TurnHow::Failed
+            && let Some(OutputItemLimit { maximum, received }) = OutputItemLimit::from_message(reason)
+        {
+            return Some(match self.lang {
+                Lang::Zh => format!("工具输出 {received} 项，上限 {maximum}。请编辑首次报错的提问或新建对话"),
+                Lang::En => format!("tool output: {received}/{maximum} parts. Edit the first failed prompt."),
+            });
+        }
+        Some(crate::text::first_line(reason))
     }
 
     pub(crate) fn turn_failed(&self, reason: Option<&str>) -> String {

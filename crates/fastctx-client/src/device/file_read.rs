@@ -35,10 +35,12 @@ impl Device {
             }
             _ => None,
         };
-        let machine = attachment.owner().machine.clone();
-        let (session, only) = match owner {
-            Some((session, account)) => (session, Some(account)),
-            None => (self.reaching(&machine.clone().into())?, None),
+        let (session, machine, only) = match owner {
+            Some((session, account)) => (session, attachment.owner().machine.clone(), Some(account)),
+            None => {
+                let at = self.receipt_holder(attachment.owner()).await?;
+                (self.reaching(&at)?, at.name, None)
+            }
         };
         session.account_for(&machine, fastctx_types::access::Purpose::Agents)?;
         if session.link.view().member(&machine).is_some_and(|member| !member.online) {

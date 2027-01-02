@@ -61,7 +61,11 @@ pub fn stat(pid: u32) -> Option<(u32, u64)> {
 pub fn command(pid: u32) -> Vec<String> {
     fs::read(format!("/proc/{pid}/cmdline"))
         .map(|bytes| {
-            bytes.split(|byte| *byte == 0).filter(|part| !part.is_empty()).map(|part| String::from_utf8_lossy(part).into_owned()).collect()
+            bytes
+                .split(|byte| *byte == 0)
+                .filter(|part| !part.is_empty())
+                .map(|part| String::from_utf8_lossy(part).into_owned())
+                .collect()
         })
         .unwrap_or_default()
 }
@@ -89,7 +93,8 @@ fn processes() -> io::Result<HashMap<u32, Process>> {
 /// its name, or where the agent installs its versions — or an interpreter
 /// running the agent's package. A program merely named like it is not.
 fn runs(process: &Process, agent: &str) -> bool {
-    let name = |path: &str| Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let name =
+        |path: &str| Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let named = |name: &str| {
         name == agent || (agent == "codex" && (name.starts_with("codex-x86_64-") || name.starts_with("codex-aarch64-")))
     };
@@ -102,7 +107,8 @@ fn runs(process: &Process, agent: &str) -> bool {
     named(&first)
         || named(&name(&exe))
         || (agent == "claude" && exe.contains("/claude/versions/"))
-        || ((first == "node" || name(&exe) == "node") && process.command.get(1).is_some_and(|script| script.contains(package)))
+        || ((first == "node" || name(&exe) == "node")
+            && process.command.get(1).is_some_and(|script| script.contains(package)))
 }
 
 /// The process `pid` and those it was started by, up to the first.
@@ -121,6 +127,39 @@ fn lineage(all: &HashMap<u32, Process>, pid: u32) -> Vec<u32> {
 
 /// Each process using `directory`, said with why; `user` is the login's.
 pub fn of(directory: &Path, agent: &str, default: bool, user: u32) -> Vec<Occupant> {
+    inspect(directory, agent, default, user, false)
+}
+
+/// During a single-login transfer the other workbench can still have idle
+/// workers. They inherit both configuration variables from the service.
+/// Only discount the unrelated environment hint, never open files, memory
+/// mappings, a working directory, a shell, or a process we cannot inspect.
+pub(crate) fn for_transfer(directory: &Path, agent: &str, default: bool, user: u32) -> Vec<Occupant> {
+    inspect(directory, agent, default, user, true)
+}
+
+fn sibling(all: &HashMap<u32, Process>, pid: u32, process: &Process, agent: &str) -> bool {
+    let other = if agent == "codex" { "claude" } else { "codex" };
+    let Some(exe) = process.exe.as_deref() else { return false };
+    let ours = std::env::current_exe()
+        .ok()
+        .and_then(|p| fs::metadata(p).ok())
+        .zip(fs::metadata(exe).ok())
+        .is_some_and(|(a, b)| a.dev() == b.dev() && a.ino() == b.ino());
+    if !ours && !runs(process, other) {
+        return false;
+    }
+    let mut parent = false;
+    for member in lineage(all, pid).iter().filter_map(|at| all.get(at)) {
+        if runs(member, agent) {
+            return false;
+        }
+        parent |= runs(member, other);
+    }
+    parent
+}
+
+fn inspect(directory: &Path, agent: &str, default: bool, user: u32, transfer: bool) -> Vec<Occupant> {
     let me = std::process::id();
     let all = match processes() {
         Ok(all) => all,
@@ -142,16 +181,25 @@ pub fn of(directory: &Path, agent: &str, default: bool, user: u32) -> Vec<Occupa
             continue;
         }
         let at = PathBuf::from(format!("/proc/{pid}"));
-        let (why, proven) = match uses(&at, directory, agent, default && process.owner == user, process) {
+        let inherited = || transfer && process.owner == user && sibling(&all, *pid, process, agent);
+        let (why, proven) = match uses(&at, directory, agent, default && process.owner == user, process, inherited) {
             Ok(Some(why)) => (why, true),
             Ok(None) => continue,
             Err(why) if process.owner == user => (format!("cannot be looked at: {why}"), false),
             Err(_) => continue,
         };
         let inside = mine.contains(pid);
-        let agent = !inside && lineage(&all, *pid).iter().any(|one| all.get(one).is_some_and(|process| runs(process, agent)));
+        let agent =
+            !inside && lineage(&all, *pid).iter().any(|one| all.get(one).is_some_and(|process| runs(process, agent)));
         let why = if inside { format!("{why}; this command runs inside it") } else { why };
-        found.push(Occupant { pid: *pid, started: process.started, command: process.command.clone(), why, agent, proven });
+        found.push(Occupant {
+            pid: *pid,
+            started: process.started,
+            command: process.command.clone(),
+            why,
+            agent,
+            proven,
+        });
     }
     found.sort_by_key(|occupant| occupant.pid);
     found
@@ -179,7 +227,14 @@ fn readable(at: &Path, part: &str) -> io::Result<PathBuf> {
     Err(io::Error::new(io::ErrorKind::NotFound, format!("{} of no thread can be read", part)))
 }
 
-fn uses(at: &Path, directory: &Path, agent: &str, default: bool, process: &Process) -> Result<Option<String>, String> {
+fn uses(
+    at: &Path,
+    directory: &Path,
+    agent: &str,
+    default: bool,
+    process: &Process,
+    sibling: impl Fn() -> bool,
+) -> Result<Option<String>, String> {
     // Gone since it was listed: it uses nothing.
     if !at.exists() {
         return Ok(None);
@@ -242,6 +297,9 @@ fn uses(at: &Path, directory: &Path, agent: &str, default: bool, process: &Proce
         }
         let resolved = fs::canonicalize(value).unwrap_or_else(|_| PathBuf::from(value));
         if within(&resolved, directory) || within(Path::new(value), directory) {
+            if (name == "CLAUDE_CONFIG_DIR") == (agent == "claude") && sibling() {
+                continue;
+            }
             return Ok(Some(format!("it was started with {name}={value}")));
         }
     }
@@ -276,7 +334,13 @@ pub fn stop(occupant: &Occupant) -> io::Result<()> {
     for (signal, within) in [(libc::SIGTERM, Duration::from_secs(10)), (libc::SIGKILL, Duration::from_secs(5))] {
         // SAFETY: the descriptor is open; no signal information is given.
         let sent = unsafe {
-            libc::syscall(libc::SYS_pidfd_send_signal, handle.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), 0)
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                handle.as_raw_fd(),
+                signal,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
         };
         if sent < 0 {
             let error = io::Error::last_os_error();

@@ -234,6 +234,7 @@ export class FocusPanel {
     const kept = (chosen?.folders ?? []).filter((path) => !named.some((mark) => mark.path === path)).map((path) => ({ name: folderName(path), path }));
     this.picker.open({
       machine: place.written,
+      local: () => this.element.isConnected && this.options.places().some((one) => one.here && one.written === place.written),
       folders: (path, cursor) => this.options.folders(place.written, path, cursor),
       marks: [...named, ...kept],
       start: chosen?.folders.at(-1) ?? null,

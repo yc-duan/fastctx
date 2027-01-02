@@ -2,9 +2,9 @@
 //! A fresh listing after a transport gap also invalidates earlier reads.
 
 use crate::Shell;
+use crate::port::ipc::Channel;
 use fastctx_types::{AccountName, HubName, account_records::Watched};
 use std::sync::atomic::Ordering;
-use tauri::ipc::Channel;
 
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

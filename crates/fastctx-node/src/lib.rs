@@ -123,6 +123,8 @@ mod lines;
 mod local_subscriptions;
 mod log;
 mod login_identity;
+#[cfg(target_os = "linux")]
+pub mod login_transfer;
 mod logins;
 mod look;
 mod machine;
@@ -132,6 +134,7 @@ mod mcp;
 mod media;
 mod memories;
 mod memory_room;
+mod migration_control;
 mod network_changes;
 mod obligations;
 mod on;
@@ -165,6 +168,7 @@ mod record_value;
 mod record_writes;
 mod records;
 mod recovery;
+mod relocation;
 mod remote_topics;
 mod removed;
 mod renewal;
@@ -467,6 +471,7 @@ pub(crate) struct Node {
     updates: updates::Updates,
     supervised: bool,
     lifetime: fastctx_types::node_lifetime::NodeLifetime,
+    windows: lifetime::windows::Windows,
     /// When this node started.
     started: jiff::Timestamp,
 }
@@ -1136,6 +1141,7 @@ pub async fn run_prepared(
                 renewal,
                 updates: Default::default(),
                 supervised,
+                windows: lifetime::windows::Windows::new(&lifetime),
                 lifetime,
                 started: jiff::Timestamp::now(),
             });
@@ -1145,6 +1151,8 @@ pub async fn run_prepared(
     let preparing = node.clone();
     fastctx_platform::task::spawn_blocking(move || {
         let node = preparing;
+        #[cfg(target_os = "linux")]
+        login_transfer::fence(&node)?;
         logins::workbench::know_defaults(&node);
         // The third version's projects are kept as this computer's own, to be
         // carried into its account at its hub.
@@ -1388,6 +1396,8 @@ pub async fn run_prepared(
         handoff::follow(node.clone(), supervision);
     }
 
+    #[cfg(target_os = "linux")]
+    login_transfer::managed::online(&node);
     renewal::resume(&node);
 
     ending::start(node.log.clone()).context("starting node stop diagnostics")?;
@@ -1396,6 +1406,7 @@ pub async fn run_prepared(
     reopen::start(&node);
     memory_room::start(&node);
     limits::start(&node);
+    node.windows.follow(&node);
     let watchdog = watchdog::Watchdog::start().context("starting the control-loop watchdog")?;
     // Accepting fails over and over while no descriptor is left: it waits a
     // little longer each time, and says so once, until one is accepted.

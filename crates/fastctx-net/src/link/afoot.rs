@@ -16,6 +16,14 @@ use fastctx_types::town::{Afoot, AfootChange, AfootSeen, ResidentNow, RunningJob
 use super::Inner;
 use crate::wire::Up;
 
+impl super::Link {
+    /// Fast path for a call to a resident still advertised at the given
+    /// location. A negative answer is not evidence of deletion.
+    pub fn reports_resident(&self, machine: &MachineName, id: &fastctx_types::ResidentId) -> bool {
+        self.inner.afoots.elsewhere.lock().get(machine).is_some_and(|known| known.seen.residents.contains_key(id))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Afoots {
     here: Mutex<Here>,

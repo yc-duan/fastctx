@@ -2,7 +2,6 @@
 // expanding the small heading reveals only the accompanying work and text.
 import type { Address } from "../../world/events";
 import type { Words } from "../../words";
-import { imageGeneration } from "../generated/result";
 import { glyph } from "../glyphs";
 import { escape } from "../prose";
 import { basename } from "../tool";
@@ -25,18 +24,13 @@ export function card(call: Call, words: Words, open: boolean): string {
   const { key, tool } = call;
   const { english } = words;
   const strip = stripOf(tool);
-  const generation = imageGeneration(tool);
   const cut = tool.status === "cut" || call.ended?.use === "cut";
   const running = !cut && tool.status === "running";
   const failed = tool.status === "failed" || tool.status === "declined";
   const count = strip?.frames.length ?? 0;
   const files = strip?.sources ?? [];
   let label: string;
-  if (generation) {
-    label = cut ? (english ? "Image generation stopped" : "图片生成已停止")
-      : running || failed ? words.act("generateImage", running ? "running" : "failed")
-      : english ? "Image generation status unknown" : "图片生成状态未知";
-  } else if (tool.name === "read_media" && count) {
+  if (tool.name === "read_media" && count) {
     label = english ? (count === 1 ? "Read a video frame" : `Read ${count} video frames`) : `读取 ${count} 帧画面`;
   } else if (tool.name === "computer_use" && count) {
     label = english ? "Screen capture" : "电脑画面";
@@ -58,7 +52,7 @@ export function card(call: Call, words: Words, open: boolean): string {
     ? `<button class="group-head visual-detail" type="button" data-open="${escape(key)}" aria-expanded="${open}" aria-label="${escape(label)}: ${action}" title="${action}">${heading}${glyph("chevron", 16)}</button>`
     : `<div class="group-head" aria-disabled="true">${heading}${running ? '<span class="pulse" aria-hidden="true"></span>' : ""}</div>`;
   const fold = details ? `<div class="fold-box"${open ? "" : ' style="height:0" inert'}><div class="fold-content"></div></div>` : "";
-  const missing = !generation && !count && !running && !failed && !cut
+  const missing = !count && !running && !failed && !cut
     ? `<span class="visual-absent">${english ? "No image in this record" : "未留存当时的图片"}</span>` : "";
   const original = !count && files.length ? files.map((file) => linked(file, english)).join("") : "";
   const line = missing || original ? `<div class="visual-empty">${missing}${original}</div>` : "";
@@ -67,7 +61,7 @@ export function card(call: Call, words: Words, open: boolean): string {
     <span aria-live="polite" class="visual-range"></span>
     <button type="button" data-strip-step="1" aria-label="${escape(words.pictures.next)}">${glyph("back", 15)}</button></div>` : "";
   const grid = count ? `<div class="visual-grid" data-size="${Math.min(count, tiles)}"></div>` : "";
-  return `<section data-row="${escape(key)}" class="visual-result${failed ? " visual-error" : ""}${generation ? " visual-making" : ""}">
+  return `<section data-row="${escape(key)}" class="visual-result${failed ? " visual-error" : ""}">
     <div class="visual-line">${button}${pages}</div>${grid}${line}${fold}</section>`;
 }
 

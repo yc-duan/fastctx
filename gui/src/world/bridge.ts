@@ -4,6 +4,7 @@
 // `inShell` says so.
 
 import { timed } from "../measurements";
+import { inEditor } from "./editor";
 import { sendFile, type Progress } from "./page-upload";
 import type { RetentionAnswer, RetentionAsk } from "./retention";
 import type { ArchiveRead, PauseAsk, PauseEvent, PauseState } from "./risk";
@@ -45,7 +46,7 @@ export function conversationCheckKeep(name: string, text: string): Promise<void>
 
 /** Whether the page runs in the app's shell, with the World behind it. */
 export function inShell(): boolean {
-  return "__TAURI_INTERNALS__" in window && !specimenAsked;
+  return (inEditor() || "__TAURI_INTERNALS__" in window) && !specimenAsked;
 }
 
 /** In the shell on a computer, where this machine can be set up; a phone
@@ -310,21 +311,21 @@ export function restartLocalService(): Promise<void> {
 
 /** An upload as the shell takes it: where the file goes, when it goes to a
  *  machine of an assisted user's, as `place` says. */
-function sentTarget(machine: MachineName, target: UploadTarget, place: FilePlace | null): SentUploadTarget {
-  return { kind: "sent", machine, target, operation: crypto.randomUUID(), ...(place??{}) };
+function sentTarget(machine: MachineName, target: UploadTarget, operation: string, place: FilePlace | null): SentUploadTarget {
+  return { kind: "sent", machine, target, operation, ...(place ?? {}) };
 }
 
 /** Pass a native path to the shell. The account controls where the original lives. */
-export function uploadPath(machine: MachineName, target: UploadTarget, path: string, sent: (bytes: number) => void, place: FilePlace | null = null): Promise<Attachment> {
+export function uploadPath(machine: MachineName, target: UploadTarget, operation: string, path: string, sent: (bytes: number) => void, place: FilePlace | null = null): Promise<Attachment> {
   const pieces = new Channel<number>();
   pieces.onmessage = sent;
-  const upload = sentTarget(machine, target, place);
+  const upload = sentTarget(machine, target, operation, place);
   return invoke("upload_path", { target: upload, machineName: machine, path, sent: pieces });
 }
 
 /** Stream a file held by the WebView with a stable operation across retries. */
-export function uploadBytes(machine: MachineName, target: UploadTarget, file: import("./page-upload").SelectedFile, place: FilePlace | null = null, progress?: Progress): Promise<Attachment> {
-  return sendFile(machine, file, sentTarget(machine, target, place), progress);
+export function uploadBytes(machine: MachineName, target: UploadTarget, operation: string, file: import("./page-upload").SelectedFile, place: FilePlace | null = null, progress?: Progress): Promise<Attachment> {
+  return sendFile(machine, file, sentTarget(machine, target, operation, place), progress);
 }
 
 /** What the user chose for a conversation they open, beyond its agent,

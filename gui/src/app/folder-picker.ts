@@ -16,6 +16,8 @@ import { escape } from "../conversation/prose";
 import { composing } from "../typing";
 import type { Folder, Folders } from "../world/focus";
 import { Sheet } from "./confirm";
+import { inEditor } from "../world/editor";
+import { pickFolder } from "../world/bridge";
 import { waiting } from "./waiting";
 
 export interface FolderPickerWords {
@@ -47,6 +49,8 @@ export interface FolderPickerOptions {
   chosen(path: string): void;
   /** Places already named on this machine, shown with its home and disks. */
   marks?: { name: string; path: string }[];
+  /** Whether this choice still refers to this computer and account. */
+  local?(): boolean;
   /** Where it opens; the machine's home where none is given. */
   start?: string | null;
   /** Goes to where Fastctx is allowed in: only where the machine is this one. */
@@ -130,6 +134,16 @@ export class FolderPicker {
   /** Opens on `options.machine`; the folder chosen goes to `options.chosen`
    *  as the window closes. */
   open(options: FolderPickerOptions): void {
+    if (!inEditor() || !options.local?.()) return this.browse(options);
+    const asked = ++this.asks;
+    const current = () => this.asks === asked && options.local?.();
+    void pickFolder().then(
+      (path) => { if (path && current()) options.chosen(path); },
+      () => { if (current()) this.browse(options); },
+    );
+  }
+
+  private browse(options: FolderPickerOptions): void {
     const { words } = this;
     this.options = options;
     this.path = null;

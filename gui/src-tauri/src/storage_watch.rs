@@ -2,10 +2,10 @@
 //! revisions; files and preferences use the normal account reads.
 
 use crate::Shell;
+use crate::port::ipc::Channel;
 use fastctx_types::{AccountName, HubName, account_records::Watched, storage};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
-use tauri::ipc::Channel;
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -32,7 +32,7 @@ fn piece(event: Watched, files: bool) -> Change {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn storage_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: HubName,
     account: AccountName,
     files: bool,

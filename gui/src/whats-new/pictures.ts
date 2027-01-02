@@ -4,7 +4,7 @@ import { picture } from "../film/picture";
 import type { Reel } from "../film/reel";
 import { box, flash, object } from "./paper";
 import { speed } from "./speed";
-import { colleagues, computer, workspace } from "./workbench";
+import { colleagues, computer, editor, workspace } from "./workbench";
 
 function server(r: Reel, x: number, y: number, width: number): void {
   for (const offset of [0, 25]) {
@@ -112,7 +112,7 @@ function terminal(r: Reel): void {
   flash(r, 338, 27);
 }
 
-const drawings: Record<string, (reel: Reel) => void> = { speed, world, reading, terminal, workspace, colleagues, computer };
+const drawings: Record<string, (reel: Reel) => void> = { speed, world, reading, terminal, workspace, colleagues, computer, editor };
 
 export function illustration(name: string): string {
   return picture(`news-art news-${name}`, 480, 228, drawings[name] ?? world);

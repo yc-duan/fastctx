@@ -265,6 +265,7 @@ pub(crate) fn view_for_in(
         direct_links: true,
         assist_direct: true,
         assist_edits: true,
+        login_transfer: true,
         codex_budgets: true,
         automatic_memory: true,
         memory_files: true,

@@ -131,6 +131,8 @@ export interface Action {
 }
 
 export interface ResidentNow {
+  /** Presentation hints from the network of a completed login handoff. */
+  former_hosts?: { hub: string; names: MachineName[] };
   turn_queued?: boolean;
   /** A compact list projection, never the goal text or its evidence. */
   team_goal?: { status: "active" | "complete" | "blocked" | "paused"; parent?: string };
@@ -250,7 +252,7 @@ export interface MachineFacts {
   run_stops?: boolean;
   node_lifetime?: {
     process: { pid: number; token: string };
-    starter: { process: { pid: number; token: string }; session: Host | null } | null;
+    starter: { process: { pid: number; token: string }; session: Host | null; window?: boolean } | null;
     supervised: boolean;
     windows_job: { kill_on_close: boolean; breakaway_allowed: boolean; silent_breakaway: boolean } | null;
   };

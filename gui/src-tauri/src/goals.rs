@@ -1,11 +1,11 @@
 //! Goal state is authoritative at its account; the shell keeps only a live subscription.
 
+use crate::port::ipc::Channel;
 use crate::{Shell, machine, resident};
 use fastctx_client::World;
 use fastctx_types::access::HubAccount;
 use fastctx_types::goals::{Request, Updated, UserChange, View};
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -16,7 +16,7 @@ pub enum Piece {
 
 #[fastctx_gui_command::command]
 pub async fn goal_read(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     account: Option<HubAccount>,
@@ -37,7 +37,7 @@ pub async fn goal_read(
 #[fastctx_gui_command::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn goal_update(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     account: Option<HubAccount>,
@@ -60,7 +60,7 @@ pub async fn goal_update(
 
 #[fastctx_gui_command::command]
 pub async fn goal_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     account: Option<HubAccount>,
@@ -147,7 +147,7 @@ pub async fn goal_watch(
 /// The conversation's earlier goals, oldest first.
 #[fastctx_gui_command::command]
 pub async fn goal_past(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     account: Option<HubAccount>,

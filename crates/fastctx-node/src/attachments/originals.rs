@@ -3,6 +3,7 @@
 
 use super::*;
 use fastctx_net::storage;
+use fastctx_platform::sync::Mutex;
 use fastctx_types::access::HubAccount;
 use fastctx_types::storage::{File, Original, Use};
 
@@ -35,7 +36,7 @@ pub(crate) fn directory(node: &Node, key: &Original) -> std::path::PathBuf {
     node.world.assets().join("originals").join(account_dir(key)).join(key.id.as_str())
 }
 
-pub(super) fn account_dir(key: &Original) -> String {
+pub(crate) fn account_dir(key: &Original) -> String {
     let scope = fastctx_types::assets::records_key(key.account.hub.as_str(), &key.account.account, key.opened);
     format!("{:x}", Sha256::digest(scope.as_bytes()))
 }

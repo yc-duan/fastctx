@@ -164,6 +164,10 @@ export function frameCame(frame: HTMLElement): void {
  *  waiting, and where it stood at another size than the picture's it goes
  *  to that. A picture waited for comes in; one there at once just is. */
 export function pictureCame(image: HTMLImageElement): void {
+  if (image.hasAttribute("data-generated")) {
+    image.dataset.ready = "";
+    return;
+  }
   const frame = image.closest<HTMLElement>(".bubble-picture");
   if (!frame?.classList.contains("waiting") || !image.naturalWidth || !image.naturalHeight) return;
   const size: Size = [image.naturalWidth, image.naturalHeight];

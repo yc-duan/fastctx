@@ -184,13 +184,17 @@ impl CodexHost {
             config["model_context_window"] = json!(tokens);
             config["model_auto_compact_token_limit"] = json!(tokens.saturating_mul(4) / 5);
         }
+        let archive_instructions = assignment
+            .tools
+            .as_ref()
+            .map(|_| format!("{}\n\n{}", assignment.instructions, super::SCRIPT_OUTPUT.trim_end()));
         let start = server
             .request(
                 "thread/start",
                 json!({
                     "cwd":self.workdir, "model":chosen.id, "sandbox":"read-only", "approvalPolicy":"never",
                     "environments":[], "ephemeral":true, "config":config,
-                    "baseInstructions":base, "developerInstructions":assignment.instructions,
+                    "baseInstructions":base, "developerInstructions":archive_instructions.as_deref().unwrap_or(assignment.instructions),
                 }),
             )
             .await?;

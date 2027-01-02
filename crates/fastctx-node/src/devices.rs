@@ -73,6 +73,7 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
             | RemoteCall::Lines { .. }
             | RemoteCall::ReadLines { .. }
             | RemoteCall::ReadLineNotes { .. }
+            | RemoteCall::AttachmentPlaces { .. }
             | RemoteCall::Upload { .. }
             | RemoteCall::Assets
             | RemoteCall::StoreUpload { .. }
@@ -100,6 +101,7 @@ pub fn admit(view: &View, from: &MachineName, call: &RemoteCall) -> Result<(), F
             // up, changed and read only for the user, on the machine itself.
             | RemoteCall::AgentLogins
             | RemoteCall::ScanAgents { .. }
+            | RemoteCall::MigrateLogin {..}
             | RemoteCall::AddAgentLogin { .. }
             | RemoteCall::AgentFolder { .. }
             | RemoteCall::SetAgentTitle { .. }

@@ -56,10 +56,12 @@ export function frontendLicenses() {
         "The Vite entry covers its injected preload helpers. Additional embedded components and fonts follow.\n";
       const inventory = [];
       const seen = new Set();
-      for (const directory of [...paths].sort()) {
+      // Use the lockfile's slash-separated paths, not OS-specific absolute paths.
+      const inputs = [...paths].map(directory => ({ directory, location: locationOf(directory) }));
+      inputs.sort((a, b) => a.location < b.location ? -1 : a.location > b.location ? 1 : 0);
+      for (const { directory, location } of inputs) {
         const metadata = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
         const key = `${metadata.name}@${metadata.version}`;
-        const location = locationOf(directory);
         if (lock.packages[location]?.version !== metadata.version) throw new Error(`Unpinned license input: ${location}`);
         if (seen.has(key)) continue;
         seen.add(key);

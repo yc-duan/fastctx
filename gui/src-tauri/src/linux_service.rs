@@ -17,7 +17,7 @@ pub fn run(kind: Kind, action: &str, directory: &Path, executable: &Path) -> Res
     if kind == Kind::Node {
         command.arg("--uid").arg(std::fs::metadata(directory).map_err(|error| error.to_string())?.uid().to_string());
     }
-    if action == "install" {
+    if !cfg!(fastctx_editor) && action == "install" {
         let mut owner = fastctx_install::uninstall::Installation::here().map_err(|error| error.to_string())?;
         owner.application = Some(std::env::current_exe().map_err(|error| error.to_string())?);
         owner.application_dirs =

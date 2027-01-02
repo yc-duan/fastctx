@@ -3,6 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { inShell } from "./bridge";
+import { inEditor } from "./editor";
 
 export interface WindowPresence {
   /** Shown and not minimized; another window may still cover it. */
@@ -31,7 +32,7 @@ export type DesktopEvent =
   | { kind: "notificationFailed"; notificationId: string; error: string }
   | { kind: "error"; error: string };
 
-export const desktopAvailable = () => inShell() && navigator.userAgent.includes("Windows");
+export const desktopAvailable = () => inEditor() || (inShell() && navigator.userAgent.includes("Windows"));
 const command = <T>(name: string, args?: Record<string, unknown>) => invoke<T>(`plugin:desktop-presence|${name}`, args);
 
 /** Rejects with the actual native failure. Later Windows failures arrive

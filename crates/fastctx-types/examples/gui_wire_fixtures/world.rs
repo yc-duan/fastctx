@@ -81,6 +81,12 @@ fn residents() -> Vec<ResidentNow> {
         .into_iter()
         .enumerate()
         .map(|(i, activity)| ResidentNow {
+            former_hosts: (i == 0).then(|| {
+                Box::new(FormerHosts {
+                    hub: "w-0123456789abcdef".parse().unwrap(),
+                    names: vec!["previous".parse().unwrap()],
+                })
+            }),
             turn_queued: i == 2,
             team_goal: (i == 1).then_some(fastctx_types::town::TeamGoal {
                 status: fastctx_types::goals::Status::Paused,
@@ -413,6 +419,7 @@ fn nodes() -> Vec<NodesReply> {
             Box::new(fastctx_types::node_lifetime::NodeLifetime {
                 process: fastctx_types::ProcessIdentity { pid: 123, token: "node-created".into() },
                 starter: Some(fastctx_types::node_lifetime::NodeStarter {
+                    window: false,
                     process: fastctx_types::ProcessIdentity { pid: 122, token: "serve-created".into() },
                     session: Some(Host {
                         agent: "codex".parse().unwrap(),
@@ -516,6 +523,15 @@ fn nodes() -> Vec<NodesReply> {
             workbench: Some(true),
         })
         .collect();
+    if let Some(starter) = replies
+        .first_mut()
+        .and_then(|r| r.facts.as_mut())
+        .and_then(|f| f.node_lifetime.as_mut())
+        .and_then(|l| l.starter.as_mut())
+    {
+        starter.window = true;
+        starter.session = None;
+    }
     replies.push(NodesReply {
         machine: machine(),
         facts: Some(facts("desktop", "windows", false)),

@@ -250,6 +250,25 @@ pub(super) fn unchanged(file: &Path) -> bool {
     unchanged_locked(file)
 }
 
+/// An offline transfer never adopts an unacknowledged local modification.
+/// Check its bytes against the last publication, not a possibly stale stamp.
+#[cfg(target_os = "linux")]
+pub(crate) fn settled_for_transfer(file: &Path) -> std::io::Result<()> {
+    let meta = match fastctx_platform::disk::symlink_metadata(file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if meta.is_file()
+        && meta.len() <= READ_MOST
+        && let Some(written) = read_written(file)
+        && written.sha256 == digest(&fastctx_platform::disk::read(file)?)
+    {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!("sync the project description {} first", file.display())))
+}
+
 fn unchanged_locked(file: &Path) -> bool {
     if adopted(file).unwrap_or(false) {
         return true;

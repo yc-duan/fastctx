@@ -7,6 +7,8 @@
 import type { Login } from "../world/accounts";
 import { layerOpened, leavePage, type Layer } from "./back";
 import { followDrawer } from "./drawer-swipe";
+import { singleColumn as narrow } from "./viewport";
+import { inEditor } from "../world/editor";
 import { makeGrip } from "./grip";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
@@ -47,8 +49,6 @@ export interface ShellOptions {
   /** What a project's "⋯" in the sidebar does. */
   projects?: ProjectMenuOptions | undefined;
 }
-
-const narrow = matchMedia("(max-width: 760px)");
 
 function keptFolded(): boolean {
   try {
@@ -181,7 +181,7 @@ export class Shell {
     });
     addEventListener("keydown", (event) => {
       if (this.element.classList.contains("alone")) return;
-      const mod = event.ctrlKey || event.metaKey;
+      const mod = !inEditor() && (event.ctrlKey || event.metaKey);
       if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
         event.preventDefault();
         this.toggleSidebar();
@@ -328,6 +328,7 @@ export class Shell {
    *  drawer is left out of Tab and of a screen reader, and so is the page
    *  under an open drawer. */
   private reach(): void {
+    this.element.classList.toggle("with-drawer", narrow.matches);
     const drawerOpen = this.element.classList.contains("drawer-open");
     const shown = !this.element.classList.contains("alone") && (narrow.matches ? drawerOpen : !this.element.classList.contains("folded"));
     this.element.querySelector<HTMLElement>(".sidebar-frame")!.inert = !shown;

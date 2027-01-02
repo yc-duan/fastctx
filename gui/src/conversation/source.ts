@@ -11,6 +11,7 @@ import { conversationPreview, conversationSearch, conversationCut, conversationD
 import type { PartSource, Window } from "./conversation";
 import type { ReplicaPart, ReplicaRecord } from "./replica";
 import type { Tape } from "./tape";
+import { restWhileHidden } from "../world/visibility";
 
 export interface ConversationFeed {
   /** The part shown, in place of all held; `parts` reads the rest. */
@@ -78,6 +79,7 @@ export const watched: ConversationSource = {
     let id: number | null = null;
     let reading = 0;
     let closed = false;
+    let parked = false;
     let refused = false;
     let authority: string | null = null;
     let preview: ReplicaPart | null = null;
@@ -291,15 +293,23 @@ export const watched: ConversationSource = {
           );
         });
     };
-    function restart(): void {
-      if (closed) return;
+    function release(): void {
+      ++reading;
       waiting?.();
       waiting = null;
       if (id !== null) void unwatch(id);
       id = null;
+    }
+    function restart(): void {
+      if (closed || parked) return;
+      release();
       refused = false;
       read();
     }
+    const stopResting = restWhileHidden(
+      () => { parked = true; release(); },
+      () => { parked = false; restart(); },
+    );
     read();
     return {
       again: restart,
@@ -314,9 +324,8 @@ export const watched: ConversationSource = {
       },
       close() {
         closed = true;
-        waiting?.();
-        if (id !== null) void unwatch(id);
-        id = null;
+        stopResting();
+        release();
       },
     };
   },

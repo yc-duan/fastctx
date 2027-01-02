@@ -97,6 +97,7 @@ async fn hidden(visible: &mut watch::Receiver<bool>) {
 /// shown; a hidden page holds no watch, and shown again it reads anew.
 pub(crate) async fn follow(opened: &Opened, again: bool, pieces: &Sender<Piece>) {
     let mut visible = super::visibility();
+    let send = |piece| pieces.send(piece);
     let mut again = again;
     loop {
         if !*visible.borrow_and_update() {
@@ -114,7 +115,7 @@ pub(crate) async fn follow(opened: &Opened, again: bool, pieces: &Sender<Piece>)
             again = true;
         }
         tokio::select! {
-            () = replica::follow(opened, again, pieces) => return,
+            () = replica::follow(opened, again, &send) => return,
             () = hidden(&mut visible) => {}
         }
     }

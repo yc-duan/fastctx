@@ -3,6 +3,10 @@
 // on this device. Choices take effect at once and are kept on this device;
 // the language takes effect as the interface starts again.
 
+import { afterClose, editorMode, editorRuntime } from "./editor-settings";
+import { inEditor } from "../world/editor";
+import { releaseHere } from "../world/bridge";
+import { t } from "../labels";
 import { Diagnostics, diagnosticsRow } from "./diagnostics";
 import { RetainedJobs } from "./retained-jobs";
 import { morph } from "./morph";
@@ -98,7 +102,7 @@ function keptTab(): Tab {
   try {
     const kept = localStorage.getItem(TAB_KEY);
     // Where there is no keyboard, its keys are not offered.
-    if (kept === "keys" && matchMedia("(hover: none) and (pointer: coarse)").matches) return "look";
+    if (kept === "keys" && !inEditor() && matchMedia("(hover: none) and (pointer: coarse)").matches) return "look";
     return TABS.find((tab) => tab === kept) ?? "look";
   } catch {
     return "look";
@@ -112,6 +116,7 @@ export class SettingsPage implements Page {
   private stopLook: () => void;
   private stopShortcuts: () => void;
   private updateLine: UpdateLine | null = null;
+  private leaveEditor?: () => void;
   private diagnostics?: Diagnostics;
   private retained?: RetainedJobs;
   private phone?: PhoneRow;
@@ -194,7 +199,9 @@ export class SettingsPage implements Page {
     this.service = this.element.querySelector<HTMLElement>(".settings-service")!;
     this.askService();
     const updates = options.updates;
-    if (updates) {
+    if (inEditor() && options.computer) {
+      this.leaveEditor = editorRuntime(this.element.querySelector<HTMLElement>(".settings-app")!, options.computer.renewing);
+    } else if (updates) {
       this.updateLine = new UpdateLine(
         this.element.querySelector<HTMLElement>(".settings-app")!,
         updates.updates,
@@ -217,7 +224,7 @@ export class SettingsPage implements Page {
     }
     this.service.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-service]");
-      if (button && !button.disabled) this.keep();
+      if (button && !button.disabled) this.keep(inEditor() && button.dataset.service === "release");
     });
     this.stopLook = appearance(this.element.querySelector<HTMLElement>(".look")!, options);
     this.stop = effect(() => {
@@ -237,6 +244,7 @@ export class SettingsPage implements Page {
     this.stopLook();
     this.stopShortcuts();
     this.updateLine?.leave();
+    this.leaveEditor?.();
     this.renaming?.dispose();
   }
 
@@ -313,7 +321,7 @@ export class SettingsPage implements Page {
 
   /** Installs the service joining or creating a network would have, when it
    *  is missing: the rights were declined, or fastctx came here another way. */
-  private keep(): void {
+  private keep(release: boolean): void {
     const service = this.options.computer;
     if (!service || this.busy) return;
     this.busy = true;
@@ -321,9 +329,7 @@ export class SettingsPage implements Page {
     this.why = "";
     this.drawService();
     const { words } = this.options;
-    service
-      .keep()
-      .then(
+    (release ? releaseHere() : service.keep()).then(
         (done) => {
           this.said = done.kind === "command" ? words.command(done.command) : words.kept[done.kind];
         },
@@ -342,12 +348,15 @@ export class SettingsPage implements Page {
     const { words } = this.options;
     const kept = this.setup ? this.setup.service : null;
     if (kept === null && !this.said) return;
-    const state = kept === null ? "" : kept ? words.serviceOn : words.serviceOff;
+    const state = kept === null ? "" : inEditor() ? editorMode(kept) : kept ? words.serviceOn : words.serviceOff;
+    const note = this.said || (inEditor() && kept !== null ? afterClose(kept) : "");
     // The service belongs to a computer in a network (`world-gui.md`, 设置):
     // one used on its own is not offered it.
     const inNetwork = loginsOf(this.options.store.world.peek()?.accounts).length > 0;
     const button =
-      kept === false && inNetwork
+      inEditor() && kept !== null
+        ? `<dd class="sd-act"><button class="text-button quiet-button" type="button" data-service="${kept ? "release" : "keep"}"${this.busy ? " disabled" : ""}>${kept ? t("取消常驻", "Stop service") : t("允许后台运行", "Run in background")}</button></dd>`
+        : kept === false && inNetwork
         ? `<dd class="sd-act"><button class="text-button quiet-button" type="button" data-service="keep" title="${escape(words.keepAsks)}"${this.busy ? " disabled" : ""}>${escape(words.keep)}</button></dd>`
         : "";
     this.service.hidden = false;
@@ -355,7 +364,7 @@ export class SettingsPage implements Page {
     const old = legacySaid(legacy, words);
     // What became of an old fastctx in a word, the sentence behind it.
     const done = legacy?.kind === "unreadable" ? words.legacyUnreadable(legacy.why) : legacy?.waiting ? words.legacyBusy(legacy.waiting) : words.legacyDone;
-    this.service.innerHTML = `<dt>${escape(words.service)}</dt><dd><span${kept ? ` title="${escape(words.serviceWhat)}"` : ""}>${escape(state)}</span>${this.said ? `<p class="settings-said"${this.why ? ` title="${escape(this.why)}"` : ""}>${escape(this.said)}</p>` : ""}</dd>${button}${
+    this.service.innerHTML = `<dt>${escape(words.service)}</dt><dd><span${kept ? ` title="${escape(words.serviceWhat)}"` : ""}>${escape(state)}</span>${note ? `<p class="settings-said"${this.why ? ` title="${escape(this.why)}"` : ""}>${escape(note)}</p>` : ""}</dd>${button}${
       old ? `<dt>${escape(words.legacy)}</dt><dd class="settings-legacy"><span title="${escape(old)}">${escape(done)}</span></dd>` : ""
     }`;
   }

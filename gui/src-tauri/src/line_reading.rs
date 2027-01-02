@@ -3,13 +3,13 @@
 use crate::Shell;
 use fastctx_types::access::Written;
 
+use crate::port::ipc::Channel;
 use fastctx_platform::sync::Mutex;
 use fastctx_types::ipc::Failure;
 use fastctx_types::lines::{Decoding, Direction, Extent, Match, Position, Request, Result as Answer};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Arc, atomic::Ordering};
-use tauri::ipc::Channel;
 
 #[derive(Default)]
 pub(crate) struct Requests(Arc<Mutex<HashMap<String, tokio::task::AbortHandle>>>);
@@ -53,7 +53,7 @@ pub(crate) enum Change {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn lines_open(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: Option<String>,
     path: String,
     decoding: Decoding,
@@ -132,7 +132,7 @@ async fn request(shell: &Shell, machine_name: String, request_id: String, reques
 
 #[fastctx_gui_command::command]
 pub(crate) async fn lines_read(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     source: String,
     start: u64,
@@ -147,7 +147,7 @@ pub(crate) async fn lines_read(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn lines_find(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     source: String,
     query: String,
@@ -163,7 +163,7 @@ pub(crate) async fn lines_find(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn lines_close(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     source: String,
     watch: u64,
@@ -175,8 +175,8 @@ pub(crate) async fn lines_close(
     shell.world().lines(machine, Request::Close { source }).await.map(|_| ()).map_err(|error| error.to_string())
 }
 
-#[tauri::command]
-pub(crate) fn cancel_line_request(shell: tauri::State<'_, Shell>, request_id: String) {
+#[crate::port::command]
+pub(crate) fn cancel_line_request(shell: crate::port::State<'_, Shell>, request_id: String) {
     if let Some(task) = shell.line_requests.0.lock().remove(&request_id) {
         task.abort();
     }

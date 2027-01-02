@@ -47,6 +47,7 @@ SHIPPED = {
     "v13_beta33": "fec6c96595e0af961cb84c746528a1bb04a11112",
     "v13_beta36": "e2815b6b4a4bed8e58d61ce174e6425660d67dac",
     "v13_beta37": "b4c851089d3a080c7ee24cb9fc0953476b5d5df2",
+    "v13_beta38": "56bbf491cbc162454b709f39d3827db76b6b2009",
 }
 
 

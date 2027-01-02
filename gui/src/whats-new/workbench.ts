@@ -9,6 +9,39 @@ function pointer(r: Reel, x: number, y: number): void {
   });
 }
 
+/** Bring a selection from the editor to the draft beside it. */
+export function editor(r: Reel): void {
+  r.surface(oval(241, 207, 179, 7), "panel");
+  box(r, 65, 31, 354, 169, 13, "raised");
+  box(r, 59, 25, 354, 169, 13);
+  r.line([60, 52], [412, 52], 2, "ink");
+  for (const x of [75, 86, 97]) r.blot([x, 39], 2.7, x === 75 ? "clay" : "graphite");
+  r.line([272, 53], [272, 193], 2.2, "ink");
+  r.line([90, 54], [90, 191], 1.5, "graphite");
+  r.text([120, 45], "</>", 17, "clay", 0, { mono: true });
+  r.scribble([153, 39], 57, "graphite");
+  r.block(98, 91, 139, 43, "clay", 6);
+  for (const [i, [indent, length]] of [[0, 81], [15, 94], [15, 58], [15, 105], [0, 26]].entries()) {
+    const y = 76 + i * 24;
+    r.line([74, y], [79, y], 2.2, "graphite");
+    r.scribble([108 + indent, y], length, i === 1 || i === 2 ? "ink" : "graphite");
+  }
+  r.block(318, 63, 81, 24, "bubble", 9);
+  r.scribble([329, 75], 58, "ink");
+  r.scribble([287, 100], 88, "ink");
+  r.scribble([287, 115], 55, "graphite");
+  r.layer("news-message", () => {
+    box(r, 284, 136, 116, 44, 10, "raised");
+    r.block(293, 144, 70, 27, "clay", 4);
+    r.line([300, 152], [351, 152], 2.8, "ink");
+    r.line([300, 163], [334, 163], 2.8, "ink");
+    r.mark("send", [370, 147], 21, "ink");
+  });
+  r.arrow([226, 112], [260, 111], [297, 150], 3.4, "clay");
+  pointer(r, 189, 117);
+  flash(r, 418, 57);
+}
+
 export function workspace(r: Reel): void {
   r.surface(oval(232, 204, 171, 6), "panel");
   box(r, 64, 24, 329, 173, 13);

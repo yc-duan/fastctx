@@ -33,6 +33,11 @@ pub(crate) struct Job {
     sequence_key: String,
 }
 
+pub(crate) fn incarnation(family: &str, key: &str, record: &JobRecord) -> io::Result<String> {
+    let identity = serde_json::to_vec(&(family, key, record.started_at, &record.owner))?;
+    Ok(format!("jobs/{:x}/", Sha256::digest(identity)))
+}
+
 fn sequence_key(family: &str, key: &str) -> io::Result<String> {
     Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(&(family, key))?)))
 }
@@ -52,8 +57,7 @@ impl Job {
     pub(crate) fn of(path: &Path, record: &JobRecord) -> io::Result<Self> {
         let (directory, family, key, _) = crate::record_database::item(path)?;
         let sequence_key = sequence_key(&family, &key)?;
-        let identity = serde_json::to_vec(&(family, key, record.started_at, &record.owner))?;
-        let prefix = format!("jobs/{:x}/", Sha256::digest(identity));
+        let prefix = incarnation(&family, &key, record)?;
         Ok(Self { directory, prefix, record: path.to_path_buf(), sequence_key })
     }
     /// A wait's local suppression and its obligation to forward the receipt

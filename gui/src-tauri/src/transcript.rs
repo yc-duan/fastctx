@@ -18,14 +18,16 @@ async fn on_transcript<R: Send + 'static>(
     work: impl FnOnce(&mut Transcript) -> R + Send + 'static,
 ) -> Result<R, String> {
     let transcript = shared(shell, id)?;
-    tauri::async_runtime::spawn_blocking(move || work(&mut transcript.lock())).await.map_err(|error| error.to_string())
+    crate::port::async_runtime::spawn_blocking(move || work(&mut transcript.lock()))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// A part of a watched conversation; none when the page asked about an
 /// earlier reading or there is nothing there.
 #[fastctx_gui_command::command]
 pub(crate) async fn conversation_part(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     generation: u64,
     edge: Edge,
@@ -33,9 +35,9 @@ pub(crate) async fn conversation_part(
     on_transcript(&shell, id, move |transcript| transcript.part(generation, edge)).await
 }
 
-#[tauri::command]
+#[crate::port::command]
 pub(crate) async fn conversation_locate(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     generation: u64,
     turn: String,
@@ -43,9 +45,9 @@ pub(crate) async fn conversation_locate(
     on_transcript(&shell, id, move |transcript| transcript.locate(generation, &turn)).await
 }
 
-#[tauri::command]
+#[crate::port::command]
 pub(crate) async fn conversation_cut(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     generation: u64,
     events: usize,
@@ -53,9 +55,9 @@ pub(crate) async fn conversation_cut(
     on_transcript(&shell, id, move |transcript| transcript.cut(generation, events)).await
 }
 
-#[tauri::command]
+#[crate::port::command]
 pub(crate) async fn conversation_index(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     generation: u64,
     start: usize,
@@ -65,9 +67,9 @@ pub(crate) async fn conversation_index(
     on_transcript(&shell, id, move |transcript| transcript.index(generation, start, end, docs)).await
 }
 
-#[tauri::command]
+#[crate::port::command]
 pub(crate) async fn conversation_find(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     generation: u64,
     query: String,

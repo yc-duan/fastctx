@@ -20,7 +20,7 @@ mod storage;
 mod submissions;
 pub(crate) mod sync;
 pub(crate) mod told;
-mod unsaved;
+pub(crate) mod unsaved;
 pub(crate) mod updates;
 pub(crate) mod writing;
 

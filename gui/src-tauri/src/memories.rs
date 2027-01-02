@@ -1,14 +1,14 @@
 //! The signed-in user's automatic memory and its source collections.
 use crate::Shell;
+use crate::port::ipc::Channel;
 use fastctx_types::{
     AccountName, HubName,
     memories::{Action, Answer, KIND},
 };
-use tauri::ipc::Channel;
 
 #[fastctx_gui_command::command]
 pub(crate) async fn personal_memories(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: String,
     account: String,
     action: Action,
@@ -22,7 +22,7 @@ pub(crate) async fn personal_memories(
 /// settings and the selected collection, even if their versions look equal.
 #[fastctx_gui_command::command]
 pub(crate) async fn memories_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: String,
     account: String,
     pieces: Channel<crate::watch_delivery::Push>,

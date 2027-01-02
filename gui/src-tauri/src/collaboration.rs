@@ -1,15 +1,15 @@
 //! The conversation side panel's collaboration tree: read once, or followed
 //! while the panel shows it.
 
+use crate::port::ipc::Channel;
 use crate::{NotWatched, Shell};
 use fastctx_client::{CollaborationWatch, World};
 use fastctx_types::{ResidentId, access::Written, collaboration::Tree};
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 #[fastctx_gui_command::command]
 pub(crate) async fn collaboration_tree(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident: String,
     machine: Option<String>,
 ) -> Result<Tree, String> {
@@ -36,7 +36,7 @@ pub struct Watching {
 /// changes, opened again after a break.
 #[fastctx_gui_command::command]
 pub(crate) async fn collaboration_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident: String,
     machine: Option<String>,
     pieces: Channel<crate::watch_delivery::Push>,
@@ -47,8 +47,7 @@ pub(crate) async fn collaboration_watch(
     let machine = machine.map(|machine| Written::parse(&machine)).transpose().map_err(|error| error.to_string())?;
     #[cfg(target_os = "android")]
     crate::android::readiness::wait(&world, machine.as_ref()).await?;
-    let (watch, tree) =
-        world.watch_collaboration(resident.clone(), machine.clone()).await.map_err(NotWatched::from)?;
+    let (watch, tree) = world.watch_collaboration(resident.clone(), machine.clone()).await.map_err(NotWatched::from)?;
     let id = shell.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut initial = Some(watch);
     shell.follow_delivery(

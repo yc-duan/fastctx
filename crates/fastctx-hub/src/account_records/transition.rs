@@ -104,6 +104,7 @@ impl Access<'_> {
         let store = self.hub.store();
         let now = Timestamp::now();
         let has_routes = value.get("by_project").is_some();
+        let offer = value.get("login_handoff").cloned();
         let finishing = value["finish_import"].as_bool() == Some(true);
         let mut next: Settings = serde_json::from_value(value.take()).map_err(|e| e.to_string())?;
         next.validate()?;
@@ -137,7 +138,7 @@ impl Access<'_> {
                 }
             }
             if !next.on {
-                next.runner.clone_from(&old.runner);
+                super::assignment::dormant(self, offer, &old.runner, &mut next.runner)?;
             }
             super::assignment::resolve_all(self.hub, dir, self.account, &mut next);
             next.since = if old.on || !next.on { old.since } else { now };

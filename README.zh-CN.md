@@ -28,6 +28,16 @@ Fastctx 把你已有的智能体、文件和计算机连在一起。你可以继
 | Linux x86_64 | `.AppImage` 或 `.deb` |
 | Android | 常见的 64 位 ARM 手机选 `_arm64-v8a.apk`，不确定时选 `_universal.apk` |
 
+### VS Code
+
+桌面版 VS Code 1.106+ 只需安装扩展，**不必另装 Fastctx 应用或 CLI**。在扩展中搜索 `@id:Fastctx.fastctx`，选择预发布版；也可以从 GitHub Release 下载与本机系统和处理器匹配的 `.vsix`，使用「从 VSIX 安装」。
+
+在受信任的工作区，点文件右上角的 **Fastctx** 图标，或在命令面板运行「Fastctx: 打开 Fastctx」。可以直接在侧栏接入智能体或加入网络。拖动分界线调宽，或点侧栏标题的「在编辑区打开」，把当前页面开成标签页。两处是同一套 Fastctx。
+
+在 VS Code 打开文件夹，不会选中或切换 Fastctx 项目，也不会把对话限制在这个目录。仍在 Fastctx 里选择项目、机器和文件夹。右键文件树里的路径或编辑器里的选区，先预览，确认后才加入草稿，不会自动发送。文件链接用 VS Code 打开，远端文件是只读快照。对话记录中的改动片段，与本机工作区相对 Git HEAD 的差异分开查看。
+
+已有本机节点会被复用。扩展首次启动的节点默认在最后一个窗口关闭且空闲后退出。要让手机在关窗后也能使用本机，在「设置 → 本机」选择「允许后台运行」。智能体仍由实际运行它的电脑上的官方程序和登录提供。[扩展使用说明](editors/vscode/README.md)
+
 ### 终端和服务器
 
 终端界面（TUI）可独立使用。通过 npm 安装需要 Node.js 18 或更新版本，并启用可选依赖。Windows、macOS 和 Linux 均支持 x64 和 ARM64。
@@ -185,6 +195,7 @@ TASK
 | 查看排队消息或文件改动 | `fastctx conversation queue codex-72bc@builder --json` · `fastctx conversation files codex-72bc@builder` |
 | 读取计划及版本 | `fastctx plan read codex-72bc@builder --json` |
 | 查找记忆 | `fastctx memory search 书签` |
+| [在 Linux 电脑间迁移单个工作台登录](docs/migrate-login.md) | `fastctx migrate-login move --help` |
 | 查看本机诊断 | `fastctx doctor report --out report.json` |
 
 请替换示例中的机器名、编号和路径。发消息提示送达未确认时先检查对话。确需重试，用原电脑、原内容和原文件顺序，带上提示的 `--request-id`。

@@ -12,6 +12,8 @@
 // its place.
 
 import { waiting } from "../app/waiting";
+import { inEditor, nativeDocument } from "../world/editor";
+import { t } from "../labels";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { factRow } from "../design/fact-row";
@@ -387,9 +389,11 @@ export class HistorySheet {
     else if (shown.kind === "doc") {
       const doc = shown.doc;
       const edit = doc && !this.editing && !this.older() && !doc.revision.retired ? `<button class="text-button" type="button" data-hb="edit">${glyph("edit", 16)}<span>${escape(words.edit)}</span></button>` : "";
+      const open = doc && !this.editing && inEditor()
+        ? `<button class="icon-button" type="button" data-hb="editor" title="${t("在 VS Code 中查看此版本", "View this version in VS Code")}" aria-label="${t("在 VS Code 中查看此版本", "View this version in VS Code")}">${glyph("launch", 16)}</button>` : "";
       const versions = doc && !this.editing ? `<button class="text-button" type="button" data-hb="versions">${glyph("versions", 16)}<span>${escape(words.versions)}</span></button>` : "";
       const facts = doc ? `<p class="hb-facts">${factRow([words.version(doc.revision.version), seams.writer(doc.revision.author), seams.ago(new Date(doc.revision.author.at))].map(escape))}</p>` : "";
-      html = `<div class="hb-bar">${back}<span class="hb-acts">${versions}${edit}</span></div><h2 class="hb-title">${escape(shown.chosen.name)}</h2>${facts}`;
+      html = `<div class="hb-bar">${back}<span class="hb-acts">${open}${versions}${edit}</span></div><h2 class="hb-title">${escape(shown.chosen.name)}</h2>${facts}`;
     }
     if (html === this.headed) return;
     this.headed = html;
@@ -451,6 +455,12 @@ export class HistorySheet {
     }
     if (shown.kind !== "doc") return;
     switch (act) {
+      case "editor":
+        if (shown.doc && !this.editing) nativeDocument({
+          kind: "snapshot", title: `${shown.chosen.name}.md`,
+          source: this.words.version(shown.doc.revision.version), text: shown.doc.text,
+        });
+        return;
       case "edit":
         if (!shown.doc || this.held()) return;
         // A read under way does not take the fields' place: the newest is

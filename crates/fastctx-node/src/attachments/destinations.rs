@@ -31,14 +31,18 @@ pub(crate) async fn query(
         return places(node, &node.machine(), &target, &acting, preferred.as_ref());
     }
     let (link, account) = node.speaking(&acting, &machine, Purpose::Agents).await.map_err(failure)?;
-    match link.call(&machine.name, &account, Purpose::Look, RemoteCall::Facts).await.map_err(broke)?? {
+    match link
+        .call(&machine.name, &account, Purpose::Look, RemoteCall::Facts)
+        .await
+        .map_err(fastctx_net::storage::upload_failure)??
+    {
         RemoteReply::Facts(facts) if facts.attachment_places => {}
         _ => return Err(Failure::not_run(format!("upgrade {machine} to choose where attachments are stored"))),
     }
     match link
         .call(&machine.name, &account, Purpose::Agents, RemoteCall::AttachmentPlaces { target, preferred })
         .await
-        .map_err(broke)??
+        .map_err(fastctx_net::storage::upload_failure)??
     {
         RemoteReply::AttachmentPlaces(places) => Ok(places),
         _ => Err(failure("the conversation machine did not list attachment destinations")),
@@ -151,7 +155,16 @@ pub(crate) fn places(
     uploader: &Acting,
     preferred: Option<&Written>,
 ) -> Result<AttachmentPlaces, Failure> {
-    let acting = acting(node, target, uploader)?;
+    let mut acting = acting(node, target, uploader)?;
+    // A remote picker belongs to the submitting account. Seeing a
+    // conversation is not permission to enumerate another user's disks.
+    if let Acting::Accounts { accounts } = uploader {
+        let allowed: Vec<_> = accounts.iter().filter(|a| node.serves(&acting, &a.hub, &a.account)).cloned().collect();
+        if allowed.is_empty() {
+            return Err(Failure::refused("the conversation does not work for this upload account"));
+        }
+        acting = Acting::Accounts { accounts: allowed };
+    }
     if node.links().is_empty() && matches!(acting, Acting::Here) {
         return Ok(AttachmentPlaces {
             machines: vec![node.machine().into()],

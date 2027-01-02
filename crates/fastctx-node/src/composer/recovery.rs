@@ -14,6 +14,17 @@ struct Pending {
     awaiting_turn: Option<String>,
 }
 
+/// A saved queue or draft can move. Sending and upload reservations
+/// still need a decision from the computer that started them.
+#[cfg(target_os = "linux")]
+pub(crate) fn in_flight(content: &[u8]) -> serde_json::Result<bool> {
+    let pending: Pending = serde_json::from_slice(content)?;
+    Ok(pending.sending.is_some()
+        || !pending.pending.is_empty()
+        || !pending.uploads.is_empty()
+        || pending.awaiting_turn.is_some())
+}
+
 pub(super) async fn needed(node: &Node, id: &ResidentId) -> Result<bool, Failure> {
     let owner = id.to_string();
     let file = node.world.conversation(id).composer();

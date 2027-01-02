@@ -1113,7 +1113,7 @@ impl TalkPage {
 fn ended_line(ctx: &Ctx, end: &fastctx_types::session::TurnEnd) -> String {
     use fastctx_types::session::TurnHow;
     let words = &ctx.words;
-    let reason = end.reason.as_deref().map(text::first_line);
+    let reason = words.turn_reason(end);
     match &end.how {
         TurnHow::Completed => {
             end.last_message.as_deref().map(text::first_line).unwrap_or_else(|| words.turn_done().to_string())

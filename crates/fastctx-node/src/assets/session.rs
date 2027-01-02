@@ -889,6 +889,10 @@ async fn turn(
     let mut failed: Option<String> = None;
     let turning = assets.turn_of(&scope);
     let _turn = turning.lock().await;
+    #[cfg(target_os = "linux")]
+    if !isolated && let Err(error) = crate::login_transfer::restore(node, link, &scope).await {
+        return Turned { scope, failed: Some(format!("restoring transferred history: {error:#}")), short: true };
+    }
     let scope = &scope;
     // Where it stood in being taken in again as this turn began: taken in
     // again meanwhile, it is not marked pulled whole by this turn.
@@ -1165,14 +1169,20 @@ async fn unmoved(
         return std::collections::BTreeSet::new();
     };
     let result = fastctx_net::asset_progress::compare(
-        marks.iter().filter(|mark| stood.contains(&mark.owner)).map(|mark| (mark.owner.as_str(), mark.generation.as_str(), mark.change)),
+        marks
+            .iter()
+            .filter(|mark| stood.contains(&mark.owner))
+            .map(|mark| (mark.owner.as_str(), mark.generation.as_str(), mark.change)),
         |request| ask(assets, link, request),
-    ).await;
+    )
+    .await;
     for owner in &result.current {
         assets.lag.caught_up(hub, owner);
     }
     for top in result.moved {
-        let here = marks.binary_search_by(|row| row.owner.cmp(&top.owner)).ok()
+        let here = marks
+            .binary_search_by(|row| row.owner.cmp(&top.owner))
+            .ok()
             .map(|i| (marks[i].generation.as_str(), marks[i].change));
         assets.lag.observe(hub, &top.owner, &top.generation, top.top, here);
     }
@@ -2687,7 +2697,7 @@ async fn pull_kept(
 /// Takes the hub's signed epochs and gap facts of `stream` of `scope`,
 /// counted by how they were taken or why they were not
 /// (`sync.succession.*`).
-async fn succession(
+pub(super) async fn succession(
     assets: &Assets,
     hub: &HubId,
     link: &Arc<Link>,

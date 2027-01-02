@@ -146,14 +146,7 @@ impl Node {
 
     /// The accounts `acting` may speak for on `link`'s hub.
     pub(crate) fn accounts_on(&self, link: &Link, acting: &Acting) -> Vec<AccountName> {
-        match acting {
-            Acting::Here => link.view().me().map(|me| me.logins.iter().cloned().collect()).unwrap_or_default(),
-            Acting::Accounts { accounts } => accounts
-                .iter()
-                .filter(|account| account.hub == link.membership().id)
-                .map(|account| account.account.clone())
-                .collect(),
-        }
+        link.acting_accounts(acting)
     }
 
     /// Whether `acting` works for `account` of `hub`.

@@ -1,5 +1,7 @@
 //! Streaming uploads use a dedicated IPC connection, just as watches do.
 
+pub mod image;
+
 use fastctx_types::access::Written;
 use fastctx_types::attachments::{Attachment, UPLOAD_CHUNK, UploadFile, UploadTarget, Uploaded};
 use fastctx_types::ipc::{ClientFrame, NodeFrame};
@@ -33,8 +35,9 @@ impl Client {
         node: Option<Written>,
         file: UploadFile,
         composer: Option<fastctx_types::composer::UploadScope>,
-        mut source: impl AsyncRead + Unpin,
+        source: impl AsyncRead + Unpin,
     ) -> Result<Uploaded, CallError> {
+        let (file, mut source) = image::describe(file, source).await?;
         self.next += 1;
         let id = self.next;
         let size = file.size;
@@ -49,10 +52,10 @@ impl Client {
             let mut sent = 0u64;
             loop {
                 let read =
-                    source.read(&mut buffer).await.map_err(|error| SendingError::Source(CallError::Broken(error)))?;
+                    source.read(&mut buffer).await.map_err(|error| SendingError::Source(source_failed(error)))?;
                 if read == 0 {
                     if sent != size {
-                        return Err(SendingError::Source(broken(format!(
+                        return Err(SendingError::Source(source_failed(format!(
                             "upload source ended at {sent} bytes, expected {size}"
                         ))));
                     }
@@ -60,7 +63,7 @@ impl Client {
                     return Ok(());
                 }
                 if read as u64 > size - sent {
-                    return Err(SendingError::Source(broken(format!(
+                    return Err(SendingError::Source(source_failed(format!(
                         "upload source exceeds its declared {size} bytes"
                     ))));
                 }
@@ -108,6 +111,10 @@ impl Client {
             Err(SendingError::Connection(error)) => Err(CallError::Broken(error)),
         }
     }
+}
+
+fn source_failed(reason: impl std::fmt::Display) -> CallError {
+    CallError::Failed(fastctx_types::ipc::Failure::new(format!("reading upload source: {reason}")))
 }
 
 fn broken(reason: impl Into<String>) -> CallError {

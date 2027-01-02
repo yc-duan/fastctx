@@ -587,11 +587,6 @@ pub(crate) fn describe(
     if !key.starts_with(&prefix) || key.len() == prefix.len() {
         return Err(format!("a scope of those readers has its key under {prefix}"));
     }
-    if let Readers::Conversation { born_on: Some(born_on), .. } = &readers
-        && directory.canonical(born_on) != directory.canonical(machine)
-    {
-        return Err("a conversation born on a machine is described by that machine".into());
-    }
     if let Readers::Working { machine: on, .. } = &readers
         && directory.canonical(on) != directory.canonical(machine)
     {
@@ -619,6 +614,14 @@ pub(crate) fn describe(
             return Ok(kept.fact);
         }
         return Err(format!("the scope {key} is described otherwise"));
+    }
+    // Only the original machine may create a birth descriptor. An
+    // authorized successor may retrieve the identical signed fact above,
+    // even when that computer is no longer registered.
+    if let Readers::Conversation { born_on: Some(born_on), .. } = &readers
+        && directory.canonical(born_on) != directory.canonical(machine)
+    {
+        return Err("a conversation born on a machine is described by that machine".into());
     }
     // A project's ledger names where its machines are, which not every
     // reader of the project may know: each reader reads it in its own

@@ -102,6 +102,27 @@ enum Watching {
 const READY_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl WorldWatch {
+    /// Observe the accounts of this interface without decoding every
+    /// conversation again for each activity update.
+    pub async fn next_accounts(&mut self) -> Result<fastctx_types::accounts::AccountsReply, Error> {
+        use serde::Deserialize as _;
+        loop {
+            match self.next_seen().await? {
+                Seen::World(world) => return Ok(world.accounts),
+                Seen::Changed(delta) => {
+                    if delta.get("v").is_none() && delta["o"].get("accounts").is_none() && delta.get("x").is_none() {
+                        continue;
+                    }
+                    let Watching::Local { held: Some(held), .. } = &self.watching else {
+                        return Err(Error::Unexpected("a change without an account view".into()));
+                    };
+                    return fastctx_types::accounts::AccountsReply::deserialize(&held["accounts"])
+                        .map_err(|e| CallError::Broken(std::io::Error::other(e)).into());
+                }
+            }
+        }
+    }
+
     /// The World, as it is at first, then after each change.
     pub async fn next(&mut self) -> Result<WorldNow, Error> {
         match self.next_seen().await? {

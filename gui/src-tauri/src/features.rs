@@ -5,21 +5,21 @@
 
 use std::sync::atomic::Ordering;
 
+use crate::port::ipc::Channel;
 use fastctx_types::features::{Feature, Features};
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 use crate::Shell;
 
 #[fastctx_gui_command::command]
-pub(crate) async fn features_read(shell: tauri::State<'_, Shell>) -> Result<Features, String> {
+pub(crate) async fn features_read(shell: crate::port::State<'_, Shell>) -> Result<Features, String> {
     shell.world().features().await.map_err(|error| error.to_string())
 }
 
 /// Turns one switch on or off; all of them after.
 #[fastctx_gui_command::command]
 pub(crate) async fn features_set(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     feature: Feature,
     on: bool,
 ) -> Result<Features, String> {
@@ -29,7 +29,10 @@ pub(crate) async fn features_set(
 /// Says the interface speaks the language tagged `language`; all the
 /// switches after.
 #[fastctx_gui_command::command]
-pub(crate) async fn features_language(shell: tauri::State<'_, Shell>, language: String) -> Result<Features, String> {
+pub(crate) async fn features_language(
+    shell: crate::port::State<'_, Shell>,
+    language: String,
+) -> Result<Features, String> {
     shell.world().set_language(&language).await.map_err(|error| error.to_string())
 }
 
@@ -48,7 +51,7 @@ pub enum Piece {
 /// then come first.
 #[fastctx_gui_command::command]
 pub(crate) async fn features_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     pieces: Channel<crate::watch_delivery::Push>,
 ) -> Result<u64, String> {
     let page = shell.page.load(Ordering::Relaxed);

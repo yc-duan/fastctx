@@ -201,6 +201,9 @@ async fn advance(root: &Path, plan: &mut Plan) -> anyhow::Result<()> {
         fastctx_install::service::Service::new(fastctx_install::service::Kind::Node, store::installed(root), root);
     let needs_guardian = kept && !service.guardian_current(&plan.candidate.build.digest)?;
     let current = observing(&world).await?;
+    if let Probe::Running(serving) = &current {
+        plan.window = serving.window && !kept;
+    }
     if let Probe::Running(node) = &current
         && node.build == plan.candidate.build
         && std::fs::canonicalize(&node.executable)? == std::fs::canonicalize(store::installed(root))?
@@ -652,7 +655,12 @@ async fn recover(root: &Path, plan: &Plan, kept: bool) -> anyhow::Result<()> {
         if FileLock::try_acquire(&world.node_lock())?.is_some() {
             if !kept {
                 ensure!(plan.previous.is_some(), "no previous executable is available for recovery");
-                store::launch(root, &store::installed(root), &["node".into(), "--dir".into(), root.into()])?;
+                store::launch_scoped(
+                    root,
+                    &store::installed(root),
+                    &["node".into(), "--dir".into(), root.into()],
+                    plan.window,
+                )?;
                 loop {
                     if !matches!(observing(&world).await?, Probe::Absent) {
                         return Ok(());

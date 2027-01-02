@@ -11,7 +11,7 @@ fn named(hub: Option<String>, account: Option<String>) -> Result<(Option<HubName
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_switch_read(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
 ) -> Result<HistorySwitch, String> {
@@ -21,7 +21,7 @@ pub(crate) async fn history_switch_read(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn history_switch_write(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     on: bool,

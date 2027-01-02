@@ -97,7 +97,11 @@ pub(crate) fn attachment_for(
                     acting = Acting::one(account.hub, account.account);
                     via = Some(link.hub_name());
                 }
-                let machine = attachment.owner().machine.clone();
+                let machine=if via.is_none(){
+                    let target=crate::relocation::attachments::holder(&node,&acting,attachment.owner()).await?;
+                    via=target.hub;
+                    target.name
+                }else{attachment.owner().machine.clone()};
                 // Kept elsewhere, its original in the asset library here:
                 // read from it, that machine offline or not (§28.27).
                 if !node.is_here(&machine.clone().into())

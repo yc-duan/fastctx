@@ -1,10 +1,10 @@
 //! A missing confirmation can leave an opening or a stop in progress.
 //! Keep this distinct from an action known to have failed.
 
+use crate::port::ipc::JavaScriptChannelId;
 use fastctx_client::Error;
 use fastctx_types::{AgentName, TownName};
 use serde::Serialize;
-use tauri::ipc::JavaScriptChannelId;
 
 use crate::{Shell, Spoken, machine, resident};
 
@@ -26,7 +26,7 @@ impl From<Error> for TurnError {
 #[allow(clippy::too_many_arguments)]
 #[fastctx_gui_command::command]
 pub(super) async fn open(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     agent: String,
     town: Option<String>,
     machine_name: Option<String>,
@@ -36,7 +36,7 @@ pub(super) async fn open(
     attachments: Option<Vec<fastctx_types::attachments::Attachment>>,
     choices: Option<fastctx_types::agents::Choices>,
     waiting: Option<JavaScriptChannelId>,
-    webview: tauri::Webview,
+    webview: crate::port::Webview,
 ) -> Result<Spoken, TurnError> {
     let agent = AgentName::try_from(agent.as_str()).map_err(|e| TurnError::Known(e.to_string()))?;
     let town = town.map(TownName::try_from).transpose().map_err(|e| TurnError::Known(e.to_string()))?;
@@ -66,7 +66,7 @@ pub(super) async fn open(
 /// turn, `words` are the ids of the words on their way the stop is for.
 #[fastctx_gui_command::command]
 pub(super) async fn stop(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     resident_id: String,
     machine_name: Option<String>,
     turn: Option<String>,

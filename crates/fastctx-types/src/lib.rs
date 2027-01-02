@@ -53,6 +53,7 @@ pub mod layers;
 pub mod layout;
 pub mod likeness;
 pub mod lines;
+pub mod login_migration;
 pub mod logins;
 pub mod machine_log;
 pub mod management;

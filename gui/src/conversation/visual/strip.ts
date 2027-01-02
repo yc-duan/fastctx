@@ -97,8 +97,8 @@ export function bindStrip(root: HTMLElement, call: Call, owner: Address | undefi
 }
 
 export function unavailable(image: HTMLImageElement, message: string): boolean {
-  const parent = image.closest<HTMLElement>(".visual-shot");
-  const label = parent?.querySelector<HTMLElement>(".visual-state span");
+  const parent = image.closest<HTMLElement>(".visual-shot, .made-open");
+  const label = parent?.querySelector<HTMLElement>(".visual-state span, .made-wait");
   if (!parent || !label) return false;
   parent.classList.add("visual-missed");
   parent.title = message;

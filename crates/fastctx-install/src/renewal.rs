@@ -33,6 +33,9 @@ pub struct Plan {
     pub retry: fastctx_update::retry::Retry,
     #[serde(default)]
     pub keeper_restarted: bool,
+    /// Only a successor to a window-scoped node may inherit its lifetime.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub window: bool,
     /// A repair may replace an unreadable image, after checking all known versions.
     #[serde(default)]
     pub repair: bool,
@@ -481,6 +484,7 @@ fn stage_inner(root: &Path, source: &Path, repair: bool) -> anyhow::Result<Plan>
         error_version: None,
         retry: fastctx_update::retry::Retry::default(),
         keeper_restarted: false,
+        window: matches!(&serving, fastctx_client::renewal::Probe::Running(node) if node.window),
         repair,
     };
     save(root, &plan)?;
@@ -611,7 +615,29 @@ pub fn launch(
     program: &Path,
     args: &[std::ffi::OsString],
 ) -> io::Result<fastctx_platform::DetachedProcess> {
+    launch_scoped(root, program, args, false)
+}
+
+pub fn launch_scoped(
+    root: &Path,
+    program: &Path,
+    args: &[std::ffi::OsString],
+    window: bool,
+) -> io::Result<fastctx_platform::DetachedProcess> {
     let mut environment = fastctx_platform::world_process_environment()?;
+    environment.retain(|(name, _)| !name.eq_ignore_ascii_case("FASTCTX_NODE_STARTER"));
+    if window
+        && args.first().is_some_and(|arg| arg == "node")
+        && !fastctx_types::layout::WorldDir::under(root).node_service().try_exists()?
+    {
+        let starter = fastctx_types::node_lifetime::NodeStarter {
+            window: true,
+            process: fastctx_platform::current_identity()?,
+            session: None,
+        };
+        environment
+            .push(("FASTCTX_NODE_STARTER".into(), serde_json::to_string(&starter).map_err(io::Error::other)?.into()));
+    }
     environment.retain(|(name, _)| !name.eq_ignore_ascii_case("FASTCTX_HOME"));
     environment.push(("FASTCTX_HOME".into(), root.into()));
     // Maintenance preserves the selected host homes and executable search

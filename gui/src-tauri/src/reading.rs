@@ -4,12 +4,12 @@
 //! few bytes at the cut are not counted against it. Anything else that is
 //! not UTF-8 is said to be not text, never decoded by guess.
 
+use crate::port::ipc::Channel;
 use fastctx_client::file_read::Read;
 use fastctx_client::{Reading, World};
 use fastctx_types::access::Written;
 use fastctx_types::file_read::{FileRange, FileReadInfo, ReadFileRequest};
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 use crate::held_reads::{ReadProgress, tell};
 
@@ -63,6 +63,9 @@ async fn whole(reading: &mut Reading) -> Result<(FileReadInfo, Vec<u8>), String>
     while let Some(read) = reading.next().await.map_err(|error| error.to_string())? {
         match read {
             Read::Opened(info) => {
+                if cfg!(fastctx_editor) && info.length > 16 << 20 {
+                    return Err("Use the editor or Save As for a large file.".into());
+                }
                 opened = Some(info);
                 bytes.clear();
             }

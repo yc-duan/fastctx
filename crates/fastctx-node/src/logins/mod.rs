@@ -28,6 +28,8 @@ mod search_progress;
 mod sign_in;
 pub(crate) mod sign_in_refresh;
 mod snapshot;
+#[cfg(target_os = "linux")]
+pub(crate) mod transfer;
 pub(crate) use snapshot::claude_billing;
 pub(crate) mod submitted;
 pub(crate) mod watch;
@@ -51,6 +53,19 @@ use crate::Node;
 /// The node's state of its logins beyond what is kept on disk.
 #[derive(Default)]
 pub(crate) struct Logins {
+    /// Installed but not yet acknowledged as the only writer.
+    #[cfg(target_os = "linux")]
+    pub(crate) transferring: Mutex<std::collections::BTreeSet<PathBuf>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) arrivals: Mutex<std::collections::BTreeMap<String, fastctx_types::ResidentId>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) moved: Mutex<std::collections::BTreeMap<fastctx_types::ResidentId, crate::login_transfer::Arrival>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) inherited: Mutex<std::collections::BTreeSet<fastctx_types::Address>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) moving_login: AtomicBool,
+    #[cfg(target_os = "linux")]
+    pub(crate) restart_for_login: AtomicBool,
     /// Writing the kept records, one at a time.
     keeping: Mutex<()>,
     /// Giving logins their ids, one at a time (`ids`).

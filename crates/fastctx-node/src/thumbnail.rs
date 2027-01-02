@@ -44,7 +44,15 @@ pub(crate) async fn attachment(
     attachment: fastctx_types::attachments::AttachmentSource,
     max: u32,
 ) -> Result<Thumbnail, Failure> {
-    let machine: Written = attachment.thumbnail_owner().machine.clone().into();
+    let machine = if let fastctx_types::attachments::AttachmentSource::Upload(file) = &attachment
+        && let Some(original) = &file.original
+    {
+        // Managed originals follow the file ledger, not the conversation.
+        let link = crate::attachments::originals::link(node, original)?;
+        Written { name: file.owner.machine.clone(), hub: Some(link.hub_name()) }
+    } else {
+        crate::relocation::attachments::holder(node, &Acting::Here, attachment.thumbnail_owner()).await?
+    };
     if !node.is_here(&machine) && matches!(&attachment, fastctx_types::attachments::AttachmentSource::ToolImage { .. })
     {
         let cancelled = Cancel::default();
@@ -65,7 +73,7 @@ pub(crate) async fn attachment(
         return remote(node, &machine, RemoteCall::AttachmentThumbnail { attachment, max }).await;
     }
     if let fastctx_types::attachments::AttachmentSource::Upload(receipt) = &attachment
-        && !node.is_me(&receipt.owner.machine)
+        && !crate::relocation::attachments::held(node, &receipt.owner)
     {
         // Asked larger than the small picture kept here, it is drawn from
         // its original in the asset library here when that is held.

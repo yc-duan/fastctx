@@ -17,8 +17,10 @@ use serde::Serialize;
 mod hosts;
 mod placement;
 
-pub use placement::{place, place_initial, take_carried};
-#[cfg(windows)]
+#[cfg(not(fastctx_editor))]
+pub use placement::take_carried;
+pub use placement::{place, place_initial};
+#[cfg(all(windows, not(fastctx_editor)))]
 mod membership;
 
 /// Where this computer stands.
@@ -138,7 +140,7 @@ pub fn setup() -> Result<Setup, String> {
 /// over to it.
 pub async fn keep(world: &World) -> Result<KeptNow, String> {
     let places = places()?;
-    let (kept, _) = tauri::async_runtime::spawn_blocking(move || {
+    let (kept, _) = crate::port::async_runtime::spawn_blocking(move || {
         let (kept, report) = keep_connected(&places).map_err(|error| error.to_string())?;
         #[cfg(target_os = "linux")]
         let kept = if matches!(kept, Kept::Command(_)) {
@@ -171,7 +173,7 @@ pub(crate) async fn finish_keep(world: &World, kept: Kept) -> Result<KeptNow, St
     }
     if kept == Kept::Installed {
         #[cfg(target_os = "linux")]
-        tauri::async_runtime::spawn_blocking(|| {
+        crate::port::async_runtime::spawn_blocking(|| {
             let places = crate::setup::places()?;
             crate::linux_service::wait_for_node(&places.root, &places.installed())
         })
@@ -196,7 +198,7 @@ pub(crate) async fn finish_keep(world: &World, kept: Kept) -> Result<KeptNow, St
 /// service that keeps it there from boot; on one in no network the service
 /// comes when it first joins or creates one (`keep`), and until then a node
 /// starts when an interface or an agent needs it.
-#[cfg(windows)]
+#[cfg(all(windows, not(fastctx_editor)))]
 pub fn after_install() -> Result<(), String> {
     let places = places()?;
     let _uninstall = fastctx_platform::uninstall_gate::Gate::try_acquire(&places.root)
@@ -225,10 +227,10 @@ pub fn after_install() -> Result<(), String> {
 
 /// Asks the node running for this World, if one is, to hand the World over
 /// to the service's; none is started for the asking.
-#[cfg(windows)]
+#[cfg(all(windows, not(fastctx_editor)))]
 fn hand_over_running(places: &Places) -> Result<(), String> {
     let world = WorldDir::under(&places.root);
-    tauri::async_runtime::block_on(yield_running(&world))
+    crate::port::async_runtime::block_on(yield_running(&world))
 }
 
 /// Asks the node serving now, one no service keeps, to hand the World to

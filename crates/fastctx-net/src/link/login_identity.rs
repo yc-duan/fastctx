@@ -35,6 +35,24 @@ pub(super) fn canonical(home: Option<&Path>, homes: &[(PathBuf, bool)]) -> Optio
     }
 }
 
+/// Reading a migrated room, watching it and editing a draft are not
+/// permission to act for the opener. Only sending words is a use.
+fn using_resident(call: &RemoteCall) -> Option<&fastctx_types::ResidentId> {
+    use fastctx_types::composer::{Change, Request};
+    match call {
+        RemoteCall::Talk { to, .. } => Some(to),
+        RemoteCall::Composer { resident, request: Request::Mutate { mutation } }
+            if matches!(
+                mutation.change,
+                Change::Send { .. } | Change::SendDocument { .. } | Change::SendQueued { .. }
+            ) =>
+        {
+            Some(resident)
+        }
+        _ => None,
+    }
+}
+
 impl Link {
     pub(super) async fn has_codex_budget(
         &self,
@@ -81,6 +99,23 @@ impl Link {
         account: &AccountName,
         mut call: RemoteCall,
     ) -> Result<RemoteCall, String> {
+        if let Some(resident) = using_resident(&call) {
+            let view = self.view();
+            if view.login_transfer
+                && view.logged_in(&view.me, account)
+                && !view.may_act_for(account, to)
+                && view.assisting(account, to).any(|a| a.agent == resident.agent())
+            {
+                let request = crate::wire::Question::ResumeResident {
+                    account: account.clone(),
+                    address: fastctx_types::Address { machine: to.clone(), resident: resident.clone() },
+                };
+                if !matches!(self.inner.ask(request).await?, crate::wire::Told::Done) {
+                    return Err("the requested login was not confirmed".into());
+                }
+                self.inner.refresh().await?;
+            }
+        }
         let (agent, home) = match &mut call {
             RemoteCall::Open { agent, home, .. } => (agent, home),
             RemoteCall::Ask { started, .. } => (&mut started.callee.login.agent, &mut started.callee.login.home),

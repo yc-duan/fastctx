@@ -53,6 +53,8 @@ mod management;
 mod models;
 mod notifications;
 mod offers;
+mod output_budget;
+pub use output_budget::{PRINT_UNITS, SCRIPT_OUTPUT, output_limit};
 mod preparing;
 mod presentation;
 mod provider;
@@ -102,63 +104,6 @@ const RESTART_REPORTED_WITHIN: Duration = Duration::from_secs(10);
 /// longest wait a `run` may ask for (`fastctx_hands::run::LONGEST_WAIT`),
 /// for the answer that follows the wait.
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(660);
-
-/// The MCP/history limit for an answer of at most `budget` units across its
-/// displayed text blocks, each block costing its UTF-8 bytes divided by four,
-/// rounded up, plus images. The caller must include its own head notes and
-/// delivered messages in that budget. For Code Mode, it bounds the text the
-/// script prints, not the raw MCP JSON it can inspect.
-///
-/// Verified against desktop Codex 0.160.0, upstream commit
-/// a956835d020762cb2b570053af06f643a11c0ecc:
-/// - `protocol/src/models.rs` preserves text/image blocks as content items;
-///   the World sends neither `structuredContent` nor unknown block types.
-/// - `core/src/tools/context.rs` prepends a separate text item:
-///   `Wall time: {duration.as_secs_f64():.4} seconds\nOutput:`. It has no tool
-///   name, call id, exit code or trailing newline. Even `Duration::MAX`, rounded
-///   to 2^64 seconds by f64, has only 20 integer digits: the header is at most
-///   11 + (20 + 1 + 4) + 16 = 52 ASCII bytes. The 300-second MCP timeout is not
-///   a bound on the handler's elapsed time, which includes hooks and approvals.
-/// - `utils/output-truncation/src/lib.rs` charges each text item separately at
-///   ceil(UTF-8 bytes / 4), without separators: the units the World counts
-///   its budget in. Images consume none of this budget. The header costs at
-///   most 13 tokens.
-/// - Code Mode skips that MCP header/truncation and returns raw MCP JSON to
-///   the script. Its exec/wait output has a different header, subsequently
-///   checked against the root limit in history (`core/src/tools/code_mode/`).
-///   The runtime's cell id is a decimal u64, at most 20 digits. A restarted
-///   host can prepend `g{generation}:`, another 22 characters, making
-///   `Script running with cell ID {id}` at most 28 + 42 = 70 ASCII bytes.
-///   Host time crosses both pipe and gRPC transports as u64 nanoseconds
-///   (`code-mode-protocol/src/host/payload.rs`, `code-mode/src/grpc_session/`).
-///   The usual `.1`-second header therefore has at most 70 + 28 + 13 = 111
-///   bytes. With experimental_show_cell_overhead, it is replaced by:
-///   `{status}\nWall time {total:.3} seconds (code-mode {host:.3} seconds; overhead {difference:.3} seconds)\nOutput:\n`.
-///   Total time is a u64 millisecond count, host time a u64 nanosecond count;
-///   the widest numbers are 21, 15 and 21 characters respectively (negative
-///   overhead needs at most 16). With 68 fixed bytes, this is at most
-///   70 + 68 + 21 + 15 + 21 = 195 bytes, or ceil(195 / 4) = 49 tokens.
-///   A handler duration overflowing u64 milliseconds keeps the shorter header.
-///   These are alternative paths: the 13-token MCP header is not added again.
-/// - `protocol/src/protocol.rs` applies the allowance as
-///   `(limit as f64 * 1.2).ceil()`. Set limit = ceil(5 * (budget + 49) / 6),
-///   rounding upwards rather than discarding a fraction. For 50,000 units
-///   this is 41,708, whose allowance is 50,050 tokens, covering 50,049.
-///   A byte-mode root policy gets four bytes per configured token before the
-///   allowance: ceil(41,708 * 4 * 1.2) = 200,199 covers 200,000 + 195 bytes.
-///   Direct MCP history reuses its already computed allowance from metadata;
-///   Code Mode history uses the root policy. Neither adds another header.
-///
-/// Code Mode also truncates prints *before* adding its header, under each exec's
-/// `max_output_tokens` pragma or wait's `max_tokens` argument (each defaults to
-/// 10,000, without the 20% allowance; wait does not inherit the exec budget).
-/// That limit must independently accommodate the prints; changing this setting
-/// cannot prevent earlier truncation, arbitrary script expansion, or hook edits.
-pub fn output_limit(budget: usize) -> u64 {
-    const HEADER_TOKENS: u128 = 195_u128.div_ceil(4);
-    // Widen before adding and multiplying, including on 64-bit targets.
-    ((budget as u128 + HEADER_TOKENS) * 5).div_ceil(6) as u64
-}
 
 /// The name of the World's tool server in a thread; the startup it reports
 /// under this name decides whether the thread has the World's hands.
@@ -2052,7 +1997,7 @@ pub fn gated_desktop(home: &Path, config: &mut Value) -> Result<(), String> {
 
 /// The settings that give a thread the World's tools, `tools`, in place of
 /// any fastctx the user registered: `binary` serving them with the
-/// environment `env`, and the limits above. Codex's own shell and image
+/// environment `env`, and separate tool and history budgets. Codex's shell and image
 /// viewer are off, as `run` does their work; its file editing goes with
 /// the thread's `environments: []`. The tools are never deferred: a model
 /// whose tools are deferred sees only their names, and `run` takes the place
@@ -2084,7 +2029,7 @@ pub fn world_tools(binary: &Path, env: &[(String, String)], tools: &[&str], budg
             "video-tool@openai-curated-remote": { "enabled": false },
             "video-tool@openai-curated": { "enabled": false },
         },
-        "tool_output_token_limit": limit,
+        "tool_output_token_limit": limit.min(output_budget::HISTORY_TOKENS),
         "mcp_servers": { SERVER_NAME: {
             "command": binary,
             "args": ["serve"],

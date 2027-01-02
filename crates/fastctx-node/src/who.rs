@@ -84,6 +84,7 @@ pub fn who(
             continue;
         }
         residents.push(ResidentNow {
+            former_hosts: None,
             turn_queued: false,
             team_goal: None,
             opened_by: None,
@@ -140,6 +141,7 @@ pub fn who(
                 continue;
             }
             residents.push(ResidentNow {
+                former_hosts: None,
                 turn_queued: false,
                 team_goal: None,
                 opened_by: None,

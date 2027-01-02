@@ -1,12 +1,15 @@
 use super::Push;
+use crate::port::ipc::Channel;
 use fastctx_net::{reassembly::Reservation, watch_queue};
+use fastctx_platform::sync::Mutex;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use std::collections::VecDeque;
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-use fastctx_platform::sync::Mutex;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
-use tauri::ipc::Channel;
 
 /// The largest piece the page is handed.
 const MAX_PACKET: usize = 64 * 1024 * 1024;
@@ -190,7 +193,7 @@ impl Mailbox {
         {
             state.scheduled = true;
             let (mailbox, wait) = (self.clone(), SPACING - last.elapsed());
-            tauri::async_runtime::spawn(async move {
+            crate::port::async_runtime::spawn(async move {
                 tokio::time::sleep(wait).await;
                 let mut state = mailbox.state.lock();
                 state.scheduled = false;
@@ -244,7 +247,7 @@ impl Mailbox {
             if state.held < WINDOW {
                 state.scheduled = true;
                 let mailbox = self.clone();
-                tauri::async_runtime::spawn(async move {
+                crate::port::async_runtime::spawn(async move {
                     tokio::time::sleep(SPACING).await;
                     let mut state = mailbox.state.lock();
                     state.scheduled = false;
@@ -262,10 +265,7 @@ impl Mailbox {
 
 impl Push {
     fn pieces(id: u64, number: u64, pieces: &[Encoded]) -> Self {
-        let pieces = pieces
-            .iter()
-            .filter_map(|piece| RawValue::from_string(piece.text.clone()).ok())
-            .collect();
+        let pieces = pieces.iter().filter_map(|piece| RawValue::from_string(piece.text.clone()).ok()).collect();
         Push::Pieces { id, number, pieces }
     }
 }

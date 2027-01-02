@@ -77,6 +77,47 @@ fn read(world: &Path) -> io::Result<Registry> {
     Ok(registry)
 }
 
+/// Resolve a stopped login by physical directory. Old registrations for
+/// the same spelling are evidence, not interchangeable credentials.
+#[cfg(target_os = "linux")]
+pub(super) fn transfer_ids(world: &Path, agent: &AgentName, home: &Path) -> io::Result<Vec<(LoginId, bool)>> {
+    let real = fastctx_platform::disk::canonicalize(home)?;
+    let mut matches = Vec::new();
+    for r in read(world)?.logins {
+        if r.agent == *agent && (r.dir == real || r.written == home || crate::homes::same_dir_now(&r.written, home)) {
+            matches.push((r.id, r.dir == real));
+        }
+    }
+    Ok(matches)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn receive(world: &Path, agent: &AgentName, id: &LoginId, home: &Path, install: bool) -> io::Result<()> {
+    let mut registry = read(world)?;
+    for r in &registry.logins {
+        if r.id == *id || (r.agent == *agent && (r.dir == home || r.written == home)) {
+            if install && r.id == *id && r.dir == home && r.agent == *agent {
+                return Ok(());
+            }
+            return Err(invalid("the destination already has this login id or directory".into()));
+        }
+    }
+    registry.logins.push(Registered {
+        id: id.clone(),
+        agent: agent.clone(),
+        dir: home.to_owned(),
+        written: home.to_owned(),
+        at: Timestamp::now(),
+    });
+    if serde_json::to_vec(&registry)?.len() > RECORD_BYTES {
+        return Err(invalid("not enough room in the destination's login registry".into()));
+    }
+    if install {
+        keep(world, &registry, RECORD_BYTES)?;
+    }
+    Ok(())
+}
+
 /// Resolve all paused logins from one consistent read of the registry.
 pub(crate) fn directories(node: &Node) -> io::Result<std::collections::BTreeMap<LoginId, PathBuf>> {
     let _giving = node.logins.giving_ids.lock();

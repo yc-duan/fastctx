@@ -22,7 +22,7 @@ pub(super) async fn missing(
         if matches!(pending.delivery.notice, Notice::Words { from: Speaker::User { .. }, .. } | Notice::Attached { .. })
         {
             user.push(pending.delivery);
-        } else if certain && pending.readers.is_empty() {
+        } else if certain && pending.reply_to().is_empty() {
             // A new attempt has a different id. Replaying this repair after
             // a restart finds exactly that attempt or its durable receipt.
             pending.delivery.id = speech::fixed_id("retry", &[pending.delivery.id.as_str(), &turn]);

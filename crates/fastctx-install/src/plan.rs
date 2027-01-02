@@ -1,5 +1,5 @@
-//! What the World writes into each host's configuration: the same values a
-//! World-started session is started with, from the same constants.
+//! Settings for the user's login. Workbench threads also supply their own
+//! settings to the host without rewriting the login.
 
 use std::path::{Path, PathBuf};
 
@@ -16,10 +16,8 @@ pub struct CodexPlan {
     pub args: Vec<String>,
     pub startup_timeout_sec: u64,
     pub tool_timeout_sec: u64,
-    /// For each World tool, and for every tool through the shared root
-    /// `tool_output_token_limit`: the MCP/history limit for an answer of at
-    /// most `BUDGET` units, including the World's notes and script prints.
-    /// Code Mode exec/wait prints have a separate per-execution output budget.
+    /// The login's root and per-tool budgets. Workbench threads keep the
+    /// per-tool budget but restrict the history of Code Mode prints.
     pub output_token_limit: u64,
     /// Whether the workbench is open in the login: its conversations ask
     /// colleagues too, whose tools get the same limit; connected alone, its

@@ -9,9 +9,9 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::port::ipc::{Channel, JavaScriptChannelId};
 use fastctx_client::file_read::Progress;
 use serde::Serialize;
-use tauri::ipc::{Channel, JavaScriptChannelId};
 use tokio::sync::{oneshot, watch};
 
 /// How a read goes, as the page is told it.
@@ -51,7 +51,10 @@ const PACE: Duration = Duration::from_millis(100);
 
 /// The channel a page gave a read, if it gave one: an optional command
 /// argument names it, which Tauri takes only as its id.
-pub(crate) fn channel(webview: &tauri::Webview, id: Option<JavaScriptChannelId>) -> Option<Channel<ReadProgress>> {
+pub(crate) fn channel(
+    webview: &crate::port::Webview,
+    id: Option<JavaScriptChannelId>,
+) -> Option<Channel<ReadProgress>> {
     id.map(|id| id.channel_on(webview.clone()))
 }
 
@@ -59,7 +62,7 @@ pub(crate) fn channel(webview: &tauri::Webview, id: Option<JavaScriptChannelId>)
 /// goes, until the read is dropped or the page stops listening.
 pub(crate) fn tell(mut progress: watch::Receiver<Progress>, channel: Option<Channel<ReadProgress>>) {
     let Some(channel) = channel else { return };
-    tauri::async_runtime::spawn(async move {
+    crate::port::async_runtime::spawn(async move {
         loop {
             let said = ReadProgress::from(&*progress.borrow_and_update());
             if channel.send(said).is_err() {

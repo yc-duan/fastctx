@@ -1,6 +1,6 @@
 import type { Address } from "../world/events";
 import type { WorldNow } from "../world/bridge";
-import { indexOf, pair } from "./world-index";
+import { listedResident, pair } from "./world-index";
 import type { Place } from "./places";
 
 /** Checking a known affiliation is separate from judging reachability.
@@ -9,8 +9,8 @@ import type { Place } from "./places";
 export function inNetwork(whole: WorldNow | null, view: WorldNow | null, address: Address, legacy = false): boolean {
   if (!view || !whole) return !legacy;
   const key = pair(address.machine, address.resident);
-  if (indexOf(view).residents.has(key)) return true;
-  if (indexOf(whole).residents.has(key)) return false;
+  if (listedResident(view, key)) return true;
+  if (listedResident(whole, key)) return false;
   return !legacy || whole.accounts.hubs.length < 2;
 }
 

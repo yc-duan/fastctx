@@ -29,11 +29,13 @@
 // quiet line on the left; what was done to a turn (copy, ask again, fork)
 // appears only once the turn is over.
 
+import { inEditor, nativeDocument, recordedChanges } from "../world/editor";
+import { t } from "../labels";
 import { Terminal } from "../terminal/dialog";
-import { generatedPicture } from "./generated/result";
+import { imageGeneration } from "./generated/result";
 import { standalone } from "./visual/evidence";
 import { card as visualCard, mount as mountVisual } from "./visual/card";
-import { picture as madePicture } from "./generated/picture";
+import { picture as madePicture, mountPicture } from "./generated/picture";
 import { listen as listenToSound, soundCard } from "./generated/sound";
 import { transcript } from "../terminal/transcript";
 import { firstVisible } from "../measurements";
@@ -43,6 +45,7 @@ import { handOnAtEdge } from "../scroll-handoff";
 import { atLayoutPosition, layoutScroll } from "../layout-scroll";
 import { noticeAnswer } from "./notice-answer";
 import { openingMessage } from "./opening";
+import { outputLimitNotice } from "./output-limit";
 import { reducedMotion } from "../motion";
 import { copyFrom } from "../app/copy-button";
 import type { AgentActivity, AgentWindow, Change, Content, Health, MachineName, Notice, Speaker, Tool, TurnEnd } from "../world/events";
@@ -1914,7 +1917,8 @@ export class ConversationView {
         // The tool may just have left a group after its pictures arrived.
         this.cards.delete(block.key);
         this.bunches.delete(block.key);
-        mountVisual(element, block, this.context.residentAddress, this.context.english);
+        if (imageGeneration(block.tool)) mountPicture(element, block);
+        else mountVisual(element, block, this.context.residentAddress, this.context.english);
       }
       // A plan long enough to scroll in its card hands the wheel on to the
       // conversation at its ends.
@@ -2100,9 +2104,13 @@ export class ConversationView {
       case "other":
         return `<div class="note faint">${escape(entry.hostKind === "fastctx:timeline-preview-unavailable" ? (words.english ? "Content preview unavailable" : "内容预览暂不可用") : entry.hostKind === "fastctx:running-content-pending" ? (words.english ? "In progress; content will follow" : "进行中，内容稍后显示") : entry.hostKind === "compaction_failed" ? words.compactionFailed : entry.hostKind)}</div>`;
       case "ended": {
-        const said = words.turn(entry.end.how, entry.end.reason);
         // What the turn changed stands where it ended, however it ended.
         const changed = this.turnChanged(entry.turn);
+        if (entry.end.how === "failed" && entry.end.reason) {
+          const notice = outputLimitNotice(entry.end.reason, words.english);
+          if (notice) return notice + changed;
+        }
+        const said = words.turn(entry.end.how, entry.end.reason);
         if (!said) return changed;
         // A turn the user cut short is said as quietly as a notice, not as
         // a warning; one cut short by a failure still says why, as one.
@@ -2116,7 +2124,7 @@ export class ConversationView {
           const message = openingMessage(entry.opening, words.english);
           const more = entry.why && entry.why !== message
             ? `<details><summary>${words.english ? "Details" : "详细原因"}</summary><p>${escape(entry.why)}</p></details>` : "";
-          return `<div class="start-failed" role="status"><p class="start-pending">${escape(message)}</p>${more}</div>`;
+          return `<div class="turn-problem" role="status"><p class="start-pending">${escape(message)}</p>${more}</div>`;
         }
         if (!this.conversation.hasTurns()) {
           const why = words.startWhy(entry.why);
@@ -2124,9 +2132,9 @@ export class ConversationView {
           const more = detail && why !== detail && (why || detail.length > 180);
           const summary = words.english ? "Details" : "详细原因";
           const explanation = why ?? (more ? "" : detail);
-          return `<div class="start-failed" role="alert">
-            <p class="start-failed-said">${escape(words.startFailed)}</p>
-            ${explanation ? `<p class="start-failed-why">${escape(explanation)}</p>` : ""}
+          return `<div class="turn-problem" role="alert">
+            <p class="turn-problem-said">${escape(words.startFailed)}</p>
+            ${explanation ? `<p class="turn-problem-why">${escape(explanation)}</p>` : ""}
             ${more ? `<details><summary>${summary}</summary><p>${escape(detail)}</p></details>` : ""}
           </div>`;
         }
@@ -2149,7 +2157,7 @@ export class ConversationView {
       case "sound":
         return soundCard(entry.result, this.context.english, sizeOf);
       case "tool":
-        return generatedPicture(entry.tool) ? madePicture(entry, this.context.residentAddress, this.context.english)
+        return imageGeneration(entry.tool) ? madePicture(entry, this.context.residentAddress, words, this.openRows.has(entry.key))
           : visualCard(entry, this.context.words, this.openRows.has(entry.key));
       case "activity":
       // Said as words to the user, among the blocks (`askedSay`).
@@ -2304,7 +2312,11 @@ export class ConversationView {
     const under = commonFolder(files);
     // A row pressed opens under itself what the turn did to the file; the
     // button at its end shows the file in the side.
-    const side = `<button type="button" class="icon-button cf-act" data-changed-side aria-label="${escape(words.turn.side)}" title="${escape(words.turn.side)}">${glyph("dock-right", 16)}</button>`;
+    const editor = inEditor();
+    const openLabel = editor ? t("打开当前文件", "Open current file") : words.turn.side;
+    const side = `<button type="button" class="icon-button cf-act" data-changed-side aria-label="${escape(openLabel)}" title="${escape(openLabel)}">${glyph(editor ? "launch" : "dock-right", 16)}</button>`;
+    const gitLabel = t("比较本机工作区与 Git HEAD（包含其他改动）", "Compare working tree with Git HEAD, including other changes");
+    const git = `<button type="button" class="icon-button cf-act" data-changed-git aria-label="${gitLabel}" title="${gitLabel}">${glyph("git-compare", 16)}</button>`;
     const rows = listed
       .map((file) => {
         const shown = this.changedOpen.has(`${turn}\n${file.key}`);
@@ -2313,8 +2325,8 @@ export class ConversationView {
           where: file.machine !== this.context.residentMachine,
           under,
           open: shown,
-          fold: shown ? this.changedLines(turn, file) : "",
-          act: side,
+          ...(editor ? {} : { fold: shown ? this.changedLines(turn, file) : "" }),
+          act: (editor && file.machine === this.context.here ? git : "") + side,
         });
       })
       .join("");
@@ -4410,14 +4422,17 @@ export class ConversationView {
     // A turn's card of changed files: its head folds it; a file's row
     // opens under itself what the turn did to the file; the button at the
     // row's end shows the file in the side.
-    const changedHit = (event.target as HTMLElement).closest<HTMLElement>("[data-changed-fold], [data-changed-more], [data-changed-side], [data-changed-file]");
+    const changedHit = (event.target as HTMLElement).closest<HTMLElement>("[data-changed-fold], [data-changed-more], [data-changed-side], [data-changed-git], [data-changed-file]");
     const changed = this.context.changed;
     if (changedHit && changed) {
       event.preventDefault();
       event.stopPropagation();
-      if (changedHit.dataset.changedSide !== undefined) {
+      if (changedHit.hasAttribute("data-changed-side") || changedHit.hasAttribute("data-changed-git")) {
         const row = changedHit.closest<HTMLElement>("[data-changed-file]")!;
-        return changed.open(row.dataset.machine!, row.dataset.changedFile!);
+        const machine = row.dataset.machine!;
+        const path = row.dataset.changedFile!;
+        if (nativeDocument({ kind: "file", machine, path, git: changedHit.hasAttribute("data-changed-git") })) return;
+        return changed.open(machine, path);
       }
       const box = changedHit.closest<HTMLElement>(".turn-changed")!;
       const turn = box.dataset.turn!;
@@ -4427,6 +4442,12 @@ export class ConversationView {
         const file = changed.turn(turn).find((one) => one.machine === changedHit.dataset.machine && one.path === changedHit.dataset.changedFile);
         const item = changedHit.closest<HTMLElement>(".cf-file");
         if (!file || !item) return;
+        if (inEditor()) {
+          if (!recordedChanges(file.machine, file.path, file.changes)) {
+            nativeDocument({ kind: "unavailable", machine: file.machine, path: file.path, reason: "missing" });
+          }
+          return;
+        }
         const key = `${turn}\n${file.key}`;
         const shown = !this.changedOpen.has(key);
         if (shown) this.changedOpen.add(key);

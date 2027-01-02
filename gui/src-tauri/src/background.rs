@@ -1,16 +1,16 @@
 //! Stream the newest page of plan cards. Losing the right to read a conversation clears its view.
 
 use crate::Shell;
+use crate::port::ipc::Channel;
 use fastctx_types::{
     AccountName, Address, HubName,
     background::{Action, Answer, SETTINGS, brief::Page},
 };
 use std::sync::atomic::Ordering;
-use tauri::ipc::Channel;
 
 #[fastctx_gui_command::command]
 pub(crate) async fn codex_task(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: HubName,
     account: AccountName,
     action: Action,
@@ -20,7 +20,7 @@ pub(crate) async fn codex_task(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn codex_task_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: HubName,
     account: AccountName,
     pieces: Channel<crate::watch_delivery::Push>,
@@ -30,7 +30,7 @@ pub(crate) async fn codex_task_watch(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn plan_brief_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: HubName,
     account: AccountName,
     owner: Address,

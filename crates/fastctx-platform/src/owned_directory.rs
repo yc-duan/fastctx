@@ -22,6 +22,27 @@ pub fn is_unix_socket(path: &Path) -> bool {
     crate::disk_usage::reparse_tag(path).is_ok_and(|tag| tag == IO_REPARSE_TAG_AF_UNIX)
 }
 
+/// Atomically place a file or a directory without replacing a concurrent
+/// publication. The caller is responsible for syncing both parent directories.
+#[cfg(target_os = "linux")]
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let to = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: both path buffers are NUL-terminated for the entire syscall.
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
 /// Moves `source`, a file or a directory, to `target` as `rename` does, and
 /// says from where to where when it cannot. On Windows a program holding
 /// something inside a directory for a moment, a scanner or an indexer,

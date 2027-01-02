@@ -853,6 +853,11 @@ fn of_records(question: &Question) -> bool {
         question,
         Question::AccountRecords { .. }
             | Question::OwnedRecords { .. }
+            | Question::LocateInherited { .. }
+            | Question::CheckLogin { .. }
+            | Question::TransferLogin { .. }
+            | Question::ReceiveResident { .. }
+            | Question::ResumeResident { .. }
             | Question::PlanCopies { .. }
             | Question::SkillFiles { .. }
             | Question::RecordWatching { .. }
@@ -1103,6 +1108,16 @@ fn handle(
         // The answer goes out before any session the change ends, the
         // asker's own among them: a machine that renamed or removed itself
         // hears that it did.
+        Up::Ask { id, question: Question::ReceiveResident { offer, appointment, streams }, .. } => {
+            let held = crate::moving::Moving::hold(hub);
+            let (hub, out) = (hub.clone(), out.clone());
+            fastctx_platform::task::spawn(async move {
+                let (_held, _reservation) = (held, reservation);
+                let answer =
+                    crate::login_transfer::place(&hub, origin, generation, *offer, *appointment, streams).await;
+                let _ = out.send(Out::Frame(Down::Told { id, answer }));
+            });
+        }
         Up::Ask { id, question: Question::OwnedRecords { account, request }, submission } => {
             let named = match submission.map(|submission| crate::submitted::named(name, &submission)).transpose() {
                 Ok(named) => named,
@@ -1932,6 +1947,17 @@ fn ask(
         }
         Question::Directory => Ok(Told::Directory { view: Box::new(hub.view_for(name, public, generation)?) }),
         Question::ProjectDeleted { town } => crate::project_deletions::finished(hub, name, &town),
+        Question::LocateInherited { account, original } => {
+            crate::owned_records::inherited(hub, name, &origin.key, &account, &original)
+        }
+        Question::CheckLogin { offer, home, rooms } => {
+            crate::login_transfer::check(hub, &origin, generation, &offer, &home, &rooms)
+        }
+        Question::TransferLogin { offer, home } => {
+            crate::login_transfer::receive(hub, &origin, generation, *offer, home)
+        }
+        Question::ReceiveResident { .. } => Err("conversation transfers are dispatched asynchronously".into()),
+        Question::ResumeResident { account, address } => login::resume(hub, &origin, generation, &account, &address),
         Question::Manage { .. } => Err("changes are made as they come".into()),
         Question::LedgerWrite { .. } | Question::MemoryWrite { .. } | Question::HistoryWrite { .. } => {
             Err("ledger entries are written as they come".into())

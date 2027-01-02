@@ -154,6 +154,7 @@ pub async fn control(node: &Arc<Node>, resident: &ResidentId, mut control: Contr
     // What a running turn asks is answered whatever its login; anything else
     // works the conversation, only where the workbench is open in it.
     crate::logins::workbench::works(node, &about)?;
+    super::ensure_adopted(node, &about, &codex, &thread).await?;
     if let Control::Command { name, args, path: None } = &control {
         control = match name.as_str() {
             "compact" => {

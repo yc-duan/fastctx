@@ -20,7 +20,7 @@ pub(crate) struct SyncStatusReply {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn sync_status(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: HubId,
     account: AccountName,
     hours: u32,
@@ -32,7 +32,9 @@ pub(crate) async fn sync_status(
     #[cfg(mobile)]
     let world = shell.connection.world();
     match world.call(Call::SyncStatus { hub, account, hours, machine }).await.map_err(|error| error.to_string())?.0 {
-        Reply::SyncStatus { local, hub, unreached } => Ok(SyncStatusReply { local, hub: hub.map(|status| *status), unreached }),
+        Reply::SyncStatus { local, hub, unreached } => {
+            Ok(SyncStatusReply { local, hub: hub.map(|status| *status), unreached })
+        }
         other => Err(format!("the node answered something other than how syncing stands: {other:?}")),
     }
 }

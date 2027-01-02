@@ -11,6 +11,8 @@
 // good.
 
 import { bytesSaid } from "../bytes";
+import { inEditor, nativeDocument } from "../world/editor";
+import { t } from "../labels";
 import { glyph } from "../conversation/glyphs";
 import { escape } from "../conversation/prose";
 import { TextLines, linesOf } from "../files/text-lines";
@@ -202,7 +204,20 @@ export class SkillReader {
     if (this.written.file?.path === read.path && this.written.file.bytes === bytes) return;
     this.written.file = { path: read.path, bytes };
     this.letGo();
-    this.fill(place, read);
+    if (inEditor()) {
+      const open = document.createElement("button");
+      open.className = "text-button";
+      open.type = "button";
+      open.textContent = t("在 VS Code 中查看", "View in VS Code");
+      open.onclick = () => nativeDocument("text" in read
+        ? { kind: "snapshot", source: name, title: read.path, text: read.text }
+        : { kind: "skill", source: name, title: read.path, data: read.file.data! });
+      const detail = document.createElement("div");
+      detail.className = "studio-path";
+      detail.innerHTML = `<p>${escape(read.path)}</p>`;
+      detail.append(open);
+      place.replaceChildren(detail);
+    } else this.fill(place, read);
   }
 
   /** One file in `place`: text as its lines, a picture shown, anything

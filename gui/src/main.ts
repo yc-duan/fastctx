@@ -11,6 +11,7 @@ import { followMachine, followNumbers, numbersOf } from "./app/numbers";
 import { followSwitches, grabSwitches } from "./app/segment-slide";
 import { followTabs } from "./app/arrive";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { inEditor } from "./world/editor";
 import type { Attachment, UploadTarget } from "./world/attachments";
 import { pickStored } from "./storage/picker";
 import { attachStored } from "./world/storage";
@@ -221,7 +222,7 @@ import {
   zhSettings,
   zhShell,
   readerWords } from "./app/words";
-import { enRemoval, zhRemoval } from "./app/removal-words";
+import { enRemoval, zhRemoval, forEditor } from "./app/removal-words";
 import { enRisk, zhRisk } from "./app/risk-words";
 import { specimenArchive } from "./specimen/archive";
 import { exampleEvents, examplePause, examplePolicy } from "./specimen/pauses";
@@ -664,7 +665,7 @@ async function repairLocalProgram(): Promise<void> {
   await renewHere();
 }
 
-if (live && !asDevice) {
+if (live && !asDevice && !inEditor()) {
   void renewalState().then(
     status => showPathNotice(status, english ? enSettings : zhSettings, closeWord, repairLocalProgram),
     () => {}, // Settings reports an unavailable status and offers another check.
@@ -876,8 +877,8 @@ const makeNewTalk = (draft: NewDraft) => new NewTalk({
     library:library(),english,
     async upload(machine, target, source, progress, place) {
       if (!live) return specimenUpload(machine, target, source, progress);
-      if (source.kind === "path") return uploadPath(machine, target, source.path, progress, place);
-      const done = await uploadBytes(machine, target, source.file, place, progress);
+      if (source.kind === "path") return uploadPath(machine, target, source.operation, source.path, progress, place);
+      const done = await uploadBytes(machine, target, source.operation, source.file, place, progress);
       progress(source.file.size);
       return done;
     },
@@ -1080,9 +1081,10 @@ const tokens = new Tokens({
 });
 
 /** Taking fastctx off this computer, from wherever it is asked for. */
+const removalWords = inEditor() ? forEditor(english) : english ? enRemoval : zhRemoval;
 const removal = (() => {
   const removing = asDevice ? undefined : live ? { plan: removalPlan, run: removeHere, finish: removeApp } : specimenComputer().removing;
-  return removing ? new RemovalSheet(english ? enRemoval : zhRemoval, removing) : undefined;
+  return removing ? new RemovalSheet(removalWords, removing) : undefined;
 })();
 
 const historyWords = english ? enHistory : zhHistory;
@@ -1237,7 +1239,8 @@ async function idleOfLogin(r: ResidentNow): Promise<IdleCompaction | null> {
 /** A conversation as the World lists it, archived or not, as its machine
  *  last answered when it is away. */
 function listedAt(world: WorldNow | null, address: Address): ResidentNow | null {
-  return [...residentsOf(world, true), ...unreachedOf(world, true)].find((r) => r.about.id === address.resident && r.about.machine === address.machine) ?? null;
+  return residentAt(world, address) ??
+    unreachedOf(world, true).find((r) => r.about.id === address.resident && r.about.machine === address.machine) ?? null;
 }
 
 const forgetConfirm = new Confirm({ close: talkMenuWords.cancel, working: talkMenuWords.working, failed: talkMenuWords.failed });
@@ -1518,6 +1521,7 @@ const updateCard = new UpdateCard(appUpdates, updateWords, live ? !onComputer() 
     : specimenComputer().renewing,
   settings: english ? enSettings : zhSettings,
 });
+if (inEditor()) window.addEventListener("fastctx-update-settings", () => updateCard.open());
 const versionWindow = new VersionWindow(updateWords.versions);
 // A picture attached and not yet sent opens in the same viewer as the
 // conversation's pictures.
@@ -1545,6 +1549,10 @@ function rolloutVersions(purpose: RolloutPurpose): void {
 /** The window of versions for this device: a version picked comes as the
  *  newest would, its card saying how. */
 function versionsHere(look: boolean): void {
+  if (inEditor()) {
+    window.dispatchEvent(new Event("fastctx-extension"));
+    return;
+  }
   const state = appUpdates.state.peek();
   if (!state) return;
   versionWindow.open(
@@ -1596,6 +1604,7 @@ const composerWords = english ? enComposer : zhComposer;
 function windowDrops(on: { over(over: boolean): void; dropped(paths: string[]): void }): () => void {
   let stop: (() => void) | null = null;
   let left = false;
+  if (inEditor()) return () => {};
   void getCurrentWebview()
     .onDragDropEvent(({ payload }) => {
       if (payload.type === "enter" || payload.type === "over") on.over(true);
@@ -2089,7 +2098,7 @@ function someoneOf(world: ReturnType<typeof store.world.peek>, address: Address)
   const assistant = assistantOf(world, known);
   return {
     agent: agentName(known.about.host.agent),
-    machine: address.machine,
+    machine: known.about.machine,
     assistFrom: assistant ? (assistant.owner ?? assistant.machine) : assistedBy(world, known),
     model: known.about.model ?? null,
     project: known.town ? (world?.towns.find((t) => t.town === known.town)?.record.name ?? known.town) : null,
@@ -2270,8 +2279,8 @@ function liveTalk(address: Address): DeskTalk {
             if(!login||login.hub!==source.picked.login.hub||login.account!==source.picked.login.account)throw new Error(composerWords.attach.accountMismatch);
             return (await attachStored(data,login,source.picked.entry,{kind:"attach",home:address.machine,target,operation:source.operation,composer:null})).attachment;
           }
-          if (source.kind === "path") return uploadPath(address.machine, target, source.path, progress, place);
-          const done = await uploadBytes(address.machine, target, source.file, place, progress);
+          if (source.kind === "path") return uploadPath(address.machine, target, source.operation, source.path, progress, place);
+          const done = await uploadBytes(address.machine, target, source.operation, source.file, place, progress);
           progress(source.file.size);
           return done;
         },
@@ -2877,6 +2886,10 @@ let filesShown: { shell: Page | null; page: FilesPage | null } | null = null;
 /** The skills page shown, which takes another skill of the address in place. */
 let skillsShown: SkillsPage | null = null;
 
+function reportPage(): void {
+  if (inEditor()) window.dispatchEvent(new Event("fastctx-page"));
+}
+
 function show(next: Place): void {
   if ((next.kind === "talk" || next.kind === "talk-history")
     && !inNetwork(store.whole.peek(), store.world.peek(), next.address)) {
@@ -2890,11 +2903,13 @@ function show(next: Place): void {
   if (next.kind === "files" && place.kind === "files" && filesShown && filesShown.shell === shownPage && filesShown.page) {
     place = next;
     filesShown.page.go(next.machine, next.path, next.tab, next.folder ?? null);
+    reportPage();
     return;
   }
   if (next.kind === "agents" && next.section === "skills" && place.kind === "agents" && place.section === "skills" && skillsShown && skillsShown === shownPage) {
     place = next;
     skillsShown.go(next.machine);
+    reportPage();
     return;
   }
   // The front page belongs to the workbench: without it, the interface opens on
@@ -3160,6 +3175,7 @@ function show(next: Place): void {
             }
             place = shown;
             history.replaceState(history.state, "", link(shown));
+            reportPage();
           },
         });
         skillsShown = skills;
@@ -3316,6 +3332,7 @@ function show(next: Place): void {
           moved: (to) => {
             history.replaceState(null, "", to);
             place = placeOf(to);
+            reportPage();
           },
           now: () => (live ? Date.now() : specimen!.now.getTime()),
         });
@@ -3439,6 +3456,7 @@ function show(next: Place): void {
         showing(tab) {
           place = { kind: "storage", tab };
           history.replaceState(history.state, "", link(place));
+          reportPage();
         },
         ask: mock?.ask ?? data,
         cache: mock?.cache ?? {
@@ -3461,11 +3479,15 @@ function show(next: Place): void {
       page = new SettingsPage({
         store,
         words: english ? enSettings : zhSettings,
-        removalWords: english ? enRemoval : zhRemoval,
+        removalWords,
         head,
         language,
         chooseLanguage(chosen) {
           keepLanguage(chosen);
+          if (inEditor()) {
+            window.dispatchEvent(new CustomEvent("fastctx-choose", { detail: { key: "language", value: chosen } }));
+            return;
+          }
           const url = new URL(location.href);
           url.searchParams.delete("lang");
           if (chosen === "en") url.searchParams.set("lang", "en");
@@ -3512,6 +3534,7 @@ function show(next: Place): void {
   const previous = shownPage;
   shell.show(next, page);
   shownPage = page;
+  reportPage();
   if (import.meta.env.DEV && !live && page instanceof NewTalk && !previewedPicker && params.has("picker")) {
     previewedPicker = true;
     requestAnimationFrame(() => {
@@ -3787,7 +3810,7 @@ if (live && !asDevice) {
 // The workbench's places go with it: the place shown follows the switch.
 effect(() => {
   const workbench = workbenchShown.on.get();
-  if (!workbench && WORKBENCH_PLACES.includes(place.kind)) show({ kind: "agents", machine: null });
+  if (!workbench && shownPage && WORKBENCH_PLACES.includes(place.kind)) show({ kind: "agents", machine: null });
 });
 
 // Everything that broke is tried again at once when the window comes to the
@@ -3851,7 +3874,25 @@ document.addEventListener("auxclick", besidePress, true);
 applyTheme(() => {
   void redrawDiagrams(shell.element);
 });
-show(specimenPlace() ?? placeOf(location.hash));
+// The editor can restore a conversation before the first account snapshot.
+// Its host chooses the opening page once the snapshot has selected a network.
+if (!inEditor()) show(specimenPlace() ?? placeOf(location.hash));
+
+export const workbench = {
+  store,
+  current: () => ({ place, page: shownPage }),
+  uncover() {
+    shell.closeDrawer();
+    if (shownPage instanceof Desk) shownPage.uncover();
+  },
+  visit(next: Place) {
+    const hash = link(next);
+    if (!shownPage || location.hash === hash) {
+      history.replaceState(history.state, "", hash);
+      show(next);
+    } else location.hash = hash;
+  },
+};
 if (import.meta.env.DEV && !live && params.has("whats-new")) showHighlights(appUpdates.version, true);
 // Compare all logins for sign-out. Selecting another network changes only
 // the visible view, so it cannot wipe that network's pending messages.
@@ -3867,6 +3908,7 @@ effect(() => {
   projected = world;
   const ended = all && all.accounts !== whole.accounts ? signedOut(all, whole) : [];
   for (const login of ended) forgetShown(login);
+  if (ended.length && inEditor()) window.dispatchEvent(new Event("fastctx-locked"));
   if (world.accounts === before?.accounts && world.nodes === before.nodes) return;
   const changed = !!before && before.accounts.hubs[0]?.hub !== world.accounts.hubs[0]?.hub;
   const leftAccount = ended.some((login) => login.hub === before?.accounts.hubs[0]?.hub);

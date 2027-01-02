@@ -8,7 +8,7 @@ use fastctx_types::{Call, Reply};
 use crate::Shell;
 
 #[fastctx_gui_command::command]
-pub(crate) async fn data(shell: tauri::State<'_, Shell>, call: DataCall) -> Result<DataReply, String> {
+pub(crate) async fn data(shell: crate::port::State<'_, Shell>, call: DataCall) -> Result<DataReply, String> {
     shell.world().data(call).await.map_err(|error| error.to_string())
 }
 
@@ -17,7 +17,7 @@ pub(crate) async fn data(shell: tauri::State<'_, Shell>, call: DataCall) -> Resu
 /// or by an account its agents assist; asked as `account` where it is known.
 #[fastctx_gui_command::command]
 pub(crate) async fn conversation_retention(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     ask: fastctx_types::conversation_retention::RetentionAsk,
     account: Option<fastctx_types::access::HubAccount>,
@@ -40,7 +40,7 @@ pub(crate) async fn conversation_retention(
 /// elsewhere (the machine page's 会话副本).
 #[fastctx_gui_command::command]
 pub(crate) async fn machine_copies(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     machine_name: String,
     ask: CopiesAsk,
 ) -> Result<CopiesAnswer, String> {

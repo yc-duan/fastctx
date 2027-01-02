@@ -1,6 +1,7 @@
 //! An isolated MCP client in the user's existing official app-server.
 //! Only the archive tools receive a grant, never the ordinary workbench.
 
+use super::super::output_budget::HISTORY_TOKENS;
 use super::{AppServer, ArchiveTools};
 use serde_json::{Value, json};
 
@@ -26,21 +27,28 @@ pub(in crate::codex) async fn restricted(
         Value::Object(tools)
     };
     config["mcp_servers"] = disabled("mcp_servers");
+    // A model can select Code Mode even with the feature disabled.
+    // Leave the default and smaller limits alone on tool-free tasks.
+    if tools.is_some() || current["config"]["tool_output_token_limit"].as_u64().is_some_and(|n| n > HISTORY_TOKENS) {
+        config["tool_output_token_limit"] = json!(HISTORY_TOKENS);
+    }
     if let Some(assignment) = tools {
         let name = "fastctx_archive";
         if !config["mcp_servers"][name].is_null() {
             return Err("the memory MCP name is already in use".into());
         }
+        let enabled = fastctx_types::memories::archive_tools(assignment.dream);
+        let limits: serde_json::Map<_, _> =
+            enabled.iter().map(|name| (name.to_string(), json!({"output_token_limit":24_000}))).collect();
         config["mcp_servers"][name] = json!({
             "command":assignment.binary, "args":["memory-tools"],
             "env":{"FASTCTX_HOME":assignment.root, "FASTCTX_ARCHIVE_GRANT":assignment.grant, "FASTCTX_ARCHIVE_ROLE":if assignment.dream {"dream"}else{"organizer"}},
             "env_vars":[], "enabled":true, "required":true,
             "default_tools_approval_mode":"approve",
-            "enabled_tools":fastctx_types::memories::archive_tools(assignment.dream),
+            "enabled_tools":enabled, "tools":limits,
             "disabled_tools":[], "omit_tools_from":["deferred"],
             "startup_timeout_sec":30, "tool_timeout_sec":60
         });
-        config["tool_output_token_limit"] = json!(24000);
     }
     config["plugins"] = disabled("plugins");
     config["agents"] = json!({"enabled":false});

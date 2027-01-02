@@ -17,7 +17,9 @@ fastctx-net = { path = "../fastctx-net" }
 fastctx-platform = { path = "../fastctx-platform" }
 fastctx-types = { path = "../fastctx-types" }
 fastctx-update = { path = "../fastctx-update" }
+image = { version = "0.25.10", default-features = false }
 jiff.workspace = true
+quick-xml = "0.42"
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"

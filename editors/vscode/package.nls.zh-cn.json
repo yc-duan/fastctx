@@ -1,0 +1,23 @@
+{
+  "virtual": "可以对话和引用选区。只有本机文件和文件夹可以按路径加入草稿。",
+  "cmd.show": "打开 Fastctx",
+  "cmd.new": "新对话",
+  "cmd.conversations": "查看对话",
+  "cmd.selection": "将选中代码加入 Fastctx 草稿",
+  "cmd.addPath": "将路径加入 Fastctx 草稿",
+  "cmd.currentFile": "将文件路径加入 Fastctx 草稿",
+  "cmd.reconnect": "重新连接 Fastctx",
+  "lang": "Fastctx 工作台和侧栏的语言。",
+  "theme": "Fastctx 外观。自动模式跟随编辑器的明暗主题。",
+  "key": "选择 Enter 或 Ctrl+Enter（macOS 上为 ⌘+Enter）发送。Shift+Enter 换行。",
+  "cmd.openWorkbench": "打开工作台",
+  "cmd.login": "登录或加入网络",
+  "cmd.agents": "管理智能体登录",
+  "cmd.machines": "查看机器",
+  "cmd.projects": "查看项目",
+  "cmd.preferences": "打开 Fastctx 设置",
+  "cmd.openInEditor": "在编辑区打开",
+  "textSize": "Fastctx 正文字号（像素）。",
+  "motion": "Fastctx 动效。系统模式跟随系统的减弱动效设置。",
+  "notifications": "在 VS Code 中显示 Fastctx 通知。"
+}

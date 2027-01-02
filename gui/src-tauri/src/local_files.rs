@@ -1,11 +1,11 @@
 //! Files fetched for external applications remain in this device's cache.
 
+use crate::port::ipc::Channel;
 use fastctx_client::file_read::Read;
 use fastctx_client::{Reading, World};
 use fastctx_types::access::Written;
 use fastctx_types::file_read::{FileRange, FileReadInfo, ReadFileRequest};
 use std::path::{Path, PathBuf};
-use tauri::ipc::Channel;
 use tokio::io::AsyncWriteExt as _;
 
 use crate::held_reads::{ReadProgress, tell};
@@ -27,7 +27,7 @@ pub async fn fetch(
         Some(cache) => {
             let root = cache.root().to_path_buf();
             let reading = root.clone();
-            let generation = tauri::async_runtime::spawn_blocking(move || {
+            let generation = crate::port::async_runtime::spawn_blocking(move || {
                 fastctx_platform::viewed_cache::Turn::acquire(&reading).map(|turn| turn.generation())
             })
             .await
@@ -48,7 +48,7 @@ pub async fn fetch(
     );
     let folder = staged.parent().expect("a fetched file has its own folder").to_path_buf();
     let pending = Pending(folder.clone());
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::port::async_runtime::spawn_blocking(move || {
         let _pending = pending;
         let turn = fastctx_platform::viewed_cache::Turn::acquire(&root)?;
         if turn.generation() != generation {

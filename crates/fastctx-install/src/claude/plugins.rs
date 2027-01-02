@@ -261,6 +261,22 @@ impl PluginReceipt {
             updated: None,
         }
     }
+    /// A transfer can redirect only a settled receipt for Fastctx's own
+    /// marketplace. The prior observations are not a claim that the plugin
+    /// has been installed here: the normal CLI inventory must confirm it.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn rebind(&mut self, source: &ClaudePlan, destination: &ClaudePlan) -> Result<(), String> {
+        if self.target != Target::new(source)? || self.pending.is_some() || self.unconfirmed_install {
+            return Err("the source Claude plugin is not settled in this marketplace".into());
+        }
+        self.target = Target::new(destination)?;
+        self.plugin = None;
+        self.marketplace = None;
+        self.updated = None;
+        self.pending_observed = false;
+        Ok(())
+    }
+
     pub fn has_work(&self) -> bool {
         self.marketplace_added || self.plugin_added || self.pending.is_some()
     }

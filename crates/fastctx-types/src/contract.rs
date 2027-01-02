@@ -162,6 +162,7 @@ impl RemoteCall {
     /// What this call is (`Contract`).
     pub fn contract(&self) -> Contract {
         let contract = match self {
+            Self::MigrateLogin { .. } => Contract { within: Some(Duration::from_secs(90)), ..Contract::CHANGE },
             Self::Desktop {
                 request:
                     crate::desktop::Control::Access { enabled: false, .. } | crate::desktop::Control::Withdraw { .. },
@@ -475,7 +476,11 @@ impl Call {
             | Self::PlanRead { .. }
             | Self::Skill { .. } => Leaving::Stop,
             Self::ArchiveTool { .. } | Self::MemoryNote { .. } => Leaving::Finish,
-            Self::Plan { .. } | Self::PlanWrite { .. } | Self::AdoptConversation { .. } => Leaving::Finish,
+            Self::MigrateLogin { .. }
+            | Self::AcceptLogin { .. }
+            | Self::Plan { .. }
+            | Self::PlanWrite { .. }
+            | Self::AdoptConversation { .. } => Leaving::Finish,
             Self::AccountRecords {
                 request:
                     crate::account_records::Request::SummaryWork { .. }
@@ -686,7 +691,11 @@ impl Call {
             | Self::DoctorReadings
             | Self::Nodes
             | Self::Data(crate::data::DataCall::List { .. }) => 1024,
-            Self::SyncStatus { .. } | Self::AdoptConversation { .. } | Self::DoctorChecks { .. } => 4096,
+            Self::MigrateLogin { .. } => 32 * 1024,
+            Self::AcceptLogin { .. }
+            | Self::SyncStatus { .. }
+            | Self::AdoptConversation { .. }
+            | Self::DoctorChecks { .. } => 4096,
             Self::Since { recent: Some(_), .. } => 256 * 1024,
             Self::Who { .. } | Self::Since { .. } | Self::Book { .. } => 4 * 1024,
             Self::Machines { .. } | Self::Stats { .. } => 32 * 1024,

@@ -171,10 +171,31 @@ pub enum Change {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Update {
-    Manage { change: Change },
-    Start { settings: u64 },
-    Accept { id: String },
-    Renew { id: String, revised: u32, removed: u32 },
-    Finish { id: String, revised: u32, removed: u32, success: bool },
-    Expire { id: String },
+    Manage {
+        change: Change,
+    },
+    /// Move the idle worker without changing the schedule or requesting a run.
+    Relocate {
+        runner: Runner,
+    },
+    Start {
+        settings: u64,
+    },
+    Accept {
+        id: String,
+    },
+    Renew {
+        id: String,
+        revised: u32,
+        removed: u32,
+    },
+    Finish {
+        id: String,
+        revised: u32,
+        removed: u32,
+        success: bool,
+    },
+    Expire {
+        id: String,
+    },
 }

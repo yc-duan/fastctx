@@ -261,6 +261,12 @@ impl Library {
         Ok(library)
     }
 
+    /// Make the verified local copy durable before accepting a handoff.
+    pub fn settle_for_handoff(&self) -> crate::Result<()> {
+        self.database().settle_now(fastctx_storage::Priority::Normal)?;
+        Ok(())
+    }
+
     pub(crate) fn database(&self) -> &Database {
         &self.0.database
     }

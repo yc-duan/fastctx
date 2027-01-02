@@ -32,7 +32,7 @@ import { machineNamed } from "./acted-on";
 import type { PendingControl } from "../world/control";
 import { Measured, before, beginning, begins, held, insert, member, ordinal, placeAt, removeAt, spanOf, type Place, type ReadFrom, type ReplicaPart, type ReplicaRecord, type Span } from "./replica";
 import { firstDifference, rowsOf, type Row } from "./rows";
-import { RecordedCompactions, compactionAt, itemOf, orphansOf } from "./claims";
+import { RecordedCompactions, RecordedItems, compactionAt, itemOf, orphansOf } from "./claims";
 
 export type TimelinePosition = Place;
 
@@ -266,7 +266,7 @@ export class Conversation {
   }
   /** The items, by turn and id, whose ending the timeline recorded: what
    *  comes of one as it happens after that is late, and not shown. */
-  private recordedItems = new Set<string>();
+  private readonly recordedItems = new RecordedItems(RECORDED_MOST);
   /** The turns whose end the timeline recorded: what comes of one as it
    *  happens after that is late, and not shown. */
   private endedTurns = new Set<string>();
@@ -448,7 +448,7 @@ export class Conversation {
       // An item the part holds ended stands for what came of it as it
       // happened, under the name it had then too (`draft`).
       if (event.event === "finished") {
-        this.recorded(event);
+        this.recordedItems.record(event);
         if (event.item.draft) inPart.add(`${event.turn}/${event.item.draft}`);
       }
       if (event.event === "turn_ended") this.turnRecorded(event.turn);
@@ -555,7 +555,7 @@ export class Conversation {
     // shown of it ahead goes, whatever names its items had as they happened.
     for (const record of records) {
       if (record.record !== "is") continue;
-      this.recorded(record.shown.event);
+      this.recordedItems.record(record.shown.event);
       if (record.shown.event.event === "turn_ended") this.turnRecorded(record.shown.event.turn);
       this.compactions.add(record.shown.event);
     }
@@ -715,7 +715,7 @@ export class Conversation {
     if (event.event === "finished" && event.item.draft) {
       const draft = `${event.turn}/${event.item.draft}`;
       this.aheadEvents = this.aheadEvents.filter((held) => itemOf(held) !== draft);
-      this.settled(draft);
+      this.recordedItems.add(draft);
       this.namedItems.add(item);
       if (this.namedItems.size > RECORDED_MOST) this.namedItems.delete(this.namedItems.values().next().value as string);
       if (ended || this.recordedItems.has(item)) {
@@ -838,28 +838,22 @@ export class Conversation {
     const claims = orphansOf(this.aheadEvents, events, (item) => this.recordedItems.has(item), (item) => this.namedItems.has(item));
     for (const claim of claims) {
       const key = `${claim.turn}/${claim.draft}`;
-      this.settled(key);
+      this.recordedItems.add(key);
       this.aheadEvents = this.aheadEvents.filter((event) => itemOf(event) !== key);
       this.live.claimed(claim.turn, claim.draft, claim.record, true);
     }
     return claims.length;
   }
 
-  /** The timeline recorded how `event`'s item ended: what was shown of it
-   *  ahead of the record goes, the record standing for it. */
-  private recorded(event: SessionEvent): void {
-    if (event.event !== "finished") return;
-    this.settled(`${event.turn}/${event.item.id}`);
-    if (event.item.draft) this.settled(`${event.turn}/${event.item.draft}`);
-  }
-
-  /** What comes of `item`, by turn and id, as it happens from now on is
-   *  late, and not shown. */
-  private settled(item: string): void {
-    this.recordedItems.add(item);
-    if (this.recordedItems.size > RECORDED_MOST) {
-      for (const old of [...this.recordedItems].slice(0, this.recordedItems.size - RECORDED_MOST)) this.recordedItems.delete(old);
-    }
+  /** An earlier page can contain the final record for a live item that
+   * was only visible as a draft when the tail arrived. Retire just that
+   * overlay, without rereading the page or treating equal text as one item. */
+  private claimEarlier(events: readonly SessionEvent[]): void {
+    for (const event of events) this.recordedItems.record(event, true);
+    if (!this.aheadEvents.some((event) => this.recordedItems.has(itemOf(event) ?? ""))) return;
+    this.aheadEvents = this.aheadEvents.filter((event) => !this.recordedItems.has(itemOf(event) ?? ""));
+    const tail = this.spans.get(this.tail);
+    if (tail) this.refold(this.tail, { events: this.shown(tail), keys: tail.keys });
   }
 
   /** A request that waits for the user, or the end of one, as it happens. */
@@ -1237,6 +1231,7 @@ export class Conversation {
       // The page was read as the timeline stood when it was asked for:
       // records that came since stand over what it brought.
       if (since.length) this.take(since, true);
+      this.claimEarlier(fresh.events);
       // Read where the reader stood in the gap, it begins where the view
       // does: what is above it is as tall as it was drawn, what is below it
       // as tall as the rest of the gap was. Read from an end, only what it
@@ -1497,7 +1492,7 @@ export class Conversation {
           if (words?.repeated(block)) continue;
           if (block.kind === "activity-group" && ((within && at === 0) || (cut && at === own.length - 1))) {
             blocks.push({ ...block, partialBefore: within && at === 0, partialAfter: cut && at === own.length - 1 });
-          } else blocks.push(block);
+          } else appendBlock(blocks, block);
         }
         earlier = part;
       }
@@ -1518,7 +1513,7 @@ export class Conversation {
         const count = Math.max(0, part.turnsBefore - turns);
         blocks.push({ kind: "gap", key, stamp: count * 2 + (loading ? 1 : 0), start: end, end: part.start, turns: count, first: end === 0, loading });
       }
-      for (const block of part.fold.blocks()) blocks.push(block);
+      for (const block of part.fold.blocks()) appendBlock(blocks, block);
       end = part.end;
       turns = part.turnsBefore + part.turns;
     }
@@ -1962,8 +1957,8 @@ export class Conversation {
   heardMark(): number {
     return this.live.heardMark();
   }
-  heardAlready(text: string, mark: number | null): boolean {
-    return this.live.heardAlready(text, mark);
+  heardAlready(text: string, mark: number | null, attached: ShownAttachment[] = []): boolean {
+    return this.live.heardAlready(text, mark, attached);
   }
   openingStatus(why: string, opening?: import("./opening").Opening): void {
     this.live.openingStatus(why, opening);
@@ -1991,6 +1986,16 @@ export class Conversation {
     this.live.event(event);
     this.tail.end += 1;
   }
+}
+
+// An error may be reported both live and in the turn's final status.
+// Keep both records, but show the specific reason once, even across pages.
+function appendBlock(blocks: Block[], block: Block): void {
+  if (block.kind === "ended" && block.end.how === "failed" && block.end.reason) {
+    const last = blocks.at(-1);
+    if (last?.kind === "health" && last.failedTurn === block.turn && last.health.text === block.end.reason) blocks.pop();
+  }
+  blocks.push(block);
 }
 
 /** Marks the latest stretch of the turn under way as going on: what follows

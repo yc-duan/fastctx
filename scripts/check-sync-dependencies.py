@@ -24,12 +24,14 @@ STORAGE_USERS = {
 CONTENT_USERS = {"fastctx-hub", "fastctx-node", "fastctx-client", "fastctx-bench", "fastctx-timeline-core"}
 # Who may open SQLite itself, past the storage layer: none other may make a
 # connection of its own to any database, an asset library's among them.
-RUSQLITE_USERS = {"fastctx-storage", "fastctx-gui"}
+RUSQLITE_USERS = {"fastctx-storage", "fastctx-panel"}
 # The modules of storage users that open a raw SQLite connection of their own
 # through the storage layer's re-export, each for a file that is not an asset
 # library: a module added here is a decision, made here (S11). Drills and
 # tests open what they like.
 RAW_OPENERS = {
+    # A temporary, per-search index of match counts, never the node database.
+    "crates/fastctx-panel/src/replica_search_index.rs",
     "crates/fastctx-hub/src/assets/keys.rs",
     "crates/fastctx-hub/src/moving/snapshot.rs",
     "crates/fastctx-hub/src/store/reading.rs",
@@ -89,7 +91,7 @@ def check_raw_openers():
     for path in sorted((ROOT / "crates").rglob("*.rs")):
         relative = path.relative_to(ROOT).as_posix()
         package = relative.split("/")[1]
-        if package in RUSQLITE_USERS or "target" in path.parts or exempt(relative):
+        if package == "fastctx-storage" or "target" in path.parts or exempt(relative):
             continue
         if RAW_OPENING.search(masked(path.read_text(encoding="utf-8"))) and relative not in RAW_OPENERS:
             raise ValueError(f"unregistered raw SQLite connection: {relative}")

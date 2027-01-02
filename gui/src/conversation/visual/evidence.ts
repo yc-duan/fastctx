@@ -23,6 +23,7 @@ export function recorded(event: SessionEvent, object: string): SessionEvent {
   return { ...event, item };
 }
 
+export const recordedImages = (tool: Recorded): number => tool[snapshot]?.count ?? 0;
 export const recordOf = (tool: Recorded): string | undefined => tool[snapshot]?.object;
 
 export function fromEvent(call: Call, owner: Address | undefined, image: number): AttachmentSource | null {

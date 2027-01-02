@@ -158,6 +158,7 @@ pub(super) async fn register(
     shared: bool,
     previous: Option<MachineName>,
     birth: Birth,
+    file_parent: Option<ResidentId>,
 ) -> Result<Conversation, String> {
     let born_at = birth.at;
     let name = resident.to_string();
@@ -172,7 +173,7 @@ pub(super) async fn register(
         let expected = record.as_ref().map(|record| record.metadata.version);
         // Mapping the canonical identity changes nothing a catalog shows.
         let mut quiet = false;
-        let conversation = if let Some(record) = record {
+        let mut conversation = if let Some(record) = record {
             if record.metadata.deleted {
                 return Err("this conversation was deleted".into());
             }
@@ -193,7 +194,7 @@ pub(super) async fn register(
                     _ => false,
                 };
                 let as_born = birth.keep(hub, directory, &born_on, &mut kept)?;
-                if !mapped && !as_born {
+                if !(mapped || as_born || file_parent.is_some() && kept.arrival.is_none()) {
                     return Ok(kept);
                 }
                 quiet = true;
@@ -236,11 +237,17 @@ pub(super) async fn register(
                 identity: device
                     .zip(born_at)
                     .map(|(device, born_at)| Box::new(identity(&store.hub.id, &device, &resident, born_at))),
+                arrival: None,
                 birth: Default::default(),
             };
             birth.keep(hub, &store.book.directory, &source, &mut conversation)?;
             conversation
         };
+        if conversation.arrival.is_none()
+            && let Some(parent) = &file_parent
+        {
+            conversation.arrival = Some(from_parent(hub, &hub.store(), account, opened, from, &resident, parent)?);
+        }
         let request = RecordRequest::Write {
             kind: fastctx_types::owned_records::KIND.into(),
             key: name.clone(),
@@ -310,6 +317,7 @@ mod tests {
             born_seal: None,
             previous: Vec::new(),
             identity: None,
+            arrival: None,
             birth: Default::default(),
         }
     }

@@ -18,7 +18,7 @@ pub(crate) async fn stop(
 ) -> Result<Reply, Failure> {
     let acting = crate::around::acting_of(node, &Caller::Resident(parent.clone()));
     let machine = match machine {
-        Some(machine) => machine,
+        Some(machine) => crate::relocation::destination(node, &acting, &id, &machine).await?,
         None if node.residents.knows(&id) => node.machine().into(),
         None => super::find_for(node, &acting, &id).await?,
     };
@@ -46,7 +46,7 @@ pub(crate) async fn stop(
         return Err(Failure::refused(fastctx_types::collab_prompt::NOT_YOUR_COLLEAGUE));
     };
     let same_machine = parent.machine == asked_by.machine
-        || (node.is_me(&parent.machine) && node.is_me(&asked_by.machine))
+        || (crate::relocation::here(node, &parent) && crate::relocation::here(node, &asked_by))
         || node.links().iter().any(|link| link.view().same(&parent.machine, &asked_by.machine));
     if parent.resident != asked_by.resident || !same_machine {
         return Err(Failure::refused(fastctx_types::collab_prompt::NOT_YOUR_COLLEAGUE));

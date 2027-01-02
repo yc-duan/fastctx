@@ -31,6 +31,21 @@ async fn run_command(command: super::Command, args: Vec<OsString>) -> Result<Str
     .map_err(Failure::new)
 }
 
+/// Once the selected login has no live sessions, its daemon can still
+/// have the login directory open. Use Claude Code's own command for that
+/// login only. Older releases without a daemon still have to pass the
+/// independent offline open-file check.
+#[cfg(target_os = "linux")]
+pub(crate) async fn rest_login(node: &Arc<Node>, home: &Path) -> Result<(), Failure> {
+    let list = run(node, Some(home), vec!["agents".into(), "--json".into(), "--all".into()]).await?;
+    let agents: Vec<serde_json::Value> = serde_json::from_str(&list).map_err(|e| Failure::new(e.to_string()))?;
+    if agents.iter().any(|agent| !agent["pid"].is_null()) {
+        return Err(Failure::not_run("this Claude login has a live session outside the idle workbench"));
+    }
+    let _ = run(node, Some(home), vec!["daemon".into(), "stop".into()]).await;
+    Ok(())
+}
+
 /// Only supervisor records have a background management ID. The same CLI
 /// also lists interactive sessions and unmanaged background processes.
 pub async fn background_session(

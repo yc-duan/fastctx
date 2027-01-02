@@ -3,7 +3,6 @@
 
 use fastctx_platform::sync::Mutex;
 use serde::Serialize;
-use std::sync::atomic::AtomicU64;
 use tauri::{Emitter as _, Manager as _};
 
 #[derive(Clone, Serialize)]
@@ -124,19 +123,7 @@ pub fn open(app: tauri::AppHandle) {
         match result {
             Ok(connection) => {
                 let mode = connection.mode();
-                app.manage(crate::Shell {
-                    connection,
-                    watches: Default::default(),
-                    transcripts: Default::default(),
-                    watched: Default::default(),
-                    readers: Default::default(),
-                    deliveries: Default::default(),
-                    composer_inputs: Default::default(),
-                    next: AtomicU64::new(0),
-                    page: AtomicU64::new(0),
-                    line_requests: Default::default(),
-                    held_reads: Default::default(),
-                });
+                app.manage(crate::Shell::new(connection));
                 {
                     let state = app.state::<Startup>();
                     let mut status = state.0.lock();

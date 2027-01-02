@@ -19,6 +19,10 @@ pub struct Conversation {
     /// Previous runtime addresses remain aliases after a manual conversation move.
     #[serde(default)]
     pub previous: Vec<MachineName>,
+    /// The current receiver's device and the operation identifying its
+    /// private login. This carries no permission to act for the opener.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<Box<Arrival>>,
     /// The canonical conversation, mapped once by the hub from the birth facts
     /// its host reported. Absent for a conversation registered without them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -29,6 +33,28 @@ pub struct Conversation {
     /// becoming found. Written among the conversation's own fields.
     #[serde(flatten)]
     pub birth: Box<Birth>,
+}
+
+/// Verified location of a workbench transfer. Most conversations never
+/// move and need no storage for these coordinates.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Arrival {
+    pub device: String,
+    pub operation: String,
+    /// A new local fork can inherit an arrival's file routes, but never
+    /// its address history or a grant to act for another account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_parent: Option<ResidentId>,
+    /// Former holders of originals pinned by this surviving fork.
+    /// These are attachment routes, never room aliases.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inherited: Vec<Address>,
+}
+
+impl Conversation {
+    pub fn inherited(&self) -> &[Address] {
+        self.arrival.as_ref().map_or(&[], |arrival| arrival.inherited.as_slice())
+    }
 }
 
 /// What a conversation was born as, for its account (`Conversation::birth`).
@@ -81,6 +107,9 @@ pub enum Request {
         born_under: Option<crate::access::GrantId>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         colleague: bool,
+        /// A same-account fork still using files of an earlier handoff.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file_parent: Option<ResidentId>,
     },
     Delete {
         resident: ResidentId,

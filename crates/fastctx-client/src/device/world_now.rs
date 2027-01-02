@@ -81,7 +81,7 @@ impl Device {
     pub(crate) async fn world_now_known(self: &Arc<Self>, known: &[String]) -> Result<WorldNow, Error> {
         let here = self.here();
         let towns = self.towns_listed();
-        let who = WorldWho {
+        let mut who = WorldWho {
             machine: here.clone(),
             scope: WhoScope::World { towns: towns.clone() },
             you: None,
@@ -90,6 +90,7 @@ impl Device {
             others: Vec::new(),
             involved: Vec::new(),
         };
+        who.join_assignments();
         let accounts = match Box::pin(self.call(Call::Accounts)).await? {
             (Reply::Accounts(accounts), _) => accounts,
             _ => return Err(failed("the device answered something other than its accounts")),

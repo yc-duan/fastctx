@@ -826,6 +826,7 @@ mod tests {
             born_seal: None,
             previous: Vec::new(),
             identity: None,
+            arrival: None,
             birth: Default::default(),
         };
         conversation.birth.generation = Some(OPENED.parse().expect("a time"));

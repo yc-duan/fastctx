@@ -5,7 +5,7 @@ use fastctx_types::composer::{Request, Updated, sync};
 
 #[fastctx_gui_command::command]
 pub async fn composer_sync_text(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     resident_id: String,
     machine_name: Option<String>,
     input: sync::Input,

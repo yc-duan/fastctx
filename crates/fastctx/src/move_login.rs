@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use clap::Args;
 
 #[cfg(target_os = "linux")]
-mod occupants;
+pub(crate) mod occupants;
 #[cfg(target_os = "linux")]
 mod tree;
 
@@ -181,6 +181,9 @@ pub(crate) mod linux {
 
     pub fn run(args: MoveLoginArgs) -> anyhow::Result<()> {
         let here = Here::find()?;
+        if !args.status && here.world.path().join("login-transfer.pending").try_exists()? {
+            bail!("a cross-machine login transfer is unfinished; run fastctx migrate-login status");
+        }
         if let Some(meant) = &args.machine {
             let file = fs::read(here.world.machine_file()).context("reading this machine's name in the World")?;
             let name = serde_json::from_slice::<serde_json::Value>(&file)

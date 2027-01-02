@@ -36,7 +36,13 @@ impl Proof {
     }
 }
 
-pub(super) fn write(source: &Connection, directory: &Path, conversation: &str, machine: &str) -> Result<Manifest> {
+pub(super) fn write(
+    source: &Connection,
+    directory: &Path,
+    conversation: &str,
+    machine: &str,
+    limit: Option<u64>,
+) -> Result<Manifest> {
     let snapshot = source.unchecked_transaction()?;
     let tables = schema::tables(&snapshot)?;
     let temporary = tempfile::Builder::new()
@@ -45,6 +51,19 @@ pub(super) fn write(source: &Connection, directory: &Path, conversation: &str, m
         .tempfile_in(directory)
         .map_err(|error| Error::new(error.to_string()))?;
     let output = Connection::open(temporary.path())?;
+    if let Some(bytes) = limit {
+        // Only the newly created export, never the source or an imported
+        // database, is subject to the maintenance operation's disk budget.
+        let size: u32 = output.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        let pages = (bytes / u64::from(size)).min(u64::from(u32::MAX - 1));
+        if pages == 0 {
+            return Err(Error::new("insufficient space for the conversation export"));
+        }
+        let ceiling: u32 = output.query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get(0))?;
+        if u64::from(ceiling) > pages {
+            return Err(Error::new("the conversation export could not enforce the disk reserve"));
+        }
+    }
     output.execute_batch(
         "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;
         CREATE TABLE transfer_manifest (body BLOB NOT NULL);",

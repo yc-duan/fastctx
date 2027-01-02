@@ -2,6 +2,7 @@
 //! when to fetch the Markdown. The hub serves these while the host is offline.
 
 use crate::Shell;
+use crate::port::ipc::Channel;
 use fastctx_types::{
     AccountName, HubName, ResidentId,
     account_records::Metadata,
@@ -9,7 +10,6 @@ use fastctx_types::{
 };
 use serde::Serialize;
 use std::sync::atomic::Ordering;
-use tauri::ipc::Channel;
 
 type Selection = (Option<HubName>, Option<AccountName>, ResidentId);
 fn named(hub: Option<String>, account: Option<String>, owner: String) -> Result<Selection, String> {
@@ -28,7 +28,7 @@ fn machine_named(machine: Option<String>) -> Result<Option<fastctx_types::Machin
 
 #[fastctx_gui_command::command]
 pub(crate) async fn plan_read(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     owner: String,
@@ -40,7 +40,7 @@ pub(crate) async fn plan_read(
 
 #[fastctx_gui_command::command]
 pub(crate) async fn plan_write(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     owner: String,
@@ -65,7 +65,7 @@ pub enum Piece {
 
 #[fastctx_gui_command::command]
 pub(crate) async fn plan_watch(
-    shell: tauri::State<'_, Shell>,
+    shell: crate::port::State<'_, Shell>,
     hub: Option<String>,
     account: Option<String>,
     owner: String,

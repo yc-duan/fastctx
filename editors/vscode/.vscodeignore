@@ -1,0 +1,14 @@
+**/*
+!package.json
+!package.nls*.json
+!README.md
+!CHANGELOG.md
+!LICENSE.txt
+!NOTICE
+!THIRD_PARTY_FRONTEND.md
+!media/icon.png
+!media/orbit.svg
+!media/orbit-light.svg
+!out/**
+!native/**
+!THIRD_PARTY_NATIVE.md

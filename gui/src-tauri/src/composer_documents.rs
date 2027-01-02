@@ -1,11 +1,11 @@
 //! Native document frames are never coalesced: losing one requires a fresh
 //! state-vector exchange. The WebView retains the replica and exact outbox.
+use crate::port::ipc::Channel;
 use fastctx_client::composer::documents::{Documents, Input};
 use fastctx_platform::sync::Mutex;
 use fastctx_types::{composer::sync, ipc::FailureCode};
 use serde::Serialize;
 use std::{collections::HashMap, sync::Arc, sync::atomic::Ordering};
-use tauri::ipc::Channel;
 
 #[derive(Default, Clone)]
 pub(crate) struct Inputs(Arc<Mutex<HashMap<u64, Input>>>);
@@ -34,7 +34,7 @@ fn unsupported(error: &fastctx_client::Error) -> bool {
 }
 #[fastctx_gui_command::command]
 pub async fn composer_watch_documents(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     resident_id: String,
     machine_name: Option<String>,
     subscription: sync::Subscription,
@@ -182,7 +182,7 @@ pub async fn composer_watch_documents(
 }
 #[fastctx_gui_command::command]
 pub async fn composer_document_input(
-    shell: tauri::State<'_, crate::Shell>,
+    shell: crate::port::State<'_, crate::Shell>,
     id: u64,
     input: sync::Input,
 ) -> Result<(), crate::NotSaid> {

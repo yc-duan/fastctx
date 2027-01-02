@@ -1,0 +1,9 @@
+node_modules/
+out/
+*.vsix
+media/icon.png
+LICENSE.txt
+NOTICE
+THIRD_PARTY_FRONTEND.md
+native/
+THIRD_PARTY_NATIVE.md

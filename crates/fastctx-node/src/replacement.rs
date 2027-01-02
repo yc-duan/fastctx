@@ -47,7 +47,7 @@ pub async fn prepare(root: &Path, digest: &str) -> anyhow::Result<()> {
         let plan = store::read(&root)?.context("replacement has no plan")?;
         ensure!(plan.candidate.build == build, "replacement plan changed before publication");
         store::install_plan(&root, &plan)?;
-        let child = store::launch(
+        let child = store::launch_scoped(
             &root,
             &store::installed(&root),
             &[
@@ -59,6 +59,7 @@ pub async fn prepare(root: &Path, digest: &str) -> anyhow::Result<()> {
                 "--prepared-by".into(),
                 serde_json::to_string(&identity)?.into(),
             ],
+            plan.window,
         )?
         .identity
         .context("stable replacement exited during launch")?;

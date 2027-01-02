@@ -117,9 +117,20 @@ pub(crate) async fn fire(node: &Arc<Node>, store: &Arc<Store>, timer: &Timer) ->
         Vec::new()
     };
     let quiet = driver::quiet(node, id).await?;
-    if matches!(work.task, Task::Retry { .. }) {
+    if let Task::Retry { stopped } = &work.task {
         if !quiet {
             return Err(Failure::new("goal retry waits for queued conversation input"));
+        }
+        // A previous version may have scheduled this before the upgrade.
+        // Already accepted input was reconciled above.
+        if policy::oversized_output(&goal, stopped) {
+            if node.residents.now(id).is_some_and(|n| n.last_turn != work.turn) {
+                super::schedule(node, id.clone());
+                return Err(Failure::new("goal retry waits for the latest turn"));
+            }
+            commit(node, &view, policy::output_blocked(goal)).await?;
+            store.complete(&timer).await.map_err(failure)?;
+            return Ok(());
         }
         let exhausted = goal.runtime.retry.as_ref().is_some_and(|retry| retry.online_ms >= policy::FAILURE_LIMIT_MS);
         if restarted || exhausted {

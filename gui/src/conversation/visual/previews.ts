@@ -8,7 +8,7 @@ const SPACE = 10 * 1024 * 1024;
 /** A single tool print is at most 304 CSS pixels wide. Use a small set of
  *  sizes shared with the native cache, rather than one per window width. */
 export function previewSide(picture: Picture): number {
-  if (!picture.attachment || !("tool_image" in picture.attachment)) return 520;
+  if (picture.generatedWidth !== undefined || !picture.attachment || !("tool_image" in picture.attachment)) return 520;
   return devicePixelRatio <= 1 ? 320 : devicePixelRatio <= 1.5 ? 448 : 520;
 }
 

@@ -32,6 +32,8 @@ export interface WorldIndex {
   hubs: Map<string, HubIndex>;
   who: Map<string, MachineWho>;
   residents: Map<string, ResidentNow>;
+  /** Separate from the enumerable current rows; null is ambiguous. */
+  former: Map<string, ResidentNow | null>;
   presence: Map<string, MachinePresence>;
   /** The first computer by the name it goes by now, on any hub, in the
    *  hubs' order. */
@@ -55,6 +57,11 @@ export function indexOf(world: WorldNow): WorldIndex {
 
 /** `machine` and `account` as one key of `HubIndex.shares` and `acting`. */
 export const pair = (machine: string, account: string): string => `${machine}\n${account}`;
+
+export function listedResident(world: WorldNow, key: string): ResidentNow | null {
+  const { residents, former } = indexOf(world);
+  return residents.get(key) ?? former.get(key) ?? null;
+}
 
 function indexMade(world: WorldNow): WorldIndex {
   const hubs = new Map<string, HubIndex>();
@@ -94,9 +101,24 @@ function indexMade(world: WorldNow): WorldIndex {
   }
   const who = new Map<string, MachineWho>();
   const residents = new Map<string, ResidentNow>();
+  const former = new Map<string, ResidentNow | null>();
+  const remember = (key: string, row: ResidentNow) => {
+    if (former.get(key) !== row) former.set(key, former.has(key) ? null : row);
+  };
   for (const machine of world.who.machines) {
     who.set(machine.kind === "answered" ? machine.reply.machine : machine.machine, machine);
-    if (machine.kind === "answered") for (const resident of machine.reply.residents) residents.set(pair(resident.about.machine, resident.about.id), resident);
+    if (machine.kind !== "answered") continue;
+    for (const row of machine.reply.residents) {
+      residents.set(pair(row.about.machine, row.about.id), row);
+      const prior = row.former_hosts;
+      if (!prior || row.source && row.source.hub !== prior.hub) continue;
+      const hub = hubs.get(prior.hub);
+      if (!hub) continue;
+      for (const name of prior.names) {
+        remember(pair(name, row.about.id), row);
+        remember(pair(name + "." + hub.hub.name, row.about.id), row);
+      }
+    }
   }
-  return { hubs, computer, managed, grouped, who, residents, presence: new Map((world.machine_presence ?? []).map((one) => [one.machine, one])) };
+  return { hubs, computer, managed, grouped, who, residents, former, presence: new Map((world.machine_presence ?? []).map((one) => [one.machine, one])) };
 }

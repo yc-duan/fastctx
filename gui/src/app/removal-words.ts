@@ -288,3 +288,20 @@ export const enRemoval: RemovalWords = {
   finishFailed: "The package uninstaller did not start. Retry will only start that last step.",
   finishing: "Closing…",
 };
+
+export function forEditor(english: boolean): RemovalWords {
+  const base = english ? enRemoval : zhRemoval;
+  return {
+    ...base,
+    open: english ? "Uninstall local Fastctx" : "卸载本机 Fastctx",
+    title: english ? "Uninstall local Fastctx" : "卸载本机 Fastctx",
+    keepWhat: english ? "Keep data for later use" : "保留登录、记录和机器身份",
+    keepMore: english ? "Stop the shared node, remove services and disconnect local agents. VS Code and the extension stay installed." :
+      "停止本机共用的节点，移除服务和智能体接入。保留 VS Code 和扩展。",
+    finish: english ? "Manage extension" : "管理扩展",
+    finishWhat: english ? "Fastctx is paused. Use VS Code to remove the extension or reconnect to restore it." :
+      "Fastctx 已暂停。可在 VS Code 中移除扩展，也可通过重新连接恢复使用。",
+    finishing: english ? "Opening extensions…" : "正在打开扩展页…",
+    finishFailed: english ? "Open Extensions and search for Fastctx." : "请在 VS Code 扩展页搜索 Fastctx。",
+  };
+}

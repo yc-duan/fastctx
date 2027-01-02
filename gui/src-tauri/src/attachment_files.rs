@@ -1,8 +1,8 @@
 //! Attachment-specific errors survive the IPC and Tauri boundaries.
 
+use crate::port::ipc::Channel;
 use fastctx_types::attachments::{AttachmentFile, AttachmentSource};
 use serde::Serialize;
-use tauri::ipc::Channel;
 
 use crate::held_reads::{ReadProgress, tell};
 

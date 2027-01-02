@@ -316,7 +316,11 @@ async fn prepare_sent(
     } else {
         let origin = original.as_deref().map(|key| Box::new(Origin { sender: from.clone(), original: key.clone() }));
         let call = RemoteCall::ReserveAttachment { target, file: file.clone(), operation, composer, origin };
-        match node.call(acting, machine, Purpose::Agents, call).await.map_err(broke)?? {
+        match node
+            .call(acting, machine, Purpose::Agents, call)
+            .await
+            .map_err(fastctx_net::storage::upload_failure)??
+        {
             RemoteReply::Uploaded(attachment)
                 if node.is_me(&attachment.owner.machine)
                     && attachment.original == original
@@ -462,7 +466,11 @@ async fn commit_receipt(
     }
     let sender = attachment.original.as_ref().map(|_| from.clone());
     let call = RemoteCall::CommitAttachment { attachment: attachment.clone(), preview, sender };
-    match node.call(&prepared.acting, home, Purpose::Agents, call).await.map_err(broke)?? {
+    match node
+        .call(&prepared.acting, home, Purpose::Agents, call)
+        .await
+        .map_err(fastctx_net::storage::upload_failure)??
+    {
         RemoteReply::Uploaded(attachment) => Ok(Uploaded { attachment, composer: None }),
         RemoteReply::ComposerUploaded(result) => {
             Ok(Uploaded { attachment: result.attachment, composer: Some(result.updated) })
@@ -615,28 +623,8 @@ pub(super) async fn receive(
     if prepared.arriving.is_none() {
         return complete_sent(node, from, prepared, scope.as_ref()).await;
     }
-    let transferred = async {
-        let mut arriving = prepared.arriving.take().expect("unfinished");
-        if resumes {
-            stream.say(&UploadStart { from: arriving.received }).await.map_err(broke)?;
-        }
-        let skip = Skipping(if resumes { 0 } else { arriving.received });
-        let wanted = if resumes { file.size - arriving.received } else { file.size };
-        let ((back, _), taken) = stream
-            .take_writing(wanted, (arriving, skip), |(arriving, skip), bytes| {
-                arriving.write(skip.past(bytes)).map_err(|e| e.message)
-            })
-            .await
-            .map_err(broke)?;
-        arriving = back;
-        taken.map_err(broke)?;
-        let end: String = stream.hear_step("uploaded").await.map_err(broke)?;
-        if end != "uploaded" {
-            return Err(failure("the uploader did not end the file"));
-        }
-        Ok(arriving)
-    }
-    .await;
+    let arriving = prepared.arriving.take().expect("unfinished");
+    let transferred = arriving.receive(&mut stream, resumes).await;
     match transferred {
         Ok(arriving) => prepared.arriving = Some(arriving),
         Err(error) => {

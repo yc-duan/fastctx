@@ -116,7 +116,6 @@
 }
 @media (hover: hover) {
   .visual-pages button:enabled:hover, .visual-link:hover, .pv-message button:hover { background: var(--fill); color: var(--text-strong); }
-  .visual-shot:enabled:hover .visual-mat { outline-color: var(--accent); }
   .visual-shot:enabled:hover .visual-caption { color: var(--text-strong); }
 }
 @media (pointer: coarse) {

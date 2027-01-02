@@ -12,6 +12,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from editor_package import verify_npm, verify_set as verify_editor
 from npm_release import publication_tag
 from package import VERSION
 
@@ -128,7 +129,7 @@ def main(destination):
         raise ValueError('Expected a successful full release build in this repository')
     jobs = api(route + '/jobs?filter=latest&per_page=100')
     success = {job['name'] for job in jobs['jobs'] if job['conclusion'] == 'success'}
-    if not {'sync-architecture', 'notices', 'sign-kernels', 'manifest'} <= success:
+    if not {'sync-architecture', 'notices', 'sign-kernels', 'manifest', 'vscode'} <= success:
         raise ValueError('The source run did not complete the full build')
     opt_in = verify_inputs(source, os.environ['GITHUB_SHA'])
     print('Verified build inputs against', run['html_url'], source, flush=True)
@@ -148,8 +149,10 @@ def main(destination):
     manifest = json.loads((release / 'latest.json').read_bytes())
     if manifest['version'] != VERSION or not (release / 'SHA256SUMS').is_file():
         raise ValueError('Release files do not match the selected version')
+    results = verify_editor(release)
     if opt_in:
         prepare_npm(destination)
+    verify_npm(results, destination / 'npm-packages')
 
 
 if __name__ == '__main__':

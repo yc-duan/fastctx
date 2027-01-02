@@ -5,6 +5,7 @@
 // window behind the page and its bars (`system-bars.ts`).
 
 import { paintBars } from "./system-bars";
+import { inEditor } from "./world/editor";
 
 export type Theme = "warm-black" | "ink-black" | "warm-white";
 
@@ -39,7 +40,8 @@ export function chosenTheme(): Theme | null {
 const light = matchMedia("(prefers-color-scheme: light)");
 
 export function currentTheme(): Theme {
-  return chosenTheme() ?? (light.matches ? "warm-white" : "warm-black");
+  const host = document.documentElement.dataset.editorTheme as Theme;
+  return chosenTheme() ?? (inEditor() && themes.includes(host) ? host : light.matches ? "warm-white" : "warm-black");
 }
 
 let changed: () => void = () => {};
@@ -58,6 +60,7 @@ export function applyTheme(onChange: () => void): void {
   document.documentElement.dataset.theme = currentTheme();
   paintBars(currentTheme(), chosenTheme() !== null);
   light.addEventListener("change", apply);
+  if (inEditor()) window.addEventListener("fastctx-preferences", apply);
 }
 
 export function chooseTheme(theme: Theme | null): void {
@@ -67,6 +70,7 @@ export function chooseTheme(theme: Theme | null): void {
     history.replaceState(history.state, "", page);
   }
   store("theme", theme);
+  if (inEditor()) window.dispatchEvent(new CustomEvent("fastctx-choose", { detail: { key: "theme", value: theme ?? "auto" } }));
   apply();
 }
 

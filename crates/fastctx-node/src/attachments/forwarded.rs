@@ -89,7 +89,7 @@ fn mapping(node: &Node, attachment: &Attachment) -> PathBuf {
 }
 
 pub(crate) fn original(node: &Node, wanted: &Attachment) -> Result<Option<(Attachment, Acting)>, Failure> {
-    if !node.is_me(&wanted.owner.machine) {
+    if !crate::relocation::attachments::held(node, &wanted.owner) {
         return Ok(None);
     }
     let Some(kept) = references::optional::<Forwarded>(&mapping(node, wanted))? else { return Ok(None) };
@@ -182,16 +182,7 @@ async fn forward(
     let mut offered = expected.clone();
     offered.town = node.town_across(&link, expected.town.as_ref())?;
     let size = offered.file.size;
-    let error = Arc::new(Mutex::new(None));
-    let stream_error = error.clone();
-    let feed: Feed = Box::new(move |stream| {
-        Box::pin(async move {
-            if let Err(why) = input.transfer(stream, size).await {
-                *stream_error.lock() = Some(why);
-            }
-            Ok(())
-        })
-    });
+    let feed: Feed = Box::new(move |stream| Box::pin(input.transfer(stream, size)));
     let result = link
         .call_with_stream(
             &target_machine.name,
@@ -211,9 +202,7 @@ async fn forward(
         }
         Ok(Ok(_)) => return Err(failure("the destination returned an invalid file receipt")),
         Ok(Err(error)) => return Err(error),
-        Err(why) => {
-            return Err(broke(format!("{why}; {}", error.lock().as_deref().unwrap_or(""))));
-        }
+        Err(why) => return Err(fastctx_net::storage::upload_failure(why)),
     };
     destinations::validate_original(node, &acting, &original)?;
     // The old sender requires its upload target as owner. Resolve this alias

@@ -13,6 +13,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { inShell } from "./bridge";
+import { inEditor } from "./editor";
 import { listen } from "@tauri-apps/api/event";
 
 export interface TitlebarState {
@@ -29,7 +30,7 @@ export type FrameSystem = "windows" | "macos" | "linux";
 /** The desktop system the shell runs on, as its webview says; none in a
  *  plain browser or on a phone. */
 export function shellSystem(): FrameSystem | null {
-  if (!inShell()) return null;
+  if (inEditor() || !inShell()) return null;
   const agent = navigator.userAgent;
   if (agent.includes("Windows")) return "windows";
   if (agent.includes("Macintosh") || agent.includes("Mac OS X")) return "macos";

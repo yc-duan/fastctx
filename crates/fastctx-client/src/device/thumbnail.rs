@@ -12,8 +12,17 @@ impl super::Device {
         attachment: AttachmentSource,
         max: u32,
     ) -> Result<Thumbnail, Error> {
-        let machine = attachment.thumbnail_owner().machine.clone();
-        let session = self.reaching(&machine.clone().into())?;
+        let (session, machine, only) = if let AttachmentSource::Upload(file) = &attachment
+            && let Some(origin) = &file.original
+        {
+            let session = self
+                .session(&origin.account.hub)
+                .ok_or_else(|| super::failed("the file's network is not available"))?;
+            (session, file.owner.machine.clone(), Some(&origin.account.account))
+        } else {
+            let at = self.receipt_holder(attachment.thumbnail_owner()).await?;
+            (self.reaching(&at)?, at.name, None)
+        };
         session.account_for(&machine, Purpose::Agents)?;
         let accounts = {
             let view = session.link.view();
@@ -21,7 +30,10 @@ impl super::Device {
             view.me()
                 .into_iter()
                 .flat_map(|member| &member.logins)
-                .filter(|account| view.admits(&me, account, &machine, Purpose::Agents).is_ok())
+                .filter(|account| {
+                    only.is_none_or(|one| one == *account)
+                        && view.admits(&me, account, &machine, Purpose::Agents).is_ok()
+                })
                 .cloned()
                 .collect::<Vec<_>>()
         };

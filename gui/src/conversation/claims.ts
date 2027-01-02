@@ -19,6 +19,31 @@ export function itemOf(event: SessionEvent): string | null {
   }
 }
 
+/** Live snapshots may overlap an earlier page of the same running turn.
+ * Backfilling distant history must not evict the tail's acknowledgements. */
+export class RecordedItems {
+  private readonly latest = new Set<string>();
+  private readonly earlier = new Set<string>();
+
+  constructor(private readonly limit: number) {}
+
+  has(id: string): boolean {
+    return this.latest.has(id) || this.earlier.has(id);
+  }
+
+  add(id: string, earlier = false): void {
+    const seen = earlier ? this.earlier : this.latest;
+    seen.add(id);
+    if (seen.size > this.limit) seen.delete(seen.values().next().value!);
+  }
+
+  record(event: SessionEvent, earlier = false): void {
+    if (event.event !== "finished") return;
+    this.add(`${event.turn}/${event.item.id}`, earlier);
+    if (event.item.draft) this.add(`${event.turn}/${event.item.draft}`, earlier);
+  }
+}
+
 /** Whether `id` names a draft of `turn`, as Claude's plugin names what it
  *  streams (`[turn, step, block, kind]`), not as a record names an item. */
 export function draftOf(turn: string, id: string): boolean {

@@ -191,7 +191,7 @@ export type Entry = {
   | { kind: "activity"; key: string; item: string; turn: string; text: string }
   | { kind: "sound"; key: string; turn: string | null; result: Sound }
   | { kind: "ended"; key: string; turn: string; end: TurnEnd }
-  | { kind: "health"; key: string; health: Health }
+  | { kind: "health"; key: string; health: Health; failedTurn?: string }
   | { kind: "uncertain"; key: string; why: string; opening?: import("./opening").Opening }
   /** This conversation was forked from another one: from where in it, and
    *  the last words between the user and the agent it carries on from,
@@ -457,15 +457,17 @@ export class Fold {
     }
   }
 
-  /** Where something that began at `when` stands among the entries: after
-   *  every one that began no later. One whose beginning is not known (words
-   *  being sent from here) is passed by nothing. */
+  /** Only a later host timestamp can move a live item earlier. An optimistic
+   *  send has no host time: look past it for evidence, but leave genuinely
+   *  new output after it. A refold restores the send by its neighbours. */
   private placeFor(when: number): number {
     let at = this.entries.length;
-    while (at > 0) {
-      const began = this.startByKey.get(this.entries[at - 1]!.key);
+    for (let cursor = at - 1; cursor >= 0; cursor--) {
+      const entry = this.entries[cursor]!;
+      if (entry.kind === "heard" && entry.sending) continue;
+      const began = this.startByKey.get(entry.key);
       if (began === undefined || began <= when) break;
-      at -= 1;
+      at = cursor;
     }
     return at;
   }
@@ -1099,7 +1101,7 @@ export class Fold {
         if (!this.byKey.has(`u:${event.delivery}`)) this.add({ kind: "uncertain", key: `u:${event.delivery}`, stamp: 0, at: 0, why: event.why });
         return;
       case "health":
-        this.health(event.health);
+        this.health(event.health, event.turn);
         return;
       case "changed": {
         const change = event.change;
@@ -1215,7 +1217,7 @@ export class Fold {
           return;
         }
         const health = changeHealth(change);
-        if (health) this.health(health);
+        if (health) this.health(health, event.turn);
         return;
       }
     }
@@ -1273,10 +1275,12 @@ export class Fold {
 
   /** Something of the session's own health, shown once however often the
    *  host repeats it in a row. */
-  private health(health: Health): void {
+  private health(health: Health, turn: string | null): void {
     const last = this.entries[this.entries.length - 1];
-    if (last?.kind === "health" && last.health.kind === health.kind && last.health.text === health.text) return;
-    this.add({ kind: "health", key: `x:${this.currentPlace}`, stamp: 0, at: 0, health });
+    const failedTurn = health.kind === "error" ? turn : null;
+    if (last?.kind === "health" && last.health.kind === health.kind && last.health.text === health.text
+        && (last.failedTurn ?? null) === failedTurn) return;
+    this.add({ kind: "health", key: `x:${this.currentPlace}`, stamp: 0, at: 0, health, ...(failedTurn ? { failedTurn } : {}) });
   }
 
   /** A turn that ended telling its last words, where no message of it after
@@ -1702,14 +1706,18 @@ export class Fold {
    *  queue, or, with no mark, as the newest words the user said. A bubble
    *  for them would show them twice. The words heard are taken for these
    *  ones, once. */
-  heardAlready(text: string, mark: number | null): boolean {
+  heardAlready(text: string, mark: number | null, attached: ShownAttachment[] = []): boolean {
     const said = text.trim();
     let key: string | undefined;
     if (mark === null) {
       const newest = [...this.entries].reverse().find((entry): entry is Heard => entry.kind === "heard" && entry.sending === undefined && entry.from?.kind === "user");
-      if (newest && newest.text.trim() === said && !newest.key.startsWith("s:")) key = newest.key;
+      if (newest && sameSend(newest, said, attached) && !newest.key.startsWith("s:")) key = newest.key;
     } else {
-      key = this.unclaimed.find((one) => one.seq > mark && one.text === said)?.key;
+      key = this.unclaimed.find((one) => {
+        if (one.seq <= mark || one.text !== said) return false;
+        const entry = this.byKey.get(one.key);
+        return entry?.kind === "heard" && sameSend(entry, said, attached);
+      })?.key;
     }
     if (key === undefined || this.claimedHeard.has(key)) return false;
     this.claimedHeard.add(key);

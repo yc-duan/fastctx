@@ -56,6 +56,16 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<crate::MachineName>,
     },
+    /// Complete a signed transfer already installed on this machine.
+    /// Never accepted from a resident or forwarded to another member.
+    AcceptLogin {
+        operation: String,
+    },
+    /// A private computer asks two others it owns to transfer one login.
+    MigrateLogin {
+        machine: Written,
+        request: Box<crate::login_migration::Command>,
+    },
     /// The account that opened the conversation `resident`, logged in here,
     /// has it written on here from now on, the device it lived on lost
     /// (design §28.10): its streams that device ordered are taken over.
@@ -1454,6 +1464,7 @@ pub enum Reply {
     Agents(WorldAgents),
     AgentLogins(crate::logins::WorldLogins),
     MachineAgentLogins(Box<crate::logins::MachineLogins>),
+    LoginMigration(Box<crate::login_migration::Progress>),
     /// How each subject's use of a login stands, once a pause was set or let go.
     RiskPauses {
         pauses: Vec<crate::risk::PauseState>,
@@ -1835,6 +1846,7 @@ impl Call {
             Self::DoctorChecks { .. } => Some(Purpose::Observation),
             // Takes over the streams the lost device ordered (design §28.10).
             Self::AdoptConversation { .. } => Some(Purpose::AssetSync),
+            Self::AcceptLogin { .. } | Self::MigrateLogin { .. } => Some(Purpose::ExecutionControl),
             // What a machine's owner asks of the copies its library holds.
             Self::MachineCopies { .. } => Some(Purpose::AssetSync),
             // Sets when a machine deletes its conversations idle long enough.
@@ -1863,7 +1875,9 @@ impl Reply {
             Self::Recalled { .. } => Some(Purpose::Observation),
             Self::Media { .. } => Some(Purpose::Observation),
             Self::Desktop(_) => Some(Purpose::ExecutionControl),
-            Self::MediaPrepared(_) | Self::AttachmentFetched { .. } => Some(Purpose::ExecutionControl),
+            Self::MediaPrepared(_) | Self::AttachmentFetched { .. } | Self::LoginMigration(_) => {
+                Some(Purpose::ExecutionControl)
+            }
             Self::AccountRecords { .. }
             | Self::Accounts { .. }
             | Self::AgentActivity { .. }
