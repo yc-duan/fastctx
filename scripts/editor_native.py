@@ -73,7 +73,10 @@ def build(target, output):
     host = next(line[6:] for line in subprocess.check_output(
         ['rustc', TOOLCHAIN, '-vV'], text=True, env=env).splitlines() if line.startswith('host: '))
     options = ['--target', triple] if host != triple or linux else []
-    target_dir = ROOT / 'target' if linux else SHELL / 'target'
+    # Keep this workspace's dependency graph out of the kernel's target.
+    # Both build an unqualified libpdf_oxide.rlib, but it can refer to
+    # different office_oxide builds even for the same target triple.
+    target_dir = SHELL / 'target'
     env['CARGO_TARGET_DIR'] = str(target_dir)
     subprocess.run(['cargo', TOOLCHAIN, 'zigbuild' if linux else 'build',
                     '--manifest-path', FRONTEND, '--release', '--locked', '-p', 'fastctx-workbench',
